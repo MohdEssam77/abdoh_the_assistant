@@ -33,6 +33,10 @@ PATH_KEYS = ("file_path", "path", "directory", "dir", "cwd", "target_file", "sou
 TOO_LONG = "The task took too long, so I stopped it."
 FAILED = "{who} couldn't do the task."
 STOPPED = "Stopped."
+NOBODY_ANSWERS = (
+    "Nobody can answer questions during this task. Choose what fits best yourself, go on, and say "
+    "at the end what you chose."
+)
 NO_WORKER = (
     "The agent that does that for this AI account isn't ready. If it's being set up, ask me "
     "again in a minute; Settings → AI shows it."
@@ -294,6 +298,10 @@ def run(
             elif kind == "tool":
                 used.append(str(event.get("name") or ""))
                 parts.append("")
+            elif kind == "approval" and event.get("tool") == "AskUserQuestion":
+                log.info("Work: %s asks a question: nobody can answer it here", worker.who)
+                chat.answer(str(event.get("id")), False, data=event.get("input"),
+                            note=NOBODY_ANSWERS)  # fmt: skip
             elif kind == "approval":
                 yes = allowed(cfg, event.get("tool", ""), event.get("input"), base=folder)
                 log.info("Work: %s asks for %s: %s", worker.who, event.get("tool"),
