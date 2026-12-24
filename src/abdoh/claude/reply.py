@@ -145,6 +145,8 @@ MEMORY_ACTIONS = (REMEMBER, LESSON, FORGET)
 SAVE_ITEM, DELETE_ITEM, UNDO_CHANGE = "save_item", "delete_item", "undo_change"
 # ... and its own settings (abdoh/self_settings.py): more trust only after your yes.
 SETTING = "setting"
+# ... and how its window is arranged (abdoh/self_layout.py).
+LAYOUT = "layout"
 SELF_EDIT_ACTIONS = (SAVE_ITEM, DELETE_ITEM, UNDO_CHANGE)
 # "Remember that" after Claude did something: those steps become one of the user's commands.
 SAVE_STEPS = "save_steps"

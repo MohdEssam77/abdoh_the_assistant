@@ -179,6 +179,34 @@ async def check_cards(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return found
 
 
+async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What Abdoh calls the pages and cards by voice (abdoh/self_layout.py) is what's there."""
+    from abdoh.self_layout import PLACES
+
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
+        there = {
+            "sidebar": await page.evaluate("NAV.map((n) => [n, pageName(n)])"),
+            "home.top": await page.evaluate("TOP"),
+        }
+        for place in PLACES:
+            if place.id not in there:
+                await page.evaluate(f"showPage('{place.id}')")
+                await page.wait_for_selector(f"#page-{place.id} .arr-start")
+                await page.evaluate(SETTLED)
+                there[place.id] = await page.evaluate(
+                    f"Customize['{place.id}'].parts().map((p) => [p.name, p.label])"
+                )
+            known = dict(place.items)
+            for name, label in there[place.id]:
+                said = known.get(name)
+                if said != label and not (said and "your AI" in said):
+                    found.append(f"{place.id}: the page has {name} {label!r}, voice {said!r}")
+        await context.close()
+    return found
+
+
 CONTROLS = """[...document.querySelectorAll('#controls-parts > [data-part]')]
   .filter((n) => n.offsetParent).map((n) => n.dataset.part)"""
 
@@ -237,4 +265,4 @@ async def check_controls(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
-CHECKS = [check_sidebar, check_cards, check_controls]
+CHECKS = [check_sidebar, check_cards, check_words, check_controls]

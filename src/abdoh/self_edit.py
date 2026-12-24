@@ -36,6 +36,7 @@ class _Change:
     name: str
     path: Path
     before: str | None  # the file's text before the change (None: there was no file)
+    undo: Callable[[], object] | None = None  # takes it back another way (the window's layout)
 
 
 def _store(cfg: Config, kind: str):
@@ -194,6 +195,9 @@ class SelfEditor:
         if not self._undo:
             raise SelfEditError("There's no change of mine to undo.")
         change = self._undo.pop()
+        if change.undo is not None:
+            change.undo()
+            return "Undone: my window is back as it was."
         if change.before is None:
             change.path.unlink(missing_ok=True)
         else:
@@ -201,6 +205,15 @@ class SelfEditor:
         log.info("Undid the last change to %s %r", change.kind, change.name)
         self.on_change(change.kind)
         return f"Undone: {_what(change.kind, change.name)} is back as it was."
+
+    def arranged(self, undo: Callable[[], object]) -> None:
+        """The window's layout changed by voice: "undo that" takes that back too."""
+        self._undo = [*self._undo, _Change("layout", "", Path(), None, undo)][-UNDO_STEPS:]
+
+    def undid_layout(self) -> None:
+        """The layout's own undo did it: the next "undo that" is about what came before."""
+        if self._undo and self._undo[-1].undo is not None:
+            self._undo.pop()
 
     def change(self, kind: str, name: str, path: Path, do: Callable[[], object]) -> None:
         """Run `do` (which changes the file at `path`), keeping the text before so it can be

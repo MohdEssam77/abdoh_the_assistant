@@ -935,6 +935,35 @@ FEATURES: list[dict] = [
             "API keys stay private in Settings → AI and can never be read or changed by voice."
         ],
     },
+    {
+        "id": "layout",
+        "section": "memory",
+        "title": "Your layout",
+        "icon": "layers",
+        "line": "Put pages, cards and lists in your order, and hide what you don't need.",
+        "what": "The Customize button in the sidebar, on Home and on each page turns on arranging: "
+        "drag by the grip or use the arrows, hide with the eye, then Done. Every change is saved "
+        "at once, and Undo and Reset take it back. What you hide still works: by voice, from the "
+        "Catalog, and with “Show” at the bottom of its page. Or just ask.",
+        "say": [
+            "Put Modes above Browser",
+            "Hide the Lamps page",
+            "What have I hidden?",
+            "Open on Connectors",
+            "Reset the sidebar",
+        ],
+        "steps": [
+            "Press Customize at the bottom of the sidebar, or on the page you want to change.",
+            "Drag the rows, or hide one with its eye.",
+            "Press Done.",
+        ],
+        "where": {"page": "home", "label": "Customize, in the sidebar"},
+        "tips": [
+            "Home and Settings always stay in the sidebar.",
+            "Your suggestions in an empty chat can be your own words: Customize on Home.",
+            "On your phone, the Controls have a layout of their own.",
+        ],
+    },
     # ----- Codoh -----
     {
         "id": "codoh",

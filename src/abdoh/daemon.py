@@ -367,6 +367,7 @@ class Daemon:
         router.on_send_file = self._send_file
         router.on_save_picture = self._save_picture
         router.on_setting = self._claude_setting
+        router.on_layout = self._claude_layout
         router.on_connector_form = self._connector_form  # "connect GitHub": its token form
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
@@ -1730,6 +1731,28 @@ class Daemon:
             self.router.ask_first(change)
             return f"That changes what I'm allowed to do, so I ask first: {shown(knob, value)}?"
         return self._setting_said(knob.key, value, show=not self._phone_turn)
+
+    def _claude_layout(self, arg: str) -> tuple[bool, str]:
+        """Claude: ACTION layout: the window's pages, cards and lists in another order, or
+        hidden (abdoh/self_layout.py). (done, what to say)."""
+        from abdoh.self_layout import SelfLayout
+
+        lists = {
+            "list.modes": lambda: [(n, n) for n in (self.modes.names() if self.modes else [])],
+            "list.commands": lambda: [(c.name, c.name) for c in self._commands()],
+            "list.roles": lambda: [(r["name"], r["name"]) for r in self._role_items()],
+            "list.lamps": lambda: [(x.mac, x.name) for x in self._lamps_all()],
+        }
+        return SelfLayout(self.cfg.app_dir, lists, self.router.ask_first).do(arg)
+
+    def _role_items(self) -> list[dict]:
+        from abdoh.roles.store import RoleStore
+
+        return RoleStore(self.cfg.app_dir / "roles.yaml").items()
+
+    def _lamps_all(self) -> list:
+        lamps = self._lamps()
+        return lamps.all() if lamps is not None else []
 
     def _setting_said(self, key: str, value, show: bool, yes: bool = False) -> str:
         """Change it; "" when that's all, else what to say (why not, or the restart offer)."""

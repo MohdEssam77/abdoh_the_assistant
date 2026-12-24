@@ -39,6 +39,7 @@ from abdoh.claude.reply import (
     FIND_PHONE,
     FORGET,
     IGNORE,
+    LAYOUT,
     LESSON,
     LISTEN,
     LOGS,
@@ -468,6 +469,11 @@ class Router:
         self.on_show_screen: Callable[[str], None] = lambda why: None  # ACTION show_screen
         # ACTION setting: "" when it was changed, else what to say (why it couldn't).
         self.on_setting: Callable[[str], str] = lambda arg: "I can't change my settings here."
+        # ACTION layout: (done, what to say).
+        self.on_layout: Callable[[str], tuple[bool, str]] = lambda arg: (
+            False,
+            "I can't arrange my window here.",
+        )
         # ACTION send_file: "" when it went to your phone, else what to say (why it couldn't).
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
         # ACTION save_picture: "" when the latest AI picture was copied there, else why not
@@ -1367,6 +1373,18 @@ class Router:
                 else:
                     turn.actions.append((SETTING, arg))
                 return
+            if kind == LAYOUT:
+                done, said = self.on_layout(arg)
+                if said:
+                    problems.append(said)  # why it couldn't, its question, or what's hidden
+                if done:
+                    turn.actions.append((LAYOUT, arg))
+                    what = arg.split("|")[0].strip().lower()
+                    if what == "undo":
+                        self._self_editor().undid_layout()
+                    elif what != "hidden":
+                        self._self_editor().arranged(lambda: self.on_layout("undo"))
+                return
             if kind == SEND_FILE:
                 problem = self.on_send_file(arg)
                 if problem:
@@ -1594,6 +1612,7 @@ class Router:
         if self.cfg.claude.allow_self_edit:
             allowed.extend(SELF_EDIT_ACTIONS)
             allowed.append(SETTING)
+            allowed.append(LAYOUT)
             allowed.append(CONNECTORS)  # connect, turn on or off, what each may do
         if self.acting is not None:
             allowed.append(ROLE)
@@ -2765,6 +2784,7 @@ REFUSED_WHATS = {
     ROUTINE: "change your routines",
     SAVE_STEPS: "save a command",
     SETTING: "change a setting",
+    LAYOUT: "rearrange my window",
     WATCH: "watch your screen",
     **dict.fromkeys(SELF_EDIT_ACTIONS, "change my commands"),
 }
@@ -2780,7 +2800,8 @@ FINE_AFTER_READING = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, IGNO
                       SHOW_SCREEN, SAVE_PICTURE, FIND_PHONE)  # fmt: skip
 # An action the AI may not use here, although it says it's done: Abdoh says it isn't.
 SAID_AS_DONE = (*ACTION_HELP, MAIL, CALENDAR, CONNECTOR, CONNECTORS, CHAT, CODOH, ROUTINE, BROWSER,
-                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, *SELF_EDIT_ACTIONS, SAVE_STEPS,
+                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, LAYOUT,
+                *SELF_EDIT_ACTIONS, SAVE_STEPS,
                 SEND_FILE, SHOW_SCREEN, SAVE_PICTURE, ROLE, CONTROL, CONTROL_MODE)  # fmt: skip
 # For an AI that keeps nothing between two messages (an API key): what it did for this request.
 SO_FAR = "(For this request you already did this, so don't do or say it again: {did})\n"

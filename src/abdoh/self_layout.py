@@ -1,0 +1,113 @@
+"""Abdoh's own window arranged by voice (ABDOH_EPIC_26.md, story 341): the places there are and
+what's in them. Claude writes `ACTION layout: move | sidebar | Modes | before Browser`;
+abdoh_core/layout_words.py does it. A test checks that these are the ones the pages have.
+"""
+
+import logging
+from collections.abc import Callable
+from pathlib import Path
+
+from abdoh_core.layout import LayoutStore
+from abdoh_core.layout_words import AskFirstError, LayoutError, LayoutWords, Place
+
+log = logging.getLogger(__name__)
+
+PAGES = (
+    ("home", "Home"),
+    ("browser", "Browser"),
+    ("connectors", "Connectors"),
+    ("modes", "Modes"),
+    ("lamps", "Lamps"),
+    ("roles", "Act as"),
+    ("memory", "Memory"),
+    ("commands", "Commands"),
+    ("permissions", "Permissions"),
+    ("settings", "Settings"),
+    ("catalog", "Catalog"),
+)
+CARDS = (
+    ("ai", "AI"),
+    ("general", "General"),
+    ("voice", "Voice"),
+    ("mic", "Microphone"),
+    ("wake", "Wake word and hotkey"),
+    ("conversation", "Conversation"),
+    ("speech", "Speech recognition"),
+    ("lamps", "Lamps"),
+    ("codoh", "Codoh (Coding App)"),
+    ("mail", "Email and calendar"),
+    ("phone", "Phone"),
+    ("advanced", "Advanced"),
+)
+PLACES = (
+    Place("sidebar", "the sidebar", PAGES, fixed=frozenset({"home", "settings"}),
+          options={"start": (("last", "The last page"), *PAGES)}, words=("pages", "menu")),
+    Place("home.top", "Home's top row", (("control", "Control"), ("browser", "Browser"),
+          ("wake", "Wake word"), ("voice", "Voice replies")), words=("home", "top row")),
+    Place("settings", "Settings", CARDS, words=("settings cards", "cards")),
+    Place("browser", "the Browser page",
+          (("sites", "Your sites"), ("routines", "Routines and deadlines"))),
+    Place("connectors", "the Connectors page",
+          (("chat", "Chat apps"), ("connected", "Connected"), ("add", "Add a connector"),
+           ("builtin", "Built in"), ("claude", "From your Claude account"))),
+    Place("permissions", "the Permissions page",
+          (("act", "What your AI may do"), ("see", "What your AI may see and use"),
+           ("computer", "Your computer"), ("connectors", "Connectors"),
+           ("instructions", "Your instructions for Abdoh")), hide=False),
+    Place("modes", "the Modes page", (("modes", "Your modes"), ("screens", "Your screens")),
+          fixed=frozenset({"modes"})),
+    Place("memory", "the Memory page",
+          (("facts", "What Abdoh remembers"), ("conversations", "Conversations")), hide=False),
+)  # fmt: skip
+# Your own lists: which can be hidden depends on the page.
+LISTS = {
+    "list.modes": ("your modes", False),
+    "list.commands": ("your commands", False),
+    "list.roles": ("your roles", False),
+    "list.lamps": ("your lamps", False),
+}
+RESET_ALL = (
+    "That puts every page, card and list back to the usual order, with nothing hidden. Do it?"
+)
+
+
+def places(lists: dict[str, Callable[[], list[tuple[str, str]]]] | None = None) -> list[Place]:
+    found = list(PLACES)
+    for name, (title, hide) in LISTS.items():
+        items: list[tuple[str, str]] = []
+        try:
+            items = list((lists or {})[name]()) if name in (lists or {}) else []
+        except Exception:
+            log.exception("Couldn't list %s", title)
+        found.append(Place(name, title, tuple(items), hide=hide, new_last=True))
+    return found
+
+
+class SelfLayout:
+    """`do(line)`: (done, what to say). `ask_first(on_yes)`: Abdoh asks before that."""
+
+    def __init__(
+        self,
+        app_dir: Path,
+        lists: dict[str, Callable[[], list[tuple[str, str]]]] | None = None,
+        ask_first: Callable[[Callable[[], str]], None] = lambda on_yes: None,
+    ) -> None:
+        self.words = LayoutWords(LayoutStore.of(app_dir), lambda: places(lists))
+        self.ask_first = ask_first
+
+    def do(self, line: str) -> tuple[bool, str]:
+        try:
+            said = self.words.do(line)
+        except LayoutError as e:
+            log.info("Couldn't arrange %r: %s", line, e)
+            return False, str(e)
+        except AskFirstError:
+            self.ask_first(self.words.reset_all)
+            return False, RESET_ALL
+        log.info("Arranged: %s", line)
+        return True, said
+
+
+def for_claude() -> str:
+    """The places, for Claude's instructions."""
+    return LayoutWords(LayoutStore(Path()), places).for_ai()

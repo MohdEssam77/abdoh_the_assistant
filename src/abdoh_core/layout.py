@@ -77,6 +77,27 @@ def arranged(order: Iterable[str], names: Iterable[str], new_last: bool = False)
     return done
 
 
+def in_zones(saved, usual: dict[str, Iterable[str]]) -> dict[str, list[str]]:
+    """The sides of a place ({"left": [...], "menu": [...]}) as you arranged them; a new thing
+    goes where it usually is (the same as `inZones` in web/arrange.js)."""
+    saved = saved if isinstance(saved, dict) else {}
+    known = {name for names in usual.values() for name in names}
+    used: set[str] = set()
+    done: dict[str, list[str]] = {}
+    for zone in usual:
+        done[zone] = [n for n in dict.fromkeys(saved.get(zone) or []) if n in known - used]
+        used.update(done[zone])
+    for zone, names in usual.items():
+        names = list(names)
+        for i, name in enumerate(names):
+            if name in used:
+                continue
+            before = next((n for n in reversed(names[:i]) if n in done[zone]), None)
+            done[zone].insert(done[zone].index(before) + 1 if before is not None else 0, name)
+            used.add(name)
+    return done
+
+
 def _keep_away(new: dict, old: dict) -> dict:
     """What isn't there just now (a lamp that's off, a connector being reconnected) keeps its
     place: the page only knows the names it shows."""
