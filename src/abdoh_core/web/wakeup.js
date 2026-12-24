@@ -5,6 +5,7 @@
 const WakeUps = (() => {
   const DAYS = [["Mon", "Monday"], ["Tue", "Tuesday"], ["Wed", "Wednesday"], ["Thu", "Thursday"], ["Fri", "Friday"], ["Sat", "Saturday"], ["Sun", "Sunday"]];
   const IDEAS = ["Play some music", "Tell me the weather and my day", "Just talk with me"];
+  const WAYS = [["ring", "Ring"], ["name", "Call my name"], ["music", "Play music"], ["sing", "Sing to me"]];
   const STYLE = `
 .wk { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .wk p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
@@ -20,7 +21,8 @@ const WakeUps = (() => {
 .wk-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .wk-day[aria-pressed="true"], .wk-idea[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 .wk-day { flex: 1 1 42px; padding: 6px 2px; }
-.wk-days, .wk-ideas { display: flex; gap: 6px; flex-wrap: wrap; }
+.wk-field[hidden], .wk-check[hidden] { display: none; }
+.wk-days, .wk-ideas, .wk-try { display: flex; gap: 6px; flex-wrap: wrap; }
 .wk-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; border: 0; margin: 0; padding: 0; }
 .wk-field > b, .wk-field > legend { font-size: 13.5px; font-weight: 600; padding: 0; }
 .wk input:not([type=checkbox]), .wk select { font: inherit; font-size: 16px; width: 100%; box-sizing: border-box; min-width: 0; padding: 9px 11px;
@@ -33,6 +35,7 @@ const WakeUps = (() => {
 .wk-inside { display: flex; flex-direction: column; gap: 12px; }
 .wk-note { padding: 9px 12px; border-radius: 10px; background: var(--warn-soft); font-size: 13.5px; line-height: 1.45; }
 .wk-error { color: var(--danger) !important; }
+.wk-try { align-items: center; }
 .wk :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }`;
 
   function make(tag, props = {}, ...children) {
@@ -67,11 +70,16 @@ const WakeUps = (() => {
     return days === 0 ? "today" : days === 1 ? "tomorrow" : at.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
   }
 
+  function wayText(item) {
+    const way = { name: "calls your name", music: item.music && !/^https?:/.test(item.music) ? `plays ${item.music}` : "plays music", sing: "sings" }[item.how];
+    return [way, item.loud ? "full volume" : ""].filter(Boolean).join(", ");
+  }
+
   function about(item) {
     const state = { calling: "Calling now", checking: "Asks once more soon", snoozed: "Snoozed" }[item.state];
     const day = dayText(item);
     return [state, item.days.length ? `${daysText(item.days)}, next ${day}` : day[0].toUpperCase() + day.slice(1),
-      item.where === "both" ? "" : `on the ${item.where} only`, item.snooze ? "" : "no snooze"].filter(Boolean).join(" · ");
+      wayText(item), item.where === "both" ? "" : `on the ${item.where} only`, item.snooze ? "" : "no snooze"].filter(Boolean).join(" · ");
   }
 
   /* The list in `box`, or the form (`add`: at once a new one). `said(text)`: a short message. */
@@ -116,7 +124,7 @@ const WakeUps = (() => {
     function list(error = "") {
       editing = false;
       root.replaceChildren(
-        make("p", {}, "Abdoh rings and speaks, a little louder each time, until you say “I'm up”. By voice: “wake me up at 7 every weekday”."),
+        make("p", {}, "Abdoh rings, calls your name, plays music or sings until you say “I'm up”. By voice: “wake me up at 7 every weekday with music”."),
         error ? make("p", { class: "wk-error", role: "alert" }, error) : null,
         ...view.items.map(row),
         make("div", { class: "wk-buttons" }, make("button", { class: "wk-btn primary", type: "button", onclick: () => form(null) }, "Add a wake-up call")));
@@ -124,7 +132,7 @@ const WakeUps = (() => {
 
     function form(item) {
       editing = true;
-      const now = item || { clock: "07:00", days: [], then: view.usual || [], where: "both", snooze: true, check: false, give_up: 30, pause: 60, text: "", awake: false };
+      const now = item || { how: "ring", music: "", say: "", loud: false, ...view.way, clock: "07:00", days: [], then: view.usual || [], where: "both", snooze: true, check: false, give_up: 30, pause: 60, text: "", awake: false };
       const clock = make("input", { type: "time", value: now.clock, required: true, "aria-label": "When" });
       const chosen = new Set(now.days);
       const days = DAYS.map(([short, long], i) => make("button", { class: "wk-day", type: "button", "aria-label": long, "aria-pressed": String(chosen.has(i)), onclick: (e) => {
@@ -141,6 +149,21 @@ const WakeUps = (() => {
       const mark = () => ideas.forEach((b, i) => b.setAttribute("aria-pressed", String(steps().includes(IDEAS[i]))));
       then.addEventListener("input", mark);
       mark();
+      // How it wakes you
+      let how = now.how || "ring";
+      const name = make("input", { value: view.name || "", maxlength: 60, placeholder: "Your name", "aria-label": "What it calls you", autocomplete: "off" });
+      const music = make("input", { value: now.music || "", maxlength: 300, placeholder: "A song, an artist or a YouTube link", "aria-label": "What to play" });
+      const say = make("input", { value: now.say || "", maxlength: 300, placeholder: "Time to get up", "aria-label": "What it says" });
+      const nameRow = make("div", { class: "wk-field" }, make("b", {}, "What it calls you"), name);
+      const musicRow = make("div", { class: "wk-field" }, make("b", {}, "What to play (empty: something cheerful)"), music);
+      const ways = WAYS.map(([id, text]) => make("button", { class: "wk-idea", type: "button", onclick: () => { how = id; showWay(); } }, text));
+      const showWay = () => {
+        ways.forEach((b, i) => b.setAttribute("aria-pressed", String(WAYS[i][0] === how)));
+        nameRow.hidden = how !== "name" && how !== "sing";
+        musicRow.hidden = how !== "music";
+      };
+      showWay();
+      const wayFields = () => ({ how, music: music.value.trim(), say: say.value.trim(), loud: loud.input.checked, name: name.value.trim() });
       const what = make("input", { value: now.text, maxlength: 200, placeholder: "Getting up", "aria-label": "What it's for" });
       const pick = (options, value, label) => {
         const node = make("select", { "aria-label": label }, ...options.map(([v, text]) => make("option", { value: v }, text)));
@@ -157,14 +180,32 @@ const WakeUps = (() => {
       };
       const sure = check(now.check, "Make sure I'm up: ask once more after five minutes");
       const snooze = check(now.snooze, "I may snooze (“ten more minutes”)");
+      const loud = check(now.loud, "Full volume from the start (otherwise a little louder each time)");
       const awake = check(now.awake, "Keep this computer awake until then");
       const wrong = make("p", { class: "wk-error", role: "alert", hidden: true });
       const field = (label, ...nodes) => make("div", { class: "wk-field", role: "group", "aria-label": label }, make("b", {}, label), ...nodes);
+      // One round now, on the computer: "Stop" while it's on
+      let trying = false;
+      const tryIt = make("button", { class: "wk-btn", type: "button", onclick: async () => {
+        if (trying) { await ask("quiet"); return; }
+        wrong.hidden = true;
+        const got = await ask("try", "", wayFields());
+        if (!got.ok) { wrong.textContent = got.error || "That didn't work."; wrong.hidden = false; return; }
+        trying = true;
+        tryIt.textContent = "Stop";
+        const look = async () => {
+          const now = await ask("list");
+          if (now.ok && now.trying && tryIt.isConnected) return setTimeout(look, 700);
+          trying = false;
+          tryIt.textContent = "Try it";
+        };
+        setTimeout(look, 700);
+      } }, "Try it");
       const save = make("button", { class: "wk-btn primary", type: "button", onclick: async () => {
         wrong.hidden = true;
         if (!clock.value) { wrong.textContent = "Choose a time."; wrong.hidden = false; clock.focus(); return; }
         save.disabled = true;
-        const fields = { days: [...chosen], then: steps(), text: what.value.trim(), where: where.value, give_up: Number(giveUp.value),
+        const fields = { ...wayFields(), days: [...chosen], then: steps(), text: what.value.trim(), where: where.value, give_up: Number(giveUp.value),
           pause: Number(pause.value), snooze: snooze.input.checked, check: sure.input.checked, awake: awake.input.checked };
         // the same clock and days: its next time stays as it is (one that was skipped, say)
         if (!item || clock.value !== item.clock || [...chosen].sort().join() !== item.days.join()) fields.clock = clock.value;
@@ -176,6 +217,9 @@ const WakeUps = (() => {
       } }, "Save");
       root.replaceChildren(
         clock, field("Repeat (none: only once)", make("div", { class: "wk-days" }, ...days)),
+        field("How it wakes you", make("div", { class: "wk-ideas" }, ...ways)), nameRow, musicRow,
+        make("div", { class: "wk-field" }, make("b", {}, "What it says (if you like)"), say), loud.row,
+        make("div", { class: "wk-try" }, tryIt, make("p", {}, "You hear it on the computer.")),
         field("Once you're up, Abdoh does this", then, make("div", { class: "wk-ideas" }, ...ideas)),
         sure.row, snooze.row,
         make("details", { open: !!item && (!!now.text || now.where !== "both" || now.give_up !== 30 || now.pause !== 60 || now.awake) }, make("summary", {}, "More"),

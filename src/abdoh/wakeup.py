@@ -25,6 +25,8 @@ log = logging.getLogger(__name__)
 FILE = "wakeups.json"
 MAX_WAKEUPS = 30
 WHERES = ("both", "computer", "phone")
+RING, NAME, MUSIC, SING = WAYS = ("ring", "name", "music", "sing")  # how it wakes you
+SING_PAUSE = 10  # seconds between two songs: it keeps singing
 GIVE_UP_MINUTES, PAUSE_SECONDS, SNOOZE_MINUTES = 30, 60, 10
 CHECK_SECONDS = 5 * 60  # "make sure I'm up": it asks once more after this
 HOLD_SECONDS = 60  # the phone's call was answered: time to talk before it goes on ringing
@@ -43,6 +45,10 @@ class WakeUp:
     at: str  # the next time it calls: local time, as ISO
     text: str = ""  # what it's for ("take your pills"); "" = waking up
     days: list[int] = field(default_factory=list)  # 0 = Monday; [] = once
+    how: str = RING  # one of WAYS
+    music: str = ""  # what to play: words to search for, or a link; "" = something cheerful
+    say: str = ""  # your own words, instead of "Time to get up"
+    loud: bool = False  # full volume from the start, instead of louder each time
     then: list[str] = field(default_factory=list)  # what Abdoh does once you're up, in words
     where: str = "both"
     give_up: int = GIVE_UP_MINUTES
@@ -59,6 +65,11 @@ class WakeUp:
     @property
     def when(self) -> datetime:
         return datetime.fromisoformat(self.at)
+
+    @property
+    def rest(self) -> int:
+        """Seconds from the end of a round to the next one."""
+        return min(self.pause, SING_PAUSE) if self.how == SING else self.pause
 
     @property
     def due(self) -> datetime:
@@ -109,11 +120,18 @@ def checked(given: dict, now: datetime) -> dict:
         if given["where"] not in WHERES:
             raise WakeUpError("I can call on the computer, the phone, or both.")
         out["where"] = given["where"]
+    if "how" in given:
+        if given["how"] not in WAYS:
+            raise WakeUpError("I can ring, call your name, play music or sing.")
+        out["how"] = given["how"]
+    for name, most in (("music", 300), ("say", 300)):
+        if name in given:
+            out[name] = " ".join(str(given[name] or "").split())[:most]
     if "give_up" in given:
         out["give_up"] = _number(given["give_up"], 5, 180, "when to give up")
     if "pause" in given:
         out["pause"] = _number(given["pause"], 15, 600, "the pause between two calls")
-    for name in ("snooze", "check", "awake"):
+    for name in ("snooze", "check", "awake", "loud"):
         if name in given:
             out[name] = bool(given[name])
     return out
@@ -143,6 +161,10 @@ class WakeUps:
         self._look = threading.Event()
         self.usual: list[str] | None = None  # what to do once you're up, as answered last
         self.told: list[str] = []  # what was explained once already
+        self.way: dict | None = None  # how to wake you, as chosen last (how, music, loud)
+        self.name = ""  # what it calls you
+        # The speakers while a call is loud: [their volume before, muted before, now]
+        self.louder: list | None = None
         self._items: list[WakeUp] = []
         self._read()
 
@@ -156,16 +178,22 @@ class WakeUps:
             items = [WakeUp(**{k: v for k, v in d.items() if k in known}) for d in data["items"]]
             for item in items:
                 _ = item.when, item.due  # a damaged time is found here, not at 7 in the morning
-            usual = data.get("usual")
+            usual, way, louder = data.get("usual"), data.get("way"), data.get("louder")
             return {"items": items, "told": [str(t) for t in data.get("told") or []],
-                    "usual": None if usual is None else [str(s) for s in usual]}  # fmt: skip
+                    "usual": None if usual is None else [str(s) for s in usual],
+                    "way": None if way is None else _way(way), "name": str(data.get("name") or ""),
+                    "louder": None if louder is None else [int(louder[0]), bool(louder[1]),
+                                                          int(louder[2])]}  # fmt: skip
 
         found = read_saved(self.path, {}, parse)
         self._items = found.get("items", [])
         self.usual, self.told = found.get("usual"), found.get("told", [])
+        self.way, self.name = found.get("way"), found.get("name", "")
+        self.louder = found.get("louder")
 
     def _write(self) -> None:
-        data = {"usual": self.usual, "told": self.told, "items": [asdict(i) for i in self._items]}
+        data = {"usual": self.usual, "way": self.way, "name": self.name, "told": self.told,
+                "louder": self.louder, "items": [asdict(i) for i in self._items]}  # fmt: skip
         try:
             write_atomic(self.path, json.dumps(data, ensure_ascii=False, indent=1))
         except OSError:
@@ -256,6 +284,22 @@ class WakeUps:
     def remember_usual(self, steps: list[str]) -> None:
         with self._lock:
             self.usual = list(steps)
+            self._write()
+
+    def remember_way(self, item: WakeUp) -> None:
+        with self._lock:
+            self.way = _way(asdict(item))
+            self._write()
+
+    def remember_name(self, name: str) -> None:
+        with self._lock:
+            self.name = " ".join(name.split())[:60]
+            self._write()
+
+    def keep_louder(self, louder: list | None) -> None:
+        """The volume to go back to: kept, so a restart in the middle of a call knows it too."""
+        with self._lock:
+            self.louder = louder
             self._write()
 
     def tell_once(self, what: str) -> bool:
@@ -366,7 +410,7 @@ class WakeUps:
                 elif item.state in (SET, SNOOZED):
                     item.state, item.started, item.round = CALLING, _iso(now), 0
                 item.round += 1
-                item.next = _iso(now + timedelta(seconds=item.pause))
+                item.next = _iso(now + timedelta(seconds=item.rest))
             self._saved()
             this = WakeUp(**asdict(item))
         if why:
@@ -385,7 +429,7 @@ class WakeUps:
         with self._lock:  # the pause begins when the round is over
             item = next((i for i in self._items if i.id == this.id), None)
             if item is not None and self.still(this) and item.next == this.next:
-                item.next = _iso(self._now() + timedelta(seconds=item.pause))
+                item.next = _iso(self._now() + timedelta(seconds=item.rest))
                 self._saved()
 
     def _plan(self, now: datetime) -> None:
@@ -422,6 +466,13 @@ class WakeUps:
 
     def wake_loop(self) -> None:
         self._look.set()
+
+
+def _way(given: dict) -> dict:
+    """How to wake you, without the wake-up it was chosen for."""
+    how = given.get("how")
+    return {"how": how if how in WAYS else RING, "music": str(given.get("music") or ""),
+            "loud": bool(given.get("loud"))}  # fmt: skip
 
 
 def _iso(when: datetime) -> str:

@@ -16,7 +16,15 @@ from abdoh.daemon import Daemon
 from abdoh.router import Router
 from abdoh.speech.tts import FakeSpeaker
 from abdoh.system_skills import Question
-from abdoh.wakeup_calls import NOT_EMERGENCIES, STILL_UP, USUAL_QUESTION, WakeCalls
+from abdoh.wakeup_calls import (
+    CHEERFUL,
+    NAME_QUESTION,
+    NOT_EMERGENCIES,
+    STILL_UP,
+    USUAL_QUESTION,
+    WAY_QUESTION,
+    WakeCalls,
+)
 
 EVENING = datetime(2026, 12, 24, 22, 0)
 SEVEN = datetime(2026, 12, 25, 7, 0)
@@ -27,6 +35,7 @@ class Computer:
         self.level, self.off, self.levels = 20, True, []
         self.plugged, self.open_check = True, None
         self.now = lambda: EVENING
+        self.played, self.pressed, self.works, self.sounds = [], [], True, False
         self.reminders = SimpleNamespace(add=lambda *a: None, items=lambda: [])
         self.timers = SimpleNamespace(items=lambda: [])
 
@@ -45,6 +54,21 @@ class Computer:
 
     def set_muted(self, on):
         self.off = on
+
+    def play_youtube(self, what):
+        self.played.append(what)
+        self.sounds = self.works
+        return "" if self.works else "Here are the YouTube results."
+
+    def open_url(self, url):
+        self.play_youtube(url)
+
+    def others_sound(self):
+        return self.sounds
+
+    def media(self, key):
+        self.pressed.append(key)
+        self.sounds = not self.sounds
 
     def battery(self):
         return 80, self.plugged
@@ -92,7 +116,8 @@ class World:
         )
         self.router.on_wake_up = self.calls.action
         self.store = self.calls.store
-        self.store.told = ["emergencies", "phone"]
+        self.store.told = ["emergencies", "phone", "music", "not on phone"]
+        self.store.way = {}  # asked already
 
     def say(self, text, **how):
         return self.daemon.handle_text(text, voice=True, **how)
@@ -330,3 +355,146 @@ def test_what_the_ai_and_the_forms_do(world):
     assert kept["usual"] == ["play music"] and kept["items"][0]["clock"] == "06:30"
     assert world.daemon.alarms()[0]["kind"] == "wakeup"
     assert world.daemon.cancel_alarm(kept["items"][0]["id"]) and not world.daemon.alarms()
+
+
+# ----- how it wakes you -----
+
+
+def test_it_asks_how_to_wake_you_once(world):
+    world.store.way, world.store.usual = None, []
+    said = world.say("wake me up at 7")
+    assert said.endswith(WAY_QUESTION) and world.store.all()[0].how == "ring"  # set already
+    assert world.say("call my name").endswith(NAME_QUESTION)
+    assert world.say("mo") == "Okay, Mo." and world.store.all()[0].how == "name"
+    said = world.say("wake me up at 8")
+    assert "calling your name" in said and not isinstance(said, Question)
+    assert "with loud" not in said and world.store.all()[1].how == "name"
+    kept = WakeCalls(world.daemon, now=lambda: world.now).store  # and after a restart
+    assert (kept.way["how"], kept.name) == ("name", "Mo")
+
+
+def test_the_usual_way_can_be_changed_in_words(world):
+    world.store.usual = []
+    world.say("wake me up at 7")
+    world.say("remind me to take my pills at 9 am, and don't let go")
+    assert world.say("from now on wake me up with loud jazz") == (
+        "Okay, that's how I'll wake you: with jazz at full volume.")  # fmt: skip
+    mine, pills = world.store.all()
+    assert (mine.how, mine.music, mine.loud) == ("music", "jazz", True) and pills.how == "ring"
+    assert world.calls.action("change | 7 | wake by: sing")[0]
+    assert world.store.all()[0].how == "sing"
+
+
+def test_calling_by_name_from_the_memory(world):
+    (world.daemon.cfg.app_dir / "memory.yaml").write_text(
+        "- {text: Their sister is called Lina., kind: fact}\n"
+        "- {text: Their name is Mo; they study., kind: fact}\n", encoding="utf-8")  # fmt: skip
+    world.daemon.voice_enabled = False  # you chose a voice: it's heard all the same
+    world.store.add(at=SEVEN, how="name", say="Yalla, the gym is waiting!")
+    world.at(SEVEN)
+    assert world.daemon.speaker.said[-1].startswith(
+        "Mo? Mo! Good morning! It's 7 AM. Yalla, the gym is waiting! Say I'm up"
+    )
+    world.at(SEVEN + timedelta(minutes=2))
+    assert world.daemon.speaker.said[-1].startswith("Mo! Wake up, Mo!")
+    assert world.of("sound") == ["notice", "notice"]
+
+
+def test_without_a_name_it_rings(world):
+    world.store.add(at=SEVEN, how="name")
+    world.at(SEVEN)
+    assert world.of("sound") == ["alarm", "alarm"]
+    got = world.calls.do("save", fields={"clock": "08:00", "how": "name"})
+    assert got == {"ok": False, "error": "Tell me what to call you."}
+    assert world.calls.do("save", fields={"clock": "08:00", "how": "name", "name": "Mo"})["ok"]
+    assert world.calls.do("list")["way"]["how"] == "name"
+
+
+def test_music_plays_until_youre_up(world):
+    world.store.add(at=SEVEN, how="music", loud=True)
+    world.at(SEVEN)
+    assert world.computer.played == [CHEERFUL] and world.computer.level == 100
+    assert not world.of("sound") and not world.daemon.speaker.said  # the music alone first
+    world.at(SEVEN + timedelta(minutes=2))
+    assert "Time to get up" in world.daemon.speaker.said[-1] and world.daemon._listen_now.is_set()
+    assert len(world.computer.played) == 1 and world.computer.level == 100  # it goes on, as loud
+    assert world.say("I'm up") == "Good morning!"
+    assert world.computer.pressed == ["play_pause"] and not world.computer.sounds
+    assert world.computer.level == 20 and world.computer.off
+
+
+def test_a_song_that_ended_starts_again(world, monkeypatch):
+    monkeypatch.setattr("abdoh.wakeup_calls.SOUND_SECONDS", 0)
+    world.store.add(at=SEVEN, how="music", music="https://youtu.be/x")
+    world.at(SEVEN)
+    world.computer.sounds = False
+    world.at(SEVEN + timedelta(minutes=2))
+    assert world.computer.played == ["https://youtu.be/x"] * 2 and world.computer.level == 50
+
+
+def test_music_that_cant_play_rings_instead(world, monkeypatch):
+    monkeypatch.setattr("abdoh.wakeup_calls.MUSIC_SECONDS", 0)
+    world.computer.works = False
+    world.store.add(at=SEVEN, how="music")
+    world.at(SEVEN)
+    assert world.of("sound") == ["alarm", "alarm"] and world.computer.level == 20
+    world.computer.play_youtube = lambda what: ""  # it opens, but nothing is heard
+    world.at(SEVEN + timedelta(minutes=2))
+    assert len(world.of("sound")) == 4
+    world.say("I'm up")
+    assert not world.computer.pressed  # Play/Pause would start it
+
+
+def test_answered_while_the_music_is_loading(world):
+    def slow(what):
+        world.calls.do("up")
+        world.computer.sounds = True
+        return ""
+
+    world.computer.play_youtube = slow
+    world.store.add(at=SEVEN, how="music")
+    world.at(SEVEN)
+    assert world.computer.pressed == ["play_pause"] and world.computer.level == 20
+
+
+def test_the_volume_comes_back_after_a_restart_in_the_middle(world):
+    world.store.add(at=SEVEN, how="music", loud=True)
+    world.at(SEVEN)
+    again = WakeCalls(world.daemon, now=lambda: world.now)
+    assert again.do("up")["ok"]
+    assert world.computer.level == 20 and world.computer.pressed == ["play_pause"]
+
+
+def test_it_sings_and_keeps_singing(world, monkeypatch):
+    played = []
+    monkeypatch.setattr("abdoh.song.sing", lambda lines, say: ("song", 22050))
+    world.daemon.speaker.prepare = lambda text: None
+    world.daemon.speaker.play_prepared = played.append
+    world.store.add(at=SEVEN, how="sing")
+    world.at(SEVEN)
+    assert played == [("song", 22050)] and not world.of("sound")
+    assert "Time to get up" in world.daemon.speaker.said[-1]
+    world.at(SEVEN + timedelta(seconds=11))  # not a minute of silence between two songs
+    assert len(played) == 2
+
+
+def test_a_voice_that_cant_sing_rings(world):
+    world.daemon.speaker.prepare = lambda text: None
+    world.daemon.speaker.play_prepared = lambda prepared: None
+    world.store.add(at=SEVEN, how="sing")
+    world.at(SEVEN)
+    assert world.of("sound") == ["alarm", "alarm"]
+
+
+def test_trying_it(world, monkeypatch):
+    monkeypatch.setattr("abdoh.wakeup_calls.TRY_MUSIC_SECONDS", 0.05)
+    assert world.calls.do("try", fields={"how": "music", "music": "Queen", "days": [1]})["ok"]
+    world.waits(lambda: not world.calls.do("list")["trying"])
+    assert world.computer.played == ["Queen"] and world.computer.pressed == ["play_pause"]
+    assert world.computer.level == 20 and not world.store.all()
+    monkeypatch.setattr("abdoh.wakeup_calls.TRY_MUSIC_SECONDS", 60)
+    world.calls.do("try", fields={"how": "music"})
+    world.waits(lambda: world.computer.sounds)
+    assert not world.calls.do("try", fields={})["ok"] and world.calls.do("quiet")["ok"]
+    world.waits(lambda: not world.calls.do("list")["trying"])
+    assert not world.computer.sounds and not world.daemon._listen_now.is_set()

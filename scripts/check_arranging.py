@@ -576,10 +576,17 @@ async def check_wakeups(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
         await page.get_by_role("button", name="Add a wake-up call").click()
         await page.fill(".wk input[type=time]", "06:15")
         await page.get_by_role("button", name="Monday").click()
+        for way, field in (("Call my name", "What it calls you"), ("Play music", "What to play")):
+            await page.get_by_role("button", name=way, exact=True).click()
+            if not await page.get_by_role("textbox", name=field, exact=True).is_visible():
+                wrong(f"{way}: no field for it ({where})", field)
+        await page.get_by_role("textbox", name="What to play", exact=True).fill("lofi")
         await page.get_by_role("button", name="Save").click()
         await page.wait_for_function(f"{clocks}.length === {was + 1}")
         if not await page.get_by_role("button", name="Keep it awake").count():
             wrong(f"no offer to keep the computer awake ({where})", await page.evaluate(clocks))
+        if "plays lofi" not in await page.inner_text(".wk"):
+            wrong(f"the list doesn't say how it wakes you ({where})", "plays lofi")
         wide = "document.documentElement.scrollWidth - document.documentElement.clientWidth"
         if (over := await page.evaluate(wide)) > 0:
             wrong(f"it scrolls sideways ({where})", over)

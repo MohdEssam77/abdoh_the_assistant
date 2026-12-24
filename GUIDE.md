@@ -1399,6 +1399,17 @@ python -m abdoh test-command "good morning abdoh"
 calls again a minute later, a little louder each time. Set one by voice or text, with **Wake-up** at
 the top of Home, or on the phone in Controls → **Wake-up calls**.
 
+- **How it wakes you**, for each one: it **rings**, **calls your name**, **plays music** (a song, an artist
+  or a YouTube link; empty: something cheerful) or **sings** to you. Add your own words ("Yalla, the gym
+  is waiting") and, if you like, full volume from the start. **Try it** in the form lets you hear it now.
+  By voice: "wake me up at 7 with loud jazz", "… by calling my name", "from now on wake me by singing".
+  The first time it asks; your answer becomes the usual one. Your name is the one you give it here, or
+  the one in Abdoh's memory.
+  - Music plays in your browser on the computer until you're up. Once a minute it makes room for Abdoh's
+    words and your answer. Without internet, or if nothing is heard after 25 seconds, Abdoh rings instead.
+  - It sings "Are you sleeping?" with your name, or your own words, in its own voice, again and
+    again. A cloud voice or the Windows voice can't sing: then it rings.
+  - The phone rings and speaks; the music and the song are only on the computer.
 - **What stops it**: "I'm up", "I'm awake" or "okay, stop" in any language Abdoh listens to, the
   **I'm up** button in the window or on the phone, the hotkey, Stop, or answering the call on the
   phone and talking. A mumble or the television doesn't: Abdoh asks "Are you up?". Answered in one

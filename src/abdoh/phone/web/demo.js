@@ -127,11 +127,11 @@
   // Wake-up calls, made up; one calls with ?demo=wake.
   const DEMO_WAKE = (() => {
     const soon = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
-    const usual = { days: [], then: [], where: "both", snooze: true, check: false, give_up: 30, pause: 60, awake: false, state: "set", text: "", date: soon };
-    let items = [{ ...usual, id: "w1", clock: "07:00", days: [0, 1, 2, 3, 4], then: ["Play some music", "Tell me the weather and my day"], check: true },
+    const usual = { how: "ring", music: "", say: "", loud: false, days: [], then: [], where: "both", snooze: true, check: false, give_up: 30, pause: 60, awake: false, state: "set", text: "", date: soon };
+    let items = [{ ...usual, id: "w1", clock: "07:00", days: [0, 1, 2, 3, 4], how: "music", music: "upbeat jazz", then: ["Tell me the weather and my day"], check: true },
       { ...usual, id: "w2", clock: "21:30", text: "take your pills", snooze: false }];
     return async (what, id = "", fields = {}) => {
-      if (what === "list") return { ok: true, items, usual: ["Play some music"], phones: 1 };
+      if (what === "list") return { ok: true, items, usual: ["Tell me the weather and my day"], way: { how: "music", music: "upbeat jazz", loud: false }, name: "Mo", trying: false, phones: 1 };
       if (what === "cancel") items = items.filter((i) => i.id !== id);
       if (what === "skip") return { ok: true, said: "Okay, I'll skip that one." };
       if (what === "save") {

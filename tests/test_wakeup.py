@@ -6,7 +6,17 @@ from datetime import datetime, timedelta
 import pytest
 
 from abdoh.wakeup import CALLING, CHECKING, SET, WakeUpError, WakeUps
-from abdoh.wakeup_words import LATER, NOT_UP, UNSURE, UP, keeps_on, meant, read_line, read_request
+from abdoh.wakeup_words import (
+    LATER,
+    NOT_UP,
+    UNSURE,
+    UP,
+    keeps_on,
+    meant,
+    read_line,
+    read_request,
+    read_way,
+)
 
 EVENING = datetime(2026, 12, 24, 22, 0)  # a Thursday
 SEVEN = datetime(2026, 12, 25, 7, 0)
@@ -242,7 +252,7 @@ def test_what_the_ai_writes():
         "at": SEVEN, "days": [0, 1, 2, 3, 4], "then": ["play music", "tell me the weather"],
         "snooze": False, "give_up": "45", "pause": 120, "where": "phone"}  # fmt: skip
     assert read_line("days: mon, wed | check: yes", EVENING) == {"days": [0, 2], "check": True}
-    for wrong in ("someday", "07:00 | loud: yes"):
+    for wrong in ("someday", "07:00 | colour: red"):
         with pytest.raises(WakeUpError):
             read_line(wrong, EVENING)
 
@@ -250,3 +260,29 @@ def test_what_the_ai_writes():
 def test_a_reminder_that_doesnt_let_go():
     assert keeps_on("to take my pills at 9, and don't let go") == ("to take my pills at 9", True)
     assert keeps_on("to call mom at 9") == ("to call mom at 9", False)
+
+
+@pytest.mark.parametrize(
+    ("said", "want"),
+    [
+        ("wake me up at 7 with music", {"how": "music", "music": ""}),
+        ("wake me up with loud jazz at 7", {"how": "music", "music": "jazz", "loud": True}),
+        ("wake me up at 7 by playing Queen", {"how": "music", "music": "Queen"}),
+        ("wake me up at 7 by calling my name", {"how": "name"}),
+        ("wake me up by singing to me at 7 and then the weather",
+         {"how": "sing", "then": ["the weather"]}),
+        ("wake me up at 7 by saying yalla get up", {"say": "yalla get up"}),
+        ("wake me up at 7 at full volume", {"loud": True}),
+        ("wake me up at 7 and play some jazz", {"then": ["play some jazz"]}),  # once you're up
+    ],
+)  # fmt: skip
+def test_how_to_wake_you_in_words(said, want):
+    assert read_request(said, EVENING) == {"at": SEVEN, **want}
+
+
+def test_what_isnt_a_way_to_wake_you():
+    assert read_request("wake me up at 7 with the light on", EVENING) is None  # the AI reads it
+    assert read_way("the light on") is None
+    assert read_way("queen", answer=True) == {"how": "music", "music": "queen"}
+    assert read_line("07:00 | wake by: sing | full volume: yes", EVENING) == {
+        "at": SEVEN, "how": "sing", "loud": True}  # fmt: skip

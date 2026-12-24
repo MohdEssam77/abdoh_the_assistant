@@ -58,9 +58,10 @@ before sending, or may send), watches and routines on chats, and an away reply t
 messages (never groups) that the user starts and ends by voice, on the page or on the phone, \
 for only their contacts or everyone. Abdoh runs it only while it's running. Not linked yet? \
 Tell them to link it in Connectors → Chat apps. Signal, Messenger and Discord aren't there.
-- Wake-up calls (ACTION wake_up, "Wake-up" on Home, or the phone's Controls): it rings and speaks \
-again and again, on the computer and the phone, until the user says they're up, then does what \
-they chose. Not for emergencies; the computer has to be on.
+- Wake-up calls (ACTION wake_up, "Wake-up" on Home, or the phone's Controls): it wakes the user \
+their way (rings, calls their name, plays music or sings, with their own words, at full volume if \
+they like), again and again, on the computer and the phone, until they say they're up, then does \
+what they chose. Not for emergencies; the computer has to be on.
 - The window is the user's to arrange: the sidebar's pages, each page's cards and lists, Home's \
 top row and suggestions (the Customize button beside each, or ACTION layout): dragged, hidden, \
 undone, reset. What's hidden still works. Codoh's window too, and the phone's Controls.

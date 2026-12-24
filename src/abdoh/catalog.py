@@ -663,12 +663,14 @@ FEATURES: list[dict] = [
         "title": "Wake-up calls",
         "icon": "clock",
         "line": "Abdoh calls until you're really up, then starts your day.",
-        "what": "Abdoh rings and speaks, a little louder each time, on the computer and your "
-        "phone, until you say you're up. Then it does what you chose: music, the weather and "
-        "your day, a mode, anything you can ask for. Good for pills and flights too: “and don't "
-        "let go”.",
+        "what": "Abdoh rings, calls your name, plays your music or sings to you, a little louder "
+        "each time, until you say you're up. Your phone rings too. Then it does what you chose: "
+        "the weather and your day, a mode, anything you can ask for. Good for pills and flights "
+        "too: “and don't let go”.",
         "say": [
             "Wake me up at 7 every weekday",
+            "Wake me up at 7 with loud jazz",
+            "From now on wake me up by singing",
             "Call me at 3 until I pick up",
             "Remind me to take my pills at 9, and don't let go",
             "Don't wake me up tomorrow",
@@ -676,7 +678,7 @@ FEATURES: list[dict] = [
         ],
         "steps": [
             "Say when, or press Wake-up at the top of Home.",
-            "Say what to do once you're up.",
+            "Choose how it wakes you, and what it does once you're up.",
         ],
         "where": {"page": "home", "label": "Home → Wake-up"},
         "needs": "",

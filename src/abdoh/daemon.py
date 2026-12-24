@@ -2359,9 +2359,9 @@ class Daemon:
         if self._say_thread is not None:
             self._say_thread.join()
 
-    def _speak(self, text: str, prepared=None) -> bool:
+    def _speak(self, text: str, prepared=None, always: bool = False) -> bool:
         """Say it, after you've finished talking and in one voice with everything else. False
-        if it wasn't said (stopped meanwhile, or voice replies are off)."""
+        if it wasn't said (stopped meanwhile, or voice replies are off and it isn't `always`)."""
         self.earcons.stop_ticking()
         if self._phone_turn:  # a request from the phone: its reply is said there
             if self._interrupted.is_set():
@@ -2369,7 +2369,7 @@ class Daemon:
             self._spoke = True
             self.bus.emit("phone_say", text)
             return True
-        if not self._wait_for_floor() or not self.voice_enabled:
+        if not self._wait_for_floor() or not (self.voice_enabled or always):
             return False
         with self._voice_lock:  # one voice at a time: never two things over each other
             if self._interrupted.is_set():

@@ -1,6 +1,7 @@
 """Wake-up calls, the daemon's side (ABDOH_EPIC_26.md, story 344B): setting one by voice, text,
-the window or the phone; a round (ringing and speaking here, a call on the phone); what your
-answer means; and what Abdoh does once you're up. When to call is wakeup.py's."""
+the window or the phone; a round (here it rings, calls your name, plays music or sings, and speaks;
+the phone rings like a call); what your answer means; and what Abdoh does once you're up. When to
+call is wakeup.py's."""
 
 from __future__ import annotations
 
@@ -10,21 +11,50 @@ import threading
 import time
 from datetime import datetime
 
-from abdoh import awake, wakeup_words
+from abdoh import awake, song, wakeup_words
 from abdoh.commands.actions import ActionError
 from abdoh.system_skills import Question, is_no
-from abdoh.wakeup import CHECKING, FILE, WakeUp, WakeUpError, WakeUps
+from abdoh.wakeup import (
+    CHECKING,
+    FILE,
+    MUSIC,
+    NAME,
+    RING,
+    SING,
+    WakeUp,
+    WakeUpError,
+    WakeUps,
+    checked,
+)
 
 log = logging.getLogger(__name__)
 
 LOUDNESS = 40  # percent: a round is never quieter than this ...
 LOUDER = 10  # ... and each one is this much louder than the one before
 ASKED_SECONDS = 60.0  # a plain "yes" answers "Are you up?" this long
+FULL = 100
+MUSIC_SECONDS = 25.0  # a video needs this long at most until it's heard: else Abdoh rings
+SOUND_SECONDS = 3.0  # a song may be quiet this long and still be playing
+TRY_MUSIC_SECONDS = 12.0  # "Try it" plays this much of the music
+CHEERFUL = "happy upbeat morning music"  # when you didn't say what to play
+TRY = "try"  # the id of a wake-up that's only being tried
 LOCK_SECONDS = 25.0  # a round waits this long for a conversation that's going on
 STEP_SECONDS = 180.0  # one thing done once you're up may take this long on the phone
 USUAL_QUESTION = (
     "What should I do once you're up? Play music, tell you the weather and your day, just talk, "
     "or nothing?"
+)
+WAY_QUESTION = "How should I wake you: ring, call your name, play music, or sing?"
+NAME_QUESTION = "What should I call you?"
+NEEDS_NET = "Music needs the internet: if it can't play, I ring instead."
+NOT_ON_PHONE = "On the phone I ring and speak: the music or the song is only on the computer."
+# Round after round, less gentle
+NAME_CALLS = ("{0}? {0}!", "{0}! Wake up, {0}!", "{0}, come on, up you get!",
+              "{0}! {0}! {0}!")  # fmt: skip
+_MY_NAME = re.compile(
+    r"(?:(?:their|the user's|my) (?:first )?name is|(?:they are|they're|the user is) called"
+    r"|call (?:them|the user|me)) (?P<name>[^\W\d][\w'’-]*)",
+    re.I,
 )
 AWAKE_QUESTION = "Shall I keep it awake until then?"
 NOT_EMERGENCIES = "One thing, said once: I'm not made for emergencies, so don't rely on me alone."
@@ -79,6 +109,12 @@ class WakeCalls:
         )
         self._asked = float("-inf")  # when "Are you up?" was asked last
         self._ringing = False  # this computer is making itself heard right now
+        calling = self.store.calling()
+        self._music = calling is not None and calling.how == MUSIC  # it plays for the call
+        self._settled = threading.Event()  # clear: the music was started and isn't heard yet
+        self._settled.set()
+        self._trying: WakeUp | None = None
+        self._sung: tuple | None = None  # (what, the song), made once
         self._told_call: dict | None = None  # the call as the window and the phones show it
 
     # ----- setting one -----
@@ -143,6 +179,11 @@ class WakeCalls:
         wait = (item.when - self._now()).total_seconds()
         if not plugged and wait > 1800:
             notes.append("This computer runs on its battery now: plug it in.")
+        if item.how in (MUSIC, SING) and item.where != "computer" and phones:
+            if item.where == "phone" or self.store.tell_once("not on phone"):
+                notes.append(NOT_ON_PHONE)
+        if item.how == MUSIC and item.where != "phone" and self.store.tell_once("music"):
+            notes.append(NEEDS_NET)
         after = self._sleep.sleep_after(plugged)
         sleeps = bool(after and wait > after and not item.awake)
         if sleeps:
@@ -160,8 +201,12 @@ class WakeCalls:
         return notes, sleeps
 
     def set(self, fields: dict) -> str:
-        """Set one: what to say, with the one or two questions there are."""
-        fields = dict(fields)
+        """Set one: what to say, with the few questions there are the first time."""
+        fields = self._named(fields)
+        way = "how" in fields or bool(fields.get("text"))
+        ask_way = not way and self.store.way is None
+        if not way:
+            fields = {**(self.store.way or {}), **fields}
         known = "then" in fields or bool(fields.get("text"))
         if not known and self.store.usual is not None:
             fields["then"] = self.store.usual
@@ -181,15 +226,41 @@ class WakeCalls:
             raise
         if known and "then" in fields and not item.text:
             self.store.remember_usual(item.then)
-        said = [f"Okay, I'll call you {self._when(item)} until you answer"
+        if way and not item.text:
+            self.store.remember_way(item)
+        said = [f"Okay, I'll call you {self._when(item)} until you answer{_way_text(item)}"
                 + (f": {item.text}." if item.text else ".")]  # fmt: skip
         if item.then:
             said.append(f"Once you're up: {'; '.join(item.then)}.")
         said += asks + notes
         if self.store.tell_once("emergencies"):
             said.append(NOT_EMERGENCIES)
-        questions = [self._ask_awake] * sleeps + [self._ask_then] * ask_then
+        ask_name = item.how == NAME and not self.name()
+        questions = ([self._ask_awake] * sleeps + [self._ask_way] * ask_way
+                     + [self._ask_name] * ask_name + [self._ask_then] * ask_then)  # fmt: skip
         return self._ask_next(" ".join(said), item.id, questions)
+
+    def _named(self, fields: dict) -> dict:
+        """Without the name in it: that's kept for every call."""
+        fields = dict(fields)
+        name = str(fields.pop("name", "") or "").strip()
+        if name:
+            self.store.remember_name(name if name != name.lower() else name.title())
+        return fields
+
+    def name(self) -> str:
+        """What to call you: as you said it here, or as Abdoh remembers you. "" = not known."""
+        if self.store.name:
+            return self.store.name
+        from abdoh.memory import Memory, MemoryChangeError
+
+        try:
+            for entry in Memory(self.daemon.cfg.app_dir / "memory.yaml").entries():
+                if entry.kind == "fact" and (found := _MY_NAME.match(entry.text)):
+                    return found["name"]
+        except (MemoryChangeError, OSError):
+            log.debug("Couldn't look for your name", exc_info=True)
+        return ""
 
     def _when(self, item: WakeUp) -> str:
         return wakeup_words.when_text(item.when, item.days, self._now())
@@ -210,6 +281,47 @@ class WakeCalls:
         no = (is_no, lambda: self._ask_next("Okay.", key, more))
         self.daemon.router.ask_first(yes, AWAKE_QUESTION, (no,))
         return AWAKE_QUESTION
+
+    def _ask_way(self, key: str, more: list) -> str:
+        heard = []
+
+        def answers(request: str) -> bool:
+            heard[:] = [request]
+            return bool(request) and not _ENOUGH.match(request)
+
+        def keep() -> str:
+            way = {"how": RING} if is_no(heard[0]) else wakeup_words.read_way(heard[0], True) or {}
+            try:
+                item = self.store.change(key, **{"how": RING, **self._named(way)})
+            except WakeUpError as e:
+                return str(e)
+            self.store.remember_way(item)
+            ask = [self._ask_name] * (item.how == NAME and not self.name())
+            said = _way_text(item).lstrip(", ") or "I'll ring"
+            return self._ask_next(f"Okay: {said}.", key, [*ask, *more])
+
+        self.daemon.router.ask_first(
+            lambda: Question(self._ask_way(key, more)), WAY_QUESTION, ((answers, keep),)
+        )
+        return WAY_QUESTION
+
+    def _ask_name(self, key: str, more: list) -> str:
+        heard = []
+
+        def answers(request: str) -> bool:
+            heard[:] = [re.sub(r"^(?:(?:just )?call me|my name is|im|i am|its) ", "", request)]
+            return 0 < len(heard[0].split()) <= 3 and not _ENOUGH.match(request)
+
+        def keep() -> str:
+            if is_no(heard[0]):
+                return self._ask_next("Okay, without a name.", key, more)
+            self._named({"name": heard[0]})
+            return self._ask_next(f"Okay, {self.name()}.", key, more)
+
+        self.daemon.router.ask_first(
+            lambda: Question(self._ask_name(key, more)), NAME_QUESTION, ((answers, keep),)
+        )
+        return NAME_QUESTION
 
     def _ask_then(self, key: str, more: list) -> str:
         heard = []
@@ -242,6 +354,8 @@ class WakeCalls:
         try:
             if (fields := wakeup_words.read_request(original, now)) is not None:
                 return self.set(fields)
+            if (way := wakeup_words.read_way_only(original)) is not None:
+                return self._from_now(way)
             if _SKIP.fullmatch(request):
                 return self._skip(self.store.all())
             if found := _CANCEL.fullmatch(request):
@@ -253,6 +367,18 @@ class WakeCalls:
         if found := _SET_FOR.fullmatch(request):
             return self._set_for(found["day"], now)
         return None
+
+    def _from_now(self, way: dict) -> str:
+        """ "From now on wake me with music": the ones that are set, and those to come."""
+        way = self._named(way)
+        mine = [i for i in self.store.all() if not i.text]
+        for item in mine:
+            self.store.change(item.id, **way)
+        like = WakeUp("", "", **{**(self.store.way or {}), **checked(way, self._now())})
+        self.store.remember_way(like)
+        said = f"Okay, that's how I'll wake you: {_way_text(like).lstrip(', ') or 'I ring'}."
+        ask = [self._ask_name] * (like.how == NAME and not self.name())
+        return self._ask_next(said, "", ask)
 
     def reminder(self, when: datetime, what: str) -> str:
         """ "Remind me to take my pills at 9, and don't let go"."""
@@ -350,7 +476,7 @@ class WakeCalls:
             if verb == "change":
                 which, _, fields = rest.partition("|")
                 item = self._one(which)
-                given = wakeup_words.read_line(fields.strip(), self._now())
+                given = self._named(wakeup_words.read_line(fields.strip(), self._now()))
                 notes = self.check_steps(given.get("then") or [])
                 self.store.change(item.id, **given)
                 return True, " ".join(notes)
@@ -366,12 +492,15 @@ class WakeCalls:
     def view(self) -> dict:
         phones, _ = self._phones()
         return {"items": self.store.items(), "usual": self.store.usual, "phones": len(phones),
+                "way": self.store.way, "name": self.name(), "trying": self._trying is not None,
                 "calling": self._told_call}  # fmt: skip
 
     def save(self, key: str, fields: dict) -> dict:
         """From the window or the phone's form: {ok, said} or {ok: False, error}."""
         try:
-            given = dict(fields or {})
+            given = self._named(fields or {})
+            if given.get("how") == NAME and not self.name():
+                raise WakeUpError("Tell me what to call you.")
             if given.get("clock"):  # a time field: "07:00", the next one there is
                 clock = datetime.strptime(str(given.pop("clock")), "%H:%M")
                 given["at"] = wakeup_words.next_clock(clock, self._now())
@@ -391,6 +520,8 @@ class WakeCalls:
             return {"ok": False, "error": said}
         if "then" in given and not item.text:
             self.store.remember_usual(item.then)
+        if "how" in given and not item.text:
+            self.store.remember_way(item)
         if self.store.tell_once("emergencies"):
             more.append(NOT_EMERGENCIES)
         return {"ok": True, "id": item.id, "said": f"I'll call you {self._when(item)}.",
@@ -407,6 +538,10 @@ class WakeCalls:
                 return {"ok": self.store.cancel(key)}
             if what == "skip":
                 return {"ok": True, "said": self._skipped(self.store.skip(key))}
+            if what == "try":
+                return self.try_out(fields or {})
+            if what == "quiet":
+                return {"ok": self._stop_trying()}
             if what == "up":
                 return {"ok": self.up(phone)}
             if what == "snooze":
@@ -424,6 +559,10 @@ class WakeCalls:
 
     def ring(self, item: WakeUp) -> None:
         """One round: every place at once. The phone first: it needs no waiting."""
+        if self._stop_trying():  # the real one comes first
+            ends = time.monotonic() + 5
+            while self._trying is not None and time.monotonic() < ends:
+                time.sleep(0.05)
         self._asked = time.monotonic() if item.state == CHECKING else float("-inf")
         text = self._words(item)
         call = {"id": item.id, "text": text, "snooze": item.snooze, "round": item.round,
@@ -435,7 +574,7 @@ class WakeCalls:
         if item.round == 1:
             self.daemon.bus.emit("history", f"Abdoh: {text}")
         if item.where != "phone" or not self._phones()[0]:  # no phone after all: ring here
-            self._ring_here(item, text)
+            self._here(item, text)
 
     def _words(self, item: WakeUp) -> str:
         from abdoh.desk import clock_text
@@ -445,58 +584,248 @@ class WakeCalls:
             return STILL_UP
         answer = "Say “okay, done”" if item.text else "Say “I'm up”"
         answer += ", or “ten more minutes”." if item.snooze else "."
+        name = self.name() if item.how != RING else ""
         hello = "Good morning! " if 4 <= now.hour < 12 and not item.text else ""
-        what = item.text[:1].upper() + item.text[1:] if item.text else "Time to get up"
-        return f"{hello}It's {clock_text(now, now)}. {what}. {answer}"
+        if name and item.how == NAME:
+            nth = 0 if item.text else min(max(item.round, 1), len(NAME_CALLS)) - 1
+            hello = f"{NAME_CALLS[nth].format(name)} {hello}"
+        elif name:
+            hello = hello.replace("!", f", {name}!") or f"{name}! "
+        what = item.say or item.text or "Time to get up"
+        what = what[:1].upper() + what[1:]
+        end = "" if what[-1] in ".!?" else "."
+        return f"{hello}It's {clock_text(now, now)}. {what}{end} {answer}"
 
-    def _ring_here(self, item: WakeUp, text: str) -> None:
+    def _wanted(self, item: WakeUp) -> bool:
+        """This round goes on: it wasn't answered or stopped meanwhile."""
+        return self._trying is item if item.id == TRY else self.store.still(item)
+
+    def _here(self, item: WakeUp, text: str) -> None:
+        """A round on this computer, the way you chose. What can't be done rings instead."""
+        how = RING if item.state == CHECKING else item.how
+        sung = None
+        if how == MUSIC:
+            if not self._play(item):
+                how = RING
+            elif item.round <= 1:
+                return  # the music alone first; from the second round on Abdoh speaks too
+        elif how == NAME and not self.name():
+            how = RING
+        elif how == SING:
+            sung = self._song(item)
+            how = SING if sung is not None else RING
+        ends = time.monotonic() + LOCK_SECONDS  # you're saying something: not over you
+        while self.daemon._recording and time.monotonic() < ends:
+            if self.daemon.stop_event.wait(0.1):
+                return
+        self._ring_here(item, text, how, sung)
+
+    def _song(self, item: WakeUp) -> tuple | None:
+        """The song in Abdoh's voice, or None: this voice can't be made to sing (the Windows
+        voice, or one in the cloud)."""
+        speaker = self.daemon.speaker
+        prepare = getattr(speaker, "prepare", None)
+        if not callable(prepare) or not callable(getattr(speaker, "play_prepared", None)):
+            return None
+        lines = song.verse(self.name(), item.say)
+        if self._sung is None or self._sung[0] != lines:
+            try:
+                made = song.sing(lines, prepare)
+            except Exception:
+                log.exception("Couldn't make the song")
+                made = None
+            if made is None:
+                return None
+            self._sung = lines, made
+        return self._sung[1]
+
+    def _sounds(self, seconds: float = 0.0) -> bool:
+        """Something plays on this computer (a song may be quiet for a moment)."""
+        ends = time.monotonic() + seconds
+        while True:
+            try:
+                if self.daemon.router.computer.others_sound():
+                    return True
+            except Exception:
+                log.debug("Couldn't tell whether the music plays", exc_info=True)
+                return False
+            if time.monotonic() >= ends or self.daemon.stop_event.wait(0.3):
+                return False
+
+    def _play(self, item: WakeUp) -> bool:
+        """The music plays, as loud as this round is: True once it's heard."""
+        computer = getattr(self.daemon.router, "computer", None)
+        if computer is None:
+            return False
+        if self._music:
+            self.daemon._unduck_unless_listening()  # paused since the last round, for your answer
+        self._louder(item)
+        if self._music and self._sounds(SOUND_SECONDS):
+            return True
+        self._settled.clear()
+        try:
+            what = item.music or CHEERFUL
+            if re.match(r"https?://", what):
+                computer.open_url(what)
+            elif computer.play_youtube(what):
+                log.info("No video to wake you with")
+                return False
+            self._music = True
+            ends = time.monotonic() + MUSIC_SECONDS
+            while not (heard := self._sounds()) and time.monotonic() < ends:
+                if self.daemon.stop_event.wait(0.3):
+                    return False
+            if not self._wanted(item):  # answered while it was loading: it's stopped now
+                self._music = True
+                self._stop_music()
+                self._quieter()
+                return True
+            if not heard:
+                log.info("The music isn't heard: ringing instead")
+            return heard
+        except Exception:
+            log.warning("Couldn't play the music", exc_info=True)
+            return False
+        finally:
+            self._settled.set()
+
+    def _stop_music(self) -> None:
+        """Pause what was played for the call. Play/Pause would start a silent player: only when
+        it's heard, or when it's paused already for the conversation (then it stays paused)."""
+        if not self._music:
+            return
+        self._music = False
+        ducker = self.daemon.ducker
+        try:
+            if getattr(ducker, "paused_media", False) or self._sounds(0.6):
+                self.daemon.router.computer.media("play_pause")
+        except Exception:
+            log.warning("Couldn't stop the music", exc_info=True)
+
+    def _hush(self) -> None:
+        """The music makes room for Abdoh's words and your answer."""
+        ducker, cfg = self.daemon.ducker, self.daemon.cfg
+        if ducker is None:
+            return
+        try:
+            if getattr(ducker, "supports_actions", False):
+                action = cfg.wake_media_action
+                ducker.duck(cfg.duck_percent, call_action=cfg.wake_call_action,
+                            media_action="duck" if action == "nothing" else action)  # fmt: skip
+            else:
+                ducker.duck(cfg.duck_percent)
+        except Exception:
+            log.exception("Couldn't lower the music")
+
+    # ----- trying it -----
+
+    def try_out(self, fields: dict) -> dict:
+        """One round now, on this computer, to hear what it's like."""
+        if self._trying is not None or self.calling():
+            return {"ok": False, "error": "It's calling already."}
+        fields = {k: v for k, v in fields.items() if k in ("how", "music", "say", "loud", "name")}
+        given = checked(self._named(fields), self._now())
+        item = WakeUp(TRY, self._now().isoformat(timespec="seconds"), round=1, **given)
+        self._trying = item
+        threading.Thread(target=self._try, args=(item,), daemon=True, name="abdoh-try").start()
+        return {"ok": True}
+
+    def _try(self, item: WakeUp) -> None:
+        try:
+            self._here(item, self._words(item))
+            if self._music:
+                ends = time.monotonic() + TRY_MUSIC_SECONDS
+                while self._wanted(item) and time.monotonic() < ends:
+                    if self.daemon.stop_event.wait(0.1):
+                        break
+        except Exception:
+            log.exception("Couldn't try the wake-up call")
+        finally:
+            self._stop_music()
+            self._quieter()
+            self._trying = None
+
+    def _stop_trying(self) -> bool:
+        if self._trying is None:
+            return False
+        self._trying = WakeUp(TRY, "")  # another one: _wanted() says no
+        if self._ringing:
+            self.daemon._interrupted.set()
+            self.daemon.speaker.stop()
+        return True
+
+    # ----- the ringing -----
+
+    def _ring_here(self, item: WakeUp, text: str, how: str = RING, sung=None) -> None:
         daemon = self.daemon
         if not daemon._handle_lock.acquire(timeout=LOCK_SECONDS):
             log.info("A conversation is going on: this round only shows")
             return
-        back = None
         try:
-            if not self.store.still(item):
+            if not self._wanted(item):
                 return
             daemon._interrupted.clear()
             daemon._floor.set()
             self._ringing = True
-            back = self._louder(item.round)
-            for _ in range(1 if item.state == CHECKING else 2):
-                daemon.earcons.play("alarm")  # even when voice replies are off
+            self._louder(item)
+            if how == RING and not self._alarm(item, 1 if item.state == CHECKING else 2):
+                return
+            if how == NAME:
+                daemon.earcons.play("notice")
                 daemon.stop_event.wait(daemon.ALARM_SECONDS)
-                if not self.store.still(item):
-                    return
-            daemon._speak(text.replace("“", "").replace("”", ""))
+            elif how == MUSIC:
+                self._hush()
+            elif how == SING:
+                daemon._speak(" ".join(song.verse(self.name(), item.say)), sung, always=True)
+            if not self._wanted(item):
+                return
+            always = how != RING or bool(item.say)  # you chose words: also with voice replies off
+            said = daemon._speak(text.replace("“", "").replace("”", ""), always=always)
+            if always and not said and self._wanted(item):
+                self._alarm(item, 2)  # no voice at all: never a silent call
         finally:
             self._ringing = False
-            self._quieter(back)
+            wanted = self._wanted(item)
+            if how != MUSIC or not wanted:  # music stays loud until you're up
+                self._quieter()
             daemon._handle_lock.release()
-        daemon._unduck_unless_listening()
+        listens = wanted and item.id != TRY and not daemon.listen_error
+        if how != MUSIC or not listens:  # (the music comes back once you've had your turn)
+            daemon._unduck_unless_listening()
         daemon._status_idle()
-        if self.store.still(item) and not daemon.listen_error:
+        if listens:
             daemon._listen_now.set()  # your answer, without the wake word
 
-    def _louder(self, number: int) -> tuple | None:
-        """The speakers for this round: (their volume before, muted before, now)."""
+    def _alarm(self, item: WakeUp, times: int) -> bool:
+        """The alarm sound, even when voice replies are off. False: stopped meanwhile."""
+        for _ in range(times):
+            self.daemon.earcons.play("alarm")
+            self.daemon.stop_event.wait(self.daemon.ALARM_SECONDS)
+            if not self._wanted(item):
+                return False
+        return True
+
+    def _louder(self, item: WakeUp) -> None:
+        """The speakers for this round. What they were before is kept until the call is quiet."""
         computer = getattr(self.daemon.router, "computer", None)
         if computer is None:
-            return None
+            return
         try:
-            volume, muted = computer.volume(), computer.muted()
-            loud = min(100, max(0 if muted else volume, LOUDNESS) + LOUDER * (number - 1))
+            volume, muted, _ = self.store.louder or (computer.volume(), computer.muted(), 0)
+            loud = min(FULL, max(0 if muted else volume, LOUDNESS) + LOUDER * (item.round - 1))
+            loud = FULL if item.loud else loud
+            self.store.keep_louder([volume, muted, loud])
             computer.set_volume(loud)
-            return volume, muted, loud
         except Exception:
             log.warning("Couldn't turn the sound up for the wake-up call", exc_info=True)
-            return None
 
-    def _quieter(self, before: tuple | None) -> None:
+    def _quieter(self) -> None:
         """As loud as it was, unless you changed it meanwhile."""
-        if before is None:
+        if self.store.louder is None:
             return
         computer = self.daemon.router.computer
-        volume, muted, loud = before
+        volume, muted, loud = self.store.louder
+        self.store.keep_louder(None)
         try:
             if abs(computer.volume() - loud) <= 2:
                 computer.set_volume(volume)
@@ -513,6 +842,9 @@ class WakeCalls:
         if self._ringing:
             self.daemon._interrupted.set()
             self.daemon.speaker.stop()
+        self._stop_music()
+        if not self._ringing:  # (a round that's on puts the volume back itself)
+            self._quieter()
 
     def _gave_up(self, item: WakeUp, why: str) -> None:
         from abdoh.desk import clock_text
@@ -584,6 +916,7 @@ class WakeCalls:
             with self.daemon._handle_lock:  # first of all, before what comes next
                 self.daemon._interrupted.clear()
                 self.daemon.say(words)
+        self._settled.wait(MUSIC_SECONDS)  # its music, still loading, isn't to stop what's next
         for step in steps:
             said = wakeup_words.normalize(step)
             if _TALK.fullmatch(said):
@@ -605,6 +938,16 @@ class WakeCalls:
         ends = time.monotonic() + STEP_SECONDS
         while hub.busy() and time.monotonic() < ends and not self.daemon.stop_event.wait(0.2):
             pass
+
+
+def _way_text(item: WakeUp) -> str:
+    """How it wakes you, to go on a sentence: ", with jazz at full volume"."""
+    music = "your link" if item.music.startswith("http") else item.music or "music"
+    ways = {NAME: ", calling your name", SING: ", singing", MUSIC: f", with {music}"}
+    said = ways.get(item.how, "")
+    if item.loud:
+        said = f"{said or ', ringing'} at full volume"
+    return said + (f", saying “{item.say}”" if item.say else "")
 
 
 def _length(seconds: int) -> str:

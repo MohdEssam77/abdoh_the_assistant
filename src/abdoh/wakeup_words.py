@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timedelta
 
 from abdoh.commands.matcher import normalize
-from abdoh.wakeup import SNOOZE_MINUTES, WakeUpError
+from abdoh.wakeup import MUSIC, NAME, RING, SING, SNOOZE_MINUTES, WakeUpError
 
 # ----- your answer to the call -----
 
@@ -186,6 +186,46 @@ _BARE_CLOCK = re.compile(r"\b(?:at )?(?P<h>[4-9]|1[01])(?::[0-5]\d)?\s*(?:o'?clo
 _NOTHING = re.compile(
     r"(?:no|nope|nothing|nothing else|no thanks?|none|just wake me(?: up)?|only the call)"
 )
+# How to wake you: "with music at 7", "by calling my name", "at full volume"
+_FULL = re.compile(
+    r",?\s*(?:\band )?\b(?:(?:at|on|with) )?(?:the )?(?:"
+    r"(?:full|max(?:imum)?|highest|loudest)(?: possible)? volume|full blast"
+    r"|as loud as (?:you can|possible|it goes)|(?:really |very )?loud(?:ly)?)\b",
+    re.I,
+)
+_WAY = re.compile(
+    r"(?:,|\band\b)?\s*\b(?:by|with) (?P<way>\S.*?)"
+    r"(?=\s*(?:$|,|\band\b|\bthen\b|\b(?:at|in|on|from) (?:\d|a\b|an\b|half|noon|the)"
+    r"|\b(?:tomorrow|tonight|today|every|each|daily|weekdays?|on (?:\w+days?|weekends?))\b))",
+    re.I,
+)
+_TO_ME = r"(?: (?:to|for) me)?"
+_SINGS = re.compile(
+    rf"(?:keep )?sing(?:ing)?(?: me)?{_TO_ME}(?: (?:a|some) (?:songs?|tune))?{_TO_ME}", re.I
+)
+_NAMES = re.compile(
+    r"(?:(?:just |keep )?(?:call|say|shout|us|repeat)(?:ing|e)? )?(?:me )?(?:by )?my name", re.I
+)
+_CALLS_ME = re.compile(r"(?:just )?call(?:ing)? me (?P<name>\S+(?: \S+)?)", re.I)
+_RINGS = re.compile(
+    r"(?:just |only )?(?:an? |the )?(?:normal |usual )?"
+    r"(?:ring(?:ing|tone)?|alarm|beep(?:ing|s)?|bells?|normal(?:ly)?|as (?:usual|always|now))"
+    r"(?: sound)?",
+    re.I,
+)
+_SAYS = re.compile(r"say(?:ing)?:? [\"“']?(?P<say>.+?)[\"”']?", re.I)
+_PLAYS = re.compile(r"(?:play|put on|turn on|start)(?:ing)? (?P<music>.+)", re.I)
+_MUSICAL = re.compile(
+    r"\b(?:music|songs?|playlist|radio|album|jazz|rock|pop|lo-?fi|classical|piano|metal|rap"
+    r"|quran)\b|^https?://",
+    re.I,
+)
+_ANY_MUSIC = re.compile(r"(?:(?:some|any|the|a|my|nice|good) )*(?:music|songs?|something)", re.I)
+_FROM_NOW = re.compile(
+    r"(?:from now on,? |always |please )*wake me(?: up)? (?:by|with) (?P<way>.+?)"
+    r"(?: from now on| always| every ?time)*",
+    re.I,
+)
 SPLIT = re.compile(r"\s*;\s*|,?\s+and then\s+|,?\s+then\s+", re.I)
 
 
@@ -240,6 +280,39 @@ def steps_of(text: str) -> list[str]:
     return [s.strip(" .,") for s in SPLIT.split(said) if s.strip(" .,")]
 
 
+def read_way(text: str, answer: bool = False) -> dict | None:
+    """How to wake you, in words ("play Queen at full volume", "sing to me", "call me Mo"): the
+    fields for it, or None. `answer`: Abdoh asked, so any other words are what to play."""
+    said, loud = _FULL.subn(" ", " ".join(text.split()))
+    said = re.sub(r"^(?:(?:wake me(?: up)?|please|you can|by|with|just) )+", "", said.strip(" .,!"),
+                  flags=re.I)  # fmt: skip
+    said = re.sub(r" (?:please|then)$", "", said, flags=re.I).strip()
+    out: dict = {"loud": True} if loud else {}
+    if not said:
+        return out or None
+    if _SINGS.fullmatch(said):
+        return {"how": SING, **out}
+    if _NAMES.fullmatch(said):
+        return {"how": NAME, **out}
+    if _RINGS.fullmatch(said):
+        return {"how": RING, **out}
+    if found := _CALLS_ME.fullmatch(said):
+        return {"how": NAME, "name": found["name"], **out}
+    if found := _SAYS.fullmatch(said):
+        return {"say": found["say"], **out}
+    found = _PLAYS.fullmatch(said)
+    music = found["music"] if found else said
+    if not (found or answer or _MUSICAL.search(said)):
+        return None
+    return {"how": MUSIC, "music": "" if _ANY_MUSIC.fullmatch(music) else music, **out}
+
+
+def read_way_only(text: str) -> dict | None:
+    """ "From now on wake me with music": no time in it."""
+    found = _FROM_NOW.fullmatch(" ".join(text.strip().strip(".!?").split()))
+    return read_way(found["way"]) if found else None
+
+
 def read_request(text: str, now: datetime) -> dict | None:
     """A wake-up set in words: its fields for WakeUps.add (`then` only when it was said), or
     None: it isn't one, or not clear enough (the AI reads it)."""
@@ -260,6 +333,18 @@ def read_request(text: str, now: datetime) -> dict | None:
         rest = f"{rest[: where.start()]} {rest[where.end() :]}"
         fields["where"] = "both" if where["both"] else (
             "phone" if where["where"].lower() == "phone" else "computer")  # fmt: skip
+    for found in _WAY.finditer(rest):
+        way = read_way(found["way"])
+        if way is not None:
+            rest = f"{rest[: found.start()]} {rest[found.end() :]}"
+            fields.update(way)
+            break
+    then = _THEN.search(rest)  # "... and play it loud" is about what comes after
+    before, after = (rest[: then.start()], rest[then.start() :]) if then else (rest, "")
+    before, loud = _FULL.subn(" ", before)
+    if loud:
+        fields["loud"] = True
+    rest = before + after
     days, rest = read_days(" ".join(rest.split()))
     rest = rest.strip(" ,")
     when = read_when(rest, now)
@@ -267,7 +352,10 @@ def read_request(text: str, now: datetime) -> dict | None:
         then = _THEN.search(rest)
         if then is None or (when := read_when(rest[: then.start()], now)) is None:
             return None
-        fields["then"] = steps_of(then["then"])
+        if read_way(then["then"]) == {"loud": True}:  # "at 7, and loud"
+            fields["loud"] = True
+        else:
+            fields["then"] = steps_of(then["then"])
     if days:
         fields["days"] = days
         when = _clock_from(when, now)
@@ -295,7 +383,8 @@ def keeps_on(text: str) -> tuple[str, bool]:
 
 _KEYS = {"for": "text", "days": "days", "then": "then", "where": "where", "give up": "give_up",
          "pause": "pause", "snooze": "snooze", "check": "check", "at": "at", "when": "at",
-         "keep awake": "awake"}  # fmt: skip
+         "keep awake": "awake", "wake by": "how", "how": "how", "music": "music", "say": "say",
+         "name": "name", "full volume": "loud", "loud": "loud"}  # fmt: skip
 _OFF = ("no", "off", "false", "never")
 
 
@@ -318,7 +407,11 @@ def read_line(line: str, now: datetime) -> dict:
             out["days"] = _some_days(value)
         elif name == "then":
             out["then"] = steps_of(value)
-        elif name in ("snooze", "check", "awake"):
+        elif name == "how":
+            out.update(read_way(value) or {"how": value.lower()})
+        elif name == "music":
+            out.update(how=MUSIC, music=value)
+        elif name in ("snooze", "check", "awake", "loud"):
             out[name] = value.lower() not in _OFF
         elif name == "give_up":
             out[name] = value.split()[0] if value else ""

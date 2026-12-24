@@ -664,6 +664,12 @@ class Computer:
                     names.append(label)
         return names
 
+    def others_sound(self) -> bool:
+        """Something other than Abdoh is really heard right now."""
+        mixer = self._mixer()
+        own = {s.id for s in mixer.app_sessions() if s.pid in (0, os.getpid())}
+        return bool(set(mixer.sounding_ids()) - own)
+
     # ----- screen, battery, keyboard, windows -----
 
     def _on_desk(self):
