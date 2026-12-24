@@ -2059,6 +2059,32 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+async def check_dialog_cursor(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A dialog puts the cursor in its first box, unless you're already in another one."""
+    found: list[str] = []
+    async with gate:
+        for app in ("abdoh", "codoh"):
+            context = await browser.new_context(viewport={"width": 1300, "height": 800})
+            page = await context.new_page()
+            await page.goto(f"{at[app]}?demo", wait_until="networkidle")
+            seen = await page.evaluate("""async () => {
+              const seen = [];
+              for (const mine of [0, 1]) {
+                const boxes = [el("input", { type: "text" }), el("input", { type: "text" })];
+                const dialog = openModal({ title: "Two boxes", body: el("div", {}, boxes) });
+                if (mine) boxes[1].focus();
+                await new Promise((r) => setTimeout(r, 120));
+                seen.push(boxes.indexOf(document.activeElement));
+                dialog.close();
+              }
+              return seen;
+            }""")
+            if seen != [0, 1]:
+                found.append(f"{app}: a dialog's cursor was in box {seen}, not in [0, 1]")
+            await context.close()
+    return found
+
+
 async def check_voice_setting(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A setting changed by voice shows on Codoh's open Settings page, which stays where it is."""
     found: list[str] = []
@@ -2183,32 +2209,6 @@ async def check_menu_status(browser, gate: asyncio.Semaphore, at: dict[str, str]
         except Exception:
             found.append(f"Codoh's menu still says {await page.evaluate(line)!r} (was {was!r})")
         await context.close()
-    return found
-
-
-async def check_dialog_cursor(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
-    """A dialog puts the cursor in its first box, unless you're already in another one."""
-    found: list[str] = []
-    async with gate:
-        for app in ("abdoh", "codoh"):
-            context = await browser.new_context(viewport={"width": 1300, "height": 800})
-            page = await context.new_page()
-            await page.goto(f"{at[app]}?demo", wait_until="networkidle")
-            seen = await page.evaluate("""async () => {
-              const seen = [];
-              for (const mine of [0, 1]) {
-                const boxes = [el("input", { type: "text" }), el("input", { type: "text" })];
-                const dialog = openModal({ title: "Two boxes", body: el("div", {}, boxes) });
-                if (mine) boxes[1].focus();
-                await new Promise((r) => setTimeout(r, 120));
-                seen.push(boxes.indexOf(document.activeElement));
-                dialog.close();
-              }
-              return seen;
-            }""")
-            if seen != [0, 1]:
-                found.append(f"{app}: a dialog's cursor was in box {seen}, not in [0, 1]")
-            await context.close()
     return found
 
 
@@ -2422,8 +2422,8 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_edit_from_here,
             check_fork,
             check_run_buttons,
-            check_commands_in_text,
             check_terminal_card,
+            check_commands_in_text,
             check_memory_days,
             check_palette,
             check_recall,
@@ -2435,11 +2435,11 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_dictation_sent,
             check_phone_new_chat,
             check_phone_commit,
-            check_header_words,
-            check_changes_steady,
             check_phone_picture,
             check_answer_picture,
             check_changed_picture,
+            check_header_words,
+            check_changes_steady,
             check_phone_save,
             check_phone_storage,
             check_phone_quick_back,
@@ -2448,8 +2448,8 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_live_list,
             check_commit_place,
             check_queue_edit,
-            check_step_output,
             check_limit,
+            check_step_output,
             check_cloud_stop,
             check_git_chip,
             check_update_bar,
