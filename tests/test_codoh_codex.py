@@ -634,18 +634,53 @@ def test_codex_asks_a_question(folder):
     assert answers[1] == {"answers": {"db": {"answers": []}}}
 
 
-def test_what_codoh_doesnt_give_is_declined(folder):
+def test_more_access_and_a_connectors_question_are_cards(folder):
+    got = []
+    wanted = {"network": {"enabled": True}, "fileSystem": None}
+    form = {"serverName": "Cloud", "mode": "form", "message": "Which region?",
+            "requestedSchema": {"properties": {"Region": {"enum": ["eu", "us"]}}}}  # fmt: skip
+
+    def turn(server, params):
+        asks = {"itemId": "x", "reason": "To install", "permissions": wanted}
+        got.append(server.ask(3, "item/permissions/requestApproval", asks))
+        got.append(server.ask(4, "mcpServer/elicitation/request", form))
+        server.finish()
+
+    run = Run(folder, FakeCodex(turn))
+    run.chat.send("Deploy it")
+    access = run.approval()
+    assert access["tool"] == "more access" and access["description"] == "To install"
+    run.chat.answer(access["id"], True, rules=access["suggestions"])
+    asked = run.approval(1)
+    assert asked["tool"] == "AskUserQuestion" and asked["description"] == "Cloud asks"
+    run.chat.answer(asked["id"], True, data={"answers": {"Region": "eu"}})
+    wait_for(lambda: run.of("done"))
+    assert got == [{"permissions": {"network": {"enabled": True}}, "scope": "session"},
+                   {"action": "accept", "content": {"Region": "eu"}}]  # fmt: skip
+
+
+def test_a_question_codex_no_longer_asks_leaves_the_chat(folder):
+    def turn(server, params):
+        server.send("serverRequest/resolved", {"threadId": server.thread, "requestId": 3})
+        server.finish()
+
+    run = Run(folder, FakeCodex(turn))
+    run.chat._requests["3"] = {"id": 3, "kind": "command"}
+    run.turn()
+    assert [e["id"] for e in run.of("withdrawn")] == ["3"]
+
+
+def test_what_codoh_doesnt_know_is_declined_and_said(folder):
     got = []
 
     def turn(server, params):
-        got.append(server.ask(3, "item/permissions/requestApproval", {"itemId": "x"}))
         got.append(server.ask(4, "something/new", {}))
         server.finish()
 
     run = Run(folder, FakeCodex(turn))
     run.turn()
-    assert got == [{"permissions": {}, "scope": "turn"}, {"decision": "decline"}]
-    assert run.of("approval") == []
+    assert got == [{"decision": "decline"}] and run.of("approval") == []
+    assert any("something/new" in n["text"] for n in run.of("note"))
 
 
 def test_a_used_up_limit(folder):
