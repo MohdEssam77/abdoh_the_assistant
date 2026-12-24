@@ -522,6 +522,9 @@ def parse_clock(text: str, now: datetime | None = None) -> datetime | None:
     return midnight + timedelta(days=1, hours=hours[0], minutes=clock.minute)
 
 
+NIGHT_ENDS = 5  # o'clock: until then you may still be up from the day before
+
+
 def clock_text(when: datetime, now: datetime | None = None) -> str:
     """'5:30 PM' (or 'tomorrow at 9 AM', 'Thursday at 9 AM', 'on Thursday, December 17 at 9
     AM') for saying a time."""
@@ -531,8 +534,8 @@ def clock_text(when: datetime, now: datetime | None = None) -> str:
     days = (when.date() - now.date()).days
     if days == 0:
         return text
-    if days == 1:
-        return f"tomorrow at {text}"
+    if days == 1:  # at 2 in the night, "tomorrow" could be either day: the day's name says which
+        return f"tomorrow, {when:%A}, at {text}" if now.hour < NIGHT_ENDS else f"tomorrow at {text}"
     if 1 < days < 7:
         return f"{when:%A} at {text}"
     year = f", {when.year}" if when.year != now.year else ""

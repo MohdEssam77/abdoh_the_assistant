@@ -173,6 +173,9 @@ def test_things_that_are_not_times_or_have_passed(said):
 def test_saying_a_time():
     assert clock_text(NOW.replace(hour=17, minute=30), NOW) == "5:30 PM"
     assert clock_text(NOW.replace(day=17, hour=9), NOW) == "tomorrow at 9 AM"
+    # still up at 3 in the night, "tomorrow" could be the day that has just begun
+    late = NOW.replace(hour=3)
+    assert clock_text(NOW.replace(day=17, hour=9), late) == "tomorrow, Tuesday, at 9 AM"
     assert clock_text(NOW.replace(day=19, hour=0, minute=5), NOW) == "Thursday at 12:05 AM"
 
 
