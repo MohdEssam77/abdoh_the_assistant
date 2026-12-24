@@ -604,14 +604,41 @@ window.PhoneCodoh = (() => {
     setTimeout(() => text.focus(), 300);
   }
 
+  /* Each plan a section: closed at first, then as you left it. The search looks in all of them. */
   function modelSheet(groups, current, done) {
-    const options = [{ label: "Default model", line: "The one Codoh picks for the plan", on: !current.model, run: () => done({ account: "", model: "", name: "Default model" }) }];
-    for (const g of groups) {
-      if (!g.ready) continue;
-      for (const m of g.models.slice(0, 30)) options.push({ label: m.name, line: g.name, on: current.model === m.id && current.account === g.account, run: () => done({ account: g.account, model: m.id, name: m.name }) });
-    }
-    if (options.length === 1) options.push({ label: "No other models are ready", line: "Set them up in Codoh on your computer", run: () => {} });
-    choose("Model", options);
+    const ready = groups.filter((g) => g.ready && (g.models || []).length);
+    const body = el("div", { class: "pc-choices" });
+    const box = el("input", { class: "pc-search", type: "search", placeholder: "Search every model", "aria-label": "Search every model", oninput: () => draw() });
+    const isOn = (g, m) => current.model === m.id && current.account === g.account;
+    const row = (label, line, on, run) => el("button", { class: `pc-choice${on ? " on" : ""}`, type: "button", onclick: () => { s.shut(); run(); } },
+      el("span", {}, el("b", {}, label), line ? el("small", {}, line) : null), on ? icon("check") : null);
+    const some = (g, models) => [...models.slice(0, 40).map((m) => row(m.name, g.account === "openrouter" ? m.line : "", isOn(g, m), () => done({ account: g.account, model: m.id, name: m.name }))),
+      models.length > 40 ? el("p", { class: "pc-muted" }, `${models.length - 40} more: search to find them.`) : null];
+    const fold = (g) => {
+      const open = store.get("plansOpen", []).includes(g.account);
+      const now = g.models.find((m) => isOn(g, m));
+      return [el("button", { class: `pc-choice pc-fold${open ? " open" : ""}`, type: "button", "aria-expanded": String(open), onclick: () => {
+        const kept = store.get("plansOpen", []).filter((a) => a !== g.account);
+        store.set("plansOpen", open ? kept : [...kept, g.account]);
+        draw();
+      } }, icon("chev"), el("i", { class: "pc-fold-logo", "aria-hidden": "true", html: window.Logos.svg(window.Logos.of({ account: g.account })) }), el("span", {}, el("b", {}, g.name), now && !open ? el("small", { class: "pc-fold-now" }, now.name) : null)),
+      open ? el("div", { class: "pc-fold-body" }, some(g, now && g.models.length > 40 ? [now, ...g.models.filter((m) => m !== now)] : g.models)) : null];
+    };
+    const draw = () => {
+      const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+      if (!words.length) {
+        body.replaceChildren(...[row("Default model", "The one Codoh picks for the plan", !current.model, () => done({ account: "", model: "", name: "Default model" })), ...ready.flatMap(fold),
+          ready.length ? null : el("p", { class: "pc-muted" }, "No other models are ready. Set them up in Codoh on your computer.")].filter(Boolean));
+        return;
+      }
+      const rows = ready.flatMap((g) => {
+        const hits = g.models.filter((m) => words.every((w) => `${g.name} ${m.name} ${m.id}`.toLowerCase().includes(w)));
+        return hits.length ? [el("p", { class: "pc-fold-title" }, g.name), ...some(g, hits)] : [];
+      }).filter(Boolean);
+      body.replaceChildren(...(rows.length ? rows : [el("p", { class: "pc-muted" }, "No model is called that.")]));
+    };
+    draw();
+    const s = sheet("Model", el("div", {}, ready.length ? el("div", { class: "pc-searchbar pc-model-search" }, icon("search"), box) : null, body), { tall: true });
   }
 
   function pickFiles(done) {

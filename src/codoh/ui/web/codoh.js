@@ -1165,14 +1165,13 @@
   function stepModelMenu(anchor, n, step, member = null) {
     const current = member === null ? step.model : (step.with || [])[member];
     const sections = groups().map((g) => ({
-      title: g.name,
+      fold: g.account, name: g.name, plan: planWords(g),
       options: g.ready ? (g.models || []).map((m) => ({
         label: m.name, id: m.id, dot: m.agent || g.agent, line: g.account === "openrouter" ? m.line || "" : "",
         selected: !!current && current.account === g.account && current.model === m.id,
         run: () => editStep(n, { model: `${g.account}:${m.id === "default" && g.account === "claude" ? "" : m.id}`, ...(member === null ? {} : { member }) }),
       })) : [],
       empty: g.ready ? ((g.models || []).length ? null : "Loading…") : (g.why || "Not connected."),
-      search: g.search ? "Search OpenRouter's models" : "",
     }));
     const choices = (step.choices || []).map((m) => ({ label: m.name, dot: m.agent, line: paidBy(m), run: () => editStep(n, { model: `${m.account}:${m.model}` }) }));
     if (choices.length) sections.unshift({ title: `“${step.asked}” is one of these`, options: choices });
@@ -3574,37 +3573,74 @@
     const named = name || (C.nextMenu && Date.now() - C.nextMenuAt < 4000 ? C.nextMenu : "");
     const menu = el("div", { class: "cx-menu", role: "menu", "data-menu": named || null });
     C.nextMenu = "";
-    for (const section of sections) {
-      if (section.title) menu.append(el("div", { class: "cx-menu-title" }, section.title));
-      if (section.empty) menu.append(el("div", { class: "cx-menu-empty" }, section.empty));
-      const item = (o) => el("button", {
-        class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled,
-        "data-feature": `item.${String(o.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
-        onclick: () => { closeMenu(); o.run(); },
-      }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
-      el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", { "data-says": o.says || null }, o.line) : null),
-      o.selected ? icon("check", "good") : null);
-      if (section.search && (section.options || []).length) {  // hundreds (OpenRouter): a search box, a few shown
-        const box = el("input", { class: "cx-menu-search", type: "search", placeholder: section.search, "aria-label": section.search });
-        const list = el("div", {});
-        const fill = () => {
-          const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
-          const found = section.options.filter((o) => o.selected || words.every((w) => `${o.label} ${o.id || ""}`.toLowerCase().includes(w)));
-          list.replaceChildren(...found.slice(0, 40).map(item),
-            found.length ? (found.length > 40 ? el("div", { class: "cx-menu-empty" }, `${found.length - 40} more: type to narrow them down.`) : "")
-              : el("div", { class: "cx-menu-empty" }, "No model is called that."));
-        };
-        box.addEventListener("input", fill);
-        box.addEventListener("keydown", (e) => { if (e.key === "Enter") { const first = list.querySelector(".cx-menu-item"); if (first) first.click(); } });
-        fill();
-        menu.append(box, list);
-        continue;
-      }
-      for (const o of (section.options || []).filter(Boolean)) menu.append(item(o));
+    const item = (o) => el("button", {
+      class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled,
+      "data-feature": `item.${String(o.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
+      onclick: () => { closeMenu(); o.run(); },
+    }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
+    el("span", { class: "cx-menu-text" }, el("b", {}, o.label), o.line ? el("small", { "data-says": o.says || null }, o.line) : null),
+    o.selected ? icon("check", "good") : null);
+    const section = (s) => {
+      const options = (s.options || []).filter(Boolean);
+      return [s.title ? el("div", { class: "cx-menu-title" }, s.title) : null, s.empty ? el("div", { class: "cx-menu-empty" }, s.empty) : null, ...options.map(item)];
+    };
+    const plans = sections.filter((s) => s.fold);
+    let drawn = false;
+    if (!plans.length) for (const s of sections) menu.append(...section(s).filter(Boolean));
+    else {
+      const body = el("div", {});
+      const again = () => { body.replaceChildren(...(box.value.trim() ? found() : sections.flatMap((s) => (s.fold ? foldRows(s) : section(s)))).filter(Boolean)); if (drawn) place(menu, anchor, where); };
+      const box = el("input", { class: "cx-menu-search", type: "search", placeholder: "Search every model", "aria-label": "Search every model", oninput: () => again() });
+      box.addEventListener("keydown", (e) => { if (e.key === "Enter" && box.value.trim()) { const first = body.querySelector(".cx-menu-item"); if (first) first.click(); } });
+      /* Every plan's matches, open or not, under the plan's name. */
+      const found = () => {
+        const words = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+        const rows = plans.flatMap((s) => {
+          const hits = (s.options || []).filter((o) => words.every((w) => `${s.name} ${o.label} ${o.id || ""}`.toLowerCase().includes(w)));
+          return hits.length ? [el("div", { class: "cx-menu-title" }, s.name), ...some(hits)] : [];
+        });
+        return rows.length ? rows : [el("div", { class: "cx-menu-empty" }, "No model is called that.")];
+      };
+      const some = (options) => [...options.slice(0, 40).map(item),
+        options.length > 40 ? el("div", { class: "cx-menu-empty" }, `${options.length - 40} more: search to find them.`) : null];
+      const foldRows = (s) => {
+        const open = plansOpen().includes(s.fold);
+        const now = (s.options || []).find((o) => o.selected);
+        const head = el("button", { class: `cx-menu-fold${open ? " open" : ""}`, type: "button", "aria-expanded": String(open), "data-plan": s.fold,
+          onclick: () => {
+            keepPlanOpen(s.fold, !open);
+            again();
+            const same = body.querySelector(`[data-plan="${s.fold}"]`);
+            same.focus();
+            if (!open) for (let n = same.nextElementSibling, i = 0; n && i < 4 && !n.matches(".cx-menu-fold"); n = n.nextElementSibling, i += 1) n.scrollIntoView({ block: "nearest" });
+            same.scrollIntoView({ block: "nearest" });
+          } },
+        icon("chev", "small"), el("span", { class: "cx-fold-logo", "aria-hidden": "true", html: window.Logos.svg(window.Logos.of({ account: s.fold })) }),
+        el("span", { class: "cx-menu-text" }, el("b", {}, s.name), el("small", {}, s.empty && !open ? s.empty : s.plan)),
+        now && !open ? el("span", { class: "cx-fold-now", title: now.label }, now.label) : null);
+        if (!open) return [head];
+        const shown = now ? [now, ...s.options.filter((o) => o !== now)] : s.options || [];  // hundreds (OpenRouter): yours first
+        return [head, el("div", { class: "cx-fold-body", role: "group", "aria-label": s.name },
+          s.empty ? el("div", { class: "cx-menu-empty" }, s.empty) : null, ...some((s.options || []).length > 40 ? shown : s.options || []))];
+      };
+      menu.classList.add("cx-models-menu");
+      menu.append(box, body);
+      again();
+      drawn = true;
     }
     place(menu, anchor, where);
-    const first = menu.querySelector(".cx-menu-item.on") || menu.querySelector(".cx-menu-item");
+    const first = menu.querySelector(".cx-menu-item.on") || menu.querySelector(".cx-menu-search") || menu.querySelector(".cx-menu-item");
     if (first) first.focus();
+  }
+
+  /* Which plans are open in the model menus: closed at first, then as you left them. */
+  const PLANS_OPEN = "abdoh.codoh.plansOpen";
+  function plansOpen() {
+    try { const kept = JSON.parse(localStorage.getItem(PLANS_OPEN) || "[]"); return Array.isArray(kept) ? kept : []; } catch (e) { return []; }
+  }
+  function keepPlanOpen(plan, open) {
+    const kept = plansOpen().filter((p) => p !== plan);
+    try { localStorage.setItem(PLANS_OPEN, JSON.stringify(open ? [...kept, plan] : kept)); } catch (e) { /* no storage */ }
   }
 
   /* A menu or panel on the page, next to `anchor`: it closes on a click elsewhere or Escape. */
@@ -3643,7 +3679,9 @@
     C.menu = null;
   }
 
-  /* One list: every account's models, in the user's AI order. */
+  const planWords = (g) => (g.account === "openrouter" ? "Your key, paid from your credit" : g.plan || "Your plan");
+
+  /* Every account's models, each account a section that opens, in the user's AI order. */
   async function modelMenu(e) {
     C.nextMenu = "model"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const anchor = e.currentTarget;
@@ -3675,8 +3713,7 @@
           : m.line || (g.account === "chatgpt" && i === 0 ? "Your plan's first model" : ""),
       })) : [];
       const empty = !g.ready ? (g.why || "Not connected.") : g.error || (options.length ? null : "Loading…");
-      const plan = g.account === "openrouter" ? " · your key, paid from your credit" : g.plan ? ` · ${g.plan}` : " · your plan";
-      return { title: `${g.name}${plan}`, options, empty, search: g.search ? "Search OpenRouter's models" : "" };
+      return { fold: g.account, name: g.name, plan: planWords(g), options, empty };
     });
     if (C.running && C.queueTarget) {
       sections.unshift({

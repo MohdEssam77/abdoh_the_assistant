@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import random
 import secrets
 import shutil
 import sys
@@ -21,6 +22,8 @@ log = logging.getLogger(__name__)
 WEBVIEW2_CLIENT = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 KEPT_ANSWERS = 200  # pywebview's leftovers are let go of from here on (forget_answered)
+# A page's address, kept from one start to the next: under the ports Windows hands to programs
+PAGE_PORTS = range(20000, 45000)
 KEPT_OFFERS = 300  # links to single files (LocalAssetServer.offer)
 
 ASSET_TYPES = {
@@ -194,6 +197,7 @@ class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     # Python's own 5 would refuse one: a script missing, and so a window that stays empty.
     request_queue_size = 128
     daemon_threads = True
+    allow_reuse_address = sys.platform != "win32"  # Windows would share a port someone listens on
 
     def handle_error(self, request, client_address) -> None:
         err = sys.exc_info()[1]
@@ -208,7 +212,8 @@ class LocalAssetServer:
 
     Serves ``app_web_dir`` first, falling back to ``shared_web_dir`` (``abdoh_core/web``) for
     both root filenames (e.g. ``/markdown.js``, ``/vendor/katex/katex.min.js``) and ``/shared/*``.
-    Binds strictly to ``127.0.0.1:0`` (OS-assigned ephemeral port).
+    Binds strictly to 127.0.0.1, on a free port. ``port_file`` keeps that port from one start to
+    the next: what the page remembers (Local Storage) belongs to its address, port included.
     """
 
     def __init__(
@@ -219,6 +224,7 @@ class LocalAssetServer:
         host: str = "127.0.0.1",
         port: int = 0,
         mounts: dict[str, Path] | None = None,
+        port_file: Path | None = None,
     ) -> None:
         self.app_web_dir = Path(app_web_dir)
         # /<name>/... served from another folder (Codoh's mods: its app folder's mods/)
@@ -226,6 +232,7 @@ class LocalAssetServer:
         self.shared_web_dir = Path(SHARED_WEB_DIR if shared_web_dir is None else shared_web_dir)
         self.host = host
         self._requested_port = port
+        self._port_file = Path(port_file) if port_file else None
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port: int = 0
@@ -356,7 +363,7 @@ class LocalAssetServer:
             def do_HEAD(self) -> None:  # noqa: N802
                 self._serve(head_only=True)
 
-        server = _QuietThreadingHTTPServer((self.host, self._requested_port), Handler)
+        server = self._bound(Handler)
         self._server = server
         self.port = int(server.server_address[1])
         self._thread = threading.Thread(
@@ -364,6 +371,29 @@ class LocalAssetServer:
         )
         self._thread.start()
         return self.url("")
+
+    def _bound(self, handler) -> ThreadingHTTPServer:
+        """The server on last time's port; on another free one when a program has that now."""
+        if self._port_file is None or self._requested_port:
+            return _QuietThreadingHTTPServer((self.host, self._requested_port), handler)
+        try:
+            last = int(self._port_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            last = 0
+        tries = [last] if last in PAGE_PORTS else []
+        for port in [*tries, *random.sample(PAGE_PORTS, 20), 0]:
+            try:
+                server = _QuietThreadingHTTPServer((self.host, port), handler)
+            except OSError:
+                continue
+            if port and port != last:
+                try:
+                    self._port_file.parent.mkdir(parents=True, exist_ok=True)
+                    self._port_file.write_text(str(port), encoding="utf-8")
+                except OSError:
+                    log.info("Couldn't keep the page's port", exc_info=True)
+            return server
+        raise OSError("No free port for the window's page")
 
     def url(self, path: str = "index.html") -> str:
         if not self.port:

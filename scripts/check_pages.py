@@ -133,6 +133,8 @@ async def check_tall_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
                     continue
                 await page.click(pill)
                 await page.wait_for_timeout(150)
+                if await page.locator(".cx-menu-fold[aria-expanded=false]").count():
+                    await page.locator(".cx-menu-fold").first.click()  # a plan's models
                 items = page.locator(".cx-menu .cx-menu-item:not(.on)")
                 if await items.count():
                     await items.first.click()
@@ -149,6 +151,65 @@ async def check_tall_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
                 before = after
             await context.close()
     return found
+
+
+async def check_model_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Each plan's models are a section: closed at first, then as you left it, also after a
+    restart; the search looks in every plan. The same on the phone."""
+    found: list[str] = []
+
+    async def one(app: str, url: str, size: tuple, menu: str, opener, item: str) -> None:
+        context = await browser.new_context(viewport={"width": size[0], "height": size[1]})
+        page = await context.new_page()
+        page.on("pageerror", lambda error: found.append(f"{app}: script error: {error}"))
+        folds = page.locator(f"{menu} [aria-expanded]")
+        is_open = page.locator(f"{menu} [aria-expanded=true]")
+        for start in (1, 2):
+            await page.goto(url, wait_until="networkidle")
+            await opener(page)
+            await folds.first.wait_for(timeout=5000)
+            if await is_open.count() != start - 1:
+                found.append(f"{app}: {await is_open.count()} plans open at start {start}")
+            if start == 1:
+                for n in (0, 1, 1):  # the first stays open, the second is closed again
+                    await folds.nth(n).click()
+                if await is_open.count() != 1:
+                    found.append(f"{app}: a plan didn't close again")
+        await page.wait_for_timeout(350)  # it has slid in
+        for box in await page.locator(menu).all():
+            place = await box.bounding_box()
+            if place["y"] < 0 or place["y"] + place["height"] > size[1] + 1:
+                found.append(f"{app}: the open menu leaves the window ({place})")
+        search = page.locator(f"{menu} input[type=search]")
+        top, wide = await search.bounding_box(), await folds.first.bounding_box()
+        if top["y"] + top["height"] > wide["y"] or wide["width"] < 300:
+            found.append(f"{app}: the search isn't above the plans ({top}, {wide})")
+        await search.fill("gpt")
+        names = await page.locator(f"{menu} {item} b").all_text_contents()
+        if not names or not all("gpt" in n.lower() for n in names):
+            found.append(f"{app}: searching gpt shows {names}")
+        await search.fill("nothing like this")
+        if await page.locator(f"{menu} {item}").count():
+            found.append(f"{app}: a search with no match still shows models")
+        await search.fill("gpt")
+        await page.locator(f"{menu} {item}").first.click()
+        await page.locator(menu).last.wait_for(state="detached", timeout=3000)
+        await context.close()
+
+    async def laptop(page) -> None:
+        await page.evaluate(SETTLED)
+        await page.click("#cx-model-pill")
+
+    async def phone(page) -> None:
+        await page.get_by_label("New chat", exact=True).first.click()
+        await page.locator(".pc-new .pc-chip").nth(1).click()
+
+    async with gate:
+        await one("Codoh", f"{at['codoh']}?demo&chat=demo-1", (1300, 820),
+                  ".cx-menu", laptop, ".cx-menu-item")  # fmt: skip
+        await one("Codoh's phone app", f"{at['codoh_phone']}?demo", (390, 844),
+                  ".pc-sheet[aria-label=Model]", phone, ".pc-choice")  # fmt: skip
+    return [f"The model menu: {line}" for line in found]
 
 
 WHOLE = """() => {
@@ -2418,6 +2479,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
         steps = [
             check_box,
             check_tall_box,
+            check_model_menu,
             check_whole_file,
             check_picture,
             check_refresh,

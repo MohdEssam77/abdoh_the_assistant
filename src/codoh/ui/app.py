@@ -127,7 +127,12 @@ class CodohWindow:
         self._assets = (
             asset_server
             if asset_server is not None
-            else LocalAssetServer(WEB_DIR, SHARED_WEB_DIR, mounts={"mods": mods})
+            else LocalAssetServer(
+                WEB_DIR,
+                SHARED_WEB_DIR,
+                mounts={"mods": mods},
+                port_file=Path(cfg.app_dir) / "page_port.txt",
+            )
         )
         page_url = self._assets.url("index.html") + f"?theme={self._theme}"
         if shift_held():  # Shift while Codoh opens: without mods (story 325)

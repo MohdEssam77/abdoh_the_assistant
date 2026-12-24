@@ -697,6 +697,10 @@ words. "Tidy up voice typing with AI" turns this off; the phone does the same.
 narrow, the labels get shorter, then mode, where it runs and effort fold into one button (click
 it for all three), and a long model name ends in "…".
 
+**The model menu** has a section for each plan (Claude, ChatGPT, Gemini, OpenRouter). They're closed
+at first, with the model you use now next to its plan; the ones you open stay open, also after a
+restart. The search on top looks in every plan. The phone app has the same menu.
+
 **Effort** offers only what the chosen model has. A Gemini model whose effort is part of its name
 ("Gemini 3 Pro (High)", "(Low)") is one model in the list with its efforts: picking an effort
 picks that variant. A model with no effort setting says so; switching to a model without your

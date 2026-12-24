@@ -178,6 +178,14 @@
 .pc-choice.on b { color: var(--accent-text); }
 .pc-choice.on > .pc-i:last-child { color: var(--accent-text); }
 .pc-choice.danger b, .pc-choice.danger .pc-i { color: var(--danger); }
+.pc-fold > .pc-i:first-child { transition: transform 0.15s; }
+.pc-fold.open > .pc-i:first-child { transform: rotate(90deg); }
+.pc-fold-logo { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; }
+.pc-fold-logo svg, .pc-fold-logo img { width: 22px; height: 22px; }
+.pc-choice .pc-fold-now { color: var(--accent-text); }
+.pc-fold-body { display: flex; flex-direction: column; margin: 0 0 6px 18px; padding-left: 8px; border-left: 1px solid var(--border); }
+.pc-fold-title { margin: 12px 10px 2px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.pc-model-search { margin: 0 0 8px; }
 .pc-new { display: flex; flex-direction: column; gap: 12px; }
 .pc-prompt { min-height: 110px; }
 .pc-atts { display: flex; gap: 6px; flex-wrap: wrap; }
