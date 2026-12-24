@@ -726,6 +726,10 @@ asks Claude Code once with the smallest model. The ⋯ button gets a dot when a 
 **Spending** (the ⋯ by Codoh's name, the box's ⋯, the Usage panel, `/spending`, and the phone's ⋯
 menu): what the tokens of each plan are worth, for the last 24 hours, 7 days and 30 days, by day,
 plan, model and project.
+- **Custom** shows the days you pick (from, to), or this month and last month with one click. One day
+  has a bar per hour, up to two months a bar per day, more than that a bar per week. Codoh keeps the
+  numbers for a year; how far back they go at the start depends on the logs that are still there
+  (Claude Code deletes its own after 30 days).
 - For a Claude, ChatGPT or Gemini plan it's what the same tokens would cost with an API key: you
   don't pay it. Open a plan and type what it costs you a month to see how many times over you use it.
   For OpenRouter it's money you paid, with OpenRouter's own count of your key next to it.

@@ -580,7 +580,7 @@ function demoRoute(chat, text, route) {
       ];
       return { plans, top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 }, checking: false };
     },
-    codoh_spending: async () => ({ ...window.CodohSpending.demo(empty), pay: { ...demoPay } }),
+    codoh_spending: async (start, end) => ({ ...window.CodohSpending.demo(empty, start, end), pay: { ...demoPay } }),
     codoh_plan_price: async (account, price) => { demoPay[account] = Number(price) || 0; return { ok: true }; },
     codoh_models: async () => ({ accounts: [
       { account: "claude", agent: "claude", name: "Claude", plan: "Claude Pro", ready: true, why: "", error: "", models: [

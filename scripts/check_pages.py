@@ -231,6 +231,36 @@ async def check_spending(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             if await page.locator(".sp-bar").count() != 24:
                 found.append(f"{app}: the last 24 hours haven't 24 bars")
             await page.locator(".sp-seg button", has_text="7 days").click()
+        await page.locator(".sp-seg button", has_text="Custom").click()
+        for days, bars in ((14, 14), (1, 24), (200, 29)):
+            if days != 14:  # (two weeks: as it opens the first time)
+                await page.evaluate(
+                    """(days) => {
+                      const [from, to] = document.querySelectorAll('.sp-pick input');
+                      const d = new Date();
+                      d.setDate(d.getDate() - days + 1);
+                      d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+                      from.value = d.toISOString().slice(0, 10);
+                      from.dispatchEvent(new Event('change'));
+                    }""",
+                    days,
+                )
+            try:
+                await page.wait_for_function(
+                    f"document.querySelectorAll('.sp-bar').length === {bars}", timeout=4000
+                )
+            except Exception:
+                shown = await page.locator(".sp-bar").count()
+                found.append(f"{app}: {days} days picked show {shown} bars, not {bars}")
+        await page.locator(".sp-pick button", has_text="Last month").click()
+        await page.locator(".sp-bar").first.wait_for(timeout=4000)
+        await page.locator(".sp-pick input").first.fill("2001-01-01")
+        await page.locator(".sp-pick input").last.focus()
+        if "a year" not in await page.locator(".sp-pick p").inner_text():
+            found.append(f"{app}: a day that's too long ago isn't explained")
+        await page.locator(".sp-seg button", has_text="7 days").click()
+        if await page.locator(".sp-pick").is_visible():
+            found.append(f"{app}: the days to pick stay when another span is chosen")
         await page.locator(".sp-bar").nth(2).hover()
         if "$" not in await page.locator(".sp-tip").inner_text():
             found.append(f"{app}: a bar doesn't say what its day was worth")

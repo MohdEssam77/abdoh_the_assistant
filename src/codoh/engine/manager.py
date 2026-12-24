@@ -903,9 +903,10 @@ class Codoh:
         return {"plans": cards, "top": plan_usage.top(cards),
                 "checking": any(c["checking"] for c in cards)}  # fmt: skip
 
-    def spending_report(self) -> dict:
-        """The Spending page: the last 24 hours, 7 and 30 days. Answers at once with what was
-        read so far; the logs are read on in the background ("reading": ask again soon)."""
+    def spending_report(self, start: str = "", end: str = "") -> dict:
+        """The Spending page: the last 24 hours, 7 and 30 days, and the days picked. Answers at
+        once with what was read so far; the logs are read on in the background ("reading": ask
+        again soon)."""
         self.spending.look()
         ready = self.accounts()
         folders = sorted(
@@ -918,7 +919,7 @@ class Codoh:
             inside = (n for p, n in folders if low == p or low.startswith(p + os.sep))
             return next(inside, Path(folder).name or folder)
 
-        report = self.spending.report(name_of)
+        report = self.spending.report(name_of, start, end)
         self._ask_key_spent()
         return {
             **report,
