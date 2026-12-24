@@ -236,6 +236,29 @@ def test_approvals_ask_codoh_and_wait(tmp_path):
     chat.close()
 
 
+def test_whatever_claude_code_asks_gets_an_answer(tmp_path):
+    chat, events, popen = make(tmp_path)
+    chat.send("deploy it")
+    proc = popen.procs[0]
+    form = {"subtype": "elicitation", "mcp_server_name": "Cloud", "message": "Which region?",
+            "requested_schema": {"properties": {"Region": {"enum": ["eu", "us"]}}}}  # fmt: skip
+    proc.say({"type": "control_request", "request_id": "r-1", "request": form})
+    ask = wait_for(events, "approval")
+    assert ask["tool"] == "AskUserQuestion" and ask["description"] == "Cloud asks"
+    chat.answer("r-1", True, data={**ask["input"], "answers": {"Region": "eu"}})
+    assert proc.written[-1]["response"]["response"] == {
+        "action": "accept", "content": {"Region": "eu"}}  # fmt: skip
+    # one that's not needed any more
+    proc.say({"type": "control_cancel_request", "request_id": "r-2"})
+    assert wait_for(events, "withdrawn")["id"] == "r-2"
+    # something new: refused at once, so that it doesn't wait forever
+    proc.say({"type": "control_request", "request_id": "r-3", "request": {"subtype": "new_thing"}})
+    assert "new_thing" in wait_for(events, "note")["text"]
+    refused = proc.written[-1]["response"]
+    assert refused["subtype"] == "error" and refused["request_id"] == "r-3"
+    chat.close()
+
+
 def test_stop_interrupts_and_the_chat_goes_on(tmp_path):
     chat, events, popen = make(tmp_path)
     chat.send("refactor everything")
