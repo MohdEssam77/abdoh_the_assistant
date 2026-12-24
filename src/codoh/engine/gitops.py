@@ -133,20 +133,30 @@ def _run(
     seconds: float = SECONDS,
     check=True,
     exact=False,
+    env: dict | None = None,
+    names: bool = True,
 ) -> subprocess.CompletedProcess:
     """git with these arguments. `exact`: what it says keeps bytes that aren't UTF-8 (`_bytes`
-    gives them back), for a patch."""
+    gives them back), for a patch. `env`: more of its environment (an index of its own).
+    `names` False: what follows -- are patterns, not names."""
     exe = shutil.which("git")
     if exe is None:
         raise GitFailed("git isn't installed.", "Install Git for Windows, then open Codoh again.")
     try:
         # bytes in and out: text mode would turn a patch's \n into \r\n on Windows
         raw = subprocess.run(
-            [exe, *SETTINGS, *([NAMES] if "--" in args else []), "-C", str(folder), *args],
+            [
+                exe,
+                *SETTINGS,
+                *([NAMES] if names and "--" in args else []),
+                "-C",
+                str(folder),
+                *args,
+            ],
             input=utf8(stdin) if isinstance(stdin, str) else stdin,
             capture_output=True,
             timeout=seconds,
-            env=_env(),
+            env={**_env(), **(env or {})},
             creationflags=NO_WINDOW,
         )
         done = subprocess.CompletedProcess(
