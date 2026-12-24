@@ -1314,19 +1314,24 @@ window.PhoneCodoh = (() => {
     const picked = {};
     body.classList.add("pc-question");
     for (const qn of item.questions || []) {
+      const own = el("input", { class: "pc-input", placeholder: "Or your own answer", "aria-label": `Your own answer to: ${qn.question}` });
       const box = el("div", { class: "pc-q" }, qn.header ? el("small", {}, qn.header) : null, el("b", {}, qn.question));
       for (const o of qn.options || []) {
-        const chosen = (item.answers || {})[qn.question] === o.label;
-        const b = el("button", { class: `pc-q-opt${chosen ? " on" : ""}`, type: "button", disabled: !waiting, onclick: () => {
-          picked[qn.question] = o.label;
-          box.querySelectorAll(".pc-q-opt").forEach((x) => x.classList.toggle("on", x === b));
+        const said = (item.answers || {})[qn.question] || "";
+        const chosen = said === o.label || (qn.multi && `, ${said}, `.includes(`, ${o.label}, `));
+        const b = el("button", { class: `pc-q-opt${chosen ? " on" : ""}`, type: "button", "data-label": o.label, disabled: !waiting, onclick: () => {
+          if (!qn.multi) box.querySelectorAll(".pc-q-opt").forEach((x) => x.classList.toggle("on", x === b));
+          else b.classList.toggle("on");
+          own.value = "";
+          const on = [...box.querySelectorAll(".pc-q-opt.on")].map((x) => x.dataset.label);
+          if (on.length) picked[qn.question] = on.join(", ");
+          else delete picked[qn.question];
         } }, el("b", {}, o.label.replace(/\s*\((?:recommended|empfohlen)\)\s*$/i, ""),
           /\((?:recommended|empfohlen)\)\s*$/i.test(o.label) ? el("span", { class: "pc-best" }, "Recommended") : null), o.about ? el("small", {}, o.about) : null);
         box.append(b);
       }
       if (waiting) {
-        const own = el("input", { class: "pc-input", placeholder: "Or your own answer", "aria-label": `Your own answer to: ${qn.question}` });
-        own.addEventListener("input", () => { picked[qn.question] = own.value; box.querySelectorAll(".pc-q-opt").forEach((x) => x.classList.remove("on")); });
+        own.addEventListener("input", () => { if (own.value.trim()) picked[qn.question] = own.value; else delete picked[qn.question]; box.querySelectorAll(".pc-q-opt").forEach((x) => x.classList.remove("on")); });
         box.append(own);
       }
       body.append(box);
