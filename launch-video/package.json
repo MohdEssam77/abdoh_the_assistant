@@ -1,0 +1,26 @@
+{
+  "name": "codoh-launch-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Launch video for Codoh — all your coding agents in one app",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "audio": "node scripts/generate-audio.mjs",
+    "render": "remotion render src/index.ts CodohLaunch out/codoh-launch.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p --audio-codec=aac --audio-bitrate=256k --concurrency=4",
+    "render:60": "remotion render src/index.ts CodohLaunch60 out/codoh-launch-60fps.mp4 --codec=h264 --crf=18 --pixel-format=yuv420p --audio-codec=aac --audio-bitrate=256k --concurrency=4",
+    "render:poster": "remotion still src/index.ts CodohPoster out/codoh-poster.png",
+    "stills": "node scripts/render-stills.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/google-fonts": "^4.0.290",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.290"
+  },
+  "devDependencies": {
+    "@remotion/cli": "^4.0.290",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.7.3"
+  }
+}
