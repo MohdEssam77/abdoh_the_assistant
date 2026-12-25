@@ -297,3 +297,34 @@ def test_words_that_come_later_go_to_their_part():
     )
     assert got[:3] == [True, False, "> A\n\nOne.\n\n> B\n\ntwo"]
     assert got[4] == "two"  # while it's dictated into, the box stays where it is
+
+
+def test_earlier_messages_with_the_arrow_keys():
+    script = """
+      let box = "";
+      const said = ["third", "second", "second", "first"];
+      const r = R.recall({ list: () => said, typed: () => box, show: (text) => { box = text; } });
+      const press = (key, more = {}) => {
+        let taken = false;
+        const mine = r.key({ key, preventDefault() { taken = true; }, ...more });
+        return [mine && taken, box];
+      };
+      const all = [press("ArrowDown"), press("ArrowUp"), press("ArrowUp"),
+        press("ArrowUp"), press("ArrowUp"), press("ArrowDown"), press("ArrowDown"),
+        press("ArrowDown"), press("ArrowDown")];
+      press("ArrowUp");
+      box += " more";
+      all.push(press("ArrowUp"), press("ArrowDown"));
+      box = "";
+      all.push(press("ArrowUp", { shiftKey: true }));
+      press("ArrowUp"); r.stop();
+      all.push(press("ArrowUp"));
+      console.log(JSON.stringify(all));
+    """
+    assert run(script) == [
+        [False, ""], [True, "third"], [True, "second"], [True, "first"], [True, "first"],
+        [True, "second"], [True, "third"], [True, ""], [False, ""],
+        [False, "third more"], [False, "third more"],
+        [False, ""],
+        [False, "third"],
+    ]  # fmt: skip

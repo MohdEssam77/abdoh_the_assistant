@@ -1014,6 +1014,7 @@ function addHistory(line) {
   const phone = !!match && match[1] === "You (phone)";  // asked from your phone (abdoh/phone)
   const text = match ? match[2] : line;
   if (!text.trim()) return;
+  if (who === "you" && !phone) Box.heard(text);
   $("#chat-empty").hidden = true;
   // "... [sent IMG_5632.png]": files the phone sent, on this computer now: open them from here
   const sent = phone ? /^([\s\S]*?)\s*\[sent (.+)\]$/.exec(text) : null;
@@ -1043,6 +1044,8 @@ function replaceHistory(line) {
     const bubble = last.querySelector(".bubble");
     if (bubble) {
       bubble.textContent = match[1];
+      Box.said.pop();
+      Box.heard(match[1]);
       scrollChat();
       return;
     }
@@ -1610,11 +1613,49 @@ async function sendText(text) {
   await call("send", text);
 }
 
+/* The message box (story 353): what you typed and didn't send is there again after a restart,
+   and ↑ in the empty box brings back what you asked before. */
+const Box = {
+  drafts: CodohReplies.drafts("abdoh.draft", 1),
+  said: [],  // what you asked, the oldest first: typed or said, here
+  timer: 0,
+
+  typed: () => $("#prompt").value,
+
+  put(text) {
+    const box = $("#prompt");
+    box.value = text;
+    box.setSelectionRange(text.length, text.length);
+    this.changed();
+  },
+
+  changed() {
+    $("#send").disabled = !this.typed().trim();
+    if (!this.timer) this.timer = setTimeout(() => this.keep(), 400);
+  },
+
+  keep() {
+    clearTimeout(this.timer);
+    this.timer = 0;
+    this.drafts.keep("home", this.typed());
+  },
+
+  heard(text) {
+    this.said.push(text);
+    if (this.said.length > 100) this.said.shift();
+  },
+};
+const recall = CodohReplies.recall({ list: () => [...Box.said].reverse(), typed: Box.typed, show: (text) => Box.put(text) });
+
 function bindHome() {
   const prompt = $("#prompt");
   const send = $("#send");
-  prompt.addEventListener("input", () => { send.disabled = !prompt.value.trim(); });
+  prompt.value = Box.drafts.get("home").text;
+  send.disabled = !prompt.value.trim();
+  prompt.addEventListener("input", () => Box.changed());
+  addEventListener("pagehide", () => { if (Box.timer) Box.keep(); });  // closed right after the last word
   prompt.addEventListener("keydown", (e) => {
+    if (recall.key(e)) return;
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send.click();
@@ -1624,6 +1665,7 @@ function bindHome() {
     const text = prompt.value;
     prompt.value = "";
     send.disabled = true;
+    Box.keep();
     sendText(text);
     prompt.focus();
   });

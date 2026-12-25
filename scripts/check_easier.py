@@ -362,7 +362,49 @@ async def check_backup(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return found
 
 
+async def check_message_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Abdoh's message box: many lines, earlier messages, and what wasn't sent."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Message box: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        await page.evaluate("""() => { const real = App.api.send; window.sent = [];
+          App.api.send = async (...a) => { sent.push(a); return real(...a); }; }""")
+        box = page.locator("#prompt")
+        one = (await box.bounding_box())["height"]
+        lines = "\n".join(f"line {n}" for n in range(20))
+        await box.fill(lines)
+        tall = (await box.bounding_box())["height"]
+        if not one * 3 < tall < 230:
+            wrong(f"20 lines are {tall} px high (one is {one})")
+        await box.press("Enter")
+        if await page.evaluate("sent.map((a) => a[0])") != [lines]:
+            wrong("20 lines weren't sent as they were")
+        if (await box.bounding_box())["height"] != one:
+            wrong("it stays high after sending")
+        await page.locator(".msg.you", has_text="line 19").wait_for()
+        await box.press("ArrowUp")
+        if await box.input_value() != lines:
+            wrong("↑ doesn't bring back the last message")
+        await box.press("ArrowDown")
+        await box.type("half a")
+        await box.press("Shift+Enter")
+        await box.type("thought")
+        await page.wait_for_timeout(500)
+        await page.reload(wait_until="networkidle")
+        if await box.input_value() != "half a\nthought":
+            wrong(f"what wasn't sent is {await box.input_value()!r} after a restart")
+        if await page.locator("#send").is_disabled():
+            wrong("what wasn't sent can't be sent after a restart")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_message_box,
     check_text_size,
     check_backup,
     check_shortcuts,

@@ -2661,7 +2661,7 @@
     box.addEventListener("keydown", (e) => {
       if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
-      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && recallKey(e)) return;
+      if (recall.key(e)) return;
       if (!C.dictating && C.reply.key(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && wordsComing()) {
         e.preventDefault();
@@ -6585,7 +6585,7 @@
       sendTyped(C.running ? C.route : "");
     }
     keepDraft();  // it waits for this chat (story 313)
-    C.recall = null;
+    recall.stop();
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
@@ -6641,37 +6641,13 @@
     if (!C.draftTimer) C.draftTimer = setTimeout(keepDraft, 400);
   }
 
-  /* This chat's earlier messages, newest first (the same one twice in a row once). */
-  function earlierPrompts() {
-    const said = [...C.items.values()].filter((i) => i.kind === "user" && !i.answer_to && i.state !== "queued" && String(i.text || "").trim())
-      .map((i) => i.text).reverse();
-    return said.filter((text, n) => n === 0 || text !== said[n - 1]);
-  }
-
-  /* ↑ in an empty box: the message before; ↓: the one after, then the empty box again. While
-     a recalled message is in the box as it was, ↑↓ go on through them; typing ends it. */
-  function recallKey(e) {
-    const r = C.recall;
-    const recalling = r && r.chatId === C.chatId && typedMessage() === r.text;
-    if (e.key === "ArrowUp") {
-      if (!recalling && typedMessage() !== "") return false;  // the caret moves, as in any box
-      const list = recalling ? r.list : earlierPrompts();
-      const at = recalling ? r.at + 1 : 0;
-      e.preventDefault();
-      if (at < list.length) showRecalled(list, at);
-      return true;
-    }
-    if (!recalling) return false;
-    e.preventDefault();
-    if (r.at === 0) { C.recall = null; C.reply.clear(); }
-    else showRecalled(r.list, r.at - 1);
-    return true;
-  }
-
-  function showRecalled(list, at) {
-    C.reply.set(list[at], true);  // a recalled "@file" or "/command" doesn't open its list
-    C.recall = { chatId: C.chatId, list, at, text: typedMessage() };
-  }
+  /* This chat's earlier messages with ↑. */
+  const recall = RP.recall({
+    list: () => [...C.items.values()].filter((i) => i.kind === "user" && !i.answer_to && i.state !== "queued" && String(i.text || "").trim())
+      .map((i) => i.text).reverse(),
+    typed: () => typedMessage(),
+    show: (text) => { if (text) C.reply.set(text, true); else C.reply.clear(); },  // a recalled "@file" or "/command" doesn't open its list
+  });
 
   async function folderGit(folder) {
     const info = await call("codoh_folder", folder);

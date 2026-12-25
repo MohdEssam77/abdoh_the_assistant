@@ -398,10 +398,40 @@ const CodohReplies = (() => {
     return { get, keep, add, back, chats: () => new Set(Object.keys(read())) };
   }
 
+  /* ↑ in an empty box: the message before; ↓: the one after, then the empty box again (story
+     313). While a recalled message is in the box as it was, ↑↓ go on through them; typing ends
+     it. `list`: the earlier messages, newest first (the same one twice in a row counts once);
+     `typed`: what the box has; `show(text)`: puts that in it. */
+  function recall({ list, typed, show }) {
+    let now = null;
+    const go = (all, at) => { show(all[at]); now = { all, at, text: typed() }; };
+
+    /* A key pressed in the box: true when it was for this. */
+    function key(e) {
+      if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return false;
+      const recalling = now !== null && typed() === now.text;
+      if (e.key === "ArrowUp") {
+        if (!recalling && typed() !== "") return false;  // the caret moves, as in any box
+        const all = recalling ? now.all : list().filter((text, n, said) => n === 0 || text !== said[n - 1]);
+        const at = recalling ? now.at + 1 : 0;
+        e.preventDefault();
+        if (at < all.length) go(all, at);
+        return true;
+      }
+      if (!recalling) return false;
+      e.preventDefault();
+      if (now.at === 0) { now = null; show(""); }
+      else go(now.all, now.at - 1);
+      return true;
+    }
+
+    return { key, stop() { now = null; } };
+  }
+
   /* A message that comes back, and what was typed since, as one. */
   const before = (message, since) => (String(since || "").trim() ? `${message}\n\n${since}` : message);
 
-  return { CHARS, FILE_CHARS, FILES, clip, quoted, join, split, brief, attach, drafts, before,
+  return { CHARS, FILE_CHARS, FILES, clip, quoted, join, split, brief, attach, drafts, recall, before,
     filePart, source, placeOf, pickedLines, linesIn, shownPart };
 })();
 
