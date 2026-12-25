@@ -586,7 +586,45 @@ async def check_everything(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+async def check_describe(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A command and a mode described in your own words: filled in, never saved by itself."""
+    found: list[str] = []
+    async with gate:
+        for kind, wanted in (("command", "Work time"), ("mode", "Cinema")):
+            url = f"{at['abdoh']}?demo&page={kind}s"
+            context, page = await fresh(browser, url, found, "Abdoh")
+            await page.evaluate("""(kind) => { window.saved = 0;
+              App.api[`save_${kind}`] = async () => { saved += 1; return { ok: false }; }; }""",
+                                kind)  # fmt: skip
+            await page.click(f"#{'cmd' if kind == 'command' else 'mode'}-new")
+            box, go = page.locator(".describe textarea"), page.locator(".describe .btn")
+            if not await go.is_disabled():
+                found.append(f"Describe a {kind}: it can be sent empty")
+            await box.fill("nothing useful")
+            await box.press("Enter")
+            await page.locator(".describe-note.bad", has_text="step by step").wait_for()
+            await box.fill("something")
+            await go.click()
+            await go.click()  # Cancel
+            await page.wait_for_timeout(700)
+            if await page.locator("[aria-label=Name]").input_value():
+                found.append(f"Describe a {kind}: Cancel doesn't stop it")
+            await go.click()
+            await page.locator(".describe-note", has_text="Left out: fly to the moon").wait_for()
+            name = await page.locator("[aria-label=Name]").input_value()
+            if name != wanted or await page.evaluate("saved"):
+                found.append(f"Describe a {kind}: {name!r}, saved by itself")
+            types = await page.evaluate("""[...document.querySelectorAll('.action-row select')]
+              .map((s) => s.value + (s.querySelector('[value=ask]') ? '+' : ''))""")
+            expected = ["open_app+", "volume+", "ask+"] if kind == "command" else ["open_app"]
+            if types != expected:
+                found.append(f"Describe a {kind}: its steps are {types}")
+            await context.close()
+    return found
+
+
 CHECKS = [
+    check_describe,
     check_everything,
     check_quiet_hours,
     check_quick_box,

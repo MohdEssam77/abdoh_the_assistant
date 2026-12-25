@@ -419,6 +419,10 @@ class AppIndex:
             self._apps, self._loaded_at, self._refreshing = apps, time.monotonic(), False
         log.info("Found %d installed apps", len(apps))
 
+    def names(self) -> list[str]:
+        """The installed apps' names, as far as they're loaded (this waits for nothing)."""
+        return [app.name for app in self._apps or []]
+
     def load_in_background(self) -> None:
         with self._lock:
             if self._refreshing:

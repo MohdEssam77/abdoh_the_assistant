@@ -5242,14 +5242,19 @@ class Daemon:
     def _judge_answer(self, question: str, words: str) -> str:
         """Whether the user's own `words` mean yes, no or something else, to a question Abdoh
         asked (system_skills.answer_to): the cheapest model of the user's AI, a few seconds."""
+        prompt = system_skills.JUDGE_PROMPT.format(question=question, words=words)
+        return self.ask_quick(prompt, JUDGE_SECONDS)
+
+    def ask_quick(self, prompt: str, seconds: float) -> str:
+        """One question to the cheapest model of the user's AI, with no tools and nothing of the
+        conversation. "" when none answers in time."""
         from abdoh_core.ai.oneshot import ask_quick
 
         backend = str(getattr(getattr(self.cfg, "claude", None), "backend", "auto") or "auto")
         if backend == "off":
             return ""
-        prompt = system_skills.JUDGE_PROMPT.format(question=question, words=words)
         account = "" if backend == "auto" else backend
-        return ask_quick(self.cfg, prompt, seconds=JUDGE_SECONDS, account=account)
+        return ask_quick(self.cfg, prompt, seconds=seconds, account=account)
 
     def _ask_ai(self, prompt: str, seconds: float = 18.0) -> str:
         """One question to Abdoh's active AI brain, apart from the user's conversation (its own

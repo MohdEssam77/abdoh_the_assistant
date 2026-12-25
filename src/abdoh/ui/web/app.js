@@ -282,8 +282,45 @@ const ACTIONS = {
   mode: { label: "Switch mode", placeholder: "Movie   (or: normal)" },
   role: { label: "Act as", placeholder: "German teacher   (or: off)" },
   type: { label: "Type some text", placeholder: "Best regards, Sam" },
+  ask: { label: "Ask Abdoh", placeholder: "What's on my calendar today?", last: true },
   run: { label: "Run a program", placeholder: "notepad.exe" },
 };
+
+/* "Say it in your words, and Abdoh fills the editor in" (story 359): on top of the editors for
+   commands and modes. `now()` is the form as it is, `fill(form, said)` puts the draft in it.
+   Nothing is saved before you press Save. */
+function describeBox({ kind, placeholder, now, fill, said = "", left = [] }) {
+  const text = el("textarea", { class: "input", rows: 2, maxlength: 1500, placeholder, "aria-label": "Describe it in your words" });
+  text.value = said;
+  const note = el("small", { class: "describe-note", role: "status" });
+  const button = el("button", { class: "btn small", type: "button" });
+  let turn = 0;  // Cancel, or a newer try: an answer that comes later isn't used
+  const look = (busy) => {
+    button.replaceChildren(el("span", { html: svg(busy ? "x" : "sparkles") }), busy ? "Cancel" : "Fill in");
+    button.disabled = !busy && !text.value.trim();
+    text.readOnly = busy;
+  };
+  const tell = (words, bad = false) => { note.textContent = words; note.classList.toggle("bad", bad); };
+  if (left.length) tell(`Left out: ${left.join("; ")}`, true);
+  else if (said) tell("Filled in. Look it over, then Save.");
+  async function go() {
+    if (button.textContent === "Cancel") { turn += 1; look(false); tell(""); return; }
+    if (!text.value.trim()) return;
+    const mine = turn += 1;
+    look(true);
+    tell("Abdoh is writing it…");
+    const got = await call("describe", kind, text.value, now());
+    if (mine !== turn || !text.isConnected) return;
+    look(false);
+    if (!got || !got.ok) { tell((got && got.error) || "That didn't work. Try again.", true); return; }
+    fill(got.form, text.value, got.left || []);
+  }
+  button.addEventListener("click", go);
+  text.addEventListener("input", () => look(false));
+  text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (button.textContent !== "Cancel") go(); } });
+  look(false);
+  return el("div", { class: "describe" }, el("div", { class: "describe-line" }, text, button), note);
+}
 
 /* Rows of actions ("what Abdoh does"), for commands and modes. A mode may have none. */
 function actionRows(actions, canBeEmpty = false) {
@@ -293,7 +330,7 @@ function actionRows(actions, canBeEmpty = false) {
   const draw = () => {
     box.replaceChildren(...rows.map((row, i) => {
       const type = el("select", { class: "input", "aria-label": "What Abdoh does" },
-        Object.entries(ACTIONS).map(([value, spec]) => el("option", { value, selected: value === row.type }, spec.label)));
+        Object.entries(ACTIONS).filter(([value]) => value !== "ask" || !canBeEmpty).map(([value, spec]) => el("option", { value, selected: value === row.type }, spec.label)));
       type.addEventListener("change", () => {
         row.type = type.value;
         const options = (ACTIONS[row.type] || {}).options;

@@ -1526,3 +1526,12 @@ body.customizing .card-body { pointer-events: none; opacity: 0.8; }
 /* ----- Ctrl+K (everything.js; the rest is in shared.css) ----- */
 .cx-palette .cx-ico { display: inline-grid; place-items: center; }
 .cx-palette .cx-ico svg { width: 18px; height: 18px; }
+
+/* ----- described in your own words (describeBox) ----- */
+.describe { margin-bottom: 18px; padding: 12px; border-radius: calc(16px * var(--round)); background: var(--accent-soft); }
+.describe-line { display: flex; align-items: flex-end; gap: 10px; }
+.describe-line textarea { flex: 1; min-width: 0; min-height: 60px; max-height: 160px; resize: none; field-sizing: content; }
+.describe-line .btn { flex: none; }
+.describe-note { display: block; margin-top: 8px; color: var(--muted); font-size: 12.5px; }
+.describe-note:empty { display: none; }
+.describe-note.bad { color: var(--warn); }

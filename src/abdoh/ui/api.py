@@ -659,7 +659,8 @@ class AppApi:
             items = self._store().load()
         except CommandsFileError as e:
             return {"ok": False, "error": str(e), "commands": [], "templates": TEMPLATES}
-        return {"ok": True, "commands": items, "templates": TEMPLATES}
+        return {"ok": True, "commands": items, "templates": TEMPLATES,
+                "left_out": self._store().left_out()}  # fmt: skip
 
     def save_command(self, command, old_name=None) -> dict:
         """Add a command, or change the one called old_name."""
@@ -1752,6 +1753,31 @@ class AppApi:
         from abdoh.lights import options
 
         return {"lamps": self._lamp_list().states(), "options": options()}
+
+    # ----- described in your own words (commands/describe.py) -----
+
+    def describe(self, kind, text, now=None) -> dict:
+        """A command or a mode from your own words, to look at in its editor. Nothing is saved."""
+        from abdoh.commands.describe import NO_AI, describe
+
+        brain = getattr(getattr(self._daemon, "router", None), "brain", None)
+        ask = getattr(self._daemon, "ask_quick", None)
+        if ask is None or brain is None:
+            return {"ok": False, "error": NO_AI}
+        kind = "mode" if kind == "mode" else "command"
+        return describe(kind, text, ask, self._what_you_have(), now, self._config().allow_run)
+
+    def _what_you_have(self) -> dict[str, list[str]]:
+        """Names the AI can use in a draft."""
+        have = self.everything()
+        screens = [f"{d['number']} ({d.get('nickname') or d['label']})"
+                   for d in self._display_list()]  # fmt: skip
+        apps = getattr(getattr(self._daemon.router, "computer", None), "apps", None)
+        return {
+            "lamps": have["lamps"], "modes": have["modes"], "roles": have["roles"],
+            "screens": screens, "speakers": self._output_names(),
+            "apps": (apps.names() if apps is not None else [])[:200],
+        }  # fmt: skip
 
     # ----- Ctrl+K (web/everything.js) -----
 

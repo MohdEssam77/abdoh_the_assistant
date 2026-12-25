@@ -216,8 +216,8 @@
     };
   }
 
-  function openEditor(mode, fromTemplate = false) {
-    const editing = mode && !fromTemplate ? mode.name : null;
+  function openEditor(mode, fromTemplate = false, draft = null) {
+    const editing = draft ? draft.editing : mode && !fromTemplate ? mode.name : null;
     const start = mode || { name: "", icon: "sparkles", phrases: [], settings: {}, actions: [], exit_actions: [] };
     const s = given(start.settings);
     let icon = start.icon || "sparkles";
@@ -248,6 +248,8 @@
     const setRow = (label, control) => el("div", { class: "set-row" }, el("b", {}, label), el("div", { class: "set-control" }, control));
 
     const body = el("div", {},
+      describeBox({ kind: "mode", placeholder: "Say it in your words: only the TV, lights warm and low, and start Netflix", now: () => read(), ...draft,
+        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left }); } }),
       el("div", { class: "field" }, el("label", {}, "Name"), name),
       el("div", { class: "field" }, el("label", {}, "Icon"), icons),
       el("div", { class: "field" }, el("label", {}, "Say"), phrases.box,

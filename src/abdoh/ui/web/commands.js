@@ -13,6 +13,7 @@
     state.commands = result.commands || [];
     state.templates = result.templates || [];
     state.error = result.ok ? null : result.error;
+    state.leftOut = result.left_out || [];
     render();
   }
 
@@ -26,7 +27,7 @@
     }
     const verbs = { say: "Say", open_url: "Open", open_app: "Open", play_youtube: "Play", timer: "Timer:", run: "Run", volume: "Volume to", brightness: "Brightness to", app_volume: "App volume:", type: "Type",
       displays: "Screens:", audio_output: "Sound to", keys: "Press", wait: "Wait", close_app: "Close",
-      focus_app: "Switch to", window: "Window:", mode: "Mode:" };
+      focus_app: "Switch to", window: "Window:", mode: "Mode:", ask: "Ask Abdoh:" };
     const verb = verbs[action.type] || spec.label || action.type;
     return value ? `${verb} ${value}` : `${verb} (nothing filled in yet)`;
   }
@@ -50,6 +51,10 @@
   function render() {
     $("#cmd-error").hidden = !state.error;
     $("#cmd-error-text").textContent = state.error ? `Your commands file has an error: ${state.error}` : "";
+    if (!state.error && state.leftOut && state.leftOut.length) {
+      $("#cmd-error").hidden = false;
+      $("#cmd-error-text").textContent = `This Abdoh doesn't know what “${state.leftOut.join("”, “")}” should do, so it's left out. It stays in your commands file.`;
+    }
     const query = $("#cmd-search").value.trim().toLowerCase();
     const shown = Arrange.list("list.commands", state.commands, (c) => c.name, { newLast: true }).filter((c) => !query
       || c.name.toLowerCase().includes(query)
@@ -86,15 +91,19 @@
 
   /* ---------- the editor ---------- */
 
-  function openEditor(command, fromTemplate = false) {
-    const editing = command && !fromTemplate ? command.name : null;
+  /* `draft`: it was described ({editing, said, left}). */
+  function openEditor(command, fromTemplate = false, draft = null) {
+    const editing = draft ? draft.editing : command && !fromTemplate ? command.name : null;
     const start = command || { name: "", triggers: [], actions: [] };
     const name = el("input", { class: "input", value: start.name, placeholder: "e.g. Good morning", "aria-label": "Name" });
     const triggers = chipsInput(start.triggers, "Type a phrase, then press Enter");
     const actions = actionRows(start.actions);
     const error = el("p", { class: "error-text", hidden: true });
     const save = el("button", { class: "btn primary" }, "Save");
+    const read = () => ({ name: name.value, triggers: triggers.values(), actions: actions.values() });
     const body = el("div", {},
+      describeBox({ kind: "command", placeholder: "Say it in your words: when I say “work time”, open Slack and set the volume to 30", now: read, ...draft,
+        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left }); } }),
       el("div", { class: "field" }, el("label", {}, "Name"), name),
       el("div", { class: "field" }, el("label", {}, "When I say"), triggers.box,
         el("small", {}, "Add a few ways you'd say it. Use {name} for a blank, e.g. “search youtube for {query}”. Don't include “Hey Abdoh”.")),
@@ -112,8 +121,7 @@
     foot.push(el("div", { class: "spacer" }), el("button", { class: "btn", onclick: () => dialog.close() }, "Cancel"), save);
     save.addEventListener("click", async () => {
       save.disabled = true;
-      const data = { name: name.value, triggers: triggers.values(), actions: actions.values() };
-      const result = await call("save_command", data, editing);
+      const result = await call("save_command", read(), editing);
       save.disabled = false;
       if (!result) return;
       if (!result.ok) {

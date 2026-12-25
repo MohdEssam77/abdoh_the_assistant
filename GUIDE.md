@@ -1527,6 +1527,17 @@ phone keeps its own text size.
 By voice: "make yourself ocean blue", "use the twilight look", "bigger text", "round corners",
 "reset the look". It's kept with your layout (`layout.json`), so "undo that" works too.
 
+### Describe a command or a mode
+
+**New command** and **New mode** start with a field for your own words: "when I say work time, open Slack and
+Outlook, set the volume to 30 and start my focus playlist". Press **Fill in** and look it over: nothing is
+saved or run before you press **Save**. What Abdoh can't do is left out and named. With a command that's there
+already, say what should change. It needs a connected AI.
+
+**Ask Abdoh** can be the last step of a command: "good morning" switches the lamp on, then answers "What's on
+my calendar today?". Going back to Abdoh 0.24 or older: remove commands with that step first, because an older
+Abdoh stops reading the whole file at a step it doesn't know. From now on such a command is only left out.
+
 ### Ctrl+K: find anything
 
 **Ctrl+K** searches the pages, your commands, modes, roles and lamps, and the settings. Enter opens or

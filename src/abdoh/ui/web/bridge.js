@@ -492,6 +492,13 @@ const Bridge = (() => {
         roles: roles.map((r) => r.name), role: currentRole || "", lamps: ["Desk lamp", "Shelf"], settings: [
           { label: "Speed", section: "Voice", help: "How fast Abdoh talks.", page: "settings" }, { label: "Quiet hours", section: "General", help: "Routine news waits until they're over.", page: "settings" },
           { label: "Remember things about me", section: "Memory", help: "Abdoh remembers what you tell it.", page: "memory" }] }),
+      describe: async (kind, text) => {
+        await new Promise((r) => setTimeout(r, 500));
+        if (/nothing/.test(text)) return { ok: false, error: "Abdoh couldn't make anything of that. Say what it should do, step by step." };
+        return { ok: true, left: ["fly to the moon (Abdoh can't do that)"], form: kind === "mode"
+          ? { name: "Cinema", icon: "film", phrases: ["film night"], settings: { volume: 40, dark_mode: true }, actions: [{ type: "open_app", value: "Netflix" }], exit_actions: [], schedule: [] }
+          : { name: "Work time", triggers: ["work time", "let's work"], actions: [{ type: "open_app", value: "Slack" }, { type: "volume", value: "30" }, { type: "ask", value: "What's on my calendar today?" }] } };
+      },
       run_command: async (name) => { push("history", `You: ${name}`); push("history", "Abdoh: Done."); },
       save_command: async (command, oldName) => {
         if (!command.name.trim()) return { ok: false, error: "Give the command a name." };

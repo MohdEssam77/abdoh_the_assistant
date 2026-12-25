@@ -1054,6 +1054,24 @@ FEATURES: list[dict] = [
         "tips": ["What Abdoh changed for you by voice goes back with “undo that”."],
     },
     {
+        "id": "describe",
+        "section": "abdoh",
+        "title": "Describe it, Abdoh fills it in",
+        "icon": "sparkles",
+        "line": "Commands and modes from your own words. You only press Save.",
+        "what": "Say what a command or a mode should do, and its editor is filled in for you to look "
+        "over. A command can also end with a question, like what's on your calendar today, and Abdoh "
+        "answers it each time.",
+        "say": ["Make a command: when I say work time, open Slack and set the volume to 30"],
+        "steps": [
+            "On Commands or Modes, press New.",
+            "Write what it should do, and press Fill in.",
+            "Look it over and press Save.",
+        ],
+        "where": {"page": "commands", "label": "Commands → New"},
+        "tips": ["Open a command that's there and say what should change."],
+    },
+    {
         "id": "ctrl-k",
         "section": "abdoh",
         "title": "Find anything with Ctrl+K",
