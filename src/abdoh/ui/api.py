@@ -6,6 +6,7 @@ data (dicts, lists, strings) and never raise to the page for expected problems.
 """
 
 import copy
+import functools
 import logging
 import os
 import sys
@@ -369,6 +370,51 @@ class AppApi:
         hotkeys = getattr(self._daemon, "hotkeys", None)
         if hotkeys is not None:
             (hotkeys.rest if on else hotkeys.back)()
+
+    # ----- a backup (ABDOH_EPIC_27.md; abdoh_core/backup.py) -----
+
+    @functools.cached_property
+    def _backup(self):
+        from abdoh import backup
+        from abdoh_core.backup import BackupDesk
+
+        def parts():
+            routines = self._routines if self._daemon is not None else None
+            return backup.parts(self._cfg.app_dir, self._shortcuts(), routines)
+
+        def changed() -> None:
+            self._bus.request("settings_changed")
+            self._bus.request("commands_changed")
+            if self._window is not None and hasattr(self._window, "set_theme"):
+                self._window.set_theme(self._config().theme)
+            self._bus.emit("setting_changed", {})  # the page reads them again
+
+        return BackupDesk("Abdoh", __version__, self._cfg.app_dir, parts, self._undos, changed)
+
+    def backup_offer(self) -> list[dict]:
+        """What there is to save, for the ticks."""
+        return self._backup.offer()
+
+    def backup_save(self, picked=(), secrets=()) -> dict:
+        """The picked parts into a file you choose. {"ok": False} without an error: closed."""
+        path = self._pick_backup(self._backup.file_name())
+        if not path:
+            return {"ok": False}
+        return self._backup.save(Path(path), list(picked or ()), list(secrets or ()))
+
+    def backup_look(self) -> dict:
+        """You choose a backup: what's in it."""
+        path = self._pick_backup()
+        return self._backup.look(Path(path)) if path else {"ok": False}
+
+    def backup_load(self, picked=(), replace=False) -> dict:
+        """The picked parts of the backup that was looked at."""
+        return self._backup.load(list(picked or ()), bool(replace))
+
+    def _pick_backup(self, save_as: str = "") -> str:
+        if self._window is None or not hasattr(self._window, "pick_backup"):
+            return ""
+        return self._window.pick_backup(save_as)
 
     def frame_colour(self, colour) -> bool:
         """The page wears another look: the title bar gets its frame's colour."""

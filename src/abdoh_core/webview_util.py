@@ -182,6 +182,7 @@ def forget_answered(window) -> None:
 
 # ----- the text size: WebView2's own zoom, as in a browser (ABDOH_EPIC_27.md) -----
 
+ZIPS = ("Backups (*.zip)", "All files (*.*)")
 ZOOMS = (80, 90, 100, 110, 125, 150, 175)  # percent, the steps of Ctrl + and Ctrl -
 ZOOM_SETTLES = 0.5  # seconds after the last turn of the wheel
 
@@ -194,6 +195,25 @@ def zoom_step(now: int, by: int) -> int:
 
 def _webview(window):
     return getattr(getattr(window, "native", None), "webview", None)
+
+
+def ask_where_to_save(webview_mod, window, name: str) -> str:
+    """Windows' "Save as", with this name written in it. "" when it was closed."""
+    dialogs = getattr(webview_mod, "FileDialog", None)
+    kind = dialogs.SAVE if dialogs else webview_mod.SAVE_DIALOG
+    chosen = window.create_file_dialog(kind, save_filename=name, file_types=ZIPS)
+    if isinstance(chosen, list | tuple):
+        chosen = chosen[0] if chosen else ""
+    path = str(chosen or "")
+    return path if not path or path.lower().endswith(".zip") else f"{path}.zip"
+
+
+def ask_for_zip(webview_mod, window) -> str:
+    """One zip file from Windows' file picker, or ""."""
+    dialogs = getattr(webview_mod, "FileDialog", None)
+    kind = dialogs.OPEN if dialogs else webview_mod.OPEN_DIALOG
+    chosen = window.create_file_dialog(kind, file_types=ZIPS)
+    return str(chosen[0]) if chosen else ""
 
 
 def set_zoom(window, percent: int) -> None:

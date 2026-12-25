@@ -8,6 +8,7 @@ raise to the UI for expected user or environment errors.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import shutil
@@ -25,14 +26,16 @@ from abdoh_core.ai import accounts as ai_accounts
 from abdoh_core.ai.agents import agy_setup, codex_setup
 from abdoh_core.audio.devices import windows_snapshot
 from abdoh_core.audio.mic import input_devices, same_name
+from abdoh_core.backup import BackupDesk
 from abdoh_core.env import MUNSIT_KEY, save_api_key
 from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient
 from abdoh_core.layout import LayoutStore
 from abdoh_core.page_feed import PageFeed
 from abdoh_core.proc import NO_WINDOW
+from abdoh_core.undo import Undos
 from abdoh_core.webview_util import zoom_step
-from codoh import __version__, custom_themes
+from codoh import __version__, backup, custom_themes
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
@@ -294,6 +297,45 @@ class CodohApi:
 
     def shortcuts_rest(self, on: bool = True) -> None:
         """The page waits for new keys. Codoh has no keys that work in every app."""
+
+    # ----- a backup (ABDOH_EPIC_27.md; abdoh_core/backup.py) -----
+
+    @functools.cached_property
+    def _backup(self) -> BackupDesk:
+        def parts():
+            book, layout = self._manager.shortcuts, self._layout()
+            return backup.parts(self._cfg, self.save_settings, book, layout)
+
+        return BackupDesk("Codoh", __version__, self._cfg.app_dir, parts, Undos(),
+                          lambda: self._state.feed("settings"))  # fmt: skip
+
+    def backup_undo(self, undo_id: str) -> dict:
+        return self._backup.undos.undo(str(undo_id or ""))
+
+    def backup_offer(self) -> list[dict]:
+        """What there is to save, for the ticks."""
+        return self._backup.offer()
+
+    def backup_save(self, picked=(), secrets=()) -> dict:
+        """The picked parts into a file you choose. {"ok": False} without an error: closed."""
+        path = self._pick_backup(self._backup.file_name())
+        if not path:
+            return {"ok": False}
+        return self._backup.save(Path(path), list(picked or ()), list(secrets or ()))
+
+    def backup_look(self) -> dict:
+        """You choose a backup: what's in it."""
+        path = self._pick_backup()
+        return self._backup.look(Path(path)) if path else {"ok": False}
+
+    def backup_load(self, picked=(), replace=False) -> dict:
+        """The picked parts of the backup that was looked at."""
+        return self._backup.load(list(picked or ()), bool(replace))
+
+    def _pick_backup(self, save_as: str = "") -> str:
+        if self._window is None or not hasattr(self._window, "pick_backup"):
+            return ""
+        return self._window.pick_backup(save_as)
 
     def page_shown(self, name: str = "codoh") -> None:
         self._manager.page_open = str(name or "codoh") == "codoh"

@@ -224,5 +224,64 @@ def delete(app_dir: Path, theme_id: str) -> dict:
     return {"ok": True}
 
 
+# ----- a backup (codoh/backup.py) -----
+
+# A theme from someone else may style the window, not fetch things from the internet.
+_FETCHES = re.compile(r"@import|url\s*\(\s*[\"']?\s*(?!data:|#)|\\", re.I)
+
+
+def kept(app_dir: Path) -> dict[str, dict[str, str]]:
+    """{folder: {file: what's in it}} of every theme."""
+    base, found = Path(app_dir) / FOLDER, {}
+    for sub in sorted(base.iterdir()) if base.is_dir() else ():
+        if sub.is_dir() and _SLUG.fullmatch(sub.name):
+            files = {n: sub / n for n in ("theme.json", "theme.css")}
+            found[sub.name] = {n: read_text(p) for n, p in files.items() if p.is_file()}
+    return found
+
+
+def for_backup(app_dir: Path) -> list[dict]:
+    """Your themes, whole."""
+    themes = []
+    for slug, files in kept(app_dir).items():
+        try:
+            raw = json.loads(files.get("theme.json") or "")
+        except ValueError:
+            continue
+        if _clean(raw, slug, "") is not None:
+            css = files.get("theme.css", "")
+            themes.append({"slug": slug, "name": str(raw.get("name") or slug), "colours": raw,
+                           "css": css})  # fmt: skip
+    return themes
+
+
+def put(app_dir: Path, theme: dict) -> bool:
+    """A theme of a backup, in the folder it had (the settings name it). False: it isn't one."""
+    slug, raw, css = str(theme.get("slug") or ""), theme.get("colours"), theme.get("css")
+    if not _SLUG.fullmatch(slug) or not isinstance(raw, dict):
+        return False
+    css = css if isinstance(css, str) and not _FETCHES.search(css) else ""
+    if _clean(raw, slug, css) is None:
+        return False
+    folder = root(app_dir) / slug
+    folder.mkdir(exist_ok=True)
+    text = json.dumps(raw, indent=2, ensure_ascii=False) + "\n"
+    (folder / "theme.json").write_text(text, encoding="utf-8")
+    (folder / "theme.css").write_text(css, encoding="utf-8")
+    return True
+
+
+def put_back(app_dir: Path, before: dict[str, dict[str, str]]) -> bool:
+    """The themes as `kept` had them."""
+    base = Path(app_dir) / FOLDER
+    for slug in kept(app_dir).keys() - before.keys():
+        shutil.rmtree(base / slug, ignore_errors=True)
+    for slug, files in before.items():
+        for name, text in files.items():
+            (base / slug).mkdir(parents=True, exist_ok=True)
+            (base / slug / name).write_text(text, encoding="utf-8")
+    return True
+
+
 def is_custom(theme: str) -> bool:
     return str(theme or "").startswith(PREFIX)

@@ -421,6 +421,22 @@ const Bridge = (() => {
         return got;
       },
       shortcuts_rest: async () => true,
+      backup_offer: async () => [
+        { id: "settings", title: "Settings", count: 60, ticked: true, note: "", secrets: [] },
+        { id: "trust", title: "What Abdoh may do", count: 14, ticked: true, note: "", secrets: [] },
+        { id: "commands", title: "Commands", count: 8, ticked: true, note: "", secrets: ["Sign in to the router"] },
+        { id: "modes", title: "Modes", count: 4, ticked: true, note: "", secrets: [] },
+        { id: "layout", title: "Layout and look", count: 3, ticked: true, note: "", secrets: [] },
+        { id: "memory", title: "Memory", count: 12, ticked: false, note: "What Abdoh remembers about you: private.", secrets: [] },
+      ],
+      backup_save: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Abdoh backup 2026-12-25.zip" }),
+      backup_look: async () => ({ ok: true, name: "Abdoh backup 2026-12-20.zip", made: "2026-12-20T10:12", version: "0.25.0", parts: [
+        { id: "settings", title: "Settings", count: 60, names: [], ticked: true, warn: "" },
+        { id: "trust", title: "What Abdoh may do", count: 14, names: [], ticked: false, warn: "Abdoh may then do more: Run programs and commands on this computer: on." },
+        { id: "commands", title: "Commands", count: 8, names: ["Good morning", "Work music", "Tidy desk", "Open the mail", "Lights off", "Gym", "Backup"], ticked: true, warn: "3 commands start programs: Good morning, Tidy desk, Backup." },
+        { id: "modes", title: "Modes", count: 4, names: ["Work", "Movie", "Sleep", "Gaming"], ticked: true, warn: "" },
+      ] }),
+      backup_load: async (picked) => ({ ok: true, undo: "demo", problems: [], done: picked.map((id) => ({ id, title: { commands: "Commands", modes: "Modes", settings: "Settings" }[id], count: 3 })) }),
       boot: async () => ({
         shortcuts: demoKeys, layout: demoLayout, version: "0.24.1", platform: "win32", demo: true, settings,
         state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, wake_call: params.get("demo") === "wake" ? { id: "w1", title: "Wake-up call", text: "Good morning! It's 7 AM. Time to get up. Say “I'm up”, or “ten more minutes”.", snooze: true, round: 1, check: false } : null, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },

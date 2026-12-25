@@ -189,6 +189,12 @@ class Memory:
         self._write(entries)
         return changed
 
+    def put_all(self, entries: list[Entry]) -> None:
+        """These from now on (a backup)."""
+        if len(entries) > MAX_ENTRIES or size(entries) > MAX_CHARS:
+            raise MemoryChangeError(FULL)
+        self._write(entries)
+
     def _write(self, entries: list[Entry]) -> None:
         items = [e.as_item() for e in entries]
         body = yaml.safe_dump(items, sort_keys=False, allow_unicode=True, width=96)

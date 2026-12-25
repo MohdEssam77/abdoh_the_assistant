@@ -1480,6 +1480,20 @@ sign: Ctrl+Alt+Q is @ there. By voice: "change the shortcut for the terminal to 
 shortcut for the side panel?", "undo that". Only what you changed is kept, in `shortcuts.json` beside
 the settings (the hotkey to talk stays in `config.yaml`).
 
+### Backup
+
+Settings → General → **Backup** in both apps puts what you set up in one file: **Save…**, tick what
+goes in, choose where. In Abdoh that's the settings, what Abdoh may do, commands, modes, roles, the
+layout and look, shortcuts and routines (and the memory, when you tick it); in Codoh the settings, your
+themes, layout and shortcuts, not the chats. **Never in it:** API keys and anything else of `.env`,
+sign-ins, paired phones and computers, and folders of this PC. A command that looks like it holds a
+password is shown and stays out unless you tick it.
+
+**Load…** shows what's in a file first. **Add** brings what's missing and keeps yours, **Replace** makes
+it as in the file. It says which commands start programs. What lets Abdoh or an agent do more has a tick
+of its own, off, and routines that change things by themselves come in paused. **Undo** takes it all
+back, and what you had before is also in the `backups` folder (the last three).
+
 ### Your look
 
 **Customize** (at the bottom of the sidebar, or **Ctrl+Shift+E**) opens a bar under the window.

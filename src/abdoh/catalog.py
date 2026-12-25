@@ -1035,7 +1035,7 @@ FEATURES: list[dict] = [
         "id": "shortcuts",
         "section": "abdoh",
         "title": "Your shortcuts",
-        "icon": "wrench",
+        "icon": "keyboard",
         "line": "Every key in one list. Change one by pressing the new keys.",
         "what": "The list has every shortcut of the window, and the hotkey to talk from any app. New "
         "keys work at once. When they're taken, Abdoh says by what and asks. ↺ brings the usual "
@@ -1048,6 +1048,20 @@ FEATURES: list[dict] = [
         "steps": ["Press Ctrl+/.", "Press Change, then the new keys."],
         "where": {"page": "settings", "label": "Settings → Shortcuts"},
         "tips": ["Codoh has the same list, also with Ctrl+/."],
+    },
+    {
+        "id": "backup",
+        "section": "abdoh",
+        "title": "Backup",
+        "icon": "file",
+        "line": "Everything you set up, in one file.",
+        "what": "Settings, commands, modes, roles, your layout, shortcuts and routines go into one "
+        "file, for another computer or just in case. Your memory only when you tick it; keys and "
+        "sign-ins never. Loading shows what's in a file first, and Undo takes it back.",
+        "say": ["How do I move my settings to another computer?"],
+        "steps": ["Open Settings, General.", "Press Save… or Load… beside Backup."],
+        "where": {"page": "settings", "label": "Settings → General → Backup"},
+        "tips": ["Codoh has its own backup, in its Settings, General."],
     },
     {
         "id": "find-setting",

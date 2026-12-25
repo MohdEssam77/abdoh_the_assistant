@@ -254,6 +254,11 @@ class CommandsStore:
         items.insert(at, item)
         self._write(items)
 
+    def put_all(self, items: list[dict]) -> None:
+        """These from now on (a backup)."""
+        self._commands()  # a file with a mistake of yours in it isn't written over
+        self._write([_item(c) for c in parse_commands(items)])
+
     def _write(self, items: list[dict]) -> None:
         text = dump(items)
         if [_item(c) for c in parse_commands(yaml.safe_load(text))] != items:

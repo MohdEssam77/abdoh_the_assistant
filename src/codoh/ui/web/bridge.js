@@ -1132,6 +1132,18 @@ function demoRoute(chat, text, route) {
     async shortcuts() { return demoKeys; },
     async shortcut_set(id, keys, sure) { return demoShortcut(id, keys, sure); },
     async shortcuts_rest() { return true; },
+      backup_offer: async () => [
+        { id: "settings", title: "Settings", count: 30, ticked: true, note: "", secrets: [] },
+        { id: "shortcuts", title: "Shortcuts", count: 2, ticked: true, note: "", secrets: [] },
+      ],
+      backup_save: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Codoh backup 2026-12-25.zip" }),
+      backup_look: async () => ({ ok: true, name: "Codoh backup 2026-12-20.zip", made: "2026-12-20T10:12", version: "0.25.0", parts: [
+        { id: "settings", title: "Settings", count: 30, names: [], ticked: true, warn: "" },
+        { id: "trust", title: "What agents may do in new chats", count: 2, names: [], ticked: false, warn: "Agents may then do more: new chats start with Full access." },
+        { id: "themes", title: "Your themes", count: 1, names: ["Forest"], ticked: true, warn: "" },
+      ] }),
+      backup_load: async (picked) => ({ ok: true, undo: "demo", problems: [], done: picked.map((id) => ({ id, title: { settings: "Settings", themes: "Your themes" }[id], count: 3 })) }),
+      backup_undo: async () => ({ ok: true }),
     text_size: async (by) => {
       const sizes = [80, 90, 100, 110, 125, 150, 175], now = Number(((demoLayout.places.look || {}).options || {}).text) || 100;
       const next = !by ? 100 : by > 0 ? sizes.find((z) => z > now) || now : sizes.filter((z) => z < now).pop() || now;

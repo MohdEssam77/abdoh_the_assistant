@@ -15,6 +15,8 @@ from abdoh_core.web import SHARED_WEB_DIR
 from abdoh_core.webview_util import (
     LocalAssetServer,
     apply_window_theme,
+    ask_for_zip,
+    ask_where_to_save,
     forget_answered,
     forget_old_page,
     own_window_focused,
@@ -234,6 +236,12 @@ class CodohWindow:
         kind = dialogs.FOLDER if dialogs else self._webview.FOLDER_DIALOG
         chosen = self.window.create_file_dialog(kind)
         return str(chosen[0]) if chosen else None
+
+    def pick_backup(self, save_as: str = "") -> str:
+        """Where to save a backup with that name, or which one to load; "" when closed."""
+        if save_as:
+            return ask_where_to_save(self._webview, self.window, save_as)
+        return ask_for_zip(self._webview, self.window)
 
     def pick_files(self, directory: str = "", allow_multiple: bool = True) -> list[str]:
         dialogs = getattr(self._webview, "FileDialog", None)

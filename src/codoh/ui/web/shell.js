@@ -245,6 +245,16 @@ function openSettings(tab = "ai") {
 }
 window.openCodohSettings = openSettings;
 
+/* A toast with Undo, for what can be taken back. */
+function undoToast(text, undo) {
+  const host = $("#toasts");
+  if (!host) return;
+  const node = el("div", { class: "toast with-action" }, el("span", {}, text),
+    el("button", { class: "btn small", type: "button", onclick: () => { node.remove(); undo(); } }, "Undo"));
+  host.append(node);
+  setTimeout(() => node.remove(), 9000);
+}
+
 /* Your layout changed (arranging, by voice): what shows it is drawn again. */
 /* The text size, kept with your layout: the window's own zoom (ABDOH_EPIC_27.md). */
 const textPercent = () => Number((Arrange.value("look").options || {}).text) || 100;

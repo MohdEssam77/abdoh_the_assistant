@@ -40,3 +40,16 @@
 .keys-line .keys-x { min-width: 32px; padding-inline: 8px; background: none; border-color: transparent; box-shadow: none; color: var(--muted); }
 .keys-line .keys-x:hover { background: var(--accent-soft); color: var(--text); }
 .keys-none { color: var(--muted); }
+
+/* ----- a backup (backup.js) ----- */
+.bk-parts { display: grid; gap: 2px; margin: 12px 0; }
+.bk-part { display: flex; align-items: flex-start; gap: 12px; padding: 9px 12px; border-radius: calc(12px * var(--round, 1)); cursor: pointer; }
+.bk-part:hover { background: var(--hover); }
+.bk-part > input { flex: none; width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--accent); }
+.bk-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bk-words b { font-weight: 600; font-size: 14px; }
+.bk-words small { color: var(--muted); font-size: 12.5px; }
+.bk-words small.bk-warn { color: var(--warn); }
+.bk-how { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bk-how .bk-part { box-shadow: inset 0 0 0 1px var(--border); }
+.bk-how .bk-part:has(:checked) { box-shadow: inset 0 0 0 2px var(--accent); }

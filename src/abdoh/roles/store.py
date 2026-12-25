@@ -159,6 +159,12 @@ class RoleStore:
         items.insert(at, item)
         self._write(items)
 
+    def put_all(self, items: list[dict]) -> None:
+        """These from now on (a backup)."""
+        self._items()  # a file with a mistake of yours in it isn't written over
+        parse_roles(items)
+        self._write(items)
+
     def _write(self, items: list[dict]) -> None:
         text = dump(items)
         parse_roles(yaml.safe_load(text))  # what's written must read back

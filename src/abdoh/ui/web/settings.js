@@ -1035,6 +1035,10 @@
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => call("open_folder", "data") }, "Open data folder"),
           el("button", { class: "btn small", onclick: () => call("open_folder", "logs") }, "Open logs"))),
+      row("Backup", "What you set up here in one file: settings, commands, modes, roles and more. Never keys or passwords.",
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn small", onclick: () => need("backup.js").then(() => Backup.save()) }, "Save…"),
+          el("button", { class: "btn small", onclick: () => need("backup.js").then(() => Backup.load({ loaded: () => settingChanged(null), undo: (id) => id })) }, "Load…"))),
       row("Your layout", "Pages, cards and lists as you arranged them (the Customize buttons).",
         el("button", { class: "btn small", disabled: !Arrange.any(), onclick: async (e) => {
           const button = e.currentTarget;
@@ -1063,7 +1067,7 @@
     "Voice replies": "speak talk sound mute silent", "Wake words": "hey abdoh name", "Languages you speak to Abdoh": "german arabic english",
     "Windows volume": "loud quiet microphone level", "Use the graphics card": "gpu", "Draw on your screen": "ink pen",
     "Use Abdoh from your phone": "mobile iphone android tailscale", "Your email": "mail gmail outlook imap", "Google Calendar": "events appointments",
-    "Desk lamp": "light bulb", "First-start setup": "wizard tutorial", "Your layout": "customize arrange reset",
+    "Desk lamp": "light bulb", "First-start setup": "wizard tutorial", "Your layout": "customize arrange reset", "Backup": "export import transfer new computer save load",
   };
   const finder = Find.field({
     label: "Search settings",

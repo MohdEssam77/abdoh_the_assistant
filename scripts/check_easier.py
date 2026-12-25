@@ -326,4 +326,47 @@ async def check_shortcuts(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return found
 
 
-CHECKS = [check_text_size, check_shortcuts, check_keys, check_settings_search, check_undo]
+async def check_backup(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Saving and loading a backup, from the row in Settings: what holds a password or lets the
+    app do more isn't ticked by itself."""
+    found: list[str] = []
+    ticked = "[...document.querySelectorAll('.bk-part > input:checked')].map((i) => i.value)"
+
+    async def go(page, app: str, row, save: list[str], load: list[str]) -> None:
+        await row.get_by_role("button", name="Save…").click()
+        await page.locator(".bk-parts").first.wait_for()
+        if (now := await page.evaluate(ticked)) != save:
+            found.append(f"{app}'s backup: ticked by itself to save: {now}")
+        await page.locator(".modal-foot").last.get_by_role("button", name="Save…").click()
+        await page.locator(".toast", has_text="Saved: ").first.wait_for(timeout=3000)
+        await row.get_by_role("button", name="Load…").click()
+        await page.locator(".bk-how").wait_for()
+        if (now := await page.evaluate(ticked)) != load:
+            found.append(f"{app}'s backup: ticked by itself to load: {now}")
+        await page.locator(".modal-foot").last.get_by_role("button", name="Load").click()
+        toast = page.locator(".toast", has_text="Loaded: ")
+        await toast.wait_for(timeout=3000)
+        await toast.get_by_role("button", name="Undo").click()
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=settings", found, "Abdoh")
+        row = page.locator("#settings-content .row", has_text="What you set up here in one file")
+        await go(page, "Abdoh", row, ["settings", "trust", "commands", "modes", "layout"],
+                 ["settings", "commands", "modes", "add"])  # fmt: skip
+        await context.close()
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        await page.evaluate("window.openCodohSettings('general')")
+        row = page.locator(".st-content .row", has_text="What you set up here in one file")
+        await go(page, "Codoh", row, ["settings", "shortcuts"], ["settings", "themes", "add"])
+        await context.close()
+    return found
+
+
+CHECKS = [
+    check_text_size,
+    check_backup,
+    check_shortcuts,
+    check_keys,
+    check_settings_search,
+    check_undo,
+]

@@ -1024,6 +1024,7 @@
         })
       ),
       textSizeRow(),
+      backupRow(),
       updateRow(info, settings, upd)
     );
 
@@ -1040,6 +1041,17 @@
         el("button", { class: "btn small", type: "button", "aria-label": "Smaller", onclick: () => by(-1) }, "−"), now,
         el("button", { class: "btn small", type: "button", "aria-label": "Bigger", onclick: () => by(1) }, "+")));
   }
+  /* What you set up here, in one file (ABDOH_EPIC_27.md). */
+  function backupRow() {
+    const loaded = async () => { App.settings = (await call("get_settings")) || App.settings; if (state.dialog) { await refreshData(); renderTab(); } };
+    const undo = (id) => async () => { const got = await call("backup_undo", id); await loaded(); return got; };
+    return el("div", { class: "row" },
+      el("div", { class: "label" }, el("b", {}, "Backup"), el("small", {}, "What you set up here in one file: settings, themes, layout and shortcuts. Never keys, passwords or chats.")),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn small", type: "button", onclick: () => need("backup.js").then(() => Backup.save()) }, "Save…"),
+        el("button", { class: "btn small", type: "button", onclick: () => need("backup.js").then(() => Backup.load({ loaded, undo })) }, "Load…")));
+  }
+
   function layoutChanged() {
     renderTabsBar();
     for (const now of document.querySelectorAll(".st-zoom")) now.textContent = `${textPercent()} %`;
@@ -1174,7 +1186,7 @@
     "Look for updates": "version new", "Link a computer": "laptop pc", "Follow Windows": "system light dark", "Voice engine": "piper speak off",
     "Your themes": "colours dark light make", "Ask your AI": "change codoh mods", "Tailscale HTTPS share": "phone network", "Link with Abdoh": "bridge assistant",
     "Shortcuts": "keyboard keys hotkey", "Text size": "zoom font bigger smaller larger letters",
-    "Recently deleted": "trash bin restore undo chats back",
+    "Backup": "export import transfer new computer save load", "Recently deleted": "trash bin restore undo chats back",
   };
 
   /* Everything there is to find. The open tab first; the others are drawn once, off the page, one

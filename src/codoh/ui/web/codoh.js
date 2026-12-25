@@ -3616,15 +3616,6 @@
     const dialog = openModal({ title: "Edit from here", body, actions: [cancel, el("span", { class: "spacer" }), keep, take].filter(Boolean) });
   }
 
-  function undoToast(text, undo) {
-    const host = $("#toasts");
-    if (!host) return;
-    const node = el("div", { class: "toast with-action" }, el("span", {}, text),
-      el("button", { class: "btn small", type: "button", onclick: () => { node.remove(); undo(); } }, "Undo"));
-    host.append(node);
-    setTimeout(() => node.remove(), 9000);
-  }
-
   /* ---------- Skills (story 308) ---------- */
 
   const SKILL_SCOPES = { project: "This project", user: "Every project", other: "Elsewhere" };
