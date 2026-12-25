@@ -578,6 +578,28 @@ FEATURES: list[dict] = [
         ],
     },
     {
+        "id": "give-files",
+        "section": "claude",
+        "title": "Give it a file",
+        "icon": "file",
+        "line": "Drop a file or paste a picture, and ask about it.",
+        "what": "The clip in the message box chooses files, or drop them anywhere in the window, or "
+        "paste a picture. Then say what to do: sum it up, translate it, compare two offers. Up to "
+        "ten at once. Keys and sign-in files are refused.",
+        "say": [
+            "Sum this up in five lines",
+            "Which of these two offers is cheaper?",
+            "Translate this letter and write an answer",
+        ],
+        "steps": ["Drop a file on the window.", "Write what Abdoh should do, and press Enter."],
+        "where": {"page": "home", "label": "Home → the message box"},
+        "needs": "tools",
+        "setting": "claude.allow_files",
+        "tips": [
+            "Shift+Enter makes a new line. ↑ in the empty box brings back what you asked before.",
+        ],
+    },
+    {
         "id": "files",
         "section": "claude",
         "title": "Your files, Gmail and Calendar",

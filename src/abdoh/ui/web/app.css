@@ -547,10 +547,10 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 .talk[data-state="hearing"]::after { animation-delay: 0.8s; }
 .talk[data-state="busy"] { background: var(--panel-2); color: var(--danger); box-shadow: none; }
 @keyframes ring { from { opacity: 0.8; transform: scale(1); } to { opacity: 0; transform: scale(1.55); } }
-.input-wrap { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 6px; padding: 4px 2px 4px 8px; }
+.input-wrap { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; padding: 4px 2px 4px 8px; }
 /* one line, and as many as you write up to eight: the browser's own (no script for each key) */
 .input-wrap textarea {
-  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 12px 0; font: inherit; font-size: 15.5px; line-height: 22px;
+  flex: 1 1 0; min-width: 0; width: 0; border: 0; outline: 0; background: transparent; padding: 12px 0; font: inherit; font-size: 15.5px; line-height: 22px;
   color: inherit; resize: none; field-sizing: content; min-height: 46px; max-height: 200px;
 }
 .input-wrap textarea::placeholder { color: var(--faint); }
@@ -558,6 +558,24 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
   width: 46px; height: 46px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--accent); color: var(--on-accent);
   cursor: pointer; transition: transform 0.15s, background 0.15s, color 0.15s;
 }
+.clip {
+  width: 40px; height: 46px; flex: none; border: 0; display: grid; place-items: center; background: none; color: var(--faint); cursor: pointer;
+  border-radius: calc(14px * var(--round)); transition: color 0.15s;
+}
+.clip:hover { color: var(--text); }
+.clip svg { width: 19px; height: 19px; }
+.composer-inner.drop { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.box-files { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 4px 0 0; }
+.box-files[hidden] { display: none; }
+.box-file {
+  display: flex; align-items: center; gap: 8px; max-width: 240px; min-height: 38px; padding: 4px 4px 4px 10px; font-size: 13px;
+  border-radius: calc(12px * var(--round)); background: var(--panel-2);
+}
+.box-file img { width: 30px; height: 30px; margin-left: -5px; object-fit: cover; border-radius: calc(8px * var(--round)); }
+.box-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.box-file small { color: var(--muted); flex: none; }
+.box-file button { width: 28px; height: 28px; flex: none; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 17px; line-height: 1; }
+.box-file button:hover { color: var(--text); }
 .send:hover:not(:disabled) { transform: scale(1.05); }
 .send:disabled { background: transparent; color: var(--faint); cursor: default; }
 .send svg { width: 18px; height: 18px; }

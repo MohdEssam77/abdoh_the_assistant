@@ -192,6 +192,18 @@ back to its old, simple window.
 small quick waves while it thinks, green while it talks, and flat while it's paused. What you
 said is gold in the conversation too.
 
+### The message box
+
+**Enter** sends, **Shift+Enter** makes a new line, and the box grows to eight lines (what you paste keeps
+its lines). In an empty box **↑** brings back what you asked before, **↓** goes forward again. What you
+typed and didn't send is still there after a restart.
+
+**Files go with a message:** the clip chooses them, or drop them anywhere in the window, or paste a
+picture; then say what Abdoh should do with them. Ten at most. A file chosen with the clip stays where
+it is. What you drop or paste (25 MB at most), and a file outside the folders Abdoh may use, is copied to
+Downloads › **Sent to Abdoh** first. Keys, sign-in files and Abdoh's own files are refused, and it needs
+**Permissions → Work with your files**. Click a file in the conversation to open it.
+
 ### Talking with Abdoh
 
 - **Say the wake word and keep going**: "Hey Abdoh, what's the weather tomorrow?" A soft chime

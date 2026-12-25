@@ -445,7 +445,13 @@ const Bridge = (() => {
         for (const end = Date.now() + (wait || 0) * 1000; !queue.length && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
         return queue.splice(0);
       },
-      send: async (text) => {
+      attach_pick: async () => ({ ok: true, files: [{ path: "C:\\Users\\mo\\Documents\\Offer.pdf", name: "Offer.pdf", size: 284512, kind: "pdf" },
+        { path: "C:\\Users\\mo\\Pictures\\receipt.png", name: "receipt.png", size: 912004, kind: "image", picture: MUG }], error: "" }),
+      attach_data: async (name, data) => ({ ok: true, files: [{ path: `C:\\Users\\mo\\Downloads\\Sent to Abdoh\\${name}`, name, size: Math.round(data.length * 0.75),
+        kind: /^data:image/.test(data) ? "image" : "file", picture: /^data:image/.test(data) ? data : "" }] }),
+      open_sent: async () => ({ ok: true }),
+      send: async (text, files) => {
+        if (files && files.length) text += ` [sent ${files.map((f) => f.split("\\").pop()).join(", ")}]`;
         push("history", `You: ${text}`);
         push("status", "Thinking...");
         const key = /time/i.test(text) ? "time" : /timer/i.test(text) ? "timer" : null;

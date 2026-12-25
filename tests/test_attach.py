@@ -153,3 +153,36 @@ def test_the_window_sends_files_by_path(tmp_path, home, monkeypatch):
     two.unlink()
     assert "isn't there" in api.send("again", [str(two)])["error"]
     assert bus.next_request(0) is None
+
+
+def test_the_clip_a_drop_and_opening_a_sent_file(tmp_path, home, monkeypatch):
+    monkeypatch.setattr(attach, "roots", lambda *_: [tmp_path])
+    monkeypatch.setattr(attach, "copies_folder", lambda *_: tmp_path / attach.FOLDER)
+    good, key = tmp_path / "offer.pdf", tmp_path / "id_rsa"
+    good.write_bytes(b"%PDF")
+    key.write_text("secret")
+
+    class Window:
+        chosen = [str(good), str(key)]
+
+        def pick_files(self):
+            return self.chosen
+
+    opened = []
+    cfg = config(tmp_path)
+    api = AppApi(Bus(), None, cfg, window=Window(), open_path=opened.append)
+    monkeypatch.setattr(api, "_config", lambda: cfg)
+    monkeypatch.setattr(api, "_reveal_path", lambda path: opened.append(("folder", path)))
+    got = api.attach_pick()
+    assert [f["name"] for f in got["files"]] == ["offer.pdf"] and "id_rsa" in got["error"]
+    Window.chosen = []  # closed without choosing
+    assert api.attach_pick() == {"ok": True, "files": [], "error": ""}
+    dropped = api.attach_data("notes.txt", data_url(b"hello"))["files"][0]
+    assert Path(dropped["path"]).read_bytes() == b"hello" and dropped["size"] == 5
+    assert "won't take it" in api.attach_data(".env", data_url(b"x"))["error"]
+    assert api.open_sent("offer.pdf")["ok"] is False  # not sent yet
+    api.send("read it", [str(good), dropped["path"]])
+    assert api.open_sent("offer.pdf")["ok"] and api.open_sent("notes.txt", True)["ok"]
+    assert opened == [str(good.resolve()), ("folder", Path(dropped["path"]).resolve())]
+    good.unlink()
+    assert "isn't there" in api.open_sent("offer.pdf")["error"]

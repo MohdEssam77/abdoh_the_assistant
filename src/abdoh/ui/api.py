@@ -264,6 +264,7 @@ def _open_path(target) -> None:
 UPDATE_CLOSE_SECONDS = 2.0
 MAIL_GONE = "That email isn't kept any more: ask me to show it again."
 PHONE_FILE_GONE = "That file isn't in Downloads › From your phone any more."
+SENT_FILE_GONE = "That file isn't there any more."
 AI_PICTURE_GONE = "That picture isn't in Pictures › Abdoh any more."
 # Edge made no PDF: the page opens the print dialog instead.
 PRINT_INSTEAD = " I opened the print dialog instead: pick Microsoft Print to PDF."
@@ -462,6 +463,28 @@ class AppApi:
         shown = f"[sent {', '.join(self._sent_name(path) for path in given)}]"
         self._bus.request("text", {"text": f"{text} {shown}", "files": [str(p) for p in given]})
         return True
+
+    def attach_pick(self) -> dict:
+        """The clip: files chosen in Windows' picker, for the message box. Only their paths."""
+        from abdoh.attach import MOST, FileProblem, give, view
+
+        chosen = self._window.pick_files() if self._window is not None else []
+        files, problems = [], []
+        for path in chosen[:MOST]:
+            try:
+                files.append(view(give(path, self._config())))
+            except (FileProblem, OSError) as e:
+                problems.append(str(e))
+        return {"ok": not problems, "files": files, "error": " ".join(problems)}
+
+    def attach_data(self, name, data) -> dict:
+        """A file dropped or pasted into the page (`data`: a data: URL)."""
+        from abdoh.attach import FileProblem, save, view
+
+        try:
+            return {"ok": True, "files": [view(save(str(name or ""), data, self._config()))]}
+        except (FileProblem, OSError) as e:
+            return {"ok": False, "files": [], "error": str(e)}
 
     def _sent_name(self, path: Path) -> str:
         """How the conversation names a file you sent; `open_sent` finds it by that. Another
@@ -1239,6 +1262,18 @@ class AppApi:
         if self._window is None:
             return None
         return self._window.pick_folder()
+
+    def open_sent(self, name, folder=False) -> dict:
+        """Open a file you sent from the window (its name in the conversation), or show it in
+        its folder."""
+        path = self._sent.get(str(name or ""))
+        if path is None or not path.is_file():
+            return {"ok": False, "error": SENT_FILE_GONE}
+        if folder:
+            self._reveal_path(path)
+        else:
+            self._open_path(str(path))
+        return {"ok": True}
 
     def _phone_file(self, name) -> Path | None:
         """A file the phone sent (in Downloads › From your phone), by its name, or None."""

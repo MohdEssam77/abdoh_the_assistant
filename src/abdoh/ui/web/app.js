@@ -1014,15 +1014,17 @@ function addHistory(line) {
   const phone = !!match && match[1] === "You (phone)";  // asked from your phone (abdoh/phone)
   const text = match ? match[2] : line;
   if (!text.trim()) return;
-  if (who === "you" && !phone) Box.heard(text);
   $("#chat-empty").hidden = true;
-  // "... [sent IMG_5632.png]": files the phone sent, on this computer now: open them from here
-  const sent = phone ? /^([\s\S]*?)\s*\[sent (.+)\]$/.exec(text) : null;
+  // "... [sent IMG_5632.png]": files the phone sent, on this computer now, or the ones you gave
+  // in the message box: open them from here
+  const sent = who === "you" ? /^([\s\S]*?)\s*\[sent (.+)\]$/.exec(text) : null;
+  if (who === "you" && !phone) Box.heard(sent ? sent[1] : text);
+  const open = (name, folder) => (phone ? phoneFile(folder ? "show_phone_file" : "open_phone_file", name) : phoneFile("open_sent", name, folder));
   const bubble = el("div", { class: "bubble" }, sent ? sent[1] : text);
   if (sent) {
     bubble.append(el("div", { class: "sent-files" }, sent[2].split(", ").map((name) => el("span", { class: "sent-file" },
-      el("button", { class: "sent-open", type: "button", title: "Open it", onclick: () => phoneFile("open_phone_file", name) }, `📎 ${name}`),
-      el("button", { class: "sent-folder", type: "button", onclick: () => phoneFile("show_phone_file", name) }, "Show in folder")))));
+      el("button", { class: "sent-open", type: "button", title: "Open it", onclick: () => open(name, false) }, `📎 ${name}`),
+      el("button", { class: "sent-folder", type: "button", onclick: () => open(name, true) }, "Show in folder")))));
   }
   if (phone) bubble.prepend(el("span", { class: "from-phone", title: "Asked from your phone" }, "Phone"));
   const message = el("div", { class: `msg ${who}` }, who === "abdoh" ? avatar() : null, bubble);
@@ -1098,9 +1100,9 @@ function goTo(target) {
   setTimeout(() => target.classList.remove("lit"), 2600);
 }
 
-/* A file the phone sent: open it, or show it in its folder. */
-async function phoneFile(how, name) {
-  const result = await call(how, name);
+/* A file sent with a message: open it, or show it in its folder. */
+async function phoneFile(how, ...what) {
+  const result = await call(how, ...what);
   if (result && !result.ok) toast(result.error, true);
 }
 
@@ -1607,15 +1609,19 @@ document.addEventListener("visibilitychange", () => {  // opened: what came mean
 
 /* ---------- what you do ---------- */
 
-async function sendText(text) {
+async function sendText(text, files = []) {
   text = text.trim();
-  if (!text) return;
-  await call("send", text);
+  if (!text) return true;
+  return files.length ? call("send", text, files.map((f) => f.path)) : call("send", text);
 }
 
 /* The message box (story 353): what you typed and didn't send is there again after a restart,
-   and ↑ in the empty box brings back what you asked before. */
+   and ↑ in the empty box brings back what you asked before. Files go with it: chosen with the
+   clip, dropped anywhere in the window, or pasted. */
 const Box = {
+  MOST: 10,
+  BYTES: 25 * 1024 * 1024,  // of a dropped or pasted file; the clip takes any
+  files: [],  // [{path, name, size, kind, picture?}]
   drafts: CodohReplies.drafts("abdoh.draft", 1),
   said: [],  // what you asked, the oldest first: typed or said, here
   timer: 0,
@@ -1637,7 +1643,99 @@ const Box = {
   keep() {
     clearTimeout(this.timer);
     this.timer = 0;
-    this.drafts.keep("home", this.typed());
+    this.drafts.keep("home", this.typed(), this.files);
+  },
+
+  /* ----- files ----- */
+
+  add(files) {
+    const fresh = (files || []).filter((f) => !this.files.some((had) => had.path === f.path));
+    if (this.files.length + fresh.length > this.MOST) toast(`At most ${this.MOST} files with one message.`, true);
+    this.files = [...this.files, ...fresh].slice(0, this.MOST);
+    this.drawFiles();
+    this.changed();
+  },
+
+  drawFiles() {
+    const row = $("#prompt-files");
+    row.hidden = !this.files.length;
+    row.replaceChildren(...this.files.map((file) => el("div", { class: "box-file", title: file.name },
+      file.picture ? el("img", { src: file.picture, alt: "" }) : null,
+      el("span", {}, file.name), el("small", {}, fileSize(file.size)),
+      el("button", { type: "button", "aria-label": `Leave out ${file.name}`, onclick: () => {
+        this.files = this.files.filter((f) => f !== file);
+        this.drawFiles();
+        this.changed();
+        $("#prompt").focus();
+      } }, "×"))));
+    $("#prompt").placeholder = !this.files.length ? "Type a request…"
+      : `What should Abdoh do with ${this.files.length > 1 ? "them" : "it"}?`;
+  },
+
+  took(result) {
+    if (!result) return;
+    this.add(result.files);
+    if (result.error) toast(result.error, true);
+  },
+
+  async pick() {
+    this.took(await call("attach_pick"));
+    $("#prompt").focus();
+  },
+
+  /* Files that came into the page have no path: Abdoh keeps a copy (abdoh/attach.py). */
+  async take(list) {
+    for (const file of [...list].slice(0, this.MOST + 1 - this.files.length)) {
+      if (file.size > this.BYTES) { toast(`“${file.name}” is too big to drop or paste (25 MB at most). Use the clip for this one.`, true); continue; }
+      const data = await new Promise((done) => {
+        const reader = new FileReader();
+        reader.onload = () => done(reader.result);
+        reader.onerror = () => done("");  // a folder, or gone
+        reader.readAsDataURL(file);
+      });
+      if (data) this.took(await call("attach_data", file.name || "pasted", data));
+      else toast(`“${file.name}” couldn't be read. A folder can't be dropped: choose the files in it.`, true);
+    }
+    $("#prompt").focus();
+  },
+
+  async send() {
+    const text = this.typed(), files = this.files;
+    if (!text.trim()) return;
+    $("#prompt").value = "";
+    this.files = [];
+    if (files.length) this.drawFiles();
+    this.changed();
+    this.keep();
+    $("#prompt").focus();
+    const sent = await sendText(text, files);
+    if (!sent || sent.ok === false) {  // a file is gone, or Abdoh is: nothing is lost
+      this.put(this.typed() ? `${text}\n${this.typed()}` : text);
+      this.add(files);
+      if (sent && sent.error) toast(sent.error, true);
+    }
+  },
+
+  /* A file over the window: dropped anywhere, it's for Abdoh (it never opens over the page). */
+  bindFiles() {
+    const inner = $(".composer-inner");
+    const mine = (e) => !e.defaultPrevented && e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+    addEventListener("dragover", (e) => { if (mine(e)) { e.preventDefault(); inner.classList.add("drop"); } });
+    addEventListener("dragleave", (e) => { if (!e.relatedTarget) inner.classList.remove("drop"); });
+    addEventListener("drop", (e) => {
+      inner.classList.remove("drop");
+      if (!mine(e)) return;
+      e.preventDefault();
+      showPage("home");
+      this.take(e.dataTransfer.files);
+    });
+    $("#prompt").addEventListener("paste", (e) => {
+      const files = e.clipboardData ? [...e.clipboardData.files] : [];
+      if (!files.length || e.clipboardData.getData("text/plain")) return;  // Word and Excel add a picture of the text
+      e.preventDefault();
+      this.take(files);
+    });
+    $("#attach").addEventListener("click", () => this.pick());
   },
 
   heard(text) {
@@ -1650,8 +1748,12 @@ const recall = CodohReplies.recall({ list: () => [...Box.said].reverse(), typed:
 function bindHome() {
   const prompt = $("#prompt");
   const send = $("#send");
-  prompt.value = Box.drafts.get("home").text;
+  const draft = Box.drafts.get("home");
+  prompt.value = draft.text;
   send.disabled = !prompt.value.trim();
+  Box.files = draft.files;
+  if (Box.files.length) Box.drawFiles();
+  Box.bindFiles();
   prompt.addEventListener("input", () => Box.changed());
   addEventListener("pagehide", () => { if (Box.timer) Box.keep(); });  // closed right after the last word
   prompt.addEventListener("keydown", (e) => {
@@ -1661,14 +1763,7 @@ function bindHome() {
       send.click();
     }
   });
-  send.addEventListener("click", () => {
-    const text = prompt.value;
-    prompt.value = "";
-    send.disabled = true;
-    Box.keep();
-    sendText(text);
-    prompt.focus();
-  });
+  send.addEventListener("click", () => Box.send());
   $("#home-customize").innerHTML = Arrange.icon("arrange");
   $("#home-customize").addEventListener("click", customizeHome);
   $("#talk").addEventListener("click", () => {

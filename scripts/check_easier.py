@@ -400,6 +400,53 @@ async def check_message_box(browser, gate: asyncio.Semaphore, at: dict[str, str]
         if await page.locator("#send").is_disabled():
             wrong("what wasn't sent can't be sent after a restart")
         await context.close()
+
+        # files: the clip, dropped on any page, pasted, too big, taken out, kept and sent
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        await page.evaluate("""() => { window.sent = [];
+          App.api.send = async (...a) => { sent.push(a); return sent.length > 1
+            || { ok: false, error: "“Offer.pdf” isn't there any more." }; }; }""")
+        names = page.locator("#prompt-files .box-file span")
+        await page.click("#attach")
+        await page.evaluate("showPage('memory')")
+        drop = """([where, kind, name, size]) => {
+          const data = new DataTransfer();
+          const file = new File(["hello"], name, { type: "text/plain" });
+          if (size) Object.defineProperty(file, "size", { value: size });
+          data.items.add(file);
+          const event = kind === "paste"
+            ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })
+            : new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true });
+          if (size) Object.defineProperty(event, "dataTransfer",
+            { value: { types: ["Files"], files: [file] } });
+          return document.querySelector(where).dispatchEvent(event); }"""
+        if await page.evaluate(drop, ["#page-memory", "drop", "notes.txt", 0]):
+            wrong("a dropped file would open over the page")
+        await names.nth(2).wait_for()
+        if await page.evaluate("document.querySelector('.page.active').id") != "page-home":
+            wrong("a file dropped on another page doesn't show the message box")
+        await page.evaluate(drop, ["#prompt", "paste", "image.png", 0])
+        await names.nth(3).wait_for()
+        await page.evaluate(drop, ["#prompt", "drop", "film.mp4", 30_000_000])
+        if not await page.locator(".toast", has_text="Use the clip").count():
+            wrong("a file that's too big isn't said")
+        if not await page.locator("#send").is_disabled():
+            wrong("files without a word can be sent")
+        await page.click('[aria-label="Leave out notes.txt"]')
+        await page.fill("#prompt", "Sum these up")
+        await page.press("#prompt", "Enter")
+        await page.locator(".toast", has_text="isn't there any more").wait_for()
+        kept = [await page.locator("#prompt").input_value(), await names.all_inner_texts()]
+        if kept != ["Sum these up", ["Offer.pdf", "receipt.png", "image.png"]]:
+            wrong(f"after a message that couldn't go, the box has {kept}")
+        await page.press("#prompt", "Enter")
+        paths = await page.evaluate("sent[1][1].map((p) => p.split('\\\\').pop())")
+        if paths != ["Offer.pdf", "receipt.png", "image.png"] or await names.count():
+            wrong(f"sent {paths}, {await names.count()} files are still there")
+        await page.evaluate("addHistory('You: Sum these up [sent Offer.pdf, a.png]')")
+        if await page.locator(".msg.you").last.locator(".sent-open").count() != 2:
+            wrong("a message doesn't show its files")
+        await context.close()
     return found
 
 

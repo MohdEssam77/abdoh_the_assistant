@@ -84,8 +84,8 @@ def save(name: str, data: str, cfg, home: Path | None = None, folders: dict | No
     """A file dropped or pasted into the page (`data`: a data: URL), saved. Raises FileProblem."""
     if not cfg.claude.allow_files:
         raise FileProblem(FILES_OFF)
-    name = clean_name(name)
-    _refuse_secret(Path(name), cfg, home)
+    _refuse_secret(Path(str(name or "").replace("\\", "/").rsplit("/", 1)[-1]), cfg, home)
+    name = clean_name(name)  # (".env" would be "env" now)
     encoded = str(data or "").partition(",")[2]
     if len(encoded) // 4 * 3 > MAX_DATA + 3:
         raise FileProblem(TOO_BIG.format(name=name))
