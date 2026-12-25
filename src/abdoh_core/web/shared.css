@@ -14,3 +14,9 @@
 .find-row small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .find-none { margin: 10px 12px; color: var(--muted); }
 .find-field mark, .find-hit mark { background: none; color: var(--accent-text); font-weight: 700; }
+
+/* ----- a toast with a button: Undo ----- */
+.toast.with-action { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
+.toast.with-action { padding-right: 9px; }
+.toast.with-action .btn, .toast.with-action .btn:hover { background: color-mix(in srgb, var(--bg) 20%, transparent); border-color: transparent; color: var(--bg); box-shadow: none; }
+.toast.with-action .btn:hover { background: color-mix(in srgb, var(--bg) 32%, transparent); }
