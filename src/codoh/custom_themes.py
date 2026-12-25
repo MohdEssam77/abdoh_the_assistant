@@ -198,8 +198,8 @@ def create(app_dir: Path, name: str, start: dict | None = None) -> dict:
     raw = {
         "name": name,
         "dark": bool(colours.pop("dark", True)),
-        "bg": "#0f1117",
-        "accent": "#818cf8",
+        "bg": "#100f1c",
+        "accent": "#8f80ff",
     }
     raw.update(colours)
     (folder / "theme.json").write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
@@ -209,7 +209,7 @@ def create(app_dir: Path, name: str, start: dict | None = None) -> dict:
     theme = load(app_dir, slug)
     if theme is None:  # start had a bad colour: the defaults then
         (folder / "theme.json").write_text(
-            json.dumps({"name": name, "dark": True, "bg": "#0f1117", "accent": "#818cf8"}),
+            json.dumps({"name": name, "dark": True, "bg": "#100f1c", "accent": "#8f80ff"}),
             encoding="utf-8",
         )
         theme = load(app_dir, slug)

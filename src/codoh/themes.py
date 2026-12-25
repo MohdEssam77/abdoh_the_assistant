@@ -13,13 +13,13 @@ SYSTEM = "system"  # follows Windows: Indigo Day or Indigo Night
 
 # id -> (is it dark, its background: the window's colour while the page loads)
 THEMES: dict[str, tuple[bool, str]] = {
-    "dark": (True, "#0f1117"),
-    "abdoh-dark": (True, "#0c1311"),
+    "dark": (True, "#100f1c"),
+    "abdoh-dark": (True, "#0a1512"),
     "neon": (True, "#170f2e"),
     "ocean": (True, "#061923"),
     "ember": (True, "#1b110d"),
-    "light": (False, "#f4f5f8"),
-    "abdoh-light": (False, "#eef6f2"),
+    "light": (False, "#f8f7fe"),
+    "abdoh-light": (False, "#f5faf7"),
     "blossom": (False, "#fdf0f5"),
     "citrus": (False, "#fdf6e3"),
     "lagoon": (False, "#e8f6f8"),
