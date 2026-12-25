@@ -1191,7 +1191,9 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-stage-board.split .cx-stage-panes { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .cx-stage-board.tabs .cx-stage-panes { grid-template-columns: minmax(0, 1fr); }
 .cx-stage-board .cx-step {
-  background: var(--bg); padding: 12px 14px; gap: 10px; min-width: 0; max-height: 540px; overflow-y: auto;
+  background: linear-gradient(color-mix(in srgb, var(--lane, transparent) 13%, transparent), transparent 90px) var(--bg);
+  border-top: 3px solid var(--lane, transparent);
+  padding: 12px 14px; gap: 10px; min-width: 0; max-height: 540px; overflow-y: auto;
 }
 .cx-stage-board .cx-step-head { border-top: 0; padding-top: 0; }
 .cx-pane-controls {

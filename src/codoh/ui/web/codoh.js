@@ -6723,7 +6723,11 @@
       activeId = panes[0].dataset.step;
       C.stageTab.set(key, activeId);
     }
-    panes.forEach((p) => p.classList.toggle("tab-active", p.dataset.step === activeId));
+    panes.forEach((p) => {
+      p.classList.toggle("tab-active", p.dataset.step === activeId);
+      const by = (C.items.get(p.dataset.step) || {}).by;
+      if (by) p.dataset.lane = window.Logos.of(by);  // its colour along the top
+    });
     const pills = board.querySelector(".cx-stage-pills");
     if (!pills) return;
     pills.replaceChildren(...panes.map((pane) => {
