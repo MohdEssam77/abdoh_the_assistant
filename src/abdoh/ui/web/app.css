@@ -1331,13 +1331,17 @@ select.input.cn-perm { width: auto; flex: none; min-height: 32px; padding: 4px 3
 .browser-may-row { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 .browser-task .browser-routine-info { flex: 1 1 420px; min-width: 0; }
 
-/* A wake-up call that's ringing (story 344B): over the page until you're up. */
+/* A wake-up call that's ringing (story 344B): over the page until you're up, like a sunrise. */
 .wake-call {
   position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 14px; padding: 24px; text-align: center; background: var(--bg);
+  gap: 16px; padding: 24px; text-align: center; color: #fff8ea;
+  background: radial-gradient(130% 74% at 50% 112%, #ffd98f 0%, #f7a546 22%, #c65f2e 44%, transparent 76%), #0b2e23;
 }
 .wake-call[hidden] { display: none; }
-.wake-call b { font-size: 34px; line-height: 1.2; overflow-wrap: anywhere; }
-.wake-call p { margin: 0; max-width: 46ch; color: var(--muted); font-size: 17px; line-height: 1.5; }
-.wake-call-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 10px; }
-.wake-call-buttons .btn { min-height: 52px; padding: 0 26px; font-size: 17px; }
+.wake-call b { font-size: clamp(38px, 7vw, 68px); font-weight: 600; letter-spacing: -0.04em; line-height: 1.05; overflow-wrap: anywhere; }
+.wake-call p { margin: 0; max-width: 46ch; color: #d8eadf; font-size: 18px; line-height: 1.5; }
+.wake-call-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 22px; }
+.wake-call-buttons .btn { min-height: 58px; padding: 0 30px; border-radius: 999px; font-size: 17px; background: rgba(11, 46, 35, 0.72); color: #fff8ea; }
+.wake-call-buttons .btn:hover { background: rgba(11, 46, 35, 0.9); }
+.wake-call-buttons .btn.primary { background: #fff8ea; color: #4a2400; }
+.wake-call-buttons .btn.primary:hover { background: #ffffff; }
