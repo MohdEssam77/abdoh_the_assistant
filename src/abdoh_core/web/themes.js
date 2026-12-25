@@ -140,6 +140,9 @@
   const current = (id) => find(id) || find(windowsDark() ? "dark" : "light");
   const brand = (t) => `linear-gradient(135deg, ${t.brand[0]} 0%, ${t.brand[1]} 100%)`;
 
+  /* The colour around the page's rounded sheets (--frame in Codoh's app.css). */
+  const frame = (t) => t.dark ? mix(mix(t.bg, "#000000", 0.3), t.accent, 0.18) : mix(t.bg, t.accent, 0.1);
+
   function variables(t) {
     const out = {};
     for (const [name, key] of Object.entries(VARS)) out[name] = t[key];
@@ -188,17 +191,20 @@
       [[8, 18, k], [30, 22, plain]],
       [[0, 8, plain]],
     ];
-    const lines = code.map((line, i) => line.map(([x, w, fill]) => bar(93 + x, 62 + i * 10, w, fill)).join("")).join("");
+    const lines = code.map((line, i) => line.map(([x, w, fill]) => bar(103 + x, 60 + i * 9, w, fill, 4.5)).join("")).join("");
+    const you = mix(t.panel, t.accent, 0.14);
+    // the frame with the chats on it, the page, an AI's lane beside its answer, and the message box
     return `<defs><linearGradient id="${key}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.brand[0]}"/><stop offset="1" stop-color="${t.brand[1]}"/></linearGradient></defs>
-      <rect width="240" height="140" fill="${t.bg}"/><rect width="66" height="140" fill="${t.panel}"/><path d="M66 0v140" stroke="${t.border}"/>
-      <rect x="9" y="10" width="15" height="15" rx="4.5" fill="url(#${key})"/>${bar(29, 15, 26, t.text)}
-      <rect x="9" y="33" width="48" height="12" rx="4" fill="url(#${key})"/>
-      <rect x="5" y="53" width="56" height="13" rx="4" fill="${t.accent}" opacity="0.2"/>${bar(10, 57, 36, t.accentText)}
-      ${bar(10, 74, 42, t.muted)}${bar(10, 88, 30, t.faint)}${bar(10, 102, 38, t.faint)}
-      <rect x="152" y="10" width="78" height="17" rx="7" fill="${t.accent}" opacity="0.2"/>${bar(160, 16, 58, t.text)}
-      ${bar(80, 36, 96, t.text)}${bar(80, 45, 64, t.muted)}
-      <rect x="80" y="54" width="150" height="58" rx="7" fill="${t.code}"/>${lines}
-      <rect x="80" y="119" width="150" height="14" rx="7" fill="${t.panel}" stroke="${t.strong}"/>${bar(88, 123.5, 40, t.faint)}<circle cx="222" cy="126" r="5" fill="${t.accent}"/>`;
+      <rect width="240" height="140" fill="${frame(t)}"/><rect x="66" y="5" width="169" height="130" rx="10" fill="${t.bg}"/>
+      <rect x="8" y="10" width="13" height="13" rx="4.5" fill="url(#${key})"/>${bar(26, 14, 26, t.text)}
+      <rect x="8" y="31" width="50" height="13" rx="5" fill="url(#${key})"/>
+      <rect x="5" y="52" width="56" height="14" rx="5" fill="${t.bg}"/>${bar(11, 56.5, 34, t.text)}
+      ${bar(11, 74, 40, t.muted)}${bar(11, 87, 30, t.muted)}${bar(11, 100, 37, t.muted)}
+      <rect x="157" y="13" width="68" height="16" rx="7" fill="${you}"/>${bar(165, 18.5, 50, t.text)}
+      <path d="M82 38v68" stroke="${t.accent}" stroke-width="1.6" opacity="0.5"/><circle cx="82" cy="38" r="4" fill="${t.accent}"/><circle cx="82" cy="106" r="3.4" fill="${t.accent}"/>
+      ${bar(94, 35.5, 92, t.text)}${bar(94, 44, 60, t.muted)}
+      <rect x="94" y="53" width="131" height="48" rx="8" fill="${t.code}"/>${lines}
+      <rect x="76" y="113" width="149" height="16" rx="8" fill="${t.panel}"/>${bar(85, 118.5, 40, t.faint)}<circle cx="217" cy="121" r="5" fill="${t.accent}"/>`;
   }
 
   let drawn = 0;
@@ -210,5 +216,5 @@
     return `${open}${scene(find("light"), `${key}a`)}<clipPath id="${key}c"><path d="M150 0h90v140H90z"/></clipPath><g clip-path="url(#${key}c)">${scene(find("dark"), `${key}b`)}</g></svg>`;
   }
 
-  window.CodohThemes = { list: LIST, find, current, variables, apply, picture, register, derive, custom: () => CUSTOM };
+  window.CodohThemes = { list: LIST, find, current, frame, variables, apply, picture, register, derive, custom: () => CUSTOM };
 })();
