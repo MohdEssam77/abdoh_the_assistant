@@ -147,13 +147,11 @@ class CodohWindow:
             min_size=MIN_SIZE,
             hidden=start_hidden,
             text_select=True,
-            background_color=themes.background(self._theme, cfg.app_dir),
+            background_color=themes.frame(self._theme, cfg.app_dir),
         )
         self.window.events.closing += self._on_closing
         if hasattr(self.window.events, "shown"):
-            self.window.events.shown += lambda: apply_window_theme(
-                self.window, themes.is_dark(self._theme, cfg.app_dir), title=WINDOW_TITLE
-            )
+            self.window.events.shown += self._paint_frame
         if hasattr(self.window.events, "minimized"):
             self.window.events.minimized += lambda: self._sized(minimized=True)
         if hasattr(self.window.events, "restored"):
@@ -189,8 +187,17 @@ class CodohWindow:
 
     def set_theme(self, theme: str) -> None:
         self._theme = str(theme or "system")
-        dark = themes.is_dark(self._theme, getattr(self.cfg, "app_dir", None))
-        apply_window_theme(self.window, dark, title=WINDOW_TITLE)
+        self._paint_frame()
+
+    def _paint_frame(self) -> None:
+        """The title bar in the colour of the frame around the panes: the window is one piece."""
+        app_dir = getattr(self.cfg, "app_dir", None)
+        apply_window_theme(
+            self.window,
+            themes.is_dark(self._theme, app_dir),
+            title=WINDOW_TITLE,
+            frame=themes.frame(self._theme, app_dir),
+        )
 
     def show(self) -> None:
         self.window.show()
