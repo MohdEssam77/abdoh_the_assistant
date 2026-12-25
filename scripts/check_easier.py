@@ -78,4 +78,63 @@ async def check_keys(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> li
     return found
 
 
-CHECKS = [check_keys]
+async def check_settings_search(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Every name on every settings page is found by typing it, and Enter goes there."""
+    found: list[str] = []
+    names = """(root) => Find.rows(document.querySelector(root)).map((r) => r.title)"""
+    first = """async (names) => {
+      const input = document.querySelector(".find-input"), out = [];
+      input.focus();
+      for (let i = 0; i < 40; i += 1) await new Promise((r) => setTimeout(r, 10));
+      for (const n of new Set(names)) {
+        input.value = n; input.dispatchEvent(new Event("input"));
+        const row = document.querySelector(".find-row b");
+        if (!row || row.textContent !== n) out.push(`${n} -> ${row && row.textContent}`);
+      }
+      input.value = ""; input.dispatchEvent(new Event("input"));
+      return out;
+    }"""
+
+    async def goes(page, app: str, typed: str, name: str, lit: str) -> None:
+        await page.locator(".find-input").fill(typed)
+        await page.keyboard.press("Enter")
+        try:
+            await page.locator(lit).filter(has_text=name).first.wait_for(timeout=3000)
+        except Exception:
+            found.append(f"{app}'s settings search: '{typed}' doesn't lead to {name}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=settings", found, "Abdoh")
+        await page.locator("#general-card, [data-part=general]").first.wait_for()
+        for miss in await page.evaluate(first, await page.evaluate(names, "#settings-content")):
+            found.append(f"Abdoh's settings search: {miss}")
+        await goes(page, "Abdoh", "headset", "Microphone", "#settings-content .lit")
+        await goes(page, "Abdoh", "graphics", "Use the graphics card", "#settings-content .lit")
+        await context.close()
+
+        url = f"{at['codoh']}?demo&chat=demo-1"
+        context, page = await fresh(browser, url, found, "Codoh", (1300, 860))
+        await page.evaluate("window.openCodohSettings('general')")
+        await page.locator(".st-content .card").first.wait_for()
+        await page.keyboard.press("Control+f")
+        everything = []
+        for tab in await page.locator(".st-tab").all():
+            await tab.click()
+            await page.wait_for_timeout(250)  # Computers and Customize ask first
+            if await tab.inner_text() not in ("Computers", "Customize"):  # yours, not Codoh's
+                everything += await page.evaluate(names, ".st-content")
+        fixed = ["Your computers", "Link a computer", "Arrange it yourself", "Ask your AI"]
+        for miss in await page.evaluate(first, everything + fixed):
+            found.append(f"Codoh's settings search: {miss}")
+        for typed, name in (
+            ("headset", "Microphone"),
+            ("laptop", "Link a computer"),
+            ("mods", "Ask your AI"),
+            ("agents up to date", "Keep the agents up to date"),
+        ):
+            await goes(page, "Codoh", typed, name, ".st-content .st-lit")
+        await context.close()
+    return found
+
+
+CHECKS = [check_keys, check_settings_search]

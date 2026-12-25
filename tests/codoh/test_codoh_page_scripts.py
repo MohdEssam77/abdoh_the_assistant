@@ -191,6 +191,7 @@ def test_the_orchestrators_list_has_the_models_of_every_ready_plan(tmp_path):
     path = str(WEB_DIR / "settings.js").replace("\\", "\\\\")
     script = f"""
 global.window = {{}};
+global.Keys = {{ add() {{}} }};
 eval(require("fs").readFileSync("{path}", "utf8"));
 const groups = window.CodohSettings.modelGroups({json.dumps(found)});
 console.log(JSON.stringify([groups, window.CodohSettings.modelGroups(null)]));

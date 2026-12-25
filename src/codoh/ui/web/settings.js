@@ -170,10 +170,10 @@
       el("button", { class: "btn small", type: "button", onclick: async () => { const r = await call("codoh_cloud_setup", a.agent); if (r && !r.ok) toast(r.error, true); } }, a.ready ? "Open" : "Set up"))));
     if (state.cloudAgents) draw(state.cloudAgents);
     const ask = () => call("codoh_cloud_agents").then((agents) => { if (Array.isArray(agents)) { state.cloudAgents = agents; draw(agents); } });
-    ask();
+    if (!state.looking) ask();  // not when it's only drawn to see what's on it
     // back from setting one up in another window: how it is now
     const back = () => { if (rows.isConnected) ask(); else window.removeEventListener("focus", back); };
-    window.addEventListener("focus", back);
+    if (!state.looking) window.addEventListener("focus", back);
     return el("div", { class: "card" },
       el("h3", {}, "In the cloud"),
       el("p", { class: "lead" }, "A chat can run on the agent's own cloud, with the same plan, on a copy of your work in a temporary GitHub branch. Each needs GitHub connected once."),
@@ -1099,18 +1099,80 @@
     );
   }
 
+  const DRAW = {
+    ai: renderAiTab, voice: renderVoiceTab, phone: renderPhoneTab, computers: () => window.CodohMachines.settings(),
+    themes: renderThemesTab, customize: renderCustomizeTab, general: renderGeneralTab, abdoh: renderAbdohTab,
+  };
+
   function renderTab() {
-    if (!state.content) return;
-    let body;
-    if (state.tab === "ai") body = renderAiTab();
-    else if (state.tab === "voice") body = renderVoiceTab();
-    else if (state.tab === "phone") body = renderPhoneTab();
-    else if (state.tab === "computers") body = window.CodohMachines.settings();
-    else if (state.tab === "themes") body = renderThemesTab();
-    else if (state.tab === "customize") body = renderCustomizeTab();
-    else if (state.tab === "abdoh") body = renderAbdohTab();
-    else body = renderGeneralTab();
-    state.content.replaceChildren(body);
+    if (state.content) state.content.replaceChildren(DRAW[state.tab]());
+  }
+
+  /* ---------- the search (ABDOH_EPIC_27.md) ---------- */
+
+  /* Tabs that ask something when they're drawn: what's on them, instead of drawing them to see. */
+  const ON_TAB = {
+    computers: ["Your computers", "Link a computer", "Show a code here"],
+    themes: ["Your themes", "Dark themes", "Light themes", "Follow Windows"],
+    customize: ["Arrange it yourself", "Ask your AI", "Your changes"],
+  };
+  /* Other names people look for (the names on the tabs are found by themselves). */
+  const ALSO = {
+    "Microphone": "mic headset input", "Speech-to-text model": "whisper parakeet dictation language", "Spoken alerts": "voice sound mute silent notifications",
+    "In the cloud": "claude code codex antigravity github remote", "Account priority order": "fallback first", "Automatic account fallback": "limit switch",
+    "Go on when a limit resets": "usage 5 hour continue", "Pair a new phone": "mobile iphone android qr", "Start at login": "startup autostart boot sign in",
+    "Look for updates": "version new", "Link a computer": "laptop pc", "Follow Windows": "system light dark", "Voice engine": "piper speak off",
+    "Your themes": "colours dark light make", "Ask your AI": "change codoh mods", "Tailscale HTTPS share": "phone network", "Link with Abdoh": "bridge assistant",
+  };
+
+  /* Everything there is to find. The open tab first; the others are drawn once, off the page, one
+     per idle moment. */
+  function findable(give) {
+    let all = [];
+    const add = (id, label, items) => { all = [...all, ...items.map((i) => ({ ...i, tab: id, line: [label, i.line].filter(Boolean).join(" · ") }))]; };
+    const left = [];
+    for (const [id, label] of TABS) {
+      add(id, "", [{ title: label, line: "", words: "" }]);
+      if (id === state.tab && !ON_TAB[id]) add(id, label, Find.rows(state.content, ALSO));
+      else if (!ON_TAB[id]) left.push([id, label]);
+      else add(id, label, ON_TAB[id].map((title) => ({ title, line: "", words: ALSO[title] || "" })));
+    }
+    add("themes", "Themes", CodohThemes.list.concat(CodohThemes.custom()).map((t) => ({ title: t.name, line: "", words: "theme" })));
+    give(state.found || all);  // what was found last time, until this time is through
+    const next = () => {
+      const tab = left.shift();
+      if (!state.dialog) return;
+      if (!tab) { state.found = all; give(all); return; }
+      state.looking = true;
+      try { add(...tab, Find.rows(DRAW[tab[0]](), ALSO)); } finally { state.looking = false; }
+      if (!state.found) give(all);
+      (window.requestIdleCallback || setTimeout)(next);
+    };
+    (window.requestIdleCallback || setTimeout)(next);
+  }
+
+  Keys.add({ id: "settings.find", group: "Settings", label: "Search the settings", keys: "ctrl+f",
+    when: () => Boolean(state.dialog) && [...document.querySelectorAll(".modal")].pop() === state.dialog.modal,
+    run: () => state.dialog.modal.querySelector(".find-input").focus() });
+
+  /* To one of them: its tab, and the row lit once it's there (some tabs ask for theirs first). */
+  function goToFound(item) {
+    state.tab = item.tab;
+    renderTabsBar();
+    renderTab();
+    state.content.scrollTop = 0;
+    const until = Date.now() + 2000;
+    const look = () => {
+      if (!state.dialog || state.tab !== item.tab) return;
+      const same = [...state.content.querySelectorAll("h3, b, .field > label, .row > label, .st-theme > span")].filter((n) => Find.named(n) === item.title);
+      const node = same[item.nth || 0] || same[0];
+      if (!node) { if (Date.now() < until) setTimeout(look, 60); return; }
+      const target = node.closest(".row, .field, .st-theme, .st-mod") || node.closest(".card") || node;
+      target.scrollIntoView({ block: "center" });
+      target.classList.add("st-lit");
+      setTimeout(() => target.classList.remove("st-lit"), 2600);
+    };
+    if (item.title !== TABS.find(([id]) => id === item.tab)[1]) look();
   }
 
   async function open(tab = "ai") {
@@ -1128,6 +1190,7 @@
     renderTabsBar();
     state.dialog = openModal({
       title: "Codoh Settings",
+      head: Find.field({ label: "Search settings", items: findable, pick: goToFound }),
       wide: true,
       body: wrap,
       actions: [
@@ -1140,6 +1203,7 @@
         state.content = null;
         state.tabBar = null;
         state.pairInfo = null;
+        state.found = null;
       },
     });
     await refreshData();

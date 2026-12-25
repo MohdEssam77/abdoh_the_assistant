@@ -77,7 +77,7 @@ function toast(text, bad = false) {
   setTimeout(() => node.remove(), 3400);
 }
 
-function openModal({ title, body, actions = [], wide = false, onClose }) {
+function openModal({ title, head = null, body, actions = [], wide = false, onClose }) {
   const back = el("div", { class: "modal-back" });
   const onKey = (e) => {
     const top = [...document.querySelectorAll(".modal-back")].pop();
@@ -94,7 +94,7 @@ function openModal({ title, body, actions = [], wide = false, onClose }) {
     el(
       "div",
       { class: "modal-head" },
-      el("h2", {}, title),
+      el("h2", {}, title), head,
       el("button", { class: "icon-btn", type: "button", title: "Close", html: svg("x"), onclick: close })
     ),
     el("div", { class: "modal-body" }, body),
@@ -104,7 +104,7 @@ function openModal({ title, body, actions = [], wide = false, onClose }) {
   back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
   document.addEventListener("keydown", onKey);
   document.body.append(back);
-  const first = modal.querySelector("input, select, textarea");
+  const first = modal.querySelector("input:not([data-later]), select, textarea");
   // not when you clicked into another box meanwhile: the cursor stays where you put it
   if (first) setTimeout(() => { if (!modal.contains(document.activeElement)) first.focus(); }, 30);
   return { close, modal };
