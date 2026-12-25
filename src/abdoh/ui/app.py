@@ -14,6 +14,7 @@ from abdoh.config import Config
 from abdoh.events import Bus
 from abdoh.looks import frame_colour
 from abdoh.ui.api import AppApi, UiState
+from abdoh.ui.quick import HEIGHT, TITLE, WIDTH, QuickBox
 from abdoh_core import webview_util as _wv
 from abdoh_core.web import SHARED_WEB_DIR
 from abdoh_core.webview_util import (
@@ -25,6 +26,7 @@ from abdoh_core.webview_util import (
     ask_where_to_save,
     forget_answered,
     forget_old_page,
+    is_dark_theme,
     own_window_focused,  # noqa: F401  (the daemon takes it from here)
     webview2_available,  # noqa: F401
     windows_dark_mode,  # noqa: F401
@@ -99,6 +101,7 @@ class WebWindow:
             text_select=True,
             background_color=self._frame,
         )
+        self.quick = QuickBox(bus, self._make_quick)  # nothing until it's asked for
         self.window.events.closing += self._on_closing
         if hasattr(self.window.events, "shown"):
             self.window.events.shown += self._paint_frame
@@ -109,6 +112,14 @@ class WebWindow:
         self.window.events.minimized += lambda: self._sized(minimized=True)
         self.window.events.restored += lambda: self._sized(maximized=False)
         self.window.events.maximized += lambda: self._sized(maximized=True)
+
+    def _make_quick(self, api):
+        return self._webview.create_window(
+            TITLE, url=self._assets.url("quick.html"), js_api=api, width=WIDTH, height=HEIGHT,
+            min_size=(200, 40), hidden=True, frameless=True, easy_drag=False, resizable=False,
+            on_top=True, text_select=True,
+            background_color="#10231d" if is_dark_theme(self._theme) else "#ffffff",
+        )  # fmt: skip
 
     def _sized(self, minimized: bool = False, maximized: bool | None = None) -> None:
         """Minimized, or back up: normal size or maximized (a minimized window keeps what it
@@ -245,6 +256,12 @@ class WebWindow:
                 self.tray.notify(REMOTE_NOTICE.format(phone=value.get("phone") or "Your phone"))
         except Exception:  # the page must still get the event
             log.exception("Couldn't update the tray icon")
+        if kind == "quick":
+            self.quick.toggle()
+            return
+        self.quick.feed(kind, value)
+        if kind == "answer_part":
+            return  # a sentence as it comes: the window shows the whole answer after it
         if kind == "show":
             self.show()
         elif kind == "own_window":  # "hide yourself", "maximize Abdoh" (story 194)
@@ -273,6 +290,7 @@ class WebWindow:
     def _end(self) -> None:
         """The window closes for good: whatever waits, waits no more."""
         self._quitting.set()
+        self.quick.close()  # first: the app goes on as long as there's a window
         self.state.close()
         self.bus.wake()
 

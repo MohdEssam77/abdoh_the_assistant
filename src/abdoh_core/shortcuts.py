@@ -49,6 +49,7 @@ class Shortcut:
     everywhere: bool = False  # works in every app: a Windows hotkey
     fixed: bool = False  # can't be changed
     words: tuple[str, ...] = ()  # what else it's called
+    suggest: str = ""  # keys to offer when it has none by itself
 
 
 def pieces(keys: str) -> tuple[list[str], str]:
@@ -222,7 +223,7 @@ class ShortcutBook:
             "own": own,
             "everywhere": [
                 {"id": s.id, "group": s.group, "label": s.label, "keys": self._keys(s, own),
-                 "usual": s.keys}
+                 "usual": s.keys, "suggest": s.suggest}
                 for s in self.table() if s.everywhere
             ],
         }  # fmt: skip

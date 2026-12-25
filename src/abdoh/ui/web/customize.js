@@ -193,9 +193,15 @@
   window.addEventListener("resize", fit);
   // the title bar is outside of the page: the window is told
   let framed = "";
+  const QUICK = ["--panel", "--panel-2", "--text", "--muted", "--faint", "--accent", "--on-accent", "--border"];
   window.Looks.onWear((root) => {
     fit();
-    const colour = getComputedStyle(root).getPropertyValue("--frame").trim();
+    const worn = getComputedStyle(root);
+    // the quick box (quick.html) wears the same, without asking this page
+    store("abdoh.quick", JSON.stringify({
+      scheme: root.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
+      colours: Object.fromEntries(QUICK.map((name) => [name, worn.getPropertyValue(name).trim()])) }));
+    const colour = worn.getPropertyValue("--frame").trim();
     if (!App.api || colour === framed || !/^#[0-9a-f]{6}$/i.test(colour)) return;
     framed = colour;
     call("frame_colour", colour);

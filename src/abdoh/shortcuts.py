@@ -10,6 +10,9 @@ ANYWHERE = "In every app"
 SHORTCUTS = (
     Shortcut("talk", ANYWHERE, "Talk to Abdoh, or stop it", ("ctrl+alt+space",), everywhere=True,
              words=("hotkey", "the hotkey", "talk", "push to talk")),
+    Shortcut("quick", ANYWHERE, "Type to Abdoh, over any app", (), everywhere=True,
+             suggest="ctrl+shift+space",
+             words=("quick box", "the quick box", "type to abdoh", "type to you", "typing box")),
     Shortcut("customize", "Abdoh", "Make Abdoh yours: pages, cards and looks", ("ctrl+shift+e",)),
     Shortcut("text.bigger", "Abdoh", "Bigger text", ("ctrl++", "ctrl+=")),
     Shortcut("text.smaller", "Abdoh", "Smaller text", ("ctrl+-",)),

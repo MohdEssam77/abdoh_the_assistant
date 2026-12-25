@@ -2475,6 +2475,8 @@ class Daemon:
                     first = time.perf_counter() - started
                     self._answered = True
                 spoken.append(sentence)
+                if not self._quiet_turn:
+                    self.bus.emit("answer_part", sentence)
                 # While sentence N plays, prefetch & pre-synthesize sentence N+1 in parallel so
                 # the gap between consecutive sentences drops to ~0ms.
                 pf_thread = None
@@ -2775,6 +2777,8 @@ class Daemon:
     def _hotkey_pressed(self, name: str) -> None:
         if name == "talk":
             self.push_to_talk()
+        elif name == "quick":
+            self.bus.emit("quick")  # the window shows it at once, while the key still counts
 
     def push_to_talk(self) -> None:
         """The hotkey: stop a reply that's being spoken, otherwise listen for one request."""

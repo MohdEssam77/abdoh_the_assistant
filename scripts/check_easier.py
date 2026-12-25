@@ -450,7 +450,57 @@ async def check_message_box(browser, gate: asyncio.Semaphore, at: dict[str, str]
     return found
 
 
+async def check_quick_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The small box to type to Abdoh from any app, and the keys it suggests."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Quick box: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        worn = await page.evaluate("getComputedStyle(document.documentElement)"
+                                   ".getPropertyValue('--accent').trim()")  # fmt: skip
+        await page.evaluate("showPage('settings')")
+        await page.keyboard.press("Control+Slash")
+        row = page.locator(".keys-list [data-keys='quick']")
+        await row.get_by_role("button", name="Use Ctrl+Shift+Space").click()
+        await page.wait_for_timeout(120)
+        if "Space" not in await row.locator(".keys-now").inner_text():
+            wrong("the suggested keys aren't taken")
+        if await row.get_by_role("button", name="Use Ctrl").count():
+            wrong("keys are still suggested when it has some")
+
+        url = at["abdoh"].replace("index.html", "quick.html")
+        await page.set_viewport_size({"width": 640, "height": 620})
+        await page.goto(f"{url}?demo", wait_until="networkidle")
+        if await page.evaluate("document.activeElement.id") != "text":
+            wrong("the cursor isn't in it")
+        if await page.evaluate("getComputedStyle(document.documentElement)"
+                               ".getPropertyValue('--accent').trim()") != worn:  # fmt: skip
+            wrong("it doesn't wear Abdoh's colours")
+        await page.keyboard.type("one")
+        await page.keyboard.press("Shift+Enter")
+        await page.keyboard.type("two")
+        await page.keyboard.press("Enter")
+        if await page.evaluate("window.sent_") != "one\ntwo":
+            wrong(f"it sent {await page.evaluate('window.sent_')!r}")
+        said = page.locator("#said")
+        await said.filter(has_text="with Sara").wait_for()
+        if "Before that" in await said.inner_text():
+            wrong("the answer isn't shown as it comes")
+        await said.filter(has_text="Before that you're free.").wait_for()
+        await page.locator("#state", has_text="Esc closes this").wait_for()
+        await page.keyboard.press("Escape")
+        await page.click("#open")
+        if not await page.evaluate("window.closed_ && window.opened_"):
+            wrong("Esc or Open in Abdoh does nothing")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_quick_box,
     check_message_box,
     check_text_size,
     check_backup,

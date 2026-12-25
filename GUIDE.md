@@ -174,6 +174,14 @@ resume listening, stop speaking, voice replies on/off, edit commands, start at l
 and talk, no wake word needed (it works even while listening is paused). Press it while Abdoh
 is talking to stop it. Windows only for now.
 
+**The quick box: type to Abdoh from any app.** Give it keys in Settings → **Shortcuts** ("Type to Abdoh,
+over any app"; it suggests `Ctrl+Shift+Space`), or use **Type to Abdoh** in the tray's menu. A small box
+opens over what you're doing: type, press Enter, and the answer appears under it as it's written. The app
+you were in has the keyboard again meanwhile, so "close this window" or "what's this on my screen?" mean
+that app; the box itself is never in a picture of the screen. **Esc** closes it, so does a click somewhere
+else, and when you went on working it leaves by itself. **Open in Abdoh** shows the whole conversation. It
+costs nothing until you use it, and closes for good after ten minutes unused.
+
 **The window** is a modern app (light or dark, following Windows). **Home** shows what Abdoh is
 doing and the conversation. Type a request (it goes through the same commands and Claude as
 voice), press the round **Talk** button (same as the hotkey; it becomes a stop button while

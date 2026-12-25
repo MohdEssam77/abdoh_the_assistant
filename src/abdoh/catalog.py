@@ -1072,6 +1072,23 @@ FEATURES: list[dict] = [
         "tips": ["Codoh has the same list, also with Ctrl+/."],
     },
     {
+        "id": "quick-box",
+        "section": "abdoh",
+        "title": "Type to Abdoh from any app",
+        "icon": "keyboard",
+        "line": "A small box over whatever you're doing. Type, read the answer, Esc.",
+        "what": "Your app has the keyboard again as soon as you press Enter, so “close this window” or "
+        "“what's this on my screen?” mean that app. The answer appears in the box as it's written.",
+        "say": ["Set the keys for the quick box to Ctrl+Shift+Space"],
+        "steps": [
+            "In Settings, Shortcuts, press “Use Ctrl+Shift+Space” or choose your own keys.",
+            "Press them in any app, type, and press Enter.",
+            "Esc closes it.",
+        ],
+        "where": {"page": "settings", "label": "Settings → Shortcuts"},
+        "tips": ["“Type to Abdoh” is in the menu of Abdoh's icon beside the clock too."],
+    },
+    {
         "id": "backup",
         "section": "abdoh",
         "title": "Backup",
