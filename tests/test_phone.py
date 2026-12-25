@@ -395,6 +395,9 @@ def test_events_and_audio_through_the_page(tmp_path):
     assert response.status == 200 and response.type == "audio/wav"
     assert response.body == b"RIFF....WAVE"
     assert call(app, "GET", "/api/audio/gone", key=key)[0].status == 404
+    _, data = call(app, "POST", "/api/sound", key=key, body={"text": "Hello."})  # said again
+    assert call(app, "GET", f"/api/audio/{data['audio']}", key=key)[0].status == 200
+    assert call(app, "POST", "/api/sound", key=key, body={"text": " "})[1]["audio"] is None
     _, data = call(app, "GET", "/api/events?after=junk", key=key)  # read as 0
     assert len(data["events"]) == 1
 

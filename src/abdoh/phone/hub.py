@@ -1281,6 +1281,10 @@ class PhoneHub:
             return None
         return _compress_phone_audio(wav)
 
+    def sound(self, text: str) -> str | None:
+        """The key of `text` said in Abdoh's voice (audio()); None: the phone's own voice."""
+        return self._render(text, always=True)
+
     def _render(self, text: str, always: bool = False) -> str | None:
         if not (self._speak or always) or self._voice is None:
             return None

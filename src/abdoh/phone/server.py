@@ -273,6 +273,9 @@ class PhoneApp(PhoneHTTPBase):
         if route == "/api/stop":
             self.hub.stop()
             return answer({"ok": True})
+        if route == "/api/sound":  # "Say it again" on a message: its sound, in Abdoh's voice
+            text = str(_json(body[:MAX_JSON]).get("text") or "").strip()
+            return answer({"ok": True, "audio": self.hub.sound(text) if text else None})
         if route == "/api/camera":  # the camera's picture for the next request (story 164)
             if len(body) > MAX_CAMERA:
                 raise PhoneError("That camera picture is too big.")
@@ -432,7 +435,8 @@ _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", 
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
            "/api/settings", "/api/push", "/api/push/key", "/api/presence", "/api/input",
            "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",
-           "/api/shortcut", "/api/wake", "/api/camera", "/api/where", "/api/look"}  # fmt: skip
+           "/api/shortcut", "/api/wake", "/api/camera", "/api/where", "/api/look",
+           "/api/sound"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):

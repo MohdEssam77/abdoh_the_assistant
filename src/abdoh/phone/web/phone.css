@@ -860,3 +860,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .group-toggle[aria-expanded="false"] { padding-bottom: 0; }
 #commands-body[hidden] { display: none; }
 #modes-body[hidden], #lamps-body[hidden] { display: none; }
+
+/* ----- a long press on a message ----- */
+@media (pointer: coarse) { #messages .msg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+.message-words { margin: 0; color: var(--muted); font-size: 14px; max-height: 30vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }

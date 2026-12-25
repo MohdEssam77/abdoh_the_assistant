@@ -226,7 +226,7 @@ function unpaired(message = "This phone isn't paired any more. Pair it again to 
 /* What can lie over the conversation, and the button that closes it: for the phone's Back
    (back.js). A call goes to the bar on top; an alarm or someone calling isn't answered by it. */
 const LAYERS = { menu: "menu-close", wakeups: "wakeups-close", controls: "controls-close", live: "live-close", viewer: "viewer-close",
-  "board-view": "board-close", "settings-view": "settings-close", "siri-view": "siri-close", clip: "clip-close",
+  "board-view": "board-close", "settings-view": "settings-close", "siri-view": "siri-close", clip: "clip-close", message: "message-close",
   camera: "camera-close", call: "call-min", "speaker-sheet": "speaker-close", incoming: "", alarm: "" };
 
 const layers = () => Object.entries(LAYERS).map(([id, button]) => ({ node: $(`#${id}`), button }))
@@ -266,7 +266,7 @@ function openFrom(data) {
   if (params.has("open")) history.replaceState(history.state, "", location.pathname + (DEMO ? "?demo" : ""));
   stopAlarm(); // a timer's notification: it rang there
   if (data.open === "find") toast("Found it");
-  for (const sheet of ["#menu", "#controls", "#clip", "#wakeups"]) $(sheet).hidden = true;
+  for (const sheet of ["#menu", "#controls", "#clip", "#wakeups", "#message"]) $(sheet).hidden = true;
   if (live.open) closeLive();
   if (board.open) closeBoard();
   if (prefs.open) closeSettings();
@@ -2379,6 +2379,65 @@ function bubble(who, text, label = null) {
     el("span", { class: "text" }, words)), `msg ${who}`);
 }
 
+/* A long press on a message (story 357): Copy, Ask again and Edit; for Abdoh's, Say it again.
+   (A mouse: the right button.) */
+const HOLD_MS = 450;
+function bindMessages() {
+  const list = $("#messages");
+  let timer = 0, from = null;
+  const over = () => { clearTimeout(timer); timer = 0; };
+  const held = (target) => target.closest(".msg.you, .msg.abdoh:not(.typing):not(.media):not(.work-msg)");
+  list.addEventListener("touchstart", (e) => {
+    over();
+    const node = held(e.target);
+    if (!node || e.touches.length > 1 || e.target.closest("a, button")) return;
+    from = e.touches[0];
+    timer = setTimeout(() => { timer = 0; openMessage(node); }, HOLD_MS);
+  }, { passive: true });
+  list.addEventListener("touchmove", (e) => {
+    if (timer && Math.hypot(e.touches[0].clientX - from.clientX, e.touches[0].clientY - from.clientY) > 10) over();
+  }, { passive: true });
+  for (const kind of ["touchend", "touchcancel"]) list.addEventListener(kind, over);
+  $("#chat").addEventListener("scroll", over, { passive: true });
+  list.addEventListener("contextmenu", (e) => {
+    const node = held(e.target);
+    if (!node || e.target.closest("a")) return;
+    e.preventDefault();
+    if ($("#message").hidden) openMessage(node);
+  });
+  $("#message-close").addEventListener("click", () => { $("#message").hidden = true; });
+  $("#message").addEventListener("click", (e) => { if (e.target.id === "message") e.target.hidden = true; });
+}
+
+function openMessage(node) {
+  const text = (node.querySelector(".text") || {}).textContent || "";
+  if (!text.trim()) return;
+  const choice = (label, run) => el("button", { class: "sheet-button", type: "button", onclick: () => { $("#message").hidden = true; run(); } }, label);
+  const copy = choice("Copy", async () => {
+    try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (error) { toast("It couldn't be copied."); }
+  });
+  const mine = node.classList.contains("you");
+  $("#message-words").textContent = text;
+  $("#message-choices").replaceChildren(...(mine ? [copy,
+    node.querySelector(".sent-file") ? "" : choice("Ask again", () => send(text, { withFile: false })),
+    choice("Edit", () => {
+      const box = $("#text");
+      box.value = box.value.trim() ? `${box.value}\n${text}` : text;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.focus();
+    })] : [copy, choice("Say it again", () => sayAgain(text))]));
+  $("#message").hidden = false;
+}
+
+async function sayAgain(text) {
+  silence();
+  audioContext(); // made in the tap: a phone lets no sound start later by itself
+  const turn = player.turn;
+  let sound = null;
+  try { sound = (await api("POST", "/api/sound", { text })).audio; } catch (error) { /* the phone's own voice */ }
+  if (turn === player.turn) play({ text, audio: sound });
+}
+
 /* "explain this [sent photo.jpg]" -> ["explain this", "photo.jpg"]: what the phone sent with
    a message, shown as a file line above it. */
 function withFile(text) {
@@ -3506,6 +3565,7 @@ function setupControls() {
   $("#call-bar-end").addEventListener("click", () => endCall());
   $("#board-close").addEventListener("click", closeBoard);
   $("#board-pdf").addEventListener("click", boardPdf);
+  bindMessages();
   $("#clipboard").addEventListener("click", openClipboard);
   $("#commands-search").addEventListener("input", (e) => { commands.query = e.target.value; renderCommands(); });
   setupFolds();
@@ -3653,6 +3713,7 @@ function enableSwipeClose(panel, handle, scrollEl, onClose) {
 function setupSwipeDismiss() {
   enableSwipeClose($("#menu .sheet"), $("#menu .sheet-head"), $("#menu .sheet"), () => { $("#menu").hidden = true; });
   enableSwipeClose($("#controls .sheet"), $("#controls .sheet-head"), $("#controls .sheet"), () => { $("#controls").hidden = true; });
+  enableSwipeClose($("#message .sheet"), $("#message .sheet-head"), $("#message .sheet"), () => { $("#message").hidden = true; });
   enableSwipeClose($("#clip .sheet"), $("#clip .sheet-head"), $("#clip .sheet"), () => { $("#clip").hidden = true; });
   enableSwipeClose($("#settings-view"), $("#settings-head"), $("#settings-body"), closeSettings);
   document.addEventListener("keydown", (e) => {
