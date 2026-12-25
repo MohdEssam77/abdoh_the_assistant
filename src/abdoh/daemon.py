@@ -3,6 +3,7 @@
 Also serves requests from the UI (typed text, pause, set key, ...) on a second thread.
 """
 
+import functools
 import logging
 import math
 import random
@@ -370,6 +371,7 @@ class Daemon:
         router.on_save_picture = self._save_picture
         router.on_setting = self._claude_setting
         router.on_layout = self._claude_layout
+        router.on_shortcut = self._claude_shortcut
         router.on_connector_form = self._connector_form  # "connect GitHub": its token form
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
@@ -1747,6 +1749,14 @@ class Daemon:
         }
         return SelfLayout(self.cfg.app_dir, lists, self.router.ask_first).do(arg)
 
+    def _claude_shortcut(self, arg: str) -> tuple[bool, str]:
+        """Claude: ACTION shortcut: other keys for something (abdoh/shortcuts.py). (done, what to
+        say)."""
+        how, said = self.shortcuts.do(arg)
+        if how == "ask":
+            self.router.ask_first(lambda: self.shortcuts.do(arg, sure=True)[1])
+        return how == "done", said
+
     def _role_items(self) -> list[dict]:
         from abdoh.roles.store import RoleStore
 
@@ -1787,6 +1797,7 @@ class Daemon:
         from abdoh.config import load_config
         from abdoh.self_settings import SettingError, changes, find, needs_yes, shown, value_of
         from abdoh.settings import SettingsError, save_settings
+        from abdoh_core.shortcuts import plain, why_not
 
         try:
             knob = find(key)
@@ -1794,10 +1805,17 @@ class Daemon:
             value = value_of(knob, value, saved)
             if not yes and needs_yes(knob, value, saved):
                 raise SettingError("That one needs your yes to Abdoh, or Abdoh's window.")
+            if key == "hotkey" and value:
+                value = plain(value)
+                if error := why_not(value, True) or self.use_hotkeys({"talk": value}).get("talk"):
+                    self.use_hotkeys()  # the one it had
+                    raise SettingError(error)
             new = save_settings(self.cfg.app_dir, changes(knob, value))
         except (SettingError, SettingsError) as e:
             return {"ok": False, "error": str(e)}
         self.apply_settings(new)
+        if key == "hotkey":
+            self.shortcuts.tell()
         text = shown(knob, value)
         log.info("Changed a setting: %s", text)
         if show:
@@ -2742,10 +2760,17 @@ class Daemon:
         """The hotkeys as they're set now, with `changed` ones tried out. {name: why not}."""
         if self.hotkeys is None:
             return {}
-        errors = self.hotkeys.set({"talk": self.cfg.hotkey, **(changed or {})})
+        errors = self.hotkeys.set({**self.shortcuts.everywhere(), **(changed or {})})
         for name, error in errors.items():
             log.warning("No hotkey for %s: %s", name, error)
         return errors
+
+    @functools.cached_property
+    def shortcuts(self):
+        """Every shortcut, and yours (abdoh/shortcuts.py)."""
+        from abdoh.shortcuts import book
+
+        return book(self.cfg, self.use_hotkeys, lambda view: self.bus.emit("shortcuts", view))
 
     def _hotkey_pressed(self, name: str) -> None:
         if name == "talk":

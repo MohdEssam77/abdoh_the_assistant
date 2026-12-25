@@ -27,13 +27,24 @@ const Keys = (() => {
     return found;
   }
 
+  let mine = {}, hotkeys = [];  // yours (wear), and the ones that work in every app
   function sort() {
     by = new Map();
+    for (const s of all.values()) s.keys = s.fixed || typeof mine[s.id] !== "string" ? s.usual : [mine[s.id]].filter(Boolean);
     for (const s of all.values()) for (const k of s.keys) { if (!by.has(k)) by.set(k, []); by.get(k).push(s); }
   }
 
   function add(...shortcuts) {
-    for (const s of shortcuts) all.set(s.id, { ...s, keys: [].concat(s.keys || []) });
+    for (const s of shortcuts) all.set(s.id, { ...s, usual: [].concat(s.keys || []) });
+    sort();
+  }
+
+  /* Yours: {own: {id: keys, "" for none}, everywhere: [the ones that work in every app]}, from
+     abdoh_core/shortcuts.py. */
+  function wear(view) {
+    if (!view || !view.own) return;
+    mine = view.own;
+    hotkeys = view.everywhere || [];
     sort();
   }
 
@@ -56,5 +67,5 @@ const Keys = (() => {
     .map((k) => (k === "plus" ? "+" : WORDS[k] || k[0].toUpperCase() + k.slice(1)));
   const words = (keys) => parts(keys).join("+");
 
-  return { add, pressed, onKey, parts, words, list: () => [...all.values()], of: (id) => (all.get(id) || { keys: [] }).keys };
+  return { add, wear, pressed, onKey, parts, words, list: () => [...all.values()], everywhere: () => hotkeys, of: (id) => (all.get(id) || { keys: [] }).keys };
 })();

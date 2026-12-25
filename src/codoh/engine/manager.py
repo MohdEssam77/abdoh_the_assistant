@@ -34,6 +34,7 @@ from abdoh_core.layout import LayoutStore
 from abdoh_core.proc import child_env
 from abdoh_core.text import whole
 from abdoh_core.undo import FileBefore, Undos
+from codoh import shortcuts
 from codoh.config import AI_ORDER, CodohConfig, ai_order, save_config
 from codoh.engine import (
     DEFAULT_MODE,
@@ -580,6 +581,7 @@ class Codoh:
 
         self.cfg = cfg
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
+        self.shortcuts = shortcuts.book(cfg.app_dir)  # by the window and by voice
         self.layout = LayoutStore.of(cfg.app_dir)  # your order and pins, the window's and phone's
         self.terminals = TerminalManager()
         self._find_code = find_code or find_claude_code

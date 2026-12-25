@@ -42,6 +42,7 @@
     conversation: "say",
     speech: "captions",
     lamps: "lamp",
+    shortcuts: "keyboard",
     codoh: "code",
     mail: "mail",
     phone: "phone",
@@ -296,12 +297,6 @@
     });
     const sensitivity = el("input", { type: "range", min: 0.3, max: 0.8, step: 0.05, value: settings.wake_word_threshold, "aria-label": "Wake word sensitivity" });
     sensitivity.addEventListener("change", () => saveSettings({ wake_word_threshold: Number(sensitivity.value) }));
-    const hotkey = el("input", { class: "input", value: settings.hotkey || "", placeholder: "ctrl+alt+space", style: "width:180px" });
-    const saveHotkey = el("button", { class: "btn small", onclick: () => {
-      const value = hotkey.value.trim().toLowerCase().replace(/\s*\+\s*/g, "+");
-      if (value && !/^((ctrl|alt|shift|win)\+)+[a-z0-9]+$/.test(value)) return toast("Use keys like ctrl+alt+space or ctrl+shift+a.", true);
-      saveSettings({ hotkey: value });
-    } }, "Save");
     return card("Wake word and hotkey", null,
       el("div", { class: "row stack" }, el("div", { class: "label" }, el("b", {}, "Wake words"),
         el("small", {}, "The wake word model listens for “Hey Abdoh” and “Ya Abdoh”. The words here are removed from what you say or type, so they never become part of a request.")), words.box),
@@ -310,8 +305,7 @@
       row("Only my voice", "Say “Hey Abdoh” ten times (some close, some from across the room) and talk for 20 seconds, and only your voice wakes it. Then you can move Sensitivity to the left without false wake-ups. The recordings stay on this computer.", voiceCheck()),
       row("Keep unclear recordings", "When Abdoh hears you after its name but can't make out the words, keep that recording for a day, to find out why. Only those, only on this computer. Turning it off deletes them.",
         toggle(settings.keep_unclear_clips, (on, input) => saveSettings({ keep_unclear_clips: on }).then((ok) => { if (!ok) input.checked = !on; }), "Keep unclear recordings")),
-      row("Hotkey", "Press it anywhere to talk without the wake word, or to stop a reply. Empty turns it off.",
-        el("div", { class: "btn-row" }, hotkey, saveHotkey)),
+      row("Hotkey", "Press it anywhere to talk without the wake word, or to stop a reply.", Shortcuts.one("talk")),
       row("Listening with", null, el("span", { class: "tag", id: "wake-engine" }, App.wakeText || "starting…")));
   }
 
@@ -1077,12 +1071,14 @@
     pick: ({ node }) => goTo(node.closest(".row, .ai-account, .model-item, .phone-step") || node.closest(".card") || node),
   });
 
+  Keys.add({ id: "shortcuts", group: "Abdoh", label: "All shortcuts", keys: "ctrl+/", when: () => !$(".modal-back"),
+    run: () => { showPage("settings"); setTimeout(() => showSetting("Shortcuts"), 250); } });
   Keys.add({ id: "settings.find", group: "Settings", label: "Search the settings", keys: "ctrl+f",
     when: () => App.current === "settings" && !$(".modal-back"), run: () => finder.querySelector("input").focus() });
 
   async function render() {
     const [voices, mics, login, models, munsit] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models"),
-      App.settings.has_munsit_key ? call("munsit_voices") : null]);
+      App.settings.has_munsit_key ? call("munsit_voices") : null, need("shortcuts.js")]);
     const speech = speechCard(models);
     speech.id = "speech-card";
     const extra = (window.SettingsExtras || []).map((make, i) => {
@@ -1101,6 +1097,7 @@
       makeCollapsible(wakeCard(), "wake", false),
       makeCollapsible(conversationCard(), "conversation", false),
       makeCollapsible(speech, "speech", false),
+      makeCollapsible(card("Shortcuts", "Every key that does something. Change one by pressing the new keys.", Shortcuts.list()), "shortcuts", false),
       makeCollapsible(lampsCard(), "lamps", false),
       makeCollapsible(codohCard(), "codoh", false),
       window.MailCard ? makeCollapsible(window.MailCard(), "mail", false) : null,

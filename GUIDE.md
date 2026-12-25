@@ -170,7 +170,7 @@ thing to do, so "play rock and roll" or "remind me to buy milk and eggs" stay on
 gray = paused, red = a problem. Click it to open the window; right-click for the menu: pause or
 resume listening, stop speaking, voice replies on/off, edit commands, start at login, and quit.
 
-**The hotkey** (`Ctrl+Alt+Space`, set `hotkey` in `config.yaml`) works from any app: press it
+**The hotkey** (`Ctrl+Alt+Space`, change it in Settings → Shortcuts) works from any app: press it
 and talk, no wake word needed (it works even while listening is paused). Press it while Abdoh
 is talking to stop it. Windows only for now.
 
@@ -1469,6 +1469,16 @@ a chat that's working, or one on a linked computer whose Codoh is older and has 
 Abdoh steps through the four sizes of its look. Codoh has seven steps (80 to 175 %), also under
 Settings → General → **Text size** and with Ctrl and the mouse wheel, and opens with the size you had.
 By voice in Codoh: "make the text bigger", "undo that".
+
+### Shortcuts
+
+**Ctrl+/** (or Settings → **Shortcuts**) lists every shortcut of the window, in Abdoh and in Codoh.
+**Change**, press the new keys, done: they work at once, the hotkey to talk too. ✕ takes the keys away
+and ↺ brings the usual ones back. When keys are taken it says by what and asks; copy, paste, undo, Enter
+and Esc always stay. On keyboards with AltGr (German, French ...) it warns when the keys would type a
+sign: Ctrl+Alt+Q is @ there. By voice: "change the shortcut for the terminal to Ctrl+J", "what's the
+shortcut for the side panel?", "undo that". Only what you changed is kept, in `shortcuts.json` beside
+the settings (the hotkey to talk stays in `config.yaml`).
 
 ### Your look
 

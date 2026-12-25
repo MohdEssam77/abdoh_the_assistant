@@ -28,6 +28,18 @@ const Bridge = (() => {
       };
     })();
     let demoTimers = [{ id: "t1", kind: "timer", text: "Pasta", at: Date.now() / 1000 + 512 }, { id: "r1", kind: "reminder", text: "Call Lina", at: Date.now() / 1000 + 5400 }];
+    const demoKeys = { own: {}, everywhere: [{ id: "talk", group: "In every app", label: "Talk to Abdoh, or stop it", keys: ["ctrl+alt+space"], usual: ["ctrl+alt+space"] }] };
+    const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
+    const demoShortcut = (id, keys, sure) => {  // as abdoh_core/shortcuts.py, in short
+      const all = [...demoKeys.everywhere, ...Keys.list()], one = all.find((s) => s.id === id), wanted = keys === null ? one.usual : [keys].filter(Boolean);
+      if (/^ctrl\+[cvxaz]$/.test(keys || "")) return { ok: false, error: `${Keys.words(keys)} is for text: copy, paste, undo.` };
+      const other = all.find((s) => s.id !== id && (s.group === "Settings") === (one.group === "Settings") && keysOf(s).some((k) => wanted.includes(k)));
+      if (other && !sure) return { ok: false, ask: `${Keys.words(wanted[0])} is “${other.label}”. Use it for this instead?` };
+      if (other) demoKeys.own[other.id] = "";
+      if (keys === null) delete demoKeys.own[id]; else demoKeys.own[id] = keys;
+      for (const s of demoKeys.everywhere) s.keys = keysOf(s);
+      return { ok: true, own: { ...demoKeys.own }, everywhere: demoKeys.everywhere };
+    };
     let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
     let paused = false;
     let demoControl = false;
@@ -403,8 +415,14 @@ const Bridge = (() => {
         push("layout", demoLayout);
         return demoLayout;
       },
+      shortcut_set: async (id, keys, sure) => {
+        const got = demoShortcut(id, keys, sure);
+        if (got.ok) push("shortcuts", got);
+        return got;
+      },
+      shortcuts_rest: async () => true,
       boot: async () => ({
-        layout: demoLayout, version: "0.24.1", platform: "win32", demo: true, settings,
+        shortcuts: demoKeys, layout: demoLayout, version: "0.24.1", platform: "win32", demo: true, settings,
         state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, wake_call: params.get("demo") === "wake" ? { id: "w1", title: "Wake-up call", text: "Good morning! It's 7 AM. Time to get up. Say “I'm up”, or “ten more minutes”.", snooze: true, round: 1, check: false } : null, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async (wait) => {  // as the app does: it waits until there's something

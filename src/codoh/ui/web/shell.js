@@ -276,6 +276,9 @@ function onShellEvent([kind, value]) {
     window.CodohSettings.onDevices();
   } else if (kind === "layout") {
     if (Arrange.changed(value)) layoutChanged();
+  } else if (kind === "shortcuts") {
+    Keys.wear(value);
+    if (typeof Shortcuts !== "undefined") Shortcuts.redraw();
   } else if (kind === "themes") {
     customThemes(value);
   } else if (kind === "setting_changed" && value && value.key === "theme") {
@@ -331,12 +334,14 @@ async function bootShell() {
 
   App.api = await waitForApi();
 
-  const [info, settings, mine, layout] = await Promise.all([
+  const [info, settings, mine, layout, shortcuts] = await Promise.all([
     call("app_info"),
     call("get_settings"),
     call("themes_custom"),
     call("layout"),
+    call("shortcuts"),
   ]);
+  Keys.wear(shortcuts);
   Arrange.setup({ view: layout, save: (place, value) => call("layout_save", place, value) });
   if (mine && mine.ok) CodohThemes.register(mine.themes);
   if (info && info.version) {
@@ -352,7 +357,8 @@ async function bootShell() {
     { id: "text.bigger", group: "Codoh", label: "Bigger text", keys: ["ctrl++", "ctrl+="], run: () => { textSize(1); } },
     { id: "text.smaller", group: "Codoh", label: "Smaller text", keys: "ctrl+-", run: () => { textSize(-1); } },
     { id: "text.usual", group: "Codoh", label: "The usual text size", keys: "ctrl+0", run: () => { textSize(0); } },
-    { id: "settings", group: "Codoh", label: "Settings", keys: "ctrl+,", run: () => { openSettings("ai"); } });
+    { id: "settings", group: "Codoh", label: "Settings", keys: "ctrl+,", run: () => { openSettings("ai"); } },
+    { id: "shortcuts", group: "Codoh", label: "All shortcuts", keys: "ctrl+/", run: () => { openSettings("shortcuts"); } });
 
   window.addEventListener("focus", () => { call("window_focused", true); });
   window.addEventListener("blur", () => { call("window_focused", false); });

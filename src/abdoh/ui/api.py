@@ -332,6 +332,7 @@ class AppApi:
             "restart": self._restart_needed(cfg),
             "state": self._state.snapshot(),
             "layout": self._layout().view(),
+            "shortcuts": self._shortcuts().view(),
         }
 
     # ----- your layout: the order of pages, cards and lists (ABDOH_EPIC_26.md) -----
@@ -347,6 +348,27 @@ class AppApi:
         store = self._layout()
         store.save(str(place or ""), value)
         return store.view()
+
+    # ----- every shortcut, and yours (ABDOH_EPIC_27.md) -----
+
+    def _shortcuts(self):
+        """The running Abdoh's; while it still starts, just what's kept."""
+        if self._daemon is not None and hasattr(self._daemon, "shortcuts"):
+            return self._daemon.shortcuts
+        from abdoh.shortcuts import book
+
+        return book(self._config())
+
+    def shortcut_set(self, name, keys=None, sure=False) -> dict:
+        """New keys for one ("": none, None: the usual). See ShortcutBook.set."""
+        keys = None if keys is None else str(keys)
+        return self._shortcuts().set(str(name or ""), keys, bool(sure))
+
+    def shortcuts_rest(self, on) -> None:
+        """The page waits for new keys: Abdoh's hotkeys rest until it has them (15 s at most)."""
+        hotkeys = getattr(self._daemon, "hotkeys", None)
+        if hotkeys is not None:
+            (hotkeys.rest if on else hotkeys.back)()
 
     def frame_colour(self, colour) -> bool:
         """The page wears another look: the title bar gets its frame's colour."""

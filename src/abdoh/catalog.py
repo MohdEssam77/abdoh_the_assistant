@@ -1032,6 +1032,24 @@ FEATURES: list[dict] = [
         "tips": ["What Abdoh changed for you by voice goes back with “undo that”."],
     },
     {
+        "id": "shortcuts",
+        "section": "abdoh",
+        "title": "Your shortcuts",
+        "icon": "wrench",
+        "line": "Every key in one list. Change one by pressing the new keys.",
+        "what": "The list has every shortcut of the window, and the hotkey to talk from any app. New "
+        "keys work at once. When they're taken, Abdoh says by what and asks. ↺ brings the usual "
+        "ones back.",
+        "say": [
+            "Change your hotkey to Ctrl+Alt+J",
+            "What's the shortcut for bigger text?",
+            "In Codoh, change the shortcut for the terminal to Ctrl+J",
+        ],
+        "steps": ["Press Ctrl+/.", "Press Change, then the new keys."],
+        "where": {"page": "settings", "label": "Settings → Shortcuts"},
+        "tips": ["Codoh has the same list, also with Ctrl+/."],
+    },
+    {
         "id": "find-setting",
         "section": "abdoh",
         "title": "Search in Settings",

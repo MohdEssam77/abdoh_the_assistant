@@ -86,11 +86,17 @@ async def check_settings_search(browser, gate: asyncio.Semaphore, at: dict[str, 
       const input = document.querySelector(".find-input"), out = [];
       input.focus();
       for (let i = 0; i < 40; i += 1) await new Promise((r) => setTimeout(r, 10));
-      for (const n of new Set(names)) {
+      const missed = (n) => {
         input.value = n; input.dispatchEvent(new Event("input"));
         const row = document.querySelector(".find-row b");
-        if (!row || row.textContent !== n) out.push(`${n} -> ${row && row.textContent}`);
+        return row && row.textContent === n ? "" : `${n} -> ${row && row.textContent}`;
+      };
+      let left = [...new Set(names)];
+      for (let i = 0; i < 20 && left.length; i += 1) {  // a busy computer is slower to index
+        left = left.filter(missed);
+        if (left.length) await new Promise((r) => setTimeout(r, 150));
       }
+      out.push(...left.map(missed));
       input.value = ""; input.dispatchEvent(new Event("input"));
       return out;
     }"""
@@ -248,4 +254,76 @@ async def check_text_size(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return found
 
 
-CHECKS = [check_text_size, check_keys, check_settings_search, check_undo]
+async def check_shortcuts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The list has every shortcut, called the same as in Python; pressing new keys changes one,
+    and the old keys do nothing any more."""
+    from abdoh.shortcuts import SHORTCUTS as ABDOHS
+    from codoh.shortcuts import SHORTCUTS as CODOHS
+
+    found: list[str] = []
+    listed = """Object.fromEntries([...Keys.everywhere(), ...Keys.list()].map((s) =>
+      [s.id, [s.group, s.label, s.usual, !!s.fixed]]))"""
+
+    async def change(page, app: str, name: str, keys: str) -> str:
+        row = page.locator(f".keys-list [data-keys='{name}']")
+        await row.get_by_role("button", name="Change the keys").click()
+        await page.keyboard.press(keys)
+        await page.wait_for_timeout(120)
+        return await row.locator(".keys-said").inner_text()
+
+    async def same(page, app: str, table) -> None:
+        there = await page.evaluate(listed)
+        known = {s.id: [s.group, s.label, list(s.keys), s.fixed] for s in table}
+        for name in there.keys() | known.keys():
+            if there.get(name) != known.get(name):
+                found.append(f"{app}'s {name}: page {there.get(name)}, Python {known.get(name)}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        await same(page, "Codoh", CODOHS)
+        await page.keyboard.press("Control+Slash")
+        await page.locator(".keys-list").wait_for()
+        rows = await page.locator(".keys-list .row").count()
+        if rows != len(CODOHS):
+            found.append(f"Codoh's list of shortcuts has {rows} rows")
+        if said := await change(page, "Codoh", "terminal", "Control+j"):
+            found.append(f"Codoh: Ctrl+J for the terminal says {said}")
+        if "is for text" not in await change(page, "Codoh", "side", "Control+c"):
+            found.append("Codoh: Ctrl+C can be a shortcut")
+        if "Search everything" not in await change(page, "Codoh", "side", "Control+k"):
+            found.append("Codoh: taken keys aren't said")
+        await page.get_by_role("button", name="Leave it").click()
+        side = page.locator(".keys-list [data-keys='side']")
+        await side.get_by_role("button", name="Change the keys").click()
+        await page.keyboard.press("Escape")  # only the pressing ends, the settings stay
+        await page.wait_for_timeout(120)
+        if "Ctrl" not in await side.inner_text():
+            found.append("Codoh: Esc while pressing keys changed something")
+        await page.locator(".keys-search").fill("terminal")
+        if await page.locator(".keys-list .row:visible").count() != 1:
+            found.append("Codoh: the search in the shortcuts finds something else")
+        await page.keyboard.press("Escape")
+        await page.keyboard.press("Escape")
+        await page.wait_for_timeout(200)
+        await page.click("#cx-input")
+        for keys, there in (("Control+Backquote", False), ("Control+j", True)):
+            await page.keyboard.press(keys)
+            await page.wait_for_timeout(250)
+            if await page.evaluate(SHOWN, ".cx-term") is not there:
+                found.append(f"Codoh: {keys} after the change: terminal {not there}")
+        await context.close()
+
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
+        await same(page, "Abdoh", ABDOHS)
+        await page.keyboard.press("Control+Slash")
+        await page.locator(".keys-list").wait_for()
+        if said := await change(page, "Abdoh", "talk", "Control+Alt+j"):
+            found.append(f"Abdoh: new keys to talk say {said}")
+        hint = await page.locator("#composer-hint").text_content()
+        if "Ctrl+Alt+J" not in hint:
+            found.append(f"Abdoh's Home still says {hint}")
+        await context.close()
+    return found
+
+
+CHECKS = [check_text_size, check_shortcuts, check_keys, check_settings_search, check_undo]

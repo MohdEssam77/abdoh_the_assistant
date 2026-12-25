@@ -20,3 +20,23 @@
 .toast.with-action { padding-right: 9px; }
 .toast.with-action .btn, .toast.with-action .btn:hover { background: color-mix(in srgb, var(--bg) 20%, transparent); border-color: transparent; color: var(--bg); box-shadow: none; }
 .toast.with-action .btn:hover { background: color-mix(in srgb, var(--bg) 32%, transparent); }
+
+/* ----- shortcuts and their keys (shortcuts.js) ----- */
+.keys { display: inline-flex; gap: 4px; }
+.keys-list > .input { width: 100%; margin-bottom: 4px; }
+.keys-name { margin: 18px 0 2px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.keys-group[hidden], .keys-list .row[hidden] { display: none; }
+.keys-list .row { min-height: 0; padding-block: 8px; }
+.keys-list .row .label b { font-weight: 500; }
+.keys-field { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.keys-line, .keys-now, .keys-buttons { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.keys-line { gap: 10px; }
+.keys-now i { color: var(--faint); font-size: 12px; font-style: normal; }
+.keys-field.on .keys-now { padding: 4px 12px; border-radius: calc(999px * var(--round, 1)); box-shadow: 0 0 0 2px var(--accent); }
+.keys-field.on .keys-now i { color: var(--accent-text); }
+.keys-said { max-width: 340px; color: var(--muted); font-size: 12px; text-align: end; }
+.keys-said:empty { display: none; }
+.keys-said.bad { color: var(--danger); }
+.keys-line .keys-x { min-width: 32px; padding-inline: 8px; background: none; border-color: transparent; box-shadow: none; color: var(--muted); }
+.keys-line .keys-x:hover { background: var(--accent-soft); color: var(--text); }
+.keys-none { color: var(--muted); }

@@ -10,6 +10,7 @@
     ["computers", "Computers"],
     ["themes", "Themes"],
     ["customize", "Customize"],
+    ["shortcuts", "Shortcuts"],
     ["general", "General"],
     ["abdoh", "Abdoh"],
   ];
@@ -1140,9 +1141,17 @@
     );
   }
 
+  function renderShortcutsTab() {
+    const box = el("div", {});
+    need("shortcuts.js").then(() => box.replaceChildren(el("div", { class: "card" },
+      el("h3", {}, "Shortcuts"), el("p", { class: "lead" }, "Every key that does something. Change one by pressing the new keys."), Shortcuts.list())),
+    () => toast("Couldn't load the list. Open it again.", true));
+    return box;
+  }
+
   const DRAW = {
     ai: renderAiTab, voice: renderVoiceTab, phone: renderPhoneTab, computers: () => window.CodohMachines.settings(),
-    themes: renderThemesTab, customize: renderCustomizeTab, general: renderGeneralTab, abdoh: renderAbdohTab,
+    themes: renderThemesTab, customize: renderCustomizeTab, shortcuts: renderShortcutsTab, general: renderGeneralTab, abdoh: renderAbdohTab,
   };
 
   function renderTab() {
@@ -1164,7 +1173,7 @@
     "Go on when a limit resets": "usage 5 hour continue", "Pair a new phone": "mobile iphone android qr", "Start at login": "startup autostart boot sign in",
     "Look for updates": "version new", "Link a computer": "laptop pc", "Follow Windows": "system light dark", "Voice engine": "piper speak off",
     "Your themes": "colours dark light make", "Ask your AI": "change codoh mods", "Tailscale HTTPS share": "phone network", "Link with Abdoh": "bridge assistant",
-    "Text size": "zoom font bigger smaller larger letters",
+    "Shortcuts": "keyboard keys hotkey", "Text size": "zoom font bigger smaller larger letters",
     "Recently deleted": "trash bin restore undo chats back",
   };
 
@@ -1172,6 +1181,7 @@
      per idle moment. */
   function findable(give) {
     let all = [];
+    ON_TAB.shortcuts = Keys.list().map((s) => s.label);
     const add = (id, label, items) => { all = [...all, ...items.map((i) => ({ ...i, tab: id, line: [label, i.line].filter(Boolean).join(" · ") }))]; };
     const left = [];
     for (const [id, label] of TABS) {

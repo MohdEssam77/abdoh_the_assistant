@@ -299,7 +299,7 @@ select.input { padding-right: 28px; }
   flex-wrap: wrap;
 }
 .st-tab {
-  padding: 7px 14px;
+  padding: 7px 12px;
   border-radius: 999px;
   border: 0;
   background: transparent;
@@ -398,7 +398,7 @@ select.input { padding-right: 28px; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
 /* Settings: one size whatever the tab; the tabs stay, what's under them scrolls. */
-.modal:has(.st-page) { height: min(760px, calc(100vh - 40px)); }
+.modal:has(.st-page) { width: min(940px, 100%); height: min(760px, calc(100vh - 40px)); }
 .modal-body:has(> .st-page) { flex: 1; min-height: 0; display: flex; overflow: hidden; padding: 8px 0 0; }
 .st-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .modal-head .find-field { margin-left: auto; margin-right: 6px; }

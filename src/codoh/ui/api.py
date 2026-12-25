@@ -281,6 +281,20 @@ class CodohApi:
         store.save(str(place or ""), value)
         return store.view()
 
+    # ----- every shortcut, and yours (ABDOH_EPIC_27.md) -----
+
+    def shortcuts(self) -> dict:
+        self._manager.shortcuts.changed = lambda view: self._state.feed("shortcuts", view)
+        return self._manager.shortcuts.view()
+
+    def shortcut_set(self, name: str, keys: str | None = None, sure: bool = False) -> dict:
+        """New keys for one ("": none, None: the usual). See ShortcutBook.set."""
+        keys = None if keys is None else str(keys)
+        return self._manager.shortcuts.set(str(name or ""), keys, bool(sure))
+
+    def shortcuts_rest(self, on: bool = True) -> None:
+        """The page waits for new keys. Codoh has no keys that work in every app."""
+
     def page_shown(self, name: str = "codoh") -> None:
         self._manager.page_open = str(name or "codoh") == "codoh"
 

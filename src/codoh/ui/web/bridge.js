@@ -11,6 +11,18 @@
   const empty = params.get("demo") === "empty";
   const demoPay = { claude: 20 };
   // your layout (abdoh_core/layout.py): ?layout={"place": {...}} starts with one
+  const demoKeys = { own: {}, everywhere: [] };
+  const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
+  const demoShortcut = (id, keys, sure) => {  // as abdoh_core/shortcuts.py, in short
+    const all = [...demoKeys.everywhere, ...Keys.list()], one = all.find((s) => s.id === id), wanted = keys === null ? one.usual : [keys].filter(Boolean);
+    if (/^ctrl\+[cvxaz]$/.test(keys || "")) return { ok: false, error: `${Keys.words(keys)} is for text: copy, paste, undo.` };
+    const other = all.find((s) => s.id !== id && (s.group === "Settings") === (one.group === "Settings") && keysOf(s).some((k) => wanted.includes(k)));
+    if (other && !sure) return { ok: false, ask: `${Keys.words(wanted[0])} is “${other.label}”. Use it for this instead?` };
+    if (other) demoKeys.own[other.id] = "";
+    if (keys === null) delete demoKeys.own[id]; else demoKeys.own[id] = keys;
+    for (const s of demoKeys.everywhere) s.keys = keysOf(s);
+    return { ok: true, own: { ...demoKeys.own }, everywhere: demoKeys.everywhere };
+  };
   let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
   if (params.get("chat")) {
     try { localStorage.setItem("abdoh.codoh.chat", params.get("chat")); } catch (e) { /* no storage: the list shows */ }
@@ -1117,6 +1129,9 @@ function demoRoute(chat, text, route) {
     async set_orchestrator(account, model) { settings.orchestrator_account = account || ""; settings.orchestrator_model = model || ""; return { ok: true, settings }; },
     async get_settings() { return { ...settings }; },
     async layout() { return demoLayout; },
+    async shortcuts() { return demoKeys; },
+    async shortcut_set(id, keys, sure) { return demoShortcut(id, keys, sure); },
+    async shortcuts_rest() { return true; },
     text_size: async (by) => {
       const sizes = [80, 90, 100, 110, 125, 150, 175], now = Number(((demoLayout.places.look || {}).options || {}).text) || 100;
       const next = !by ? 100 : by > 0 ? sizes.find((z) => z > now) || now : sizes.filter((z) => z < now).pop() || now;
