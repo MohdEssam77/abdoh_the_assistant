@@ -27,6 +27,7 @@ const Bridge = (() => {
         return { ok: true };
       };
     })();
+    let demoTimers = [{ id: "t1", kind: "timer", text: "Pasta", at: Date.now() / 1000 + 512 }, { id: "r1", kind: "reminder", text: "Call Lina", at: Date.now() / 1000 + 5400 }];
     let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
     let paused = false;
     let demoControl = false;
@@ -390,6 +391,9 @@ const Bridge = (() => {
     return {
       demo: true,
       frame_colour: async () => true,
+      timers: async () => demoTimers,
+      cancel_timer: async (id) => { demoTimers = demoTimers.filter((t) => t.id !== id); return true; },
+      media: async () => true,
       layout_reset: async () => { demoLayout = { turn: demoLayout.turn + 1, places: {} }; return demoLayout; },
       layout_save: async (place, value) => {
         const { [place]: _, ...rest } = demoLayout.places;

@@ -1578,6 +1578,26 @@ class AppApi:
 
         return {"lamps": self._lamp_list().states(), "options": options()}
 
+    # ----- the cards on Home (web/cards.js) -----
+
+    def timers(self) -> list[dict]:
+        """The running timers and reminders, soonest first."""
+        alarms = getattr(self._daemon, "alarms", None)
+        return list(alarms()) if alarms is not None else []
+
+    def cancel_timer(self, key) -> bool:
+        cancel = getattr(self._daemon, "cancel_alarm", None)
+        return bool(cancel is not None and cancel(str(key or "")))
+
+    def media(self, key) -> bool:
+        """The music card's buttons: a media or volume key."""
+        from abdoh.phone.hub import MEDIA
+
+        if key not in MEDIA:
+            return False
+        self._bus.request("phone_control", {"kind": "media", "value": key})
+        return True
+
     def set_lamp(self, which, how) -> dict:
         """Change a lamp now, from the Lamps page ("Desk lamp", "40%")."""
         from abdoh.commands.actions import ActionError

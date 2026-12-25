@@ -40,12 +40,26 @@ CARDS = (
     ("phone", "Phone"),
     ("advanced", "Advanced"),
 )
+HOME_CARDS = (
+    ("clock", "Clock"),
+    ("timers", "Timers and reminders"),
+    ("music", "Music and volume"),
+    ("lamps", "Lamps"),
+    ("modes", "Modes"),
+    ("commands", "Your commands"),
+    ("wakeup", "Wake-up call"),
+    ("note", "Note"),
+)
 PLACES = (
     Place("sidebar", "the sidebar", PAGES, fixed=frozenset({"home", "settings"}),
           options={"start": (("last", "The last page"), *PAGES)}, words=("pages", "menu")),
     Place("home.top", "Home's top row", (("control", "Control"), ("browser", "Browser"),
           ("wakeup", "Wake-up calls"), ("wake", "Wake word"),
           ("voice", "Voice replies")), words=("home", "top row")),
+    Place("home.cards", "the cards on Home", HOME_CARDS, menu="away",
+          zones={"shown": (), "away": tuple(name for name, _ in HOME_CARDS)},
+          options={"side": (("beside", "Beside the conversation"), ("above", "Above it"))},
+          words=("home cards", "cards on home")),
     Place("settings", "Settings", CARDS, words=("settings cards", "cards")),
     Place("browser", "the Browser page",
           (("sites", "Your sites"), ("routines", "Routines and deadlines"))),

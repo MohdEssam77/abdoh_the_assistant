@@ -2371,6 +2371,89 @@ async def check_looks(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return found
 
 
+async def check_home_cards(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Cards on Home: added in the bar, dragged and moved with the arrows, taken away, and kept;
+    beside the conversation, above it, and in a narrow window nothing lies over anything."""
+    found: list[str] = []
+    names = "[...document.querySelectorAll('.home-card')].map((n) => n.dataset.card)"
+    boxes = """() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const [cards, chat, box] = [r('#home-cards'), r('#chat'), r('.composer')];
+      const over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1
+        && b.top < a.bottom - 1;
+      return over(cards, chat) || over(cards, box) || chat.height < 80
+        || box.bottom > innerHeight + 1;
+    }"""
+
+    async def expect(page, want: list[str], when: str) -> None:
+        if (got := await page.evaluate(names)) != want:
+            found.append(f"Abdoh's cards on Home {when}: {got}, not {want}")
+
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1240, "height": 860})
+        page = await context.new_page()
+        page.on("pageerror", lambda e: found.append(f"Abdoh's cards on Home: {e}"))
+        await page.goto(f"{at['abdoh']}?demo", wait_until="networkidle")
+        await expect(page, [], "before any was added")
+        await page.click("#side-customize")
+        await page.click('[data-tool="cards"]')
+        every = await page.evaluate("Object.keys(Cards.CARDS)")
+        for name in every:
+            await page.click(f'.card-pick[data-choice="{name}"]')
+        await expect(page, every, "after adding all")
+        for name in every[3:]:
+            await page.click(f'.card-pick[data-choice="{name}"]')
+        await page.click('[data-tool="cards"]')  # the panel closes, the bar stays
+        first, second, third = every[:3]
+        await page.focus(f'[data-card="{first}"] .card-grip')
+        await page.keyboard.press("ArrowDown")
+        await expect(page, [second, first, third], "after an arrow key")
+        grip = await page.locator(f'[data-card="{second}"] .card-grip').bounding_box()
+        last = await page.locator(f'[data-card="{third}"]').bounding_box()
+        await page.mouse.move(grip["x"] + 60, grip["y"] + 12)
+        await page.mouse.down()
+        end = last["y"] + last["height"] / 2
+        for step in range(1, 13):
+            await page.mouse.move(grip["x"] + 60, grip["y"] + 12 + (end - grip["y"]) * step / 12)
+            await page.wait_for_timeout(15)
+        await page.mouse.up()
+        await expect(page, [first, third, second], "after dragging")
+        await page.click('[data-tool="undo"]')
+        await expect(page, [second, first, third], "after Undo")
+        await page.click(f'[data-card="{first}"] .card-off')
+        await page.click('[data-tool="done"]')
+        await expect(page, [second, third], "after taking one away")
+        if await page.locator(".card-grip").count():
+            found.append("Abdoh's cards on Home keep their grips after Done")
+        found += await page.evaluate("""async () => {
+          const bad = [], wait = () => new Promise((done) => setTimeout(done, 60));
+          const keep = (names) => Arrange.set('home.cards', { zones: { shown: names, away: [] } });
+          const mine = Arrange.value('home.cards').zones;
+          keep(['timers', 'modes']);
+          Cards.draw();
+          await wait();
+          const chip = document.querySelector('.is-timers .chip');
+          chip.focus();
+          await Cards.refresh('timers');
+          if (document.activeElement !== chip) bad.push('the timers card takes the cursor away');
+          const [mode] = (await App.api.modes()).modes;
+          await App.api.activate_mode(mode.name);
+          handleEvent(['mode', mode.name]);
+          await wait();
+          const on = document.querySelector('.is-modes .chip.on');
+          if (!on || on.textContent !== mode.name) bad.push('the modes card stays behind');
+          Arrange.set('home.cards', { zones: mine });
+          return bad;
+        }""")
+        for width, side in ((1240, "beside"), (1240, "above"), (820, "beside")):
+            await page.set_viewport_size({"width": width, "height": 860})
+            await page.evaluate(f"Arrange.setOption('home.cards', 'side', '{side}'); Cards.draw()")
+            if await page.evaluate(boxes):
+                found.append(f"Abdoh's cards on Home, {side} at {width} px: they cover something")
+        await context.close()
+    return found
+
+
 async def check_dialog_cursor(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A dialog puts the cursor in its first box, unless you're already in another one."""
     found: list[str] = []
@@ -2771,6 +2854,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_small_window,
             check_dialog_cursor,
             check_looks,
+            check_home_cards,
             check_voice_setting,
             check_answer_sign,
             check_phone_call_news,

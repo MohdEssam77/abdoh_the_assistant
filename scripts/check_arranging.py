@@ -191,6 +191,7 @@ async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         there = {
             "sidebar": await page.evaluate("NAV.map((n) => [n, pageName(n)])"),
             "home.top": await page.evaluate("TOP"),
+            "home.cards": await page.evaluate("Object.entries(Cards.CARDS)"),
             "look": [],  # only options, compared in tests/test_looks.py
         }
         for place in PLACES:

@@ -1,4 +1,5 @@
-"""Abdoh's looks: web/looks.js turns the page's own colours, abdoh/looks.py names them."""
+"""Abdoh's looks (web/looks.js turns the page's own colours, abdoh/looks.py names them) and the
+cards on Home (web/cards.js)."""
 
 import json
 import re
@@ -9,7 +10,8 @@ import pytest
 
 from abdoh import looks
 from abdoh.phone.server import WEB_DIR as PHONE_WEB
-from abdoh.self_layout import SelfLayout
+from abdoh.self_layout import HOME_CARDS, SelfLayout
+from abdoh.ui.api import AppApi
 from abdoh.ui.app import WEB_DIR
 from abdoh_core.layout import LayoutStore
 from abdoh_core.web import SHARED_WEB_DIR
@@ -111,3 +113,47 @@ def test_the_look_by_voice(tmp_path):
     assert mine.do("colours | look | plaid")[0] is False
     assert mine.do("undo") == (True, "") and "corners" not in now()
     assert mine.do("reset | look") == (True, "") and looks.worn(tmp_path) == {}
+
+
+def test_the_cards_on_home_by_voice(tmp_path):
+    page = (WEB_DIR / "cards.js").read_text(encoding="utf-8")
+    named = re.search(r"const CARDS = \{(.+?)\};", page, re.S).group(1)
+    assert re.findall(r'(\w+): "([^"]+)"', named) == list(HOME_CARDS)
+    mine = SelfLayout(tmp_path)
+
+    def shown():
+        return LayoutStore.of(tmp_path).place("home.cards")["zones"]["shown"]
+
+    assert mine.do("show | home.cards | Lamps") == (True, "") and shown() == ["lamps"]
+    assert mine.do("show | the cards on Home | the timers") == (True, "")
+    assert mine.do("move | home.cards | Timers and reminders | before Lamps") == (True, "")
+    assert shown() == ["timers", "lamps"]
+    assert mine.do("hide | home.cards | Lamps") == (True, "") and shown() == ["timers"]
+    assert mine.do("side | home.cards | above") == (True, "")
+
+
+def test_the_timers_and_music_card_ask_abdoh(tmp_path):
+    class Bus:
+        asked = []
+
+        def request(self, *what):
+            self.asked.append(what)
+
+    class Daemon:
+        gone = []
+
+        def alarms(self):
+            return [{"id": "t1", "kind": "timer", "text": "Pasta", "at": 1.0}]
+
+        def cancel_alarm(self, key):
+            self.gone.append(key)
+            return True
+
+    api = AppApi.__new__(AppApi)
+    api._bus, api._daemon = Bus(), None
+    assert api.timers() == [] and api.cancel_timer("t1") is False  # still starting
+    api._daemon = Daemon()
+    assert [t["text"] for t in api.timers()] == ["Pasta"]
+    assert api.cancel_timer("t1") and Daemon.gone == ["t1"]
+    assert api.media("next") and not api.media("format_c")
+    assert Bus.asked == [("phone_control", {"kind": "media", "value": "next"})]

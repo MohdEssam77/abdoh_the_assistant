@@ -7,7 +7,7 @@
 "use strict";
 
 (() => {
-  const LOOK = "look";
+  const LOOK = "look", CARDS = "cards";
   let bar = null;
   let panel = null;
   let undos = [];
@@ -93,27 +93,30 @@
   /* ---------- the bar ---------- */
 
   const tool = (name, icon, label, onclick, on = false) =>
-    el("button", { class: `studio-tool${on ? " on" : ""}`, type: "button", "data-tool": name, "aria-expanded": name === LOOK ? String(on) : null, onclick },
+    el("button", { class: `studio-tool${on ? " on" : ""}`, type: "button", "data-tool": name, "aria-expanded": name === LOOK || name === CARDS ? String(on) : null, onclick },
       el("span", { html: icon, style: "display:contents" }), label);
   const DROP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c4 4.6 6 7.8 6 10.5a6 6 0 0 1-12 0C6 10.8 8 7.6 12 3z"/><path d="M9.5 14.5a2.8 2.8 0 0 0 2.5 2.5"/></svg>';
 
   const PAGES = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M5.8 8.5h.4M5.8 12h.4"/></svg>';
 
+  const CARD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="11" rx="2.5"/><rect x="13" y="3" width="8" height="6" rx="2.5"/><rect x="3" y="16.5" width="8" height="4.5" rx="2"/><rect x="13" y="11.5" width="8" height="9.5" rx="2.5"/></svg>';
+  const show = (name) => { panel = panel === name ? null : name; draw(); };
+
   function draw() {
     if (!bar) return;
-    const open = !!panel;
     const held = document.activeElement && bar.contains(document.activeElement)
       && (document.activeElement.dataset.look || document.activeElement.dataset.choice || document.activeElement.dataset.tool);
     const page = App.current;
     const own = page === "home" || (window.Customizing && window.Customizing.can(page));
     const tools = el("div", { class: "studio-bar", role: "toolbar", "aria-label": "Customize Abdoh" },
-      tool(LOOK, DROP, "Look", () => { panel = open ? null : LOOK; draw(); }, open),
+      tool(LOOK, DROP, "Look", () => show(LOOK), panel === LOOK),
+      page === "home" ? tool(CARDS, CARD, "Cards", () => show(CARDS), panel === CARDS) : null,
       tool("pages", PAGES, "Pages", () => leaveTo(customizeSidebar)),
       own ? tool("page", Arrange.icon("arrange"), page === "home" ? "Home" : pageName(page), () => leaveTo(() => (page === "home" ? customizeHome() : customizePage(page)))) : null,
       el("span", { class: "studio-gap" }),
       el("button", { class: "btn small", type: "button", "data-tool": "undo", disabled: !undos.length, title: "Ctrl+Z", onclick: undo }, "Undo"),
       el("button", { class: "btn small primary", type: "button", "data-tool": "done", onclick: close }, "Done"));
-    bar.replaceChildren(...[open ? lookPanel() : null, tools].filter(Boolean));
+    bar.replaceChildren(...[panel === LOOK ? lookPanel() : panel === CARDS ? window.Cards.panel() : null, tools].filter(Boolean));
     const again = held && bar.querySelector(`[data-look="${held}"], [data-choice="${held}"], [data-tool="${held}"]`);
     if (again) again.focus({ preventScroll: true });
   }
@@ -140,6 +143,7 @@
     bar = el("div", { class: "studio" });
     document.body.append(bar);
     document.body.classList.add("customizing");
+    window.Cards.draw();  // with their grips
     document.addEventListener("keydown", keys, true);
     draw();
     bar.querySelector("[data-tool]").focus({ preventScroll: true });
@@ -149,6 +153,7 @@
     bar.remove();
     bar = panel = null;
     document.body.classList.remove("customizing");
+    window.Cards.draw();
     document.removeEventListener("keydown", keys, true);
   }
 
@@ -183,5 +188,5 @@
     framed = colour;
     call("frame_colour", colour);
   });
-  window.Studio = { open, close, wear, redraw: draw, active: () => !!bar };
+  window.Studio = { open, close, wear, did, redraw: draw, active: () => !!bar };
 })();

@@ -1404,6 +1404,7 @@ function layoutChanged(view) {
   if (!Arrange.changed(view)) return;
   window.Studio.wear();
   window.Studio.redraw();
+  window.Cards.draw();
   arrangeSidebar();
   arrangeHome();
   if (Customize[App.current]) { Customize[App.current].draw(); pageTools(App.current); }
@@ -1680,6 +1681,7 @@ async function start() {
   Arrange.setup({ view: boot.layout, save: (place, value) => call("layout_save", place, value) });
   arrangeSidebar();
   arrangeHome();
+  window.Cards.draw();
   const params = new URLSearchParams(location.search);
   const initialTheme = params.get("theme") || (App.settings && App.settings.theme) || store("abdoh.theme") || "system";
   applyTheme(initialTheme);

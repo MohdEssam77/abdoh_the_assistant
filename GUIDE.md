@@ -1457,6 +1457,18 @@ phone keeps its own text size.
 By voice: "make yourself ocean blue", "use the twilight look", "bigger text", "round corners",
 "reset the look". It's kept with your layout (`layout.json`), so "undo that" works too.
 
+### Cards on Home
+
+**Customize → Cards** puts what you use every day on Home: the clock, timers and reminders, music and
+volume, your lamps, your modes, your commands, the next wake-up call, and a note of your own. None is
+there until you add one. Tap a card to add it or take it away, then drag it by its grip (or use the
+arrow keys on the grip). They stand beside the conversation or above it; in a narrow window they're
+always above.
+
+By voice: "put the timers card on Home", "put the cards above the conversation", "take the lamps card
+away". The music card presses the same keys as your keyboard's play and volume keys. The cards are on
+the computer only, not on the phone.
+
 ### Your layout
 
 **Customize** (at the bottom of the sidebar, then **Pages**; on Home, and on each page) turns on arranging: drag a row

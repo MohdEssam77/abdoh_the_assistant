@@ -991,6 +991,31 @@ FEATURES: list[dict] = [
         "tips": ["The text size on your phone stays the phone's own."],
     },
     {
+        "id": "home-cards",
+        "section": "memory",
+        "title": "Cards on Home",
+        "icon": "board",
+        "line": "Your timers, music, lamps, modes and more beside the conversation.",
+        "what": "Eight small cards for what you use every day: the clock, timers and reminders, "
+        "music and volume, your lamps, your modes, your commands, the next wake-up call, and a "
+        "note. None is there until you add one. They stand beside the conversation or above it, "
+        "and in the order you drag them to.",
+        "say": [
+            "Put the timers card on Home",
+            "Show the music card on Home",
+            "Put the cards above the conversation",
+            "Take the lamps card away",
+            "Undo that",
+        ],
+        "steps": [
+            "Press Customize at the bottom of the sidebar (or Ctrl+Shift+E), then Cards.",
+            "Tap a card to add it, and drag it by its grip.",
+            "Press Done.",
+        ],
+        "where": {"page": "home", "label": "Customize → Cards"},
+        "tips": ["The music card works whatever is playing on your computer."],
+    },
+    {
         "id": "layout",
         "section": "memory",
         "title": "Your layout",
