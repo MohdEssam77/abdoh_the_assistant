@@ -2749,6 +2749,16 @@ class Daemon:
                 return True
         return self.wake is not None and self.wake.store.cancel(key)
 
+    def more_time(self, key: str) -> bool:
+        """Five minutes more for the timer with that id, ten for the reminder. False: it's
+        gone."""
+        computer = getattr(self.router, "computer", None)
+        for source, seconds in (("timers", 300), ("_reminders", 600)):
+            more = getattr(getattr(computer, source, None), "more", None)
+            if more is not None and more(key, seconds):
+                return True
+        return False
+
     # ----- keys that work in every app (ABDOH_EPIC_27.md) -----
 
     def start_hotkeys(self) -> None:
@@ -4718,6 +4728,7 @@ class Daemon:
                                live=LiveScreen(names=self._screen_names),
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
+                               more_time=self.more_time,
                                remote_allowed=lambda: self.cfg.phone_control,
                                lamps=self._lamps, commands=self._commands,
                                wakeups=self.wake.do if self.wake else None)  # fmt: skip

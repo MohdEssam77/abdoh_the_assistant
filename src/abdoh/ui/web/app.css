@@ -1472,6 +1472,8 @@ body.customizing main { margin-bottom: 78px; box-shadow: 0 0 0 2px var(--side-ac
 .card-line { display: flex; align-items: center; gap: 9px; min-height: 34px; }
 .card-line > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-left { min-width: 58px; font-size: 17px; font-variant-numeric: tabular-nums; color: var(--accent-text); }
+.card-more { flex: none; height: 28px; padding: 0 9px; border: 0; border-radius: 14px; background: var(--field); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.card-more:hover { background: var(--panel-2); }
 .card-lamp { width: 10px; height: 10px; border-radius: 50%; background: var(--border-strong); }
 .card-lamp.on { background: var(--voice); box-shadow: 0 0 12px var(--voice); }
 .card-chips { display: flex; flex-wrap: wrap; gap: 6px; }

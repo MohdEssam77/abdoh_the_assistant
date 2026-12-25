@@ -836,6 +836,23 @@ function alarmRow(item) {
     $("#alarms-group").hidden = !$("#alarms").children.length;
     $("#alarms-count").textContent = `· ${$("#alarms").children.length}`;
   });
+  const extra = item.kind === "timer" ? 5 : item.kind === "reminder" && ms < 3600000 ? 10 : 0;
+  if (extra) {
+    const more = el("button", { class: "pill", type: "button", "aria-label": `${extra} more minutes: ${title}` }, `+${extra}`);
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      try {
+        await api("POST", "/api/control", { kind: "more", value: item.id });
+        row.replaceWith(alarmRow({ ...item, at: item.at + extra * 60 }));
+        toast(`${extra} minutes more`);
+      } catch (error) {
+        if (error instanceof Unpaired) return unpaired();
+        more.disabled = false;
+        toast(error.shown ? error.message : "Can't reach your computer right now.");
+      }
+    });
+    row.append(more);
+  }
   row.append(cancel);
   return row;
 }

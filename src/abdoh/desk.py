@@ -373,6 +373,21 @@ class Reminders:
         found[0]["timer"].cancel()
         return True
 
+    def more(self, key: str, seconds: float) -> bool:
+        """The reminder with this id comes `seconds` later. False: it's gone."""
+        with self._lock:
+            item = next((i for i in self._items if i["id"] == key), None)
+            if item is None:
+                return False
+            item["timer"].cancel()
+            item["at"] += timedelta(seconds=seconds)
+            item["timer"] = self._waiting(item["at"], key)
+            item["timer"].start()
+            self._items.sort(key=lambda i: i["at"])
+            self._write()
+        log.info("Reminder %.0f s later: %s", seconds, item["text"])
+        return True
+
     def matching(self, words: set[str], at: datetime | None = None) -> list[dict]:
         """The reminders (items()) with all these words in them, and at this time if given."""
         return [

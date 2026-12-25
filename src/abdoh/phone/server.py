@@ -481,7 +481,7 @@ class PhoneService:
 
     def __init__(self, cfg, bus, hear=None, voice=None, modes=None, screen=None,
                  clipboard=None, set_clipboard=None, live=None, settings=None,
-                 alarms=None, cancel_alarm=None, remote_allowed=None, lamps=None,
+                 alarms=None, cancel_alarm=None, more_time=None, remote_allowed=None, lamps=None,
                  commands=None, wakeups=None, server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
         from abdoh_core.phone.push import KEYS_FILE, PushStore
@@ -493,7 +493,7 @@ class PhoneService:
         self.hub = PhoneHub(bus, hear=hear, voice=voice, modes=modes, screen=screen,
                             uploads_to=lambda: upload_folder(cfg), clipboard=clipboard,
                             set_clipboard=set_clipboard, live=live, push=self.push,
-                            alarms=alarms, cancel_alarm=cancel_alarm,
+                            alarms=alarms, cancel_alarm=cancel_alarm, more_time=more_time,
                             lamps=lamps, commands=commands, order=self._order,
                             wakeups=wakeups,
                             camera_to=lambda: cfg.app_dir / CAMERA_FOLDER,

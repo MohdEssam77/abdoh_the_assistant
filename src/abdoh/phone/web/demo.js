@@ -227,6 +227,10 @@
       if (path === "/api/stop") { push({ type: "status", text: "Listening" }); return { ok: true }; }
       if (path === "/api/wake") return DEMO_WAKE(body.do, body.id, body.fields);
       if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work", alarms };
+      if (path === "/api/control" && body.kind === "more") {
+        alarms = alarms.map((a) => (a.id === body.value ? { ...a, at: a.at + (a.kind === "reminder" ? 600 : 300) } : a));
+        return { ok: true };
+      }
       if (path === "/api/control" && body.kind === "cancel") {
         alarms = alarms.filter((a) => a.id !== body.value);
         return { ok: true };

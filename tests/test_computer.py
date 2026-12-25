@@ -103,6 +103,21 @@ def test_the_ai_makes_a_timer_longer():
         computer.timer("add 5 minutes to 2 hours")
 
 
+def test_a_timer_gets_more_time_by_its_id():
+    said, now = [], [1000.0]
+    FakeTimer.started = []
+    timers = Timers(said.append, FakeTimer, clock=lambda: now[0])
+    timers.start("5 minutes")
+    (first,) = timers.items()
+    assert timers.more(first["id"], 300) and not timers.more("gone", 300)
+    assert timers.items()[0] == {**first, "at": 1600.0}
+    assert FakeTimer.started[0].cancelled and FakeTimer.started[-1].seconds == 600
+    assert not timers.more(first["id"], 31 * 24 * 3600) and len(timers.items()) == 1  # too long
+    FakeTimer.started[-1].fire()
+    assert said == ["Your 5 minute timer is done."]
+    assert not timers.more(first["id"], 300)
+
+
 def test_timer_starts_and_announces_when_done():
     said = []
     FakeTimer.started = []

@@ -1764,6 +1764,10 @@ class AppApi:
         cancel = getattr(self._daemon, "cancel_alarm", None)
         return bool(cancel is not None and cancel(str(key or "")))
 
+    def more_time(self, key) -> bool:
+        more = getattr(self._daemon, "more_time", None)
+        return bool(more is not None and more(str(key or "")))
+
     def media(self, key) -> bool:
         """The music card's buttons: a media or volume key."""
         from abdoh.phone.hub import MEDIA

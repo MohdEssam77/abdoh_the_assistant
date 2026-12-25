@@ -2439,6 +2439,15 @@ async def check_home_cards(browser, gate: asyncio.Semaphore, at: dict[str, str])
           chip.focus();
           await Cards.refresh('timers');
           if (document.activeElement !== chip) bad.push('the timers card takes the cursor away');
+          const line = () => document.querySelector('.is-timers .card-line');
+          const at = line().querySelector('[data-at]').dataset.at;
+          const all = document.querySelectorAll('.is-timers .card-more').length;
+          line().querySelector('.card-more').click();
+          await wait();
+          const more = line().querySelector('[data-at]').dataset.at - at;
+          if (Math.round(more) !== 300 || all !== 1) {
+            bad.push(`+5 gives a timer ${more} s, ${all} rows can have more`);
+          }
           const [mode] = (await App.api.modes()).modes;
           await App.api.activate_mode(mode.name);
           handleEvent(['mode', mode.name]);

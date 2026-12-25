@@ -1535,6 +1535,7 @@ there until you add one. Tap a card to add it or take it away, then drag it by i
 arrow keys on the grip). They stand beside the conversation or above it; in a narrow window they're
 always above.
 
+On the timers card, **+5** gives a timer five minutes more (a reminder due within the hour: **+10**).
 By voice: "put the timers card on Home", "put the cards above the conversation", "take the lamps card
 away". The music card presses the same keys as your keyboard's play and volume keys. The cards are on
 the computer only, not on the phone.
@@ -2297,7 +2298,7 @@ sound (tap **Stop**); with it closed, a notification. The computer only shows it
 conversation, quietly (you're away, and others at home shouldn't hear it). If the phone can't be
 reached at all (the app closed and notifications off), it rings on the computer as before, so
 it's never lost. A reminder remembers its phone across a restart. Controls → **Timers and
-reminders** lists what's running and when it rings, each with **Cancel**.
+reminders** lists what's running and when it rings, each with **Cancel**, and **+5** or **+10** minutes.
 
 **Wake-up calls** ring on the phone too: see [Wake-up calls](#wake-up-calls).
 

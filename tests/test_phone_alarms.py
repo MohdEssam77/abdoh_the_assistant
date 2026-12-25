@@ -220,12 +220,20 @@ def test_the_controls_list_timers_and_reminders_with_cancel(tmp_path):
         cancelled.append(item_id)
         return item_id == "t1"
 
-    bus, hub, phones, app = make_app(tmp_path, alarms=lambda: items, cancel_alarm=cancel)
+    def more(item_id):
+        return item_id == "t1" and not cancelled.append(f"more {item_id}")
+
+    bus, hub, phones, app = make_app(tmp_path, alarms=lambda: items, cancel_alarm=cancel,
+                                     more_time=more)  # fmt: skip
     key = paired(app, phones)
     data = call(app, "GET", "/api/controls", key)[1]
     assert data["alarms"] == items
     response, data = call(app, "POST", "/api/control", key, {"kind": "cancel", "value": "t1"})
     assert response.status == 200 and cancelled == ["t1"]
+    response, data = call(app, "POST", "/api/control", key, {"kind": "more", "value": "t1"})
+    assert response.status == 200 and cancelled == ["t1", "more t1"]
+    response, data = call(app, "POST", "/api/control", key, {"kind": "more", "value": "gone"})
+    assert response.status == 400 and "already rang" in data["error"]
     response, data = call(app, "POST", "/api/control", key, {"kind": "cancel", "value": "gone"})
     assert response.status == 400 and "already" in data["error"]
 
@@ -252,6 +260,13 @@ def test_the_daemon_lists_and_cancels_both(tmp_path):
     reminders.add(NOW + timedelta(minutes=20), "stretch")
     listed = daemon.alarms()
     assert [a["text"] for a in listed] == ["5 minute timer", "stretch"]
+    assert daemon.more_time(listed[0]["id"]) and daemon.more_time(listed[1]["id"])
+    later = daemon.alarms()
+    assert [a["id"] for a in later] == [a["id"] for a in listed]  # the same ones, just later
+    assert [b["at"] - a["at"] for a, b in zip(listed, later, strict=True)] == [300, 600]
+    kept = Reminders(tmp_path / "r.json", Rang(), DeskTimer, now=lambda: NOW)  # after a restart
+    assert kept.items()[0]["at"] == later[1]["at"]
+    assert not daemon.more_time("x")
     assert daemon.cancel_alarm(listed[1]["id"]) and reminders.items() == []
     assert daemon.cancel_alarm(listed[0]["id"]) and timers.items() == []
     assert daemon.cancel_alarm("x") is False

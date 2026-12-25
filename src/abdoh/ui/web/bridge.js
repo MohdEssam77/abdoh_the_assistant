@@ -407,6 +407,7 @@ const Bridge = (() => {
       demo: true,
       frame_colour: async () => true,
       timers: async () => demoTimers,
+      more_time: async (id) => { demoTimers = demoTimers.map((t) => (t.id === id ? { ...t, at: t.at + (t.kind === "reminder" ? 600 : 300) } : t)); return demoTimers.some((t) => t.id === id); },
       cancel_timer: async (id) => { demoTimers = demoTimers.filter((t) => t.id !== id); return true; },
       media: async () => true,
       layout_reset: async () => { demoLayout = { turn: demoLayout.turn + 1, places: {} }; return demoLayout; },
