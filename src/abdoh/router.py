@@ -11,7 +11,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -66,7 +66,7 @@ from abdoh.claude.reply import (
     speakable,
 )
 from abdoh.claude.screen import MAX_SIDE, ScreenCaptureError, capture_screen, front_window
-from abdoh.commands.actions import ActionError, claude_action, run_actions
+from abdoh.commands.actions import ActionError, claude_action, render, run_actions
 from abdoh.commands.learn import append_command
 from abdoh.commands.matcher import (
     match,
@@ -952,7 +952,13 @@ class Router:
         if skills.is_summarize_request(words):
             return self._ask(skills.SUMMARIZE_PROMPT, original, screen=True)
 
-        # 5. Ask Claude (with the previous exchange, if this may be a follow-up)
+        # 5. Ask Claude
+        return self._ask_claude(request, original, aside, woken)
+
+    def _ask_claude(
+        self, request: str, original: str, aside: bool = False, woken: Wake = False
+    ) -> Reply:
+        """With the previous exchange, if this may be a follow-up."""
         if self.brain is not None:
             prompt = self._with_context(original) + self._clipboard(request)
             prompt += self._lamps_note(request) + self._set_note(request)
@@ -986,8 +992,9 @@ class Router:
         # 6. Nothing matched
         return f"{UNKNOWN} {NOT_CONNECTED}"
 
-    def _route_local(self, request: str, original: str) -> str | None:
-        """What Abdoh does without Claude: the reply, or None when none of it fits."""
+    def _route_local(self, request: str, original: str) -> Reply | None:
+        """What Abdoh does without Claude: the reply, or None when none of it fits. (Not a text
+        when one of your commands asks Abdoh something.)"""
         # 0. "Yes" or "no" to a mode's question ("Run it on what's connected?")
         if self.modes is not None:
             answered = self.modes.answer(request)
@@ -1028,8 +1035,17 @@ class Router:
 
         return None
 
-    def _run_yours(self, command, slots=None) -> str:
-        """One of your commands: what it says, or done."""
+    def _run_yours(self, command, slots=None) -> Reply:
+        """One of your commands: what it says, or done; or Abdoh's answer, when its last action
+        asks something (straight to the AI: it can't start a command again)."""
+        *before, (last, question) = command.actions
+        if last == "ask":
+            question = render(question, slots=slots)
+            said = self._run_yours(replace(command, actions=before), slots) if before else ""
+            if isinstance(said, Question):
+                return said  # a mode asks first
+            answer = self._ask_claude(question, question)
+            return _after(said, answer) if said else answer
         try:
             computer = StepRecorder(self.computer, self._note_done) if self.computer else None
             # Not among steps with Claude: there everything is said in turn, as it streams.
@@ -1074,8 +1090,8 @@ class Router:
         replies: list[str] = []
         for i, (request, part) in enumerate(parts):
             reply = self._route_local(request, part)
-            if reply is None:
-                return self._steps_with_claude(replies, parts[i:], original, aside, woken)
+            if not isinstance(reply, str):
+                return self._steps_with_claude(replies, parts[i:], original, aside, woken, reply)
             replies.append(reply)
             if isinstance(reply, Question):
                 break  # it needs your answer before anything else
@@ -1088,9 +1104,11 @@ class Router:
         original: str,
         aside: bool,
         woken: Wake,
+        first: Iterator[str] | None = None,
     ) -> Iterator[str]:
         """The steps from the first one only Claude knows: each in turn, after the one before
-        has finished (and was said)."""
+        has finished (and was said). `first`: that one's answer, when a command of yours asked
+        already."""
         turn = ClaudeTurn(original)  # the whole request, for the done sound and follow-ups
         turn.actions += self._done  # what Abdoh did itself before this
         said: list[str] = []
@@ -1102,13 +1120,15 @@ class Router:
                     yield reply
             for i, (request, part) in enumerate(rest):
                 before = len(self._done)
-                reply = None if i == 0 else self._route_local(request, part)
+                reply = first if i == 0 else self._route_local(request, part)
                 turn.actions += self._done[before:]
-                if reply is None:
-                    note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
-                    prompt = STEP.format(request=original, step=part)
-                    prompt = self._notes() + note + prompt
-                    answer = self._ask(prompt, part, aside=bool(aside or woken))
+                if not isinstance(reply, str):
+                    answer = reply
+                    if answer is None:
+                        note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
+                        prompt = STEP.format(request=original, step=part)
+                        prompt = self._notes() + note + prompt
+                        answer = self._ask(prompt, part, aside=bool(aside or woken))
                     for sentence in [answer] if isinstance(answer, str) else answer:
                         if sentence:
                             said.append(sentence)
@@ -2802,6 +2822,12 @@ def _command_steps(turn: ClaudeTurn | None) -> list[tuple[str, str]]:
     from abdoh.commands.registry import ACTION_TYPES
 
     return [(k, a) for k, a in turn.actions if k in ACTION_TYPES] if turn is not None else []
+
+
+def _after(said: str, answer: Reply) -> Iterator[str]:
+    """What a command says, then the answer as it comes."""
+    yield said
+    yield from [answer] if isinstance(answer, str) else answer
 
 
 def _together(replies: list[str]) -> str:
