@@ -4588,6 +4588,9 @@ class Daemon:
         elif kind == "forget_today":  # the Memory page deleted today's conversation
             self.router.forget_today()
             self.bus.emit("chat_clear")
+        elif kind == "today_back":  # ... and took it back: the chat's lines
+            self.router.today_back()
+            self.bus.emit("chat_back", list(value or []))
         elif kind == "listen":
             self.push_to_talk()  # the window's Talk button
         elif kind == "voice":

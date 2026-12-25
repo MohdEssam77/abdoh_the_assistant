@@ -176,7 +176,7 @@ def test_rename_and_delete_a_command(api, bus):
     assert api.save_command(news("News"), "Open news")["ok"] is True
     names = [c["name"] for c in api.commands()["commands"]]
     assert "News" in names and "Open news" not in names
-    assert api.delete_command("News") == {"ok": True}
+    assert api.delete_command("News")["ok"]
     assert api.delete_command("News")["ok"] is False
     assert requests(bus) == [("commands_changed", None)] * 3
 
@@ -616,7 +616,7 @@ def test_modes_for_the_page(modes_api):
     assert api.save_mode({"name": "Bad", "settings": {"volume": 400}})["ok"] is False
     state.feed("mode", "Movie")
     assert api.modes()["current"] == "Movie"
-    assert api.delete_mode("Movie") == {"ok": True}
+    assert api.delete_mode("Movie")["ok"]
     assert api.modes()["modes"] == []
 
 

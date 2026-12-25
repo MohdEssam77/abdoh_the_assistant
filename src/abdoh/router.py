@@ -2597,6 +2597,10 @@ class Router:
         if forget is not None:
             forget()
 
+    def today_back(self) -> None:
+        """Deleting today was undone: the AI hears of it again (read from the day's file)."""
+        self._day = None
+
     def _day_list(self) -> list[tuple[datetime, str, str]]:
         """Today's exchanges: kept here since Abdoh started, and before that the ones in today's
         saved conversation (conversations.py, when it's kept), so a restart forgets nothing."""

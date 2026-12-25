@@ -28,6 +28,7 @@ from abdoh.settings import RESTART_KEYS, SettingsError, settings_view
 from abdoh.settings import save_settings as _save_settings
 from abdoh_core.layout import LayoutStore
 from abdoh_core.page_feed import PageFeed
+from abdoh_core.undo import FileBefore, Undos
 
 log = logging.getLogger(__name__)
 
@@ -176,6 +177,8 @@ class UiState(PageFeed):
                 value = mail_card(value)
             elif kind == "chat_clear":  # today's conversation was deleted (the Memory page)
                 kind = "clear"
+            elif kind == "chat_back":  # ... and that was undone: the whole chat again
+                value = list(self._chat)
             elif kind == "watching":
                 self._watching = [dict(w) for w in value or []]
             elif kind == "wake_call":  # a wake-up call that's ringing, or None
@@ -197,6 +200,10 @@ class UiState(PageFeed):
         with self._lock:
             shown = self._mails.get(key)
             return dict(shown) if shown else None
+
+    def chat_lines(self) -> list[str]:
+        with self._lock:
+            return list(self._chat)
 
     def snapshot_mode(self) -> str:
         with self._lock:
@@ -283,6 +290,7 @@ class AppApi:
         self._bus = bus
         self._state = state
         self._cfg = cfg
+        self._undos = Undos()  # what was deleted on the pages, to put back
         self._window = window  # WebWindow: hide, pick a folder, restart
         self._daemon = None  # set once the daemon is running (for the mic level)
         self._open_url = open_url
@@ -553,11 +561,35 @@ class AppApi:
 
     def delete_command(self, name) -> dict:
         try:
-            self._store().delete(str(name))
+            undo = self._delete_from(
+                self._store(), str(name), lambda: self._bus.request("commands_changed")
+            )
         except CommandsFileError as e:
             return {"ok": False, "error": str(e)}
         self._bus.request("commands_changed")
-        return {"ok": True}
+        return {"ok": True, "undo": undo}
+
+    # ----- undo after deleting (ABDOH_EPIC_27.md) -----
+
+    def _delete_from(self, store, name: str, then: Callable[[], object] = lambda: None) -> str:
+        """Delete a command, mode or role, and keep how to put it back: the id for `undelete`.
+        Its place in your layout stays kept by itself (a name that isn't there now)."""
+        file = FileBefore(store.path)
+        gone = store.delete(name)
+        file.changed()
+        if gone is None:
+            return ""
+
+        def restore() -> None:
+            if not file.put_back():  # changed since: only this one goes back in
+                store.restore(*gone)
+            then()
+
+        return self._undos.keep(restore)
+
+    def undelete(self, undo_id) -> dict:
+        """The Undo button after deleting something."""
+        return self._undos.undo(str(undo_id or ""))
 
     def open_commands_file(self) -> None:
         """Open commands.yaml in a text editor (e.g. to fix an error made by hand)."""
@@ -599,7 +631,19 @@ class AppApi:
         )
 
     def forget_memory(self, text) -> dict:
-        return self._memory_change(lambda memory: memory.forget(str(text or "")))
+        undo = ""
+
+        def forget(memory):
+            nonlocal undo
+            found = memory.find(str(text or ""))
+            at = memory.place(found) if found else 0
+            file = FileBefore(memory.path)
+            entry = memory.forget(str(text or ""))
+            file.changed()
+            undo = self._undos.keep(lambda: file.put_back() or memory.restore(entry, at))
+            return entry
+
+        return {**self._memory_change(forget), "undo": undo}
 
     # ----- the week's conversations (the Memory page) -----
 
@@ -657,10 +701,17 @@ class AppApi:
         except ValueError:
             return {"ok": False, "error": "That day isn't kept."}
         kept = self._conversations()
-        kept.delete_day(when)
-        if when == kept.today():  # also from the chat, and the AI doesn't know it any more
+        today, lines = when == kept.today(), self._state.chat_lines()
+        back = kept.delete_day(when)
+        if today:  # also from the chat, and the AI doesn't know it any more
             self._bus.request("forget_today")
-        return {"ok": True}
+
+        def restore() -> None:
+            back()
+            if today and kept.today() == when:
+                self._bus.request("today_back", lines)
+
+        return {"ok": True, "undo": self._undos.keep(restore) if back else ""}
 
     def forget_conversations(self) -> dict:
         days = self._conversations().forget_all()
@@ -716,10 +767,10 @@ class AppApi:
         from abdoh.roles.model import RolesFileError
 
         try:
-            self._roles_store().delete(str(name))
+            undo = self._delete_from(self._roles_store(), str(name))
         except RolesFileError as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": True}
+        return {"ok": True, "undo": undo}
 
     def start_role(self, name) -> None:
         self._bus.request("role", str(name))
@@ -846,10 +897,10 @@ class AppApi:
         from abdoh.modes.model import ModesFileError
 
         try:
-            self._modes_store().delete(str(name))
+            undo = self._delete_from(self._modes_store(), str(name))
         except ModesFileError as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": True}
+        return {"ok": True, "undo": undo}
 
     def activate_mode(self, name) -> None:
         """Switch a mode on (on Abdoh's own thread: screens can take a second)."""

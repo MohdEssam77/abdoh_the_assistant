@@ -17,12 +17,14 @@ import json
 import logging
 import re
 import threading
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from abdoh_core.files import read_text, write_atomic
+from abdoh_core.files import read_bytes, read_text, write_atomic, write_bytes
 from abdoh_core.text import utf8
+from abdoh_core.undo import FileBefore
 
 log = logging.getLogger(__name__)
 
@@ -306,17 +308,31 @@ class Conversations:
 
     # ----- deleting -----
 
-    def delete_day(self, day: date) -> bool:
-        """What was said that day, and its summary."""
+    def delete_day(self, day: date) -> Callable[[], None] | None:
+        """What was said that day, and its summary. Gives what puts it back (None: nothing
+        was kept of that day)."""
+        path = self._path(day)
         with _LOCK:
-            path, diary = self._path(day), self._diary()
+            diary = self._diary()
             if not path.exists() and day not in diary:
-                return False
+                return None
+            words = read_bytes(path) if path.exists() else b""
             path.unlink(missing_ok=True)
-            if diary.pop(day, None) is not None:
+            file, note = FileBefore(self.folder / DIARY), diary.pop(day, None)
+            if note is not None:
                 self._write_diary(diary)
+                file.changed()
         log.info("Deleted the conversations of %s", day)
-        return True
+
+        def back() -> None:
+            with _LOCK:
+                since = read_bytes(path) if path.exists() else b""
+                if words:
+                    write_bytes(path, words + since)
+                if note is not None and not file.put_back():
+                    self._write_diary({day: note, **self._diary()})
+
+        return back
 
     def forget_all(self) -> int:
         """Delete every conversation kept, and every summary. Returns how many days there were."""

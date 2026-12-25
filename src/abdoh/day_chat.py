@@ -25,7 +25,9 @@ HISTORY = 200
 CARD_MARK = "\x00card "
 # An email in the chat: MAIL_MARK, its key, a NUL, then its card as JSON.
 MAIL_MARK = "\x00mail "
-KINDS = frozenset({"history", "history_replace", "chat_card", "mail_view", "chat_clear"})
+KINDS = frozenset(
+    {"history", "history_replace", "chat_card", "mail_view", "chat_clear", "chat_back"}
+)
 
 
 def mail_card(shown: dict) -> dict:
@@ -72,6 +74,10 @@ class ChatLines:
             lines.append(f"{MAIL_MARK}{value['key']}\x00{json.dumps(mail_card(value))}")
         elif kind == "chat_clear":
             lines.clear()
+        elif kind == "chat_back":  # deleting today was undone: before what came since
+            since = list(lines)
+            lines.clear()
+            lines.extend([*value, *since])
 
 
 def path_of(cfg: Config) -> Path:

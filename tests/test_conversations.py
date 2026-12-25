@@ -258,7 +258,7 @@ def test_the_memory_page_lists_opens_and_deletes_days(tmp_path, monkeypatch):
     )
     assert api.conversation_day("2026-11-20")["ok"] is False
     assert api.conversation_day("../../etc")["ok"] is False
-    assert api.delete_conversation_day("2026-11-21") == {"ok": True}
+    assert api.delete_conversation_day("2026-11-21")["ok"]
     assert api.forget_conversations() == {"ok": True, "days": 1}
     assert api.conversations()["days"] == []
 
@@ -299,7 +299,7 @@ def test_the_memory_page_shows_days_that_only_have_their_summary(tmp_path, monke
     assert search("wiz") == ["2026-11-24"] and search("PECORINO") == ["2026-11-25"]
     assert search("e") == ["2026-11-25", "2026-11-24", "2026-10-14"]
     assert search("submarine") == search("  ") == search(None) == []
-    assert api.delete_conversation_day("2026-10-14") == {"ok": True}
+    assert api.delete_conversation_day("2026-10-14")["ok"]
     assert search("lisbon") == [] and api.conversation_day("2026-10-14")["ok"] is False
 
 
@@ -314,9 +314,9 @@ def test_deleting_today_empties_the_chat_and_the_ai_forgets_it(tmp_path, monkeyp
     api = AppApi(bus, state, Config(app_dir=tmp_path))
     kept(tmp_path / FOLDER, NOW - timedelta(days=4)).add("a", "b")
     kept(tmp_path / FOLDER).add("my secret", "Okay.")
-    assert api.delete_conversation_day("2026-11-21") == {"ok": True}
+    assert api.delete_conversation_day("2026-11-21")["ok"]
     assert bus.next_request(0) is None  # an earlier day: the chat stays
-    assert api.delete_conversation_day("2026-11-25") == {"ok": True}
+    assert api.delete_conversation_day("2026-11-25")["ok"]
     assert bus.next_request(0) == ("forget_today", None)
     api.forget_conversations()
     assert bus.next_request(0) == ("forget_today", None)

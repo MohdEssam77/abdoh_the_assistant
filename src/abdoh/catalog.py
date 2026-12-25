@@ -1016,6 +1016,19 @@ FEATURES: list[dict] = [
         "tips": ["The music card works whatever is playing on your computer."],
     },
     {
+        "id": "undo-delete",
+        "section": "abdoh",
+        "title": "Undo after deleting",
+        "icon": "refresh",
+        "line": "Deleted the wrong thing? One click brings it back.",
+        "what": "After you delete a command, mode, role, memory or day here, Undo brings it back as it "
+        "was. Codoh keeps deleted chats for two weeks (its Settings, General, Recently deleted).",
+        "say": ["Undo that"],
+        "steps": ["Delete something on its page.", "Press Undo in the line at the bottom."],
+        "where": {"page": "commands", "label": "Commands, Modes, Act as and Memory"},
+        "tips": ["What Abdoh changed for you by voice goes back with “undo that”."],
+    },
+    {
         "id": "find-setting",
         "section": "abdoh",
         "title": "Search in Settings",

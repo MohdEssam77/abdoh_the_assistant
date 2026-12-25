@@ -187,6 +187,21 @@ function toast(text, bad = false) {
   setTimeout(() => node.remove(), 3200);
 }
 
+/* Something was deleted: an Undo button for a while. `id`: what the delete gave for it (none:
+   it can't be taken back); `after`: the page again. */
+function undoToast(text, id, after) {
+  if (!id) { toast(text); return; }
+  const node = el("div", { class: "toast with-action", role: "status" }, el("span", {}, text),
+    el("button", { class: "btn small", type: "button", onclick: async () => {
+      node.remove();
+      const result = await call("undelete", id);
+      if (result && !result.ok) toast(result.error, true);
+      if (after) after();
+    } }, "Undo"));
+  $("#toasts").append(node);
+  setTimeout(() => node.remove(), 9000);
+}
+
 async function call(name, ...args) {
   /* Call AppApi; on failure show a toast and return null. */
   try {
@@ -1501,6 +1516,7 @@ const HANDLERS = {
   chat_card: addChatCard,
   mail_view: addMailCard,
   clear: clearHistory,
+  chat_back: (lines) => { clearHistory(); lines.forEach(addHistory); },
   claude: setClaude,
   wake: setWake,
   hearing: setHearing,

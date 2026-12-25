@@ -234,6 +234,8 @@ const Bridge = (() => {
     };
     const talkList = () => Object.entries(demoTalks).map(([date, d]) => ({ date, label: d.label, count: d.exchanges.length, summary: !!d.summary, headline: d.headline || "",
       month: `${date.startsWith("2026-10") ? "October" : "November"} 2026` }));
+    const undos = {};  // what was deleted here, to put back
+    const undoable = (put) => { const id = String(Object.keys(undos).length + 1); undos[id] = put; return id; };
     const memoryChanged = (result) => {
       if (result.ok) push("memory", null);
       return result;
@@ -451,8 +453,9 @@ const Bridge = (() => {
         return { ok: true, command };
       },
       delete_command: async (name) => {
+        const before = commands;
         commands = commands.filter((c) => c.name !== name);
-        return { ok: true };
+        return { ok: true, undo: undoable(() => { commands = before; }) };
       },
       open_commands_file: async () => {},
       modes: async () => ({ ok: true, modes, templates: modeTemplates, current: currentMode, displays, outputs: ["Speakers", "C34H89x"], icons: MODE_ICONS, roles: roles.map((r) => r.name) }),
@@ -463,7 +466,8 @@ const Bridge = (() => {
         roles = roles.filter((r) => r.name !== oldName && r.name !== role.name).concat([{ ...role, saved: true }]);
         return { ok: true, role };
       },
-      delete_role: async (name) => { roles = roles.filter((r) => r.name !== name); return { ok: true }; },
+      delete_role: async (name) => { const before = roles; roles = roles.filter((r) => r.name !== name); return { ok: true, undo: undoable(() => { roles = before; }) }; },
+      undelete: async (id) => { if (!undos[id]) return { ok: false, error: "That can't be taken back any more." }; undos[id](); delete undos[id]; return { ok: true }; },
       start_role: async (name) => { currentRole = name; push("role", name); push("listening", { on: true, now: true }); push("history", `Abdoh: Acting as ${name}.`); },
       stop_role: async () => { currentRole = ""; push("board", null); push("role", ""); push("listening", { on: false, now: false }); push("history", "Abdoh: Stopped acting."); },
       memory: async () => ({ ok: true, entries: memory, max_entries: 60, max_chars: 4000, chars: memory.reduce((n, e) => n + e.text.length, 0) }),
@@ -496,11 +500,12 @@ const Bridge = (() => {
         const words = text.toLowerCase().split(/\s+/).filter(Boolean);
         return { ok: true, dates: Object.entries(demoTalks).filter(([, d]) => words.every((w) => JSON.stringify(d).toLowerCase().includes(w))).map(([date]) => date) };
       },
-      delete_conversation_day: async (date) => { delete demoTalks[date]; return { ok: true }; },
+      delete_conversation_day: async (date) => { const before = demoTalks; demoTalks = { ...demoTalks }; delete demoTalks[date]; return { ok: true, undo: undoable(() => { demoTalks = before; }) }; },
       forget_conversations: async () => { const n = Object.keys(demoTalks).length; demoTalks = {}; return { ok: true, days: n }; },
       forget_memory: async (text) => {
+        const before = memory;
         memory = memory.filter((e) => e.text !== text);
-        return memoryChanged({ ok: true });
+        return memoryChanged({ ok: true, undo: undoable(() => { memory = before; memoryChanged({ ok: true }); }) });
       },
       keep_listening: async (on) => push("listening", { on: !!on, now: !!on }),
       clear_board: async () => push("board", null),
@@ -509,7 +514,7 @@ const Bridge = (() => {
         modes = modes.filter((m) => m.name !== oldName && m.name !== mode.name).concat([mode]);
         return { ok: true, mode };
       },
-      delete_mode: async (name) => { modes = modes.filter((m) => m.name !== name); return { ok: true }; },
+      delete_mode: async (name) => { const before = modes; modes = modes.filter((m) => m.name !== name); return { ok: true, undo: undoable(() => { modes = before; }) }; },
       activate_mode: async (name) => { currentMode = name; push("mode", name); push("history", `Abdoh: ${name} mode.`); },
       end_mode: async () => { currentMode = ""; push("mode", ""); push("history", "Abdoh: Back to normal."); },
       displays: async () => ({ displays }),
