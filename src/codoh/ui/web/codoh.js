@@ -3177,21 +3177,6 @@
   const PAL_KINDS = { chat: "Chat", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
   const PAL_ORDER = ["chat", "command", "project", "run", "setting", "file"];
 
-  /* How well `text` answers `q`: the whole of it first, then its start, a word's start,
-     anywhere in it, its letters in order; 0: not at all. */
-  function palScore(text, q) {
-    const t = String(text || "").toLowerCase();
-    if (!q) return 1;
-    if (t === q) return 100;
-    if (t.startsWith(q)) return 80;
-    const esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp("(^|[\\s/._-])" + esc).test(t)) return 60;
-    if (t.includes(q)) return 40;
-    let at = 0;
-    for (const ch of q) { at = t.indexOf(ch, at); if (at < 0) return 0; at += 1; }
-    return q.length > 2 ? 15 : 0;
-  }
-
   function palEntries() {
     const st = C.state || {};
     const folderName = (f) => String(f || "").split(/[\\/]/).filter(Boolean).pop() || f;
@@ -3230,7 +3215,7 @@
     const draw = () => {
       const q = box.value.trim().toLowerCase();
       const all = [...base, ...runs, ...(q ? files : [])];
-      shown = all.map((e) => ({ e, s: Math.max(palScore(e.title, q), e.also ? Math.min(30, palScore(e.also, q)) : 0) }))
+      shown = all.map((e) => ({ e, s: Math.max(Find.score(e.title, q), e.also ? Math.min(30, Find.score(e.also, q)) : 0) }))
         .filter((x) => x.s > 0)
         .sort((a, b) => b.s - a.s || PAL_ORDER.indexOf(a.e.kind) - PAL_ORDER.indexOf(b.e.kind) || (b.e.when || 0) - (a.e.when || 0))
         .slice(0, q ? 40 : 14).map((x) => x.e);
