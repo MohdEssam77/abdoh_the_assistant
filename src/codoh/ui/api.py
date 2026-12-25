@@ -502,9 +502,9 @@ class CodohApi:
         """Edit from here: which files would go back (story 309)."""
         return self._desk.rewind_preview(str(chat_id), str(item_id))
 
-    def codoh_rewind(self, chat_id: str, item_id: str, files: bool = False) -> dict:
+    def codoh_rewind(self, chat_id: str, item_id: str, files: bool = False, also=None) -> dict:
         """Edit from here: back to before this message, with the files or without."""
-        return self._desk.rewind(str(chat_id), str(item_id), bool(files))
+        return self._desk.rewind(str(chat_id), str(item_id), bool(files), list(also or []))
 
     def codoh_rewind_undo(self, chat_id: str, undo_id: str) -> dict:
         return self._desk.rewind_undo(str(chat_id), str(undo_id))

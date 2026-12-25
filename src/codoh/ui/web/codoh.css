@@ -657,7 +657,13 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-rewind p { margin: 0 0 10px; }
 .cx-rewind-files ul { margin: 6px 0 0; padding-left: 18px; max-height: 220px; overflow-y: auto; }
 .cx-rewind-files code { font-size: 12px; }
-.cx-rewind-warn { color: #d97706; font-size: 12px; }
+.cx-rewind-warn { color: var(--warn, #d97706); font-size: 12px; }
+.cx-rewind-files + .cx-rewind-files { margin-top: 12px; }
+.cx-rewind-files ul.cx-rewind-others { list-style: none; padding-left: 0; }
+.cx-rewind-others label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding: 2px 0; cursor: pointer; }
+.cx-rewind-others code { overflow-wrap: anywhere; }
+.cx-rewind > .cx-use-note { margin: 10px 0 0; }
+.cx-reply-unsure { margin: 10px 0 4px; }
 .toast.with-action { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
 /* Skills (story 308) */
 .cx-skills { display: flex; flex-direction: column; gap: 6px; min-width: min(720px, 80vw); }

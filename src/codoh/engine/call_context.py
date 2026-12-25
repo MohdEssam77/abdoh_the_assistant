@@ -137,12 +137,14 @@ def since(chat, rev: int, chars: int) -> str:
 
 def _code(folder: Path, records: list[dict]) -> list[str]:
     """What the replies changed, the uncommitted changes and the latest commits."""
-    from codoh.engine import checkpoints
+    from codoh.engine import checkpoints, whose
 
     lines: list[str] = []
     for record in [r for r in records if r.get("after")][-5:]:
         try:
             files = checkpoints.changed(folder, record["before"], record["after"])
+            verdict = whose.of_record(record) or (lambda path: whose.OWN)
+            files = [f for f in files if verdict(f["path"]) in (whose.OWN, whose.SHARED)]
         except Exception:
             continue
         if files:

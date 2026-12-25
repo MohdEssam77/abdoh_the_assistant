@@ -891,7 +891,9 @@
       case "changes":  // what a reply changed (story 309)
         return el("div", { class: "cx-reply-changes" }, el("button", { class: "cx-reply-changes-btn", type: "button", title: "What this reply changed",
           onclick: () => replyChanges(item) }, icon("diff", "small"),
-          `${item.files} ${item.files === 1 ? "file" : "files"} changed`, plusMinus(item.added || 0, item.removed || 0)));
+          item.files ? `${filesText(item.files)} changed` : `Maybe ${filesText(item.unsure_count)} changed`,
+          item.files ? plusMinus(item.added || 0, item.removed || 0) : null,
+          item.files && item.unsure_count ? el("small", {}, `${item.unsure_count} not sure`) : null));
       case "tool":
         return toolNode(item);
       case "approval":
@@ -3535,39 +3537,49 @@
 
   /* ---------- Checkpoints: what a reply changed, and Edit from here (story 309) ---------- */
 
+  const filesText = (n) => `${n} ${n === 1 ? "file" : "files"}`;
+
   async function replyChanges(item) {
     const folder = C.chat && C.chat.folder;
     const list = el("div", { class: "cx-hist-files" }, el("p", { class: "cx-use-note" }, "Looking…"));
     const slot = el("div", { class: "cx-reply-diff" });
-    openModal({ title: `This reply changed ${item.files} ${item.files === 1 ? "file" : "files"}`, body: el("div", { class: "cx-reply-view" }, list, slot), wide: true });
-    const r = await call("codoh_git", folder, "", "show", { ref: item.checkpoint });
+    openModal({ title: item.files ? `This reply changed ${filesText(item.files)}` : "Maybe changed by this reply", body: el("div", { class: "cx-reply-view" }, list, slot), wide: true });
+    const [r, whole] = await Promise.all([item.checkpoint, item.whole].map((ref) => ref && call("codoh_git", folder, "", "show", { ref })));
     if (!r || !r.ok) { list.replaceChildren(el("p", { class: "cx-use-note" }, (r && r.error) || "That checkpoint is gone.")); return; }
     const open = async (f, row) => {
       $$(".cx-reply-view .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
-      const [pair, d] = await Promise.all([pictureChange(f.path, { ref: item.checkpoint }), call("codoh_git", folder, "", "commit_diff", { ref: item.checkpoint, path: f.path })]);
+      const [pair, d] = await Promise.all([pictureChange(f.path, { ref: f.ref }), call("codoh_git", folder, "", "commit_diff", { ref: f.ref, path: f.path })]);
       if (row.classList.contains("on")) slot.replaceChildren(...changeNodes(pair, (d && d.ok && d.text) || "", repoPath(f.path, r, "")));
     };
-    list.replaceChildren(...r.files.map((f) => {
+    const rowOf = (f) => {
       const row = el("div", { class: "cx-scm-file", role: "button", tabindex: "0", onclick: () => open(f, row) },
         el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
         el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
         f.path.includes("/") ? el("small", { class: "cx-scm-dir" }, f.path.slice(0, f.path.lastIndexOf("/"))) : null,
         el("span", { class: "spacer" }), plusMinus(f.added, f.removed));
       return row;
-    }));
+    };
+    // Changed meanwhile, but by whom isn't sure: another chat, you, or a command of this reply
+    const maybe = new Set(item.unsure || []);
+    const unsure = whole && whole.ok ? whole.files.filter((f) => maybe.has(f.path)) : [];
+    list.replaceChildren(...(item.files ? r.files.map((f) => rowOf({ ...f, ref: item.checkpoint })) : []),
+      ...(unsure.length ? [el("p", { class: "cx-use-note cx-reply-unsure" }, "Changed at the same time, but maybe by another chat or you:"),
+        ...unsure.map((f) => rowOf({ ...f, ref: item.whole }))] : []));
     const first = list.querySelector(".cx-scm-file");
     if (first) first.click();
   }
 
   /* As T3 Code: the message goes back to the box, and the chat goes back to before it, with
      its files or without. Undo in the toast brings it all back. */
+  const WHY = { later: "changed again since", shared: "another chat or you worked on it too", unsure: "not sure this chat changed it" };
   async function editFromHere(item) {
     if (C.running) { toast("Wait for the reply to end, or stop it first.", true); return; }
     const chatId = C.chatId;
     const peek = await call("codoh_rewind_preview", chatId, item.id);
     if (!peek || !peek.ok) { toast((peek && peek.error) || "Couldn't look at the files.", true); return; }
     const files = peek.files || [];
-    const hand = new Set(peek.by_hand || []);
+    const others = peek.others || [];
+    const also = new Set();  // of those, the ones you tick
     const fill = (text, attachments) => {
       if (C.reply) C.reply.set(text, true);
       C.attachments = attachments;
@@ -3577,11 +3589,11 @@
     const go = async (withFiles) => {
       dialog.close();
       const had = [typedMessage(), C.attachments];
-      const res = await call("codoh_rewind", chatId, item.id, withFiles);
+      const res = await call("codoh_rewind", chatId, item.id, withFiles, [...also]);
       if (!res || !res.ok) { toast((res && res.error) || "Couldn't go back.", true); return; }
       await openChat(chatId, { force: true });
       fill(res.text || "", res.attachments || []);  // its files too
-      undoToast(withFiles && res.files.length ? `Back to before that message, with ${res.files.length} ${res.files.length === 1 ? "file" : "files"}.` : "Back to before that message.",
+      undoToast(withFiles && res.files.length ? `Back to before that message, with ${filesText(res.files.length)}.` : "Back to before that message.",
         async () => {
           const back = await call("codoh_rewind_undo", chatId, res.undo);
           if (!back || !back.ok) { toast((back && back.error) || "Couldn't undo it.", true); return; }
@@ -3593,12 +3605,24 @@
     const body = el("div", { class: "cx-rewind" },
       el("p", {}, "The chat goes back to before this message, which comes back to the box to change and send again. The messages after it leave the chat."),
       peek.can_files && files.length ? el("div", { class: "cx-rewind-files" },
-        el("b", {}, `Taking back the files puts back ${files.length} ${files.length === 1 ? "file" : "files"}:`),
-        el("ul", {}, ...files.slice(0, 12).map((p) => el("li", {}, el("code", {}, p), hand.has(p) ? el("span", { class: "cx-rewind-warn" }, " changed by hand since") : null)),
+        el("b", {}, `This chat changed ${filesText(files.length)} since then:`),
+        el("ul", {}, ...files.slice(0, 12).map((p) => el("li", {}, el("code", {}, p))),
           files.length > 12 ? el("li", {}, `and ${files.length - 12} more`) : null)) : null,
+      others.length ? el("div", { class: "cx-rewind-files", role: "group", "aria-label": "Not only this chat's" },
+        el("b", {}, `${files.length ? "Not" : "Changed since, but not"} only by this chat. These stay as they are, unless you tick them:`),
+        el("ul", { class: "cx-rewind-others" }, ...others.map(({ path, why }) => el("li", {}, el("label", {},
+          el("input", { type: "checkbox", onchange: (e) => { if (e.target.checked) also.add(path); else also.delete(path); count(); } }),
+          el("code", {}, path), el("span", { class: "cx-rewind-warn" }, WHY[why] || WHY.unsure)))))) : null,
+      files.length || others.length ? el("p", { class: "cx-use-note" }, "What other chats or you changed stays as it is.") : null,
       !peek.can_files ? el("p", { class: "cx-use-note" }, "Only the conversation can go back here: Codoh keeps checkpoints in git projects.") : null);
     const keep = el("button", { class: "btn", type: "button", onclick: () => go(false) }, "Keep the files as they are");
-    const take = peek.can_files && files.length ? el("button", { class: "btn primary", type: "button", onclick: () => go(true) }, "Take back the files too") : null;
+    const take = peek.can_files && (files.length || others.length) ? el("button", { class: "btn primary", type: "button", onclick: () => go(true) }) : null;
+    const count = () => {
+      const n = files.length + also.size;
+      take.disabled = !n;
+      take.textContent = n ? `Take back ${filesText(n)} too` : "Take back files too";
+    };
+    if (take) count();
     const cancel = el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel");
     const dialog = openModal({ title: "Edit from here", body, actions: [cancel, el("span", { class: "spacer" }), keep, take].filter(Boolean) });
   }

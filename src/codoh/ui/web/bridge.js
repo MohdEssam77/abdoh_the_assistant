@@ -679,7 +679,7 @@ function demoRoute(chat, text, route) {
         { name: "commit-tidy", about: "Split the staged changes into small Conventional Commits.", scope: "user", path: "C:\\Users\\sam\\.claude\\skills\\commit-tidy\\SKILL.md" }] }),
     codoh_add_skill: async (id, name, useWhen, scope) => (/^[a-z0-9-]+$/.test(name) && useWhen
       ? { ok: true, path: "src/long.ts" } : { ok: false, error: "A skill's name is small letters, digits and dashes, like review-api." }),
-    codoh_rewind_preview: async () => ({ ok: true, can_files: true, files: ["src/chart/HourlyChart.tsx", "src/api/forecastCache.ts"], by_hand: ["src/api/forecastCache.ts"] }),
+    codoh_rewind_preview: async () => ({ ok: true, can_files: true, files: ["src/chart/HourlyChart.tsx", "src/api/forecastCache.ts"], others: [{ path: "src/styles/theme.css", why: "later" }, { path: "src/App.tsx", why: "unsure" }] }),
     codoh_rewind: async (id, itemId) => {
       const chat = codoh.chats[id];
       const at = chat.items.findIndex((i) => i.id === itemId);
