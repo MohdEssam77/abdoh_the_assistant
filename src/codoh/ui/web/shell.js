@@ -338,12 +338,7 @@ async function bootShell() {
     applyTheme(settings.theme || "system");
   }
 
-  document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === ",") {
-      e.preventDefault();
-      openSettings("ai");
-    }
-  });
+  Keys.add({ id: "settings", group: "Codoh", label: "Settings", keys: "ctrl+,", run: () => { openSettings("ai"); } });
 
   window.addEventListener("focus", () => { call("window_focused", true); });
   window.addEventListener("blur", () => { call("window_focused", false); });
