@@ -292,6 +292,7 @@ class AppApi:
         self._state = state
         self._cfg = cfg
         self._undos = Undos()  # what was deleted on the pages, to put back
+        self._sent: dict[str, Path] = {}  # files sent from the window, by the name shown
         self._window = window  # WebWindow: hide, pick a folder, restart
         self._daemon = None  # set once the daemon is running (for the mic level)
         self._open_url = open_url
@@ -443,13 +444,33 @@ class AppApi:
 
     # ----- talking to Abdoh -----
 
-    def send(self, text) -> bool:
-        """A typed request."""
+    def send(self, text, files=None) -> bool | dict:
+        """A typed request, with files (their full paths) or without. A file that can't come
+        along: {"ok": False, "error"}, and nothing is asked."""
         text = str(text or "").strip()
         if not text:
             return False
-        self._bus.request("text", text)
+        if not files:
+            self._bus.request("text", text)
+            return True
+        from abdoh.attach import MOST, FileProblem, give
+
+        try:
+            given = [give(path, self._config()) for path in list(files)[:MOST]]
+        except FileProblem as e:
+            return {"ok": False, "error": str(e)}
+        shown = f"[sent {', '.join(self._sent_name(path) for path in given)}]"
+        self._bus.request("text", {"text": f"{text} {shown}", "files": [str(p) for p in given]})
         return True
+
+    def _sent_name(self, path: Path) -> str:
+        """How the conversation names a file you sent; `open_sent` finds it by that. Another
+        one with the same name gets its folder before it."""
+        for name in (path.name, f"{path.parent.name}\\{path.name}", str(path)):
+            name = name.replace(", ", ",")
+            if self._sent.setdefault(name, path) == path:
+                break
+        return name
 
     def talk(self) -> None:
         """Listen for one request now (like the hotkey)."""

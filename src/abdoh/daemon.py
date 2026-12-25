@@ -2922,13 +2922,13 @@ class Daemon:
         or how clearly the name was heard: (score, voice check or None)). `phone`: it came from
         the phone (abdoh/phone): the reply goes there, and nothing is said here (True, or the
         phone's id). `spoken`: it was said into the phone, not typed (the laptop doesn't listen
-        afterwards). `files`: what the phone sent with it (full paths on this computer).
+        afterwards). `files`: what came with it (full paths on this computer).
         `camera`: the phone camera's picture with it, or (`screen`) a screenshot of the phone.
         """
         with self._handle_lock:
             self._phone_turn = self.router.phone = bool(phone)
             self._phone_asker = phone if isinstance(phone, str) else ""
-            self.router.phone_files = list(files or []) if phone else []
+            self.router.sent_files = list(files or [])
             self.router.phone_camera = str(camera or "") if phone else ""
             self.router.phone_screen = bool(screen and phone)
             if phone:
@@ -2938,7 +2938,7 @@ class Daemon:
             finally:
                 self._phone_turn = self.router.phone = False
                 self._phone_asker = ""
-                self.router.phone_files = []
+                self.router.sent_files = []
                 self.router.phone_camera = ""
                 self.router.phone_screen = False
 
@@ -4548,9 +4548,10 @@ class Daemon:
                 if start_control is not None:
                     start_control()
             return
-        if kind == "text":
-            if value and value.strip():
-                self.handle_text(value.strip())
+        if kind == "text":  # typed in the window: the text, or {"text", "files"}
+            given = value if isinstance(value, dict) else {"text": value}
+            if text := str(given.get("text") or "").strip():
+                self.handle_text(text, files=given.get("files"))
         elif kind == "phone":  # the phone page (phone/hub.py): {"text", "spoken"?, "files"?}
             text = str((value or {}).get("text") or "").strip()
             if text:

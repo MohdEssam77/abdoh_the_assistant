@@ -247,7 +247,7 @@ def test_claude_is_told_where_the_phones_file_is(tmp_path):
     photo.write_bytes(b"x" * 3000)
     router = router_for(tmp_path)
     router.brain = FakeBrain(["It's a math problem."])
-    router.phone, router.phone_files = True, [str(photo)]
+    router.phone, router.sent_files = True, [str(photo)]
     text_of(router.handle("explain this [sent homework.jpg]"))
     prompt = router.brain.asked[0][0]
     assert prompt.startswith(FROM_PHONE) and f"{photo} (image, 2 KB)" in prompt
@@ -333,17 +333,19 @@ def test_files_are_kept_where_claude_handles_requests(tmp_path):
     seen_files = []
 
     class Seeing(StubRouter):
-        phone_files: list = []
+        sent_files: list = []
 
         def handle(self, text, **kw):
-            seen_files.append(list(self.phone_files))
+            seen_files.append(list(self.sent_files))
             return super().handle(text, **kw)
 
     router = Seeing(["Got it.", "Hi."])
     daemon = make_daemon(router, bus=bus)
     daemon.handle_request("phone", {"text": "look [sent a.jpg]", "files": ["C:/in/a.jpg"]})
     daemon.handle_text("hello")
-    assert seen_files == [["C:/in/a.jpg"], []]
+    daemon.handle_request("text", {"text": "read it", "files": ["C:/a.txt"]})  # in the window
+    daemon.handle_request("text", "and this")
+    assert seen_files == [["C:/in/a.jpg"], [], ["C:/a.txt"], []]
 
 
 def test_a_file_goes_with_a_voice_message_too(tmp_path):

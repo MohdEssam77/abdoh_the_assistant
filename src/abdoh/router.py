@@ -233,6 +233,11 @@ PHONE_FILES = (
     "(They sent this from the phone; it's on the computer now: {files}. Read, open or use it "
     "as they ask: you can read pictures too.) "
 )
+FILES_HERE = (
+    "(They gave you this with their message: {files}. Read, open or use it as they ask: you can "
+    "read pictures too, and one that's in the message already needn't be opened. A file in "
+    "“Sent to Abdoh” is a copy of theirs.) "
+)
 
 
 def _size(n: int) -> str:
@@ -491,7 +496,7 @@ class Router:
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
         # ACTION save_picture: "" when the latest AI picture was copied there, else why not
         self.on_save_picture: Callable[[str], str] = lambda where: "There's no AI picture yet."
-        self.phone_files: list[str] = []  # files the phone sent with the request (full paths)
+        self.sent_files: list[str] = []  # files that came with the request (full paths)
         self.phone_camera = ""  # the phone camera's picture with the request (a path), or ""
         self.phone_screen = False  # ... and it's a screenshot of the phone (story 180)
         self.on_memory: Callable[[], None] = lambda: None  # the memory changed (the page)
@@ -704,7 +709,7 @@ class Router:
                 return self._then_ask_open(reply)
         offered = self._answering = self._open_offer()
         exact = match_command(request, self.registry.commands, 100)  # one of yours, as it is
-        whole = exact or offered or self.phone_files or self.phone_camera or self.control_mode
+        whole = exact or offered or self.sent_files or self.phone_camera or self.control_mode
         steps = [] if whole else split_steps(original)
         if offered is not None and self.brain is not None:
             reply = self._answer_offer(offered, original)
@@ -911,8 +916,9 @@ class Router:
     ) -> Reply:
         # "Remember that" is Claude's to understand: what it just did becomes a command
         # (ACTION save_steps), something you told it goes to memory, or it asks which.
-        if self.phone and (self.phone_files or self.phone_camera) and self.brain is not None:
-            # it came with a file or camera picture from the phone: answer about it directly
+        about_it = self.sent_files or (self.phone and self.phone_camera)
+        if about_it and self.brain is not None:
+            # it came with a file, or a picture of the phone's camera: answer about it directly
             note = _aside_note(aside) if aside else ""
             prompt = self._unclear_note() + note + self._with_context(original)
             return self._ask(prompt, original, aside=bool(aside))
@@ -1165,7 +1171,9 @@ class Router:
         if self.brain is None:
             return NOT_CONNECTED
         if self.phone:  # every prompt for a phone request (brain.PHONE says what that means)
-            prompt = FROM_PHONE + self._phone_files_note() + self._camera_note() + prompt
+            prompt = FROM_PHONE + self._files_note() + self._camera_note() + prompt
+        elif self.sent_files:
+            prompt = self._files_note() + prompt
         prompt = self._background_note() + prompt
         question = self.modes.open_question() if self.modes is not None else None
         if question:
@@ -1677,7 +1685,7 @@ class Router:
         chunks = None
         failed = ""  # why the AI couldn't answer, if it couldn't
         try:
-            image = self._capture() if screen else self._camera_image()
+            image = self._capture() if screen else self._sent_image()
             if screen:
                 prompt += self._looked()
             chunks = brain.stream(prompt, image)
@@ -2534,20 +2542,21 @@ class Router:
             return ""
         return SET_NOTE.format(now=clock_text(now, now), what="; ".join(said) or "none")
 
-    def _phone_files_note(self) -> str:
-        """Where the files the phone sent with this request are, for Claude."""
-        if not self.phone_files:
+    def _files_note(self) -> str:
+        """Where the files that came with this request are, for Claude."""
+        if not self.sent_files:
             return ""
         from abdoh.phone.media import file_kind, file_type
 
         described = []
-        for path in self.phone_files:
+        for path in self.sent_files:
             try:
                 size = Path(path).stat().st_size
             except OSError:
                 continue
             described.append(f"{path} ({file_kind(file_type(path))}, {_size(size)})")
-        return PHONE_FILES.format(files="; ".join(described)) if described else ""
+        note = PHONE_FILES if self.phone else FILES_HERE
+        return note.format(files="; ".join(described)) if described else ""
 
     def _camera_note(self) -> str:
         if not self.phone_camera:
@@ -2555,24 +2564,31 @@ class Router:
         note = SCREEN_NOTE if self.phone_screen else CAMERA_NOTE
         return note.format(path=self.phone_camera)
 
-    def _camera_image(self) -> bytes | None:
-        """The phone camera's picture for the AI, a JPEG as the screen's is, or None."""
-        if not (self.phone and self.phone_camera):
+    def _sent_image(self) -> bytes | None:
+        """The picture that came with the request, a JPEG as the screen's is, or None: the
+        phone camera's, or the first one given in the window (seen at once, no file to open)."""
+        path = self.phone_camera if self.phone else self._first_picture()
+        if not path:
             return None
         import io
 
         from PIL import Image
 
         try:
-            with Image.open(self.phone_camera) as picture:
+            with Image.open(path) as picture:
                 picture = picture.convert("RGB")
                 picture.thumbnail((MAX_SIDE, MAX_SIDE))
                 out = io.BytesIO()
                 picture.save(out, "JPEG", quality=85)
                 return out.getvalue()
         except (OSError, ValueError):
-            log.warning("The phone camera's picture couldn't be read", exc_info=True)
+            log.warning("The picture sent with a request couldn't be read", exc_info=True)
             return None
+
+    def _first_picture(self) -> str:
+        from abdoh.phone.media import file_kind, file_type
+
+        return next((p for p in self.sent_files if file_kind(file_type(p)) == "image"), "")
 
     def _with_context(self, text: str) -> str:
         """The request with today's conversation before it, for an AI that doesn't keep it

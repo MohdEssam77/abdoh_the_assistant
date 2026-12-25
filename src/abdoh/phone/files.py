@@ -62,6 +62,14 @@ def _is_sensitive(path: Path) -> bool:
     return path.suffix.lower() in _SENSITIVE_EXTS
 
 
+def is_secret(path: Path, cfg, home: Path | None = None) -> str:
+    """Why this file never goes anywhere (keys, sign-ins, Abdoh's own files), or ""."""
+    home = Path(home or Path.home())
+    if _inside(path, Path(cfg.app_dir)) or _inside(path, home / ".abdoh"):
+        return ABDOHS_OWN
+    return SENSITIVE_FILE if _is_sensitive(path) else ""
+
+
 class FileProblem(Exception):
     """Why a file can't be sent or saved; the message is for people."""
 
@@ -114,11 +122,8 @@ def file_to_send(text: str, cfg, home: Path | None = None, folders: dict | None 
         raise FileProblem(NOT_FOUND)
     if not cfg.claude.allow_files or not any(_inside(path, r) for r in allowed):
         raise FileProblem(NOT_ALLOWED)
-    user_home = Path(home or Path.home())
-    if _inside(path, Path(cfg.app_dir)) or _inside(path, user_home / ".abdoh"):
-        raise FileProblem(ABDOHS_OWN)
-    if _is_sensitive(path):
-        raise FileProblem(SENSITIVE_FILE)
+    if secret := is_secret(path, cfg, home):
+        raise FileProblem(secret)
     if path.stat().st_size > MAX_SEND:
         raise FileProblem(TOO_BIG)
     return path
