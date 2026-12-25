@@ -130,7 +130,7 @@ function applyPhoneTheme(theme) {
   else delete document.documentElement.dataset.theme;
   try { localStorage.setItem(THEME, theme || "system"); } catch (error) { /* private mode */ }
   const dark = theme === "dark" || (theme !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  const colour = dark ? "#0f1115" : "#f4f5f7";
+  const colour = dark ? "#0b2e23" : "#0b3d2e";  // --frame in phone.css
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", colour);
 }
 
