@@ -307,11 +307,60 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .tk-c { color: #6b7a90; font-style: italic; }
 .tk-n { color: var(--tk-n, #ffb27d); }
 
+/* ----- lanes: who's at work, as a track beside it (drawLanes in codoh.js) -----
+   Each AI has the colour of its logo. Its logo starts the lane, a small stop marks each thing it
+   did, amber waits for you, and the check at its end says it's done. */
+[data-lane] { --lane: var(--muted); }
+[data-lane="claude"] { --lane: var(--cx-claude); }
+[data-lane="openai"] { --lane: var(--cx-codex); }
+[data-lane="gemini"] { --lane: var(--cx-antigravity); }
+[data-lane="opencode"] { --lane: var(--cx-opencode); }
+[data-lane="openrouter"] { --lane: #8a85a8; }
+[data-lane="qwen"] { --lane: #7b61ff; }
+[data-lane="deepseek"] { --lane: #4d6bfe; }
+[data-lane="mistral"] { --lane: #fa520f; }
+[data-lane="meta"] { --lane: #0a7cff; }
+[data-lane="kimi"] { --lane: #1783ff; }
+[data-lane="minimax"] { --lane: #e2167e; }
+[data-lane] { position: relative; }
+[data-lane]::before {
+  content: ""; position: absolute; z-index: 0; left: 13px; top: -7px; bottom: -7px; width: 2px; pointer-events: none;
+  background: color-mix(in srgb, var(--lane) 48%, transparent);
+}
+[data-lane]:not(.cx-msg)::before { left: -27px; }
+[data-lane].lane-first::before { top: 14px; }
+[data-lane].lane-last::before { bottom: auto; height: 20px; }
+[data-lane].lane-first.lane-last::before { display: none; }
+.cx-msg.ai.lane-last::before { height: 14px; }
+.cx-msg.ai > .cx-avatar { position: relative; z-index: 1; border-radius: 50%; background: var(--bg); }
+/* the same AI going on: a stop on its lane instead of its logo again */
+.cx-msg.ai[data-lane]:not(.lane-first):not(.named) > .cx-avatar > span { display: none; }
+.cx-msg.ai[data-lane]:not(.lane-first):not(.named) > .cx-avatar { background: none; }
+.cx-msg.ai[data-lane]:not(.lane-first):not(.named) > .cx-avatar::before,
+:is(.cx-steps, .cx-ask, .cx-error, .cx-limit, .cx-cloud, .cx-reply-changes)[data-lane]::after {
+  content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2.5px var(--lane);
+}
+:is(.cx-steps, .cx-ask, .cx-error, .cx-limit, .cx-cloud, .cx-reply-changes)[data-lane]::after { position: absolute; z-index: 1; left: -31px; top: 13px; }
+.cx-ask.waiting[data-lane]::after { background: var(--warn); box-shadow: 0 0 0 4px var(--bg), 0 0 0 6px var(--warn); }
+.cx-error[data-lane]::after { background: var(--danger); box-shadow: 0 0 0 3px var(--bg); }
+.cx-done[data-lane] > .cx-ico:first-child {
+  position: absolute; z-index: 1; left: -35px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--lane); color: var(--bg);
+}
+.cx-done[data-lane] > .cx-ico:first-child svg { width: 11px; height: 11px; stroke-width: 3.4; }
+.cx-working[data-lane] > .cx-orb { position: absolute; z-index: 1; left: -33px; background: var(--lane); }
+/* side by side, the panes are narrow and each has its AI's name on top */
+.cx-stage-board [data-lane]::before, .cx-stage-board [data-lane]::after { display: none; }
+.cx-stage-board .cx-msg.ai[data-lane]:not(.lane-first):not(.named) > .cx-avatar::before { margin-top: 9px; }
+@media (max-width: 760px) {
+  [data-lane]:not(.cx-msg)::before, [data-lane]:not(.cx-msg)::after { display: none; }
+  .cx-done[data-lane] > .cx-ico:first-child, .cx-working[data-lane] > .cx-orb { position: static; }
+}
+
 /* ----- tools ----- */
-.cx-tool { margin-left: 40px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel); overflow: hidden; }
+.cx-tool { margin-left: 40px; border: 1px solid transparent; border-radius: 13px; background: var(--panel); overflow: hidden; }
 .cx-tool + .cx-tool { margin-top: -6px; }
 .cx-tool-head {
-  width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; background: transparent;
+  width: 100%; display: flex; align-items: center; gap: 9px; padding: 8px 12px; border: 0; background: transparent;
   color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; min-width: 0;
 }
 .cx-tool-head.disabled { cursor: default; }
@@ -373,9 +422,10 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-dl.more { color: var(--faint); }
 
 /* ----- approvals ----- */
-.cx-ask { margin-left: 40px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); overflow: hidden; }
+.cx-ask { margin-left: 40px; border: 1px solid transparent; border-radius: 18px; background: var(--panel); box-shadow: var(--shadow-sm); }
+.cx-ask > :last-child { border-radius: 0 0 17px 17px; }
 .cx-ask.waiting {
-  border-color: rgba(219, 141, 18, 0.55); box-shadow: 0 0 0 4px var(--warn-soft), var(--shadow-sm);
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent); box-shadow: 0 0 0 4px var(--warn-soft), var(--shadow);
   animation: cx-ask-in 0.25s ease-out;
 }
 @keyframes cx-ask-in { from { transform: translateY(6px); opacity: 0; } }
@@ -391,7 +441,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 }
 .cx-ask-cmd .prompt { color: #a855f7; font-weight: 700; }
 .cx-ask .cx-diff { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); max-height: 280px; }
-.cx-ask-actions { display: flex; align-items: center; gap: 8px; padding: 10px 14px 12px; background: var(--panel-2); }
+.cx-ask-actions { display: flex; align-items: center; gap: 8px; padding: 10px 14px 14px; }
 .cx-ask-actions .btn.busy { opacity: 0.7; }
 /* a question from the model (AskUserQuestion) */
 .cx-q-card .cx-ask-head .kind { color: var(--accent-text); }
@@ -446,7 +496,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-chat small.cx-chat-done { flex: none; color: var(--good); font-weight: 650; }
 .cx-chat small.cx-chat-draft { flex: none; font-style: italic; }
 .cx-chat.done .cx-chat-title { font-weight: 650; }
-.cx-done { margin-left: 40px; display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 12px; }
+.cx-done { margin-left: 40px; display: flex; align-items: center; gap: 6px; min-height: 24px; color: var(--faint); font-size: 12px; }
 .cx-done .cx-ico svg { width: 13px; height: 13px; }
 .cx-working { margin-left: 40px; display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; }
 .cx-working small { color: var(--faint); }
@@ -1465,20 +1515,20 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-queue-quotes { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; color: var(--accent-text); font-size: 11.5px; font-weight: 650; vertical-align: -2px; }
 
 /* ----- Story 249: the steps, folded ----- */
-.cx-steps { margin-left: 40px; border: 1px solid var(--border); border-radius: 11px; background: var(--panel); overflow: hidden; }
+.cx-steps { margin-left: 40px; }
 .cx-steps-head {
-  display: flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer; font-size: 12.5px; color: var(--muted);
-  min-height: 34px; user-select: none;
+  display: flex; align-items: center; gap: 8px; margin: 0 -12px; padding: 7px 12px; cursor: pointer; font-size: 13px; color: var(--muted);
+  min-height: 36px; border-radius: 12px; user-select: none; transition: background 0.15s;
 }
-.cx-steps-head:hover { background: var(--hover); }
+.cx-steps-head:hover, .cx-steps.open > .cx-steps-head { background: var(--hover); }
 .cx-steps-head .kind { color: var(--faint); }
-.cx-steps-text { color: var(--text); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-steps-text { color: var(--text); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-steps-count { color: var(--faint); flex: none; }
 .cx-steps-failed { color: var(--bad, #ef4444); font-weight: 600; flex: none; }
 .cx-steps-toggle { color: var(--faint); font-size: 11.5px; flex: none; }
 .cx-steps-head .chev { transition: transform .15s; color: var(--faint); }
 .cx-steps.open > .cx-steps-head .chev { transform: rotate(90deg); }
-.cx-steps-body { display: flex; flex-direction: column; gap: 6px; padding: 4px 8px 8px; border-top: 1px solid var(--border); }
+.cx-steps-body { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 4px; }
 .cx-steps-body[hidden] { display: none; }
 .cx-steps-body > .cx-tool { margin-left: 0; }
 .cx-steps-body > .cx-tool + .cx-tool { margin-top: 0; }

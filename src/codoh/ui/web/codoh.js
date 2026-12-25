@@ -540,6 +540,40 @@
     if (!thread) return;
     groupSteps(thread);
     thread.querySelectorAll(".cx-step-body").forEach(groupSteps);
+    drawLanes(thread);
+    thread.querySelectorAll(".cx-step-body").forEach(drawLanes);
+  }
+
+  /* Whose turn it is, as a lane beside it: each item between two of your messages gets the logo's
+     name of the AI at work (data-lane: codoh.css has the colours), and where that AI's part starts
+     and ends. What comes before an AI's first words (its steps) is in its lane too. */
+  const NO_LANE = ".cx-msg.user, .cx-msg-hidden, .cx-note, .cx-start, .cx-run, .cx-step, .cx-stage-board, .cx-sidecard";
+  function drawLanes(box) {
+    const chat = C.chat || {};
+    const turns = [[]];
+    for (const kid of box.children) {
+      if (kid.classList.contains("cx-msg-hidden")) continue;
+      if (kid.matches(NO_LANE)) { turns.push([]); mark(kid, null); } else turns[turns.length - 1].push(kid);
+    }
+    for (const turn of turns) {
+      const said = (kid) => ((kid.querySelector(":scope > .cx-avatar") || {}).className || "").match(/logo-([\w-]+)/);
+      const later = turn.map(said);
+      let now = later.find(Boolean);
+      now = now ? now[1] : window.Logos.of({ agent: chat.agent, model: chat.model });
+      let before = null;
+      turn.forEach((kid, i) => {
+        if (later[i]) now = later[i][1];
+        const next = later[i + 1] ? later[i + 1][1] : now;
+        mark(kid, now, now !== before, i === turn.length - 1 || next !== now);
+        before = now;
+      });
+    }
+  }
+  function mark(kid, lane, first = false, last = false) {
+    if (!lane) { delete kid.dataset.lane; return; }
+    if (kid.dataset.lane !== lane) kid.dataset.lane = lane;
+    kid.classList.toggle("lane-first", first);
+    kid.classList.toggle("lane-last", last);
   }
 
   function setStepsShown(on) {
@@ -6850,6 +6884,7 @@
     if ((C.items.size || hasSending) && start) start.remove();
     working(thread);
     placeSending(thread);
+    drawLanes(thread);
     C.paused = Boolean(result.paused);
     queueStrip(result.queue_items || result.queued || []);
     if (wasRunning !== C.running) {
