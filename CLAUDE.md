@@ -1,9 +1,9 @@
 # CLAUDE.md
 
 Abdoh (called Xanthos, then Krekos, for a while; the code always used the `abdoh` package name)
-is a simple, voice-first personal assistant. `ABDOH_EPIC_26.md` is the current source of truth:
-work through its stories in order. Epics 1 to 25 (`ABDOH_EPIC.md` to `ABDOH_EPIC_25.md`) are done; their architecture still
-applies unless epic 26 changes it.
+is a simple, voice-first personal assistant. `ABDOH_EPIC_27.md` is the current source of truth:
+work through its stories in order. Epics 1 to 26 (`ABDOH_EPIC.md` to `ABDOH_EPIC_26.md`) are done; their architecture still
+applies unless epic 27 changes it.
 
 ## Working rules
 
@@ -42,5 +42,6 @@ pip install -e .[dev]
 ruff check . --fix && ruff format . && pytest -q
 python -m abdoh --help
 python -m codoh --help
+python scripts/run_tests.py     # all tests in parallel parts (about a minute; same tests as pytest -q)
 python scripts/check_pages.py   # demo pages of both apps
 ```
