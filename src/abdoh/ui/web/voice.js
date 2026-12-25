@@ -33,8 +33,8 @@
     return (text.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
   }
 
-  function colours(voice) {
-    const css = getComputedStyle(document.documentElement);
+  function colours(voice, canvas) {
+    const css = getComputedStyle(canvas);  // the frame has other colours than the page
     const of = (name) => rgb(css.getPropertyValue(name));
     if (voice === "you") return [of("--voice"), of("--voice")];
     if (voice === "nobody") return [of("--faint"), of("--faint")];
@@ -47,6 +47,7 @@
     constructor(canvas) {
       this.canvas = canvas;
       this.quiet = Number(canvas.dataset.quiet || 1);  // how much of the swing it has at rest
+      this.wide = Number(canvas.dataset.reach || 1);  // how much more of the page swings
       this.along = 0.6;
       this.last = 0;
       this.now = null;
@@ -54,10 +55,10 @@
     }
 
     wanted() {
-      const name = document.body.dataset.voice;
+      const name = this.canvas.dataset.voice || document.body.dataset.voice;
       const look = LOOKS[name] || LOOKS.rest;
       const quiet = look.speed ? 1 : this.quiet;
-      return { ...look, swing: look.swing * quiet, ink: colours(look.voice).flat() };
+      return { ...look, reach: look.reach * this.wide, swing: look.swing * quiet, ink: colours(look.voice, this.canvas).flat() };
     }
 
     /* One step towards how it should look; false once it's there and nothing moves. */
@@ -142,11 +143,16 @@
     asked = requestAnimationFrame(frame);
   }
 
-  document.querySelectorAll("canvas.voice-string").forEach((canvas) => strings.push(new VoiceString(canvas)));
+  function add(canvas) {
+    strings.push(new VoiceString(canvas));
+    new MutationObserver(go).observe(canvas, { attributes: true, attributeFilter: ["data-voice"] });
+    go();
+  }
+  document.querySelectorAll("canvas.voice-string").forEach(add);
+  window.VoiceStrings = { add };
   // what's going on, light or dark, and a page that comes back to the front
   new MutationObserver(go).observe(document.body, { attributes: true, attributeFilter: ["data-voice"] });
   new MutationObserver(go).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", go);
   document.addEventListener("visibilitychange", go);
-  go();
 })();

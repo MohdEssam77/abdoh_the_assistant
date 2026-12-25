@@ -768,32 +768,36 @@ select.input.compact { width: 280px; max-width: 46vw; }
   display: grid;
   place-items: center;
   padding: 24px;
-  background: var(--bg);
+  background: radial-gradient(70vw 60vh at 50% 108%, rgba(53, 201, 220, 0.2), transparent 70%), radial-gradient(60vw 55vh at 50% -12%, rgba(63, 224, 165, 0.24), transparent 70%), var(--frame);
   animation: fade 0.15s ease-out;
+}
+.setup-back > .voice-string {
+  --accent: #3fe0a5; --accent-2: #35c9dc; --voice: #ffc163; --faint: #7fa495;
+  position: absolute; left: 0; top: 50%; width: 100%; height: min(76vh, 620px); transform: translateY(-50%); pointer-events: none;
 }
 .setup {
   width: min(720px, 100%);
   max-height: calc(100vh - 48px);
   display: flex;
   flex-direction: column;
+  position: relative;
   background: var(--panel);
-  
-  border-radius: 20px;
-  box-shadow: var(--shadow);
+  border-radius: 28px;
+  box-shadow: 0 40px 90px -30px rgba(0, 20, 12, 0.75);
   overflow: hidden;
 }
-.setup-head { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.setup-head { display: flex; align-items: center; gap: 12px; padding: 18px 22px 6px 28px; font-size: 13px; }
 .steps { display: flex; gap: 6px; }
 .steps .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--border-strong); transition: width 0.2s; }
 .steps .dot.done { background: var(--accent); opacity: 0.5; }
 .steps .dot.on { width: 22px; background: var(--accent); }
-.setup-body { padding: 24px 28px; overflow-y: auto; }
+.setup-body { padding: 18px 28px 24px; overflow-y: auto; }
 .setup-body .card { margin-bottom: 0; }
-.step-title { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+.step-title { font-size: 27px; font-weight: 700; margin-bottom: 4px; }
 .step-lead { margin: 0 0 16px; }
 .setup-hero { text-align: center; padding: 8px 0; }
 .setup-hero .orb { margin-bottom: 16px; }
-.setup-hero h1 { font-size: 28px; font-weight: 700; margin-bottom: 6px; }
+.setup-hero h1 { font-size: 36px; letter-spacing: -0.025em; font-weight: 700; margin-bottom: 6px; }
 .setup-hero > p { margin: 0 auto 22px; max-width: 440px; }
 .points { display: grid; gap: 10px; text-align: left; }
 .point { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 15px; background: var(--panel-2); }
