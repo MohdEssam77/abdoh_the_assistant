@@ -864,8 +864,8 @@ function setStatus(status) {
   const talk = $("#talk");
   talk.dataset.state = status === "Listening to you..." ? "hearing" : busy ? "busy" : "idle";
   talk.title = busy ? "Stop" : `Talk to Abdoh (${hotkeyText(App.settings.hotkey)})`;
-  $("#talk-mic").hidden = busy;
-  $("#talk-stop").hidden = !busy;
+  $("#talk-mic").toggleAttribute("hidden", busy);  // an SVG has no .hidden
+  $("#talk-stop").toggleAttribute("hidden", !busy);
   if (status === "Listening" || status === "Paused") $("#listen-toggle").checked = status === "Listening";
   showTyping(status === "Thinking...");
   if (error) showBanner("error", explainError(detail), "status");
