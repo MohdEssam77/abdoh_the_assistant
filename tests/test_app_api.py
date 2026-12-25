@@ -206,12 +206,13 @@ def test_bad_settings_are_explained_not_saved(api, bus):
 
 
 def test_restart_list_compares_with_what_abdoh_started_with(api):
-    assert api.save_settings({"hotkey": "ctrl+shift+a"})["restart"] == ["hotkey"]
+    usual = api.boot()["settings"]["wake_words"]
+    assert api.save_settings({"wake_words": ["computer"]})["restart"] == ["wake_words"]
     # A later, unrelated change still reports the pending restart...
-    assert api.save_settings({"tts_rate": 190})["restart"] == ["hotkey"]
-    assert api.boot()["restart"] == ["hotkey"]
+    assert api.save_settings({"tts_rate": 190})["restart"] == ["wake_words"]
+    assert api.boot()["restart"] == ["wake_words"]
     # ...until the setting is back to what Abdoh is running with.
-    assert api.save_settings({"hotkey": "ctrl+alt+space"})["restart"] == []
+    assert api.save_settings({"wake_words": usual})["restart"] == []
 
 
 def test_microphones_voices_and_level(app_dir, bus):

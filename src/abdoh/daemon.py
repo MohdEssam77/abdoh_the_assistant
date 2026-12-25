@@ -305,6 +305,7 @@ class Daemon:
         self._last_tick = self._last_warm = self._last_prune = None  # housekeeping
         self._interrupted = threading.Event()  # "stop speaking" for the current request
         self._listen_now = threading.Event()  # the hotkey was pressed
+        self.hotkeys = None  # keys that work in every app (start_hotkeys)
         self._capture: dict | None = None  # a recording for your voice check (record_voice)
         self.voice_scorer = None  # makes the wake word model the voice check trains with
         self._via_hotkey = False
@@ -2087,7 +2088,7 @@ class Daemon:
             self.stop_event.wait(0.2)
 
     def apply_settings(self, new: Config) -> None:
-        """Use changed settings right away. Some (like the hotkey or the speech model) are
+        """Use changed settings right away. Some (like the wake words or the languages) are
         only read when Abdoh starts; the app says those need a restart."""
         from abdoh.claude.brain import make_brain
 
@@ -2109,6 +2110,7 @@ class Daemon:
         if self.chat is not None:
             self.chat.save()  # "Keep conversations" went on or off
         self._show_listening()  # in lessons or not (lesson_listen_seconds)
+        self.use_hotkeys()
         configure = getattr(self.speaker, "configure", None)
         if configure:
             changes = {"rate": self._speech_rate(), "voice": self.cfg.tts_voice}
@@ -2726,6 +2728,28 @@ class Daemon:
                 log.info("Cancelled a timer or reminder from the phone")
                 return True
         return self.wake is not None and self.wake.store.cancel(key)
+
+    # ----- keys that work in every app (ABDOH_EPIC_27.md) -----
+
+    def start_hotkeys(self) -> None:
+        """From now on Abdoh listens to its hotkeys (the app only: nothing else asks for them)."""
+        from abdoh_core.win_events import Hotkeys
+
+        self.hotkeys = Hotkeys(self._hotkey_pressed)
+        self.use_hotkeys()
+
+    def use_hotkeys(self, changed: dict[str, str] | None = None) -> dict[str, str]:
+        """The hotkeys as they're set now, with `changed` ones tried out. {name: why not}."""
+        if self.hotkeys is None:
+            return {}
+        errors = self.hotkeys.set({"talk": self.cfg.hotkey, **(changed or {})})
+        for name, error in errors.items():
+            log.warning("No hotkey for %s: %s", name, error)
+        return errors
+
+    def _hotkey_pressed(self, name: str) -> None:
+        if name == "talk":
+            self.push_to_talk()
 
     def push_to_talk(self) -> None:
         """The hotkey: stop a reply that's being spoken, otherwise listen for one request."""

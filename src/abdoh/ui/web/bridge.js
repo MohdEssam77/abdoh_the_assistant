@@ -530,7 +530,7 @@ const Bridge = (() => {
           if (key === "claude") Object.assign(settings.claude, value);
           else settings[key] = value;
         }
-        const restart = ["hotkey", "wake_words", "whisper_model", "languages", "speech_engine", "arabic_speech", "tts_engine"].filter((k) => k in changes);
+        const restart = ["wake_words", "whisper_model", "languages", "speech_engine", "arabic_speech", "tts_engine"].filter((k) => k in changes);
         if ("speech_model" in changes) demoSwitch(changes.speech_model);
         return { ok: true, settings, restart };
       },

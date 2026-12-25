@@ -12,7 +12,7 @@
     ["it", "Italian"], ["pt", "Portuguese"], ["tr", "Turkish"], ["ur", "Urdu"], ["hi", "Hindi"], ["id", "Indonesian"],
     ["nl", "Dutch"], ["ru", "Russian"], ["zh", "Chinese"], ["ja", "Japanese"], ["ko", "Korean"]];
   const RESTART_LABELS = {
-    hotkey: "hotkey", wake_words: "wake words", wake_word_aliases: "wake word spellings",
+    wake_words: "wake words", wake_word_aliases: "wake word spellings",
     wake_word_model: "wake word model",
     whisper_model: "speech model", languages: "languages", speech_engine: "speech quality", log_file: "log file",
     arabic_speech: "Arabic speech recognition", munsit_api_key: "Munsit key",

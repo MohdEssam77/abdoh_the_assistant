@@ -6,7 +6,7 @@ from fakes import FakeMic, FakeTranscriber, FakeWakeWord, silent_block, tone_blo
 from abdoh.audio.mic import MicrophoneError
 from abdoh.audio.wakeword import NoWakeWord
 from abdoh.commands.registry import CommandRegistry
-from abdoh.config import ClaudeConfig, Config
+from abdoh.config import ClaudeConfig, Config, load_config
 from abdoh.daemon import MIC_TOO_QUIET, SORRY, STOPPED_LISTENING, Daemon
 from abdoh.events import Bus
 from abdoh.router import Router
@@ -719,3 +719,35 @@ def test_a_commands_say_line_is_said_before_its_slow_actions(tmp_path):
     assert daemon.speaker.said == ["welcome back", "enjoy"]
     history = [text for kind, text in bus.pending_events() if kind == "history"]
     assert history[-2:] == ["Abdoh: welcome back", "Abdoh: enjoy"]
+
+
+def test_a_new_hotkey_works_at_once(monkeypatch, app_dir):
+    from abdoh.settings import save_settings
+    from abdoh_core import win_events
+
+    class Window:
+        def __init__(self):
+            self.there, self.heard = {}, None
+
+        def on(self, message, handler):
+            self.heard = handler
+
+        def register(self, number, flags, key):
+            self.there[number] = (flags, key)
+            return 0
+
+        def unregister(self, number):
+            del self.there[number]
+
+    window = Window()
+    monkeypatch.setattr(win_events, "events", lambda: window)
+    daemon = make_daemon(StubRouter([]), cfg=load_config(app_dir))
+    daemon.apply_settings(save_settings(app_dir, {"hotkey": "ctrl+1"}))
+    assert not window.there  # nothing listens before the app started them
+    daemon.start_hotkeys()
+    daemon.apply_settings(save_settings(app_dir, {"hotkey": "ctrl+shift+a"}))
+    assert list(window.there.values()) == [win_events.parse_hotkey("ctrl+shift+a")]
+    window.heard(next(iter(window.there)), 0)
+    assert daemon._listen_now.is_set()
+    daemon.apply_settings(save_settings(app_dir, {"hotkey": ""}))
+    assert not window.there

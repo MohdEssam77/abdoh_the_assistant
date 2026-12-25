@@ -1716,7 +1716,7 @@ setting, lit for a moment; asked on the phone, the window only shows the new val
   by Abdoh without Claude, so something Claude read (a web page, an email) can't switch it on.
   Turning things off needs no yes. The phone's settings can't skip the yes either.
 - A setting that's used after a restart (languages, Arabic speech recognition, wake words, the
-  hotkey, the kind of voice) is saved, and Abdoh asks "Should I restart now?"; a yes restarts
+  kind of voice) is saved, and Abdoh asks "Should I restart now?"; a yes restarts
   it. (With `--headless` it only says so.)
 - API keys aren't settings: they're entered in Abdoh's window and stay in `.env`.
 - It goes through the same checks as the Settings page. **Change its own commands, modes and
@@ -2602,7 +2602,7 @@ right; Canary 180M Flash made the most mistakes.
 ## Configuration
 
 Most of these are on the window's **Settings** and **Permissions** pages, which save to
-`config.yaml` and keep its comments. Changes apply right away; the hotkey, wake words, speech
+`config.yaml` and keep its comments. Changes apply right away; the wake words, speech
 model and language need a restart (the Settings page offers a **Restart now** button).
 
 `config.yaml` (created from `config.example.yaml`; set `ABDOH_HOME` to keep these files elsewhere):

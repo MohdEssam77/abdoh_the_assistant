@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from abdoh.commands.actions import ActionError
-from abdoh.hotkey import KEYS, MODIFIERS
 from abdoh_core.text import whole
+from abdoh_core.win_events import KEYS, MODIFIERS
 
 log = logging.getLogger(__name__)
 
