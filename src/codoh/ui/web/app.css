@@ -41,6 +41,7 @@
   --cx-you: color-mix(in srgb, var(--accent) 14%, var(--panel));  /* your messages */
   /* the frame around the panes: the theme's background with some of its accent */
   --frame: color-mix(in srgb, var(--accent) 10%, var(--bg));
+  --pop: 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--shadow);
   --field: color-mix(in srgb, var(--text) 7%, transparent);
   --radius: 14px;
   --radius-lg: 20px;
