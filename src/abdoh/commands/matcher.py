@@ -49,11 +49,20 @@ def remove_wake_words(text: str, wake_words: list[str]) -> str:
     """Remove wake phrases but keep the original case and punctuation (for Claude).
 
     "Hey Abdoh, what's 15% of 80?" -> "what's 15% of 80?"
+
+    Several lines are something pasted (a letter, code): only a name before it goes, the rest
+    stays as it is, with its lines and spaces.
     """
     phrases = sorted({normalize(w) for w in wake_words if w.strip()}, key=len, reverse=True)
+    lines = "\n" in text.strip()
     for phrase in phrases:
         words = r"[\s,.!?-]+".join(re.escape(w) for w in phrase.split())
+        if lines:
+            text = re.sub(rf"\A\s*{words}\b[ \t]*[,.:!]*[ \t]*\n*", "", text, flags=re.I)
+            continue
         text = re.sub(rf"\b{words}\b,?", " ", text, flags=re.I)
+    if lines:
+        return text.strip()
     text = re.sub(r"\s+([,.!?])", r"\1", _SPACES.sub(" ", text))
     text = re.sub(r",([.!?])", r"\1", text)  # "pain, Abdoh?" -> "pain?"
     return text.strip().lstrip(",.!?- ").strip()

@@ -1615,7 +1615,7 @@ function bindHome() {
   const send = $("#send");
   prompt.addEventListener("input", () => { send.disabled = !prompt.value.trim(); });
   prompt.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send.click();
     }

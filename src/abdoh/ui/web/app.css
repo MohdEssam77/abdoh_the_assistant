@@ -513,7 +513,7 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 .composer .voice-string { position: absolute; left: 0; top: -46px; width: 100%; height: 76px; pointer-events: none; }
 .page:has(#chat-empty:not([hidden])) .composer .voice-string { display: none; }
 .composer-inner {
-  position: relative; max-width: 760px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 7px;
+  position: relative; max-width: 760px; margin: 0 auto; display: flex; align-items: flex-end; gap: 10px; padding: 7px;
   border-radius: calc(34px * var(--round)); background: var(--panel); box-shadow: var(--shadow); transition: box-shadow 0.2s;
 }
 .composer-inner:focus-within { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
@@ -547,9 +547,13 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 .talk[data-state="hearing"]::after { animation-delay: 0.8s; }
 .talk[data-state="busy"] { background: var(--panel-2); color: var(--danger); box-shadow: none; }
 @keyframes ring { from { opacity: 0.8; transform: scale(1); } to { opacity: 0; transform: scale(1.55); } }
-.input-wrap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 2px 0 8px; }
-.input-wrap input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 12px 0; font-size: 15.5px; }
-.input-wrap input::placeholder { color: var(--faint); }
+.input-wrap { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 6px; padding: 4px 2px 4px 8px; }
+/* one line, and as many as you write up to eight: the browser's own (no script for each key) */
+.input-wrap textarea {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 12px 0; font: inherit; font-size: 15.5px; line-height: 22px;
+  color: inherit; resize: none; field-sizing: content; min-height: 46px; max-height: 200px;
+}
+.input-wrap textarea::placeholder { color: var(--faint); }
 .send {
   width: 46px; height: 46px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--accent); color: var(--on-accent);
   cursor: pointer; transition: transform 0.15s, background 0.15s, color 0.15s;
