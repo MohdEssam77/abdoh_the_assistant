@@ -845,6 +845,9 @@ const STATUS = {
   "Starting...": ["idle", "Starting", () => "Loading the speech models, this takes a few seconds"],
 };
 
+const VOICES = { "Listening to you...": "hearing", "Thinking...": "thinking", "Speaking": "speaking",
+  "Paused": "off", "Starting...": "off" };
+
 function explainError(detail) {
   if (/microphone/i.test(detail)) {
     return "Abdoh can't use your microphone. Check that it's connected and not muted. Abdoh keeps trying.";
@@ -858,6 +861,8 @@ function setStatus(status) {
   const detail = error ? status.replace(/^Error:\s*/, "") : "";
   const [kind, label, hint] = error ? ["error", "Problem", () => detail] : STATUS[status] || ["idle", status, () => ""];
   $("#status").dataset.kind = kind;
+  // what Abdoh's voice looks like now (voice.js, app.css)
+  document.body.dataset.voice = VOICES[status] || "rest";
   $("#status-text").textContent = label;
   $("#status-hint").textContent = hint();
   const busy = status === "Thinking..." || status === "Speaking";
