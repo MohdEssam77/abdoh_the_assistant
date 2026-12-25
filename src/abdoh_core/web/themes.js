@@ -8,17 +8,17 @@
   const LIST = [
     {
       id: "dark", name: "Indigo Night", dark: true,
-      bg: "#0f1117", panel: "#161922", panel2: "#1c202b", border: "#272c38", strong: "#363d4d",
-      text: "#eceef5", muted: "#9aa2b4", faint: "#6c7488",
-      accent: "#818cf8", accent2: "#60a5fa", accentText: "#a5b4fc", onAccent: "#0e1024",
-      brand: ["#4f46e5", "#2563eb"], code: "#0b0f16", tokens: ["#c792ea", "#a5d6a7", "#f7a76c"],
+      bg: "#100f1c", panel: "#1a182a", panel2: "#242138", border: "#2a2742", strong: "#454068",
+      text: "#f1effc", muted: "#aca7cb", faint: "#817ca2",
+      accent: "#8f80ff", accent2: "#3fb6ff", accentText: "#bab0ff", onAccent: "#120a36",
+      brand: ["#6748fb", "#0f6cd4"], code: "#0b0a15", tokens: ["#c3a6ff", "#9be8b4", "#ffb27d"],
     },
     {
       id: "abdoh-dark", name: "Abdoh Night", dark: true,
-      bg: "#0c1311", panel: "#131c19", panel2: "#192521", border: "#23332d", strong: "#32483f",
-      text: "#e9f3ee", muted: "#96aca2", faint: "#6a8076",
-      accent: "#34d399", accent2: "#2dd4bf", accentText: "#6ee7b7", onAccent: "#05231a",
-      brand: ["#0b7a56", "#0e8279"], code: "#080e0c", tokens: ["#5eead4", "#fcd34d", "#7dd3fc"],
+      bg: "#0a1512", panel: "#12211c", panel2: "#1a2d27", border: "#1e322b", strong: "#315046",
+      text: "#e9f6f0", muted: "#9dbbaf", faint: "#75958a",
+      accent: "#3fe0a5", accent2: "#35c9dc", accentText: "#7cf0c6", onAccent: "#03271a",
+      brand: ["#0a8058", "#0a7886"], code: "#060e0b", tokens: ["#5eead4", "#ffc163", "#7dd3fc"],
     },
     {
       id: "neon", name: "Neon Sunset", dark: true,
@@ -43,17 +43,17 @@
     },
     {
       id: "light", name: "Indigo Day", dark: false,
-      bg: "#f4f5f8", panel: "#ffffff", panel2: "#eef0f5", border: "#e1e4ec", strong: "#cdd2df",
-      text: "#151722", muted: "#5a6072", faint: "#888fa2",
-      accent: "#4f46e5", accent2: "#2563eb", accentText: "#4338ca", onAccent: "#ffffff",
-      brand: ["#4f46e5", "#2563eb"], code: "#0f1520", tokens: ["#c792ea", "#a5d6a7", "#f7a76c"],
+      bg: "#f8f7fe", panel: "#ffffff", panel2: "#eeebfb", border: "#e2dff4", strong: "#c8c3e8",
+      text: "#16132b", muted: "#575279", faint: "#7b76a0",
+      accent: "#5a3df0", accent2: "#0a7bdc", accentText: "#4a2fd8", onAccent: "#ffffff",
+      brand: ["#5a3df0", "#0f6cd4"], code: "#15122a", tokens: ["#c3a6ff", "#9be8b4", "#ffb27d"],
     },
     {
       id: "abdoh-light", name: "Abdoh Day", dark: false,
-      bg: "#eef6f2", panel: "#fbfefc", panel2: "#e2efe9", border: "#cfe2d9", strong: "#b0cdc0",
-      text: "#10201a", muted: "#4a6358", faint: "#78907f",
-      accent: "#0b7a56", accent2: "#0e8279", accentText: "#086445", onAccent: "#ffffff",
-      brand: ["#0b7a56", "#0e8279"], code: "#0c1d17", tokens: ["#5eead4", "#fcd34d", "#7dd3fc"],
+      bg: "#f5faf7", panel: "#ffffff", panel2: "#e8f2ed", border: "#dbe8e1", strong: "#bdd3c8",
+      text: "#0a2019", muted: "#47635a", faint: "#6b857a",
+      accent: "#0a8560", accent2: "#0a93a3", accentText: "#066a4b", onAccent: "#ffffff",
+      brand: ["#0a8058", "#0a7886"], code: "#0c1d17", tokens: ["#5eead4", "#ffc163", "#7dd3fc"],
     },
     {
       id: "blossom", name: "Cherry Blossom", dark: false,
@@ -140,6 +140,9 @@
   const current = (id) => find(id) || find(windowsDark() ? "dark" : "light");
   const brand = (t) => `linear-gradient(135deg, ${t.brand[0]} 0%, ${t.brand[1]} 100%)`;
 
+  /* The colour around the page's rounded sheets (--frame in Codoh's app.css). */
+  const frame = (t) => t.dark ? mix(mix(t.bg, "#000000", 0.3), t.accent, 0.18) : mix(t.bg, t.accent, 0.1);
+
   function variables(t) {
     const out = {};
     for (const [name, key] of Object.entries(VARS)) out[name] = t[key];
@@ -148,7 +151,7 @@
       "--cx-brand": brand(t), "--pc-brand": brand(t), "--pc-brand-solid": t.brand[0],
       "--cx-code-bg": t.code, "--pc-code": t.dark ? t.code : t.panel2,
       "--tk-k": t.tokens[0], "--tk-s": t.tokens[1], "--tk-n": t.tokens[2],
-      "--you": t.dark ? t.panel2 : t.brand[0], "--you-text": t.dark ? t.text : "#ffffff",
+      "--you": mix(t.panel, t.accent, 0.14), "--you-text": t.text,
     });
     return out;
   }
@@ -188,17 +191,20 @@
       [[8, 18, k], [30, 22, plain]],
       [[0, 8, plain]],
     ];
-    const lines = code.map((line, i) => line.map(([x, w, fill]) => bar(93 + x, 62 + i * 10, w, fill)).join("")).join("");
+    const lines = code.map((line, i) => line.map(([x, w, fill]) => bar(103 + x, 60 + i * 9, w, fill, 4.5)).join("")).join("");
+    const you = mix(t.panel, t.accent, 0.14);
+    // the frame with the chats on it, the page, an AI's lane beside its answer, and the message box
     return `<defs><linearGradient id="${key}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.brand[0]}"/><stop offset="1" stop-color="${t.brand[1]}"/></linearGradient></defs>
-      <rect width="240" height="140" fill="${t.bg}"/><rect width="66" height="140" fill="${t.panel}"/><path d="M66 0v140" stroke="${t.border}"/>
-      <rect x="9" y="10" width="15" height="15" rx="4.5" fill="url(#${key})"/>${bar(29, 15, 26, t.text)}
-      <rect x="9" y="33" width="48" height="12" rx="4" fill="url(#${key})"/>
-      <rect x="5" y="53" width="56" height="13" rx="4" fill="${t.accent}" opacity="0.2"/>${bar(10, 57, 36, t.accentText)}
-      ${bar(10, 74, 42, t.muted)}${bar(10, 88, 30, t.faint)}${bar(10, 102, 38, t.faint)}
-      <rect x="152" y="10" width="78" height="17" rx="7" fill="${t.accent}" opacity="0.2"/>${bar(160, 16, 58, t.text)}
-      ${bar(80, 36, 96, t.text)}${bar(80, 45, 64, t.muted)}
-      <rect x="80" y="54" width="150" height="58" rx="7" fill="${t.code}"/>${lines}
-      <rect x="80" y="119" width="150" height="14" rx="7" fill="${t.panel}" stroke="${t.strong}"/>${bar(88, 123.5, 40, t.faint)}<circle cx="222" cy="126" r="5" fill="${t.accent}"/>`;
+      <rect width="240" height="140" fill="${frame(t)}"/><rect x="66" y="5" width="169" height="130" rx="10" fill="${t.bg}"/>
+      <rect x="8" y="10" width="13" height="13" rx="4.5" fill="url(#${key})"/>${bar(26, 14, 26, t.text)}
+      <rect x="8" y="31" width="50" height="13" rx="5" fill="url(#${key})"/>
+      <rect x="5" y="52" width="56" height="14" rx="5" fill="${t.bg}"/>${bar(11, 56.5, 34, t.text)}
+      ${bar(11, 74, 40, t.muted)}${bar(11, 87, 30, t.muted)}${bar(11, 100, 37, t.muted)}
+      <rect x="157" y="13" width="68" height="16" rx="7" fill="${you}"/>${bar(165, 18.5, 50, t.text)}
+      <path d="M82 38v68" stroke="${t.accent}" stroke-width="1.6" opacity="0.5"/><circle cx="82" cy="38" r="4" fill="${t.accent}"/><circle cx="82" cy="106" r="3.4" fill="${t.accent}"/>
+      ${bar(94, 35.5, 92, t.text)}${bar(94, 44, 60, t.muted)}
+      <rect x="94" y="53" width="131" height="48" rx="8" fill="${t.code}"/>${lines}
+      <rect x="76" y="113" width="149" height="16" rx="8" fill="${t.panel}"/>${bar(85, 118.5, 40, t.faint)}<circle cx="217" cy="121" r="5" fill="${t.accent}"/>`;
   }
 
   let drawn = 0;
@@ -210,5 +216,5 @@
     return `${open}${scene(find("light"), `${key}a`)}<clipPath id="${key}c"><path d="M150 0h90v140H90z"/></clipPath><g clip-path="url(#${key}c)">${scene(find("dark"), `${key}b`)}</g></svg>`;
   }
 
-  window.CodohThemes = { list: LIST, find, current, variables, apply, picture, register, derive, custom: () => CUSTOM };
+  window.CodohThemes = { list: LIST, find, current, frame, variables, apply, picture, register, derive, custom: () => CUSTOM };
 })();

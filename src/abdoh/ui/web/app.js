@@ -845,6 +845,9 @@ const STATUS = {
   "Starting...": ["idle", "Starting", () => "Loading the speech models, this takes a few seconds"],
 };
 
+const VOICES = { "Listening to you...": "hearing", "Thinking...": "thinking", "Speaking": "speaking",
+  "Paused": "off", "Starting...": "off" };
+
 function explainError(detail) {
   if (/microphone/i.test(detail)) {
     return "Abdoh can't use your microphone. Check that it's connected and not muted. Abdoh keeps trying.";
@@ -858,14 +861,16 @@ function setStatus(status) {
   const detail = error ? status.replace(/^Error:\s*/, "") : "";
   const [kind, label, hint] = error ? ["error", "Problem", () => detail] : STATUS[status] || ["idle", status, () => ""];
   $("#status").dataset.kind = kind;
+  // what Abdoh's voice looks like now (voice.js, app.css)
+  document.body.dataset.voice = VOICES[status] || "rest";
   $("#status-text").textContent = label;
   $("#status-hint").textContent = hint();
   const busy = status === "Thinking..." || status === "Speaking";
   const talk = $("#talk");
   talk.dataset.state = status === "Listening to you..." ? "hearing" : busy ? "busy" : "idle";
   talk.title = busy ? "Stop" : `Talk to Abdoh (${hotkeyText(App.settings.hotkey)})`;
-  $("#talk-mic").hidden = busy;
-  $("#talk-stop").hidden = !busy;
+  $("#talk-mic").toggleAttribute("hidden", busy);  // an SVG has no .hidden
+  $("#talk-stop").toggleAttribute("hidden", !busy);
   if (status === "Listening" || status === "Paused") $("#listen-toggle").checked = status === "Listening";
   showTyping(status === "Thinking...");
   if (error) showBanner("error", explainError(detail), "status");

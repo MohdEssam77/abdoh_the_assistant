@@ -63,6 +63,15 @@ def _escape(text: str) -> str:
     return html.escape(text)
 
 
+# The green frame around the page (--frame in web/app.css): the title bar has its colour, and so
+# does the window while the page loads.
+FRAME_DARK, FRAME_LIGHT = "#0b2e23", "#0b3d2e"
+
+
+def frame_colour(theme: str) -> str:
+    return FRAME_DARK if is_dark_theme(theme) else FRAME_LIGHT
+
+
 class WebWindow:
     _open: bool | None = None  # the window is open (shown, not minimized); None: not known yet
     _minimized = False
@@ -92,13 +101,11 @@ class WebWindow:
             min_size=(760, 540),
             hidden=start_hidden,
             text_select=True,
-            background_color="#0f1115" if is_dark_theme(self._theme) else "#f4f5f7",
+            background_color=frame_colour(self._theme),
         )
         self.window.events.closing += self._on_closing
         if hasattr(self.window.events, "shown"):
-            self.window.events.shown += lambda: apply_window_theme(
-                self.window, is_dark_theme(self._theme)
-            )
+            self.window.events.shown += self._paint_frame
         # Open (not hidden in the tray, not minimized)? Abdoh keeps listening in a lesson only
         # while you can see the board.
         self._open = None
@@ -129,7 +136,12 @@ class WebWindow:
 
     def set_theme(self, theme: str) -> None:
         self._theme = str(theme or "system")
-        apply_window_theme(self.window, is_dark_theme(self._theme))
+        self._paint_frame()
+
+    def _paint_frame(self) -> None:
+        """The title bar in the colour of the page's frame, which is a deep green in light too:
+        so its own buttons are always the white ones."""
+        apply_window_theme(self.window, True, frame=frame_colour(self._theme))
 
     def show(self) -> None:
         """Bring the window up. Only a minimized one is restored: a maximized window stays

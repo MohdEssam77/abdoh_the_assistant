@@ -1374,7 +1374,33 @@ window.PhoneCodoh = (() => {
       if (node === at) at = at.nextSibling;
       else thread.insertBefore(node, at);
     }
+    drawLanes(nodes);
     jumpButtons();
+  }
+
+  /* Whose turn it is, as a lane beside it (the window has them too): what's between two of your
+     messages gets its AI's logo name (data-lane: codoh.css has the colours), and where that AI's
+     part starts and ends. */
+  function drawLanes(nodes) {
+    const turns = [[]];
+    for (const node of nodes) {
+      if (node.matches(".pc-msg.user, .pc-side, .pc-note, .pc-start, .pc-steps, .pc-stage")) { delete node.dataset.lane; turns.push([]); }
+      else turns[turns.length - 1].push(node);
+    }
+    for (const turn of turns) {
+      const said = turn.map((node) => ((node.querySelector(":scope > .pc-avatar") || {}).className || "").match(/logo-([\w-]+)/));
+      const first = said.find(Boolean);
+      let now = first ? first[1] : window.Logos ? window.Logos.of(P.chat || {}) : "";
+      let before = null;
+      turn.forEach((node, i) => {
+        if (said[i]) now = said[i][1];
+        const next = said[i + 1] ? said[i + 1][1] : now;
+        node.dataset.lane = now;
+        node.classList.toggle("lane-first", now !== before);
+        node.classList.toggle("lane-last", i === turn.length - 1 || next !== now);
+        before = now;
+      });
+    }
   }
 
   function workingLine() {

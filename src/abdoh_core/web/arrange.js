@@ -26,23 +26,25 @@ const Arrange = (() => {
 .arr-host { display: none !important; }
 .arr { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .arr-bar { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text);
-  box-shadow: 0 6px 18px -12px rgba(0, 0, 0, .5); }
+  padding: 11px 12px 11px 18px; border-radius: 20px; background: var(--panel); color: var(--text);
+  box-shadow: var(--shadow, 0 6px 18px -12px rgba(0, 0, 0, .5)); }
 .arr-title { flex: 1 1 120px; min-width: 0; font-weight: 650; }
 .arr-title small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; }
-.arr-btn { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 9px; cursor: pointer;
-  border: 1px solid var(--border-strong, var(--border)); background: var(--panel); color: var(--text); }
-.arr-btn:hover:not(:disabled) { background: var(--panel-2); }
+.arr-btn { font: inherit; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 12px; cursor: pointer;
+  border: 0; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.arr-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 14%, transparent); }
 .arr-btn:disabled { opacity: .45; cursor: default; }
-.arr-btn.main { background: var(--accent); border-color: transparent; color: var(--on-accent, #fff); }
+.arr-btn.main { background: var(--accent); color: var(--on-accent, #fff); }
 .arr-btn.main:hover { background: var(--accent); filter: brightness(1.07); }
 .arr-heading { margin: 8px 4px 0; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 .arr-list { position: relative; display: flex; flex-direction: column; gap: 6px; }
 .arr-zone { padding: 6px 4px 0; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 .arr-zone small { font-weight: 400; margin-left: 6px; color: var(--faint, var(--muted)); }
-.arr-row { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 4px 6px 4px 2px; border: 1px solid var(--border);
-  border-radius: 11px; background: var(--panel); color: var(--text); user-select: none; -webkit-user-select: none; }
-.arr-row.away { background: transparent; border-style: dashed; }
+.arr-row { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 4px 8px 4px 4px; border: 1px solid transparent;
+  border-radius: 15px; background: var(--panel); color: var(--text); user-select: none; -webkit-user-select: none; }
+[role=dialog] .arr-row { background: var(--field, var(--panel-2)); }
+[role=dialog] .arr-bar { padding-left: 4px; padding-right: 0; box-shadow: none; border-radius: 0; }
+.arr .arr-row.away { background: transparent; border: 1px dashed var(--border-strong, var(--border)); }
 .arr-row.away .arr-name { opacity: .5; }
 .arr-row.picked { outline: 2px solid var(--accent); outline-offset: 1px; }
 .arr-row.dragged { position: relative; z-index: 2; box-shadow: 0 12px 28px -10px rgba(0, 0, 0, .55); cursor: grabbing; }
@@ -51,18 +53,18 @@ const Arrange = (() => {
 .arr-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .arr-name small { margin-left: 7px; color: var(--muted); }
 .arr-name svg, .arr-name img { width: 17px; height: 17px; flex: none; }
-.arr-do { display: grid; place-items: center; width: 30px; height: 32px; flex: none; padding: 0; border: 0; border-radius: 8px;
+.arr-do { display: grid; place-items: center; width: 30px; height: 32px; flex: none; padding: 0; border: 0; border-radius: 10px;
   background: transparent; color: var(--muted); cursor: pointer; }
 .arr-do:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
 .arr-do:disabled { opacity: .28; cursor: default; }
 .arr-do svg { width: 17px; height: 17px; }
 .arr-grip { cursor: grab; touch-action: none; }
 .arr-gap { width: 30px; flex: none; }
-.arr-start { display: inline-grid; place-items: center; width: 32px; height: 32px; flex: none; padding: 0; border: 0; border-radius: 9px;
+.arr-start { display: inline-grid; place-items: center; width: 32px; height: 32px; flex: none; padding: 0; border: 0; border-radius: 11px;
   background: transparent; color: var(--muted); cursor: pointer; }
 .arr-start:hover { background: var(--hover, var(--panel-2)); color: var(--text); }
 .arr-start svg { width: 18px; height: 18px; }
-.arr.narrow .arr-row { min-height: 38px; border-radius: 9px; }
+.arr.narrow .arr-row { min-height: 38px; border-radius: 12px; }
 .arr.narrow .arr-do { width: 23px; }
 .arr.narrow .arr-gap { width: 23px; }
 .arr.narrow .arr-bar { padding: 8px; gap: 6px; }

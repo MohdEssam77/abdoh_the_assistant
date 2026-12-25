@@ -268,6 +268,7 @@
       status.className = "warn-text";
     } else if (now - meter.heardAt < 1500) {
       status.textContent = "Hearing you.";
+      if (meter.onHeard) meter.onHeard();
       status.className = "good-text";
     } else {
       status.textContent = "Listening. Say something to test it.";
@@ -275,9 +276,9 @@
     }
   }
 
-  function startMeter(root = $("#settings-content")) {
+  function startMeter(root = $("#settings-content"), onHeard = null) {
     stopMeter();
-    meter = { timer: setInterval(readMeter, 120), quietSince: null, heardAt: 0, root };
+    meter = { timer: setInterval(readMeter, 120), quietSince: null, heardAt: 0, root, onHeard };
   }
 
   function stopMeter() {

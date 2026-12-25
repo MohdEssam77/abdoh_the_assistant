@@ -188,6 +188,10 @@ it any time; **Settings → Run setup again** brings it back.
 The window uses Microsoft WebView2, which comes with Windows 10 and 11. Without it, Abdoh falls
 back to its old, simple window.
 
+**The string** across Home is the voice you hear or are heard with: gold while Abdoh hears you,
+small quick waves while it thinks, green while it talks, and flat while it's paused. What you
+said is gold in the conversation too.
+
 ### Talking with Abdoh
 
 - **Say the wake word and keep going**: "Hey Abdoh, what's the weather tomorrow?" A soft chime
@@ -692,6 +696,11 @@ in two joined again, brackets and bullet points where you listed things; never n
 and it turns white. Press Enter during the tidy-up and it's sent as soon as it's done (at most a
 9 seconds; when the AI is slower, or you press Esc, the text stays as you said it). Typing into it keeps your own
 words. "Tidy up voice typing with AI" turns this off; the phone does the same.
+
+**Lanes.** Beside each answer runs a line in the colour of the AI that gave it (Claude orange,
+ChatGPT green, Gemini blue, ...), so you see at a glance who did what when a chat goes from one to
+another. Each stop on it is something the AI did; amber waits for you, and a check ends it. Agents
+that work side by side have their colour along the top.
 
 **The message box** is as wide as the chat. Its controls stay on one row: when the window is
 narrow, the labels get shorter, then mode, where it runs and effort fold into one button (click

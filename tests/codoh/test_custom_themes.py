@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -208,3 +209,14 @@ console.log(JSON.stringify({{ t, vars: T.variables(t), picture }}));
     assert out["vars"]["--bg"] == "#0d1514" and out["vars"]["--accent"] == "#3ee6b5"
     assert out["t"]["onAccent"] != "#ffffff"  # a light accent gets dark writing on it
     assert out["picture"] > 500
+
+
+def test_the_title_bar_has_the_colour_of_the_frame(tmp_path):
+    css = (Path(themes.__file__).parent / "ui" / "web" / "app.css").read_text(encoding="utf-8")
+    dark = "color-mix(in srgb, var(--accent) 18%, color-mix(in srgb, var(--bg) 70%, #000))"
+    assert css.count(f"--frame: {dark};") == 2  # by Windows, and chosen
+    assert css.count("--frame: color-mix(in srgb, var(--accent) 10%, var(--bg));") == 1
+    assert themes.frame("dark") == "#231f3e"
+    assert themes.frame("light") == "#e8e4fd"
+    for name in themes.NAMES:
+        assert re.fullmatch("#[0-9a-f]{6}", themes.frame(name))

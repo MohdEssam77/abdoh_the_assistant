@@ -2299,6 +2299,36 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+async def check_small_window(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Abdoh's window as small as it goes: every page and Customize have their place,
+    and Home's top row fits on one line, also while you talk in a mode."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 760, "height": 540})
+        page = await context.new_page()
+        await page.goto(f"{at['abdoh']}?demo", wait_until="networkidle")
+        over = await page.evaluate("""() => {
+          const pages = [...document.querySelectorAll('.nav button')].filter((b) => b.offsetWidth);
+          const last = pages.pop().getBoundingClientRect().bottom;
+          return last - document.querySelector('#side-customize').getBoundingClientRect().top;
+        }""")
+        if over > 0:
+            found.append(f"Abdoh in a small window: the last page is {over:.0f} px over Customize")
+        await page.evaluate("handleEvent(['mode', 'Movie'])")
+        await page.evaluate("handleEvent(['status', 'Listening to you...'])")
+        for width in (760, 900, 920, 1060, 1100, 1260, 1280):
+            await page.set_viewport_size({"width": width, "height": 540})
+            wide, high = await page.evaluate("""() => {
+              const home = document.querySelector('#page-home');
+              const row = document.querySelector('.topbar');
+              return [home.scrollWidth - home.clientWidth, row.offsetHeight];
+            }""")
+            if wide > 1 or high > 85:
+                found.append(f"Abdoh's top row at {width} px: {wide} px too wide, {high} px high")
+        await context.close()
+    return found
+
+
 async def check_dialog_cursor(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A dialog puts the cursor in its first box, unless you're already in another one."""
     found: list[str] = []
@@ -2696,6 +2726,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_cloud_stop,
             check_git_chip,
             check_update_bar,
+            check_small_window,
             check_dialog_cursor,
             check_voice_setting,
             check_answer_sign,

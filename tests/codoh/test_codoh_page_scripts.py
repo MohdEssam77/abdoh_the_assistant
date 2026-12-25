@@ -84,6 +84,7 @@ def test_themes_are_the_same_in_the_page_and_in_python():
     page = _page_themes()
     assert {t["id"]: (t["dark"], t["bg"]) for t in page["list"]} == themes.THEMES
     assert len({t["name"] for t in page["list"]}) == len(page["list"])
+    assert {t["id"]: t["accent"] for t in page["list"]} == themes.ACCENTS
     assert page["applied"]["neon"] == ["neon", "dark", themes.THEMES["neon"][1]]
     assert page["applied"]["citrus"] == ["citrus", "light", themes.THEMES["citrus"][1]]
     # the two in app.css, following Windows, and an unknown name set no colours of their own

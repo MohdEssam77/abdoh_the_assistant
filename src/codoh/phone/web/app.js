@@ -193,7 +193,7 @@ function applyPhoneTheme(theme) {
   const mine = own && window.CodohThemes.find(own) ? own : "";
   const id = window.CodohThemes.apply(asked || mine || S.theme || "system");
   if (!asked && S.theme) keep(THEME, S.theme);  // the computer's, for the next start
-  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", window.CodohThemes.current(id).bg);
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", window.CodohThemes.frame(window.CodohThemes.current(id)));
 }
 
 function screen(title, ...body) {

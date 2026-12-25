@@ -101,8 +101,8 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.500 2M4.500 5.500l2-2M19.500 5.500l-2-2"/></svg>
         <span id="wakeup-next">Wake-up</span>
       </button>
-      <label class="switch-row" data-part="wake" title="Listen for the wake word (the hotkey always works)"><span>Wake word</span><input type="checkbox" class="switch" id="listen-toggle" checked></label>
-      <label class="switch-row" data-part="voice" title="Speak replies out loud"><span>Voice replies</span><input type="checkbox" class="switch" id="voice-toggle" checked></label>
+      <label class="switch-row" data-part="wake" title="Listen for the wake word (the hotkey always works)"><svg class="switch-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.500V21"/></svg><span>Wake word</span><input type="checkbox" class="switch" id="listen-toggle" aria-label="Wake word" checked></label>
+      <label class="switch-row" data-part="voice" title="Speak replies out loud"><svg class="switch-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg><span>Voice replies</span><input type="checkbox" class="switch" id="voice-toggle" aria-label="Voice replies" checked></label>
       <button class="icon-btn" id="home-customize" type="button" title="Customize Home" aria-label="Customize Home"></button>
     </header>
     <div class="banner" id="banner" hidden>
@@ -123,8 +123,11 @@
     <div class="chat" id="chat">
       <div class="chat-inner" id="chat-inner">
         <div class="empty" id="chat-empty">
-          <div class="orb" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 21.5 12 2.5l8.8 19" stroke-width="3.7"/><path class="wave" d="M6.6 15.6q2.7-3.8 5.4 0t5.4 0" stroke-width="2.3"/></svg>
+          <!-- the logo's A, large; its wave is the string that goes through the page (voice.js) -->
+          <div class="big-a" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 2.5l8.8 19"/></svg>
+            <canvas class="voice-string"></canvas>
+            <svg viewBox="0 0 24 24"><path d="M3.2 21.5 12 2.5"/></svg>
           </div>
           <h1>How can I help?</h1>
           <p id="how-to-talk">Say <b>“Hey Abdoh”</b>, press the hotkey, or type below.</p>
@@ -139,6 +142,7 @@
       </div>
     </div>
     <footer class="composer">
+      <canvas class="voice-string" data-quiet="0.2" aria-hidden="true"></canvas>
       <div class="composer-inner">
         <button class="talk" id="talk" data-state="idle" title="Talk to Abdoh">
           <svg id="talk-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
@@ -336,6 +340,7 @@
 <script src="bridge.js"></script>
 <script src="arrange.js"></script>
 <script src="app.js"></script>
+<script src="voice.js"></script>
 <script src="wakeup.js"></script>
 <script src="commands.js"></script>
 <script src="modes.js"></script>

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import urllib.request
@@ -201,7 +202,7 @@ class FakeTranscriber:
         return self.text
 
 
-def _fake_tailscale(shared: bool = False) -> Tailscale:
+def _fake_tailscale(shared: bool = False, port: int = 47821) -> Tailscale:
     state_box = {"shared": shared}
 
     def run(args, timeout=10.0):
@@ -220,7 +221,7 @@ def _fake_tailscale(shared: bool = False) -> Tailscale:
                     {
                         "Web": {
                             "devbox.tail123.ts.net:8443": {
-                                "Handlers": {"/": {"Proxy": "http://127.0.0.1:47821"}}
+                                "Handlers": {"/": {"Proxy": f"http://127.0.0.1:{port}"}}
                             }
                         }
                     }
@@ -480,10 +481,16 @@ def test_web_push_subscription_and_delivery(tmp_path):
 def test_http_server_tailscale_and_api_wiring(tmp_path):
     project = tmp_path / "repo"
     project.mkdir()
-    cfg = CodohConfig(app_dir=tmp_path / "codoh", phone=False, phone_port=0, phone_https_port=8443)
+    # a port of its own: 0 becomes the usual one, where a Codoh that's open here would answer
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    cfg = CodohConfig(
+        app_dir=tmp_path / "codoh", phone=False, phone_port=port, phone_https_port=8443
+    )
     mgr = FakeManager(project)
     voice = CodohVoiceService(cfg)
-    srv = CodohPhoneServer(cfg, mgr, voice=voice, tailscale=_fake_tailscale())
+    srv = CodohPhoneServer(cfg, mgr, voice=voice, tailscale=_fake_tailscale(port=port))
     api = CodohApi(cfg, mgr, voice, phone_server=srv)
 
     # Toggle on starts real localhost HTTP server
@@ -491,7 +498,7 @@ def test_http_server_tailscale_and_api_wiring(tmp_path):
     try:
         assert res["ok"] is True
         assert srv.running is True
-        assert srv.port > 0
+        assert srv.port == port
 
         # Real HTTP GET for manifest & index over 127.0.0.1
         with urllib.request.urlopen(
@@ -499,7 +506,7 @@ def test_http_server_tailscale_and_api_wiring(tmp_path):
         ) as r:
             manifest = json.loads(r.read().decode("utf-8"))
         assert manifest["name"] == "Codoh"
-        assert manifest["theme_color"] == "#4f46e5"
+        assert manifest["theme_color"] == "#231f3e"
 
         # Tailscale share & unshare on :8443
         shared = api.phone_tailscale_share()

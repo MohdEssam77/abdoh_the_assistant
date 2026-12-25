@@ -7,6 +7,15 @@
   let overlay = null;
   let step = 0;
   let data = {};
+  // Abdoh's voice goes behind the card, and is yours while the microphone hears you
+  const string = el("canvas", { class: "voice-string", "data-reach": "2.3", "aria-hidden": "true" });
+  window.VoiceStrings.add(string);
+  let quiet = 0;
+  function heard() {
+    clearTimeout(quiet);
+    string.dataset.voice = "hearing";
+    quiet = setTimeout(() => { delete string.dataset.voice; }, 500);
+  }
 
   function wakePhrases() {
     const words = (App.settings.wake_words || []).filter((w) => w.includes(" "));
@@ -79,11 +88,12 @@
         el("div", { class: "spacer" }),
         el("button", { class: "btn primary", onclick: () => (last ? finish(false) : (step += 1, render())) },
           last ? "Start using Abdoh" : step === 0 ? "Get started" : "Next")));
-    const back = el("div", { class: "setup-back" }, panel);
-    if (overlay) overlay.replaceWith(back);
-    else document.body.append(back);
-    overlay = back;
-    if (STEPS[step] === "Microphone") window.Settings.startMeter(panel);
+    if (overlay) overlay.querySelector(".setup").replaceWith(panel);
+    else {
+      overlay = el("div", { class: "setup-back" }, string, panel);
+      document.body.append(overlay);
+    }
+    if (STEPS[step] === "Microphone") window.Settings.startMeter(panel, heard);
   }
 
   async function open() {

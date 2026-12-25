@@ -120,6 +120,16 @@
     const id = ++logoSeq;
     return `<svg viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="${w}"><defs><linearGradient id="cb${id}" x1="2" y1="3" x2="22" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#7a66fa"/><stop offset="52%" stop-color="#4f46e5"/><stop offset="100%" stop-color="#246bf0"/></linearGradient><linearGradient id="cw${id}" x1="7" y1="12" x2="17" y2="12" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#5c9eff"/><stop offset="50%" stop-color="#2ec7f5"/><stop offset="100%" stop-color="#1abdc7"/></linearGradient></defs><path stroke="url(#cb${id})" d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/><path stroke="url(#cb${id})" d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/><path class="wave" stroke="url(#cw${id})" stroke-width="2.7" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/></svg>`;
   };
+  /* The logo's braces, big, around the words of an empty page, with its wave under them. */
+  const inBraces = (title) => {
+    const id = ++logoSeq;
+    const side = (cls, d) => el("span", { class: `cx-brace ${cls}`, "aria-hidden": "true", html: `<svg viewBox="0 0 7 20" fill="none" stroke-linecap="round" stroke-linejoin="round"><defs><linearGradient id="br${id}${cls}" x1="0" y1="0" x2="${cls === "open" ? 3 : 7}" y2="20" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${cls === "open" ? "#8f7dff" : "#5a49ee"}"/><stop offset="1" stop-color="${cls === "open" ? "#5a49ee" : "#2a78f5"}"/></linearGradient></defs><path stroke="url(#br${id}${cls})" d="${d}"/></svg>` });
+    return el("div", { class: "cx-in-braces" },
+      side("open", "M5.9 1.6A2.2 2.2 0 0 0 3.7 3.8V7.7A2.3 2.3 0 0 1 1.4 10a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"),
+      el("div", { class: "cx-brace-in" }, title,
+        el("span", { class: "cx-wave", "aria-hidden": "true", html: `<svg viewBox="0 0 184 14" fill="none" stroke-linecap="round"><defs><linearGradient id="bw${id}" x1="0" y1="0" x2="184" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5c9eff"/><stop offset=".5" stop-color="#2ec7f5"/><stop offset="1" stop-color="#1abdc7"/></linearGradient></defs><path pathLength="1" stroke="url(#bw${id})" d="M4 7q11-10 22 0t22 0t22 0t22 0t22 0t22 0t22 0t22 0"/></svg>` })),
+      side("shut", "M1.1 1.6a2.2 2.2 0 0 1 2.2 2.2V7.7a2.3 2.3 0 0 0 2.3 2.3 2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"));
+  };
   const icon = (name, cls = "") => el("span", { class: `cx-ico ${cls}`.trim(), html: name === "codoh" ? codohSvg() : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.other}</svg>` });
 
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
@@ -540,6 +550,40 @@
     if (!thread) return;
     groupSteps(thread);
     thread.querySelectorAll(".cx-step-body").forEach(groupSteps);
+    drawLanes(thread);
+    thread.querySelectorAll(".cx-step-body").forEach(drawLanes);
+  }
+
+  /* Whose turn it is, as a lane beside it: each item between two of your messages gets the logo's
+     name of the AI at work (data-lane: codoh.css has the colours), and where that AI's part starts
+     and ends. What comes before an AI's first words (its steps) is in its lane too. */
+  const NO_LANE = ".cx-msg.user, .cx-msg-hidden, .cx-note, .cx-start, .cx-reply-changes, .cx-run, .cx-step, .cx-stage-board, .cx-sidecard";
+  function drawLanes(box) {
+    const chat = C.chat || {};
+    const turns = [[]];
+    for (const kid of box.children) {
+      if (kid.classList.contains("cx-msg-hidden")) continue;
+      if (kid.matches(NO_LANE)) { turns.push([]); mark(kid, null); } else turns[turns.length - 1].push(kid);
+    }
+    for (const turn of turns) {
+      const said = (kid) => ((kid.querySelector(":scope > .cx-avatar") || {}).className || "").match(/logo-([\w-]+)/);
+      const later = turn.map(said);
+      let now = later.find(Boolean);
+      now = now ? now[1] : window.Logos.of({ agent: chat.agent, model: chat.model });
+      let before = null;
+      turn.forEach((kid, i) => {
+        if (later[i]) now = later[i][1];
+        const next = later[i + 1] ? later[i + 1][1] : now;
+        mark(kid, now, now !== before, i === turn.length - 1 || next !== now);
+        before = now;
+      });
+    }
+  }
+  function mark(kid, lane, first = false, last = false) {
+    if (!lane) { delete kid.dataset.lane; return; }
+    if (kid.dataset.lane !== lane) kid.dataset.lane = lane;
+    kid.classList.toggle("lane-first", first);
+    kid.classList.toggle("lane-last", last);
   }
 
   function setStepsShown(on) {
@@ -2166,8 +2210,7 @@
     };
     const meanwhile = state.default_account && state.default_account !== "claude" ? `new chats use your ${ACCOUNT[state.default_account] || state.default_account} plan meanwhile` : "new chats wait for it";
     return el("div", { class: "cx-hero" },
-      el("div", { class: "cx-hero-mark" }, el("span", { class: "cx-logo big" }, icon("codoh"))),
-      el("h1", {}, "What are we building?"),
+      el("div", { class: "cx-hero-mark" }, inBraces(el("h1", {}, "What are we building?"))),
       el("p", { class: "cx-hero-lead" }, "Open a folder and talk to any of your AIs about your code. Codoh reads it, changes it and runs things there, and asks before anything risky."),
       el("button", { class: "btn primary cx-hero-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder"),
       state.folders.length ? el("div", { class: "cx-recent" },
@@ -2287,8 +2330,7 @@
   function emptyThread() {
     const chat = C.chat;
     return el("div", { class: "cx-start", id: "cx-start" },
-      el("span", { class: "cx-logo" }, icon("codoh")),
-      el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}${away() ? ` on ${CM.nameOf(away())}` : ""}`),
+      inBraces(el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}${away() ? ` on ${CM.nameOf(away())}` : ""}`)),
       el("p", {}, `${agentName(chat.agent)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Type @ to point at a file or folder.`),
       el("div", { class: "cx-suggest" }, SUGGESTIONS.map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
   }
@@ -2852,7 +2894,10 @@
     }
     markBoxMore();
   }
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitBar());
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => fitBar());
+    document.fonts.addEventListener("loadingdone", () => fitBar());  // Codoh's own letters are wider than the ones before them
+  }
 
   /* A cloud task that Codoh can't stop (Claude's, Codex's): stop it on its own site (story 316). */
   function stuckInCloud() {
@@ -6678,7 +6723,11 @@
       activeId = panes[0].dataset.step;
       C.stageTab.set(key, activeId);
     }
-    panes.forEach((p) => p.classList.toggle("tab-active", p.dataset.step === activeId));
+    panes.forEach((p) => {
+      p.classList.toggle("tab-active", p.dataset.step === activeId);
+      const by = (C.items.get(p.dataset.step) || {}).by;
+      if (by) p.dataset.lane = window.Logos.of(by);  // its colour along the top
+    });
     const pills = board.querySelector(".cx-stage-pills");
     if (!pills) return;
     pills.replaceChildren(...panes.map((pane) => {
@@ -6847,6 +6896,7 @@
     if ((C.items.size || hasSending) && start) start.remove();
     working(thread);
     placeSending(thread);
+    drawLanes(thread);
     C.paused = Boolean(result.paused);
     queueStrip(result.queue_items || result.queued || []);
     if (wasRunning !== C.running) {

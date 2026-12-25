@@ -132,8 +132,15 @@ def own_window_focused() -> bool | None:
         return None
 
 
-def apply_window_theme(window, dark: bool, title: str = "Abdoh") -> None:
-    """Ask Windows DWM to paint the native titlebar dark or light (no-op off Windows)."""
+def colour_ref(colour: str) -> int:
+    """ "#rrggbb" the way Windows writes a colour: 0x00bbggrr."""
+    value = int(colour.lstrip("#")[:6], 16)
+    return (value & 0xFF) << 16 | value & 0xFF00 | value >> 16
+
+
+def apply_window_theme(window, dark: bool, title: str = "Abdoh", frame: str | None = None) -> None:
+    """Ask Windows DWM to paint the native titlebar dark or light (no-op off Windows), in the
+    page's own ``frame`` colour where Windows can (11): the window is then one piece."""
     if sys.platform != "win32" or window is None:
         return
     try:
@@ -154,6 +161,9 @@ def apply_window_theme(window, dark: bool, title: str = "Abdoh") -> None:
         # 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 20H1+/Win11); 19 = older Win10 builds
         if dwm(ctypes.c_void_p(hwnd), 20, ctypes.byref(value), ctypes.sizeof(value)) != 0:
             dwm(ctypes.c_void_p(hwnd), 19, ctypes.byref(value), ctypes.sizeof(value))
+        if frame:  # 35 = DWMWA_CAPTION_COLOR (Windows 11; an older one says no, and that's fine)
+            value = ctypes.c_int(colour_ref(frame))
+            dwm(ctypes.c_void_p(hwnd), 35, ctypes.byref(value), ctypes.sizeof(value))
     except Exception:
         log.debug("Couldn't update the window titlebar theme", exc_info=True)
 
