@@ -83,10 +83,10 @@
 /* ----- the chats list ----- */
 .cx-side {
   display: flex; flex-direction: column; gap: 10px; min-height: 0;
-  padding: 16px 12px 12px; border-right: 1px solid var(--border); background: var(--panel);
+  padding: 16px 12px 14px; background: var(--frame);
 }
 .cx-brand { display: flex; align-items: center; gap: 10px; padding: 2px 6px 4px; }
-.cx-brand b { display: block; font-size: 16px; font-weight: 750; letter-spacing: -0.01em; }
+.cx-brand b { display: block; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
 .cx-brand small { display: block; color: var(--muted); font-size: 12px; margin-top: -2px; }
 .cx-logo {
   display: inline-grid; place-items: center; width: 34px; height: 34px; flex: none;
@@ -95,25 +95,26 @@
 .cx-logo.big { width: 72px; height: 72px; }
 .cx-logo.big svg { width: 72px; height: 72px; filter: drop-shadow(0 10px 26px rgba(103, 72, 251, 0.28)); }
 .cx-new {
-  display: flex; align-items: center; justify-content: center; gap: 8px; height: 38px; border: 0; border-radius: 11px;
-  background: var(--cx-brand); color: #fff; font: inherit; font-weight: 650; cursor: pointer;
-  box-shadow: 0 8px 20px -12px color-mix(in srgb, var(--accent-2) 90%, transparent);
+  display: flex; align-items: center; justify-content: center; gap: 8px; height: 42px; border: 0; border-radius: 14px;
+  background: var(--cx-brand); color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24); transition: filter 0.15s, transform 0.12s;
 }
-.cx-new:hover { filter: brightness(1.06); }
+.cx-new:hover { filter: brightness(1.1); }
+.cx-new:active { transform: scale(0.98); }
 .cx-find {
-  display: flex; align-items: center; gap: 8px; padding: 0 10px; height: 34px; border-radius: 10px;
-  border: 1px solid var(--border); background: var(--bg); color: var(--faint);
+  display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 36px; border-radius: 12px;
+  border: 1px solid transparent; background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--faint);
 }
 .cx-find input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
 .cx-find:focus-within { border-color: var(--accent); }
 .cx-projects { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; margin: 0 -4px; padding: 0 4px; }
-.cx-project-head { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 6px; color: var(--muted); font-size: 12.5px; font-weight: 650; }
+.cx-project-head { display: flex; align-items: center; gap: 7px; padding: 4px 2px 4px 9px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .cx-project-head .cx-icon-btn { width: 24px; height: 24px; opacity: 0; }
 .cx-project:hover .cx-project-head .cx-icon-btn, .cx-project-head .cx-icon-btn:focus { opacity: 1; }
 .cx-project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-project.gone .cx-project-name { text-decoration: line-through; }
 .cx-chat {
-  width: 100%; display: flex; align-items: center; gap: 9px; padding: 7px 10px; border: 0; border-radius: 9px;
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 11px; border: 0; border-radius: 12px;
   background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }
 .cx-chat-row { position: relative; }
@@ -122,26 +123,27 @@
 .cx-chat-more { position: absolute; right: 5px; top: 50%; width: 24px; height: 24px; transform: translateY(-50%); opacity: 0; }
 .cx-chat-row:hover .cx-chat-more, .cx-chat-more:focus-visible { opacity: 1; }
 .cx-chat-row:hover .cx-chat small, .cx-chat-row:has(.cx-chat-more:focus-visible) .cx-chat small { visibility: hidden; }
-.cx-chat.active { background: var(--accent-soft); }
+.cx-chat.active { background: var(--bg); box-shadow: var(--shadow-sm); font-weight: 500; }
 .cx-chat-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-chat small { color: var(--faint); font-size: 11.5px; }
 .cx-side-empty { margin: 8px 6px; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .cx-open {
-  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border: 1px dashed var(--border-strong);
-  border-radius: 10px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
+  display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 12px; border: 0;
+  border-radius: 12px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
 }
-.cx-open:hover { color: var(--text); border-color: var(--accent); }
+.cx-open:hover { color: var(--text); background: var(--hover); }
 
 /* ----- the main column ----- */
-.cx-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+/* the chat and the panel beside it are two sheets on the frame */
+.cx-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 8px 8px 8px 0; border-radius: 20px; background: var(--bg); overflow: hidden; }
+.codoh.side-hidden .cx-main { margin-left: 8px; }
 .cx-head {
-  display: flex; align-items: center; gap: 8px; padding: 10px 16px; min-height: 52px;
-  border-bottom: 1px solid var(--border); background: var(--panel);
+  display: flex; align-items: center; gap: 6px; padding: 10px 14px; min-height: 54px;
 }
 .cx-side-toggle { position: relative; }
 .cx-side-toggle[data-dot="running"]::after, .cx-side-toggle[data-dot="waiting"]::after {
   content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--info); box-shadow: 0 0 0 2px var(--panel);
+  background: var(--info); box-shadow: 0 0 0 2px var(--bg);
 }
 .cx-side-toggle[data-dot="waiting"]::after { background: var(--warn); }
 .cx-brand { position: relative; }
@@ -150,29 +152,32 @@
 
 /* the borders between panes: a hairline that lights up, a wider grip to catch */
 .cx-split { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 18; cursor: col-resize; touch-action: none; outline: 0; }
-.cx-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background 0.12s, width 0.12s, left 0.12s; }
+.cx-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; border-radius: 3px; transition: background 0.12s, width 0.12s, left 0.12s; }
 .cx-split:hover::after, .cx-split.dragging::after, .cx-split:focus-visible::after { background: var(--accent); width: 3px; left: 3px; }
 .cx-split.snapping::after { background: var(--warn); }
-.cx-split-side { left: calc(var(--cx-side-w) - 5px); }
-.cx-split-insp { right: calc(var(--cx-insp-w) - 4px); }
+.cx-split { top: 20px; bottom: 20px; }
+.cx-split-side { left: calc(var(--cx-side-w) - 4px); }
+.cx-split-insp { right: calc(var(--cx-insp-w) - 1px); }
 .codoh.side-hidden .cx-split-side, .codoh:not(.inspector-open) .cx-split-insp, .codoh.insp-max .cx-split-insp,
 .codoh:not(:has(.cx-head)) .cx-split-insp { display: none; }
 .cx-resizing, .cx-resizing * { user-select: none !important; }
 .cx-resizing-x, .cx-resizing-x * { cursor: col-resize !important; }
 .cx-resizing-y, .cx-resizing-y * { cursor: row-resize !important; }
 .cx-chip {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; min-width: 0; flex: 0 1 auto;
-  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px;
-  font-weight: 600; cursor: pointer; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis;
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 11px; min-width: 0; flex: 0 1 auto;
+  border: 0; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px;
+  font-weight: 500; cursor: pointer; white-space: nowrap; max-width: 260px; transition: background 0.15s, color 0.15s; overflow: hidden; text-overflow: ellipsis;
 }
 .cx-chip.quiet { cursor: default; color: var(--muted); background: transparent; }
 button.cx-chip.quiet { cursor: pointer; }
+button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text); }
 /* in a narrow header the chat's name gives way first, then the folder's and the branch's; a word like "Terminal" is never cut */
 .cx-head .cx-chip { flex: none; }
 .cx-head .cx-chip:has(> .cx-chip-name) { flex: 0 1 auto; }
 .cx-chip-name { min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
-.cx-chip.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
-.cx-chip.on { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cx-chip.warn { color: var(--warn); background: var(--warn-soft); }
+.cx-chip.on:not(.warn) { background: var(--accent-soft); color: var(--accent-text); }
+.cx-chip.warn.on { box-shadow: inset 0 0 0 1.5px var(--warn); }
 .cx-title {
   flex: 0 999 auto; min-width: 70px; max-width: 34%; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; padding: 4px 8px; border-radius: 8px;
@@ -675,7 +680,7 @@ button.cx-chip.quiet { cursor: pointer; }
 .cx-menu-text small { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; }
 
 /* ----- the inspector panel (Files, Preview, Changes) ----- */
-.cx-changes { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); overflow: hidden; }
+.cx-changes { min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 8px 8px 8px 0; border-radius: 20px; background: var(--panel); overflow: hidden; }
 .codoh:not(.changes-open):not(.inspector-open) .cx-changes { visibility: hidden; }
 .cx-changes-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 8px 10px; border-bottom: 1px solid var(--border); }
 .cx-insp-tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel-2); }
@@ -940,8 +945,10 @@ button.cx-chip.quiet { cursor: pointer; }
   .codoh, .codoh.changes-open, .codoh.inspector-open { grid-template-columns: minmax(0, 1fr); }
   .cx-side {
     position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; width: 280px; transform: translateX(-102%);
-    transition: transform 0.18s ease-out; box-shadow: var(--shadow);
+    transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); box-shadow: var(--shadow); border-radius: 0 20px 20px 0;
   }
+  .cx-main { margin: 8px; }
+  .codoh:not(:has(.cx-head)) .cx-main { margin-left: 0; }
   .codoh.side-open .cx-side { transform: none; }
   .codoh:not(:has(.cx-head)) .cx-side { position: relative; transform: none; box-shadow: none; }
   .codoh:not(:has(.cx-head)) { grid-template-columns: 240px minmax(0, 1fr); }
