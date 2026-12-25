@@ -157,9 +157,7 @@
     document.removeEventListener("keydown", keys, true);
   }
 
-  document.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "e") { e.preventDefault(); open(); }
-  });
+  Keys.add({ id: "customize", group: "Abdoh", label: "Make Abdoh yours: pages, cards and looks", keys: "ctrl+shift+e", run: () => { open(); } });
   /* The text size zooms the page, which the styles for a narrow or a low window don't know: they
      begin that much sooner. And the text is never so big that the smallest layout has no room. */
   const SMALLEST = [760, 540];  // the window's own (ui/app.py)

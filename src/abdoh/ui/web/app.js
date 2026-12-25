@@ -1609,9 +1609,8 @@ function bindHome() {
   $$(".nav button").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
   $("#side-customize").prepend(el("span", { html: Arrange.icon("arrange"), style: "display:contents" }));
   $("#side-customize").addEventListener("click", () => window.Studio.open());
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && (App.status === "Thinking..." || App.status === "Speaking")) call("stop_speaking");
-  });
+  Keys.add({ id: "stop", fixed: true, group: "Abdoh", label: "Stop Abdoh talking or thinking", keys: "esc", soft: true,
+    when: () => App.status === "Thinking..." || App.status === "Speaking", run: () => { call("stop_speaking"); } });
 }
 
 /* ---------- updates ---------- */
