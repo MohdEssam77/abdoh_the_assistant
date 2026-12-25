@@ -42,7 +42,7 @@
   /* the frame around the panes: the theme's background with some of its accent */
   --frame: color-mix(in srgb, var(--accent) 10%, var(--bg));
   --pop: 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--shadow);
-  --field: color-mix(in srgb, var(--text) 7%, transparent);
+  --field: color-mix(in srgb, color-mix(in srgb, var(--accent) 45%, var(--text)) 9%, transparent);  /* what you write in */
   --radius: 14px;
   --radius-lg: 20px;
   color-scheme: light;
@@ -196,7 +196,7 @@ input.switch:disabled { opacity: 0.5; cursor: default; }
   min-height: 38px;
   border-radius: 13px;
   border: 1px solid transparent;
-  background: color-mix(in srgb, var(--text) 8%, transparent);
+  background: color-mix(in srgb, color-mix(in srgb, var(--accent) 45%, var(--text)) 10%, transparent);
   color: var(--text);
   font-weight: 600;
   font-size: 13.5px;
@@ -204,7 +204,7 @@ input.switch:disabled { opacity: 0.5; cursor: default; }
   white-space: nowrap;
   transition: filter 0.15s, background 0.15s, transform 0.1s;
 }
-.btn:hover { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.btn:hover { background: color-mix(in srgb, color-mix(in srgb, var(--accent) 45%, var(--text)) 18%, transparent); }
 .btn:active { transform: scale(0.97); }
 .btn:disabled { opacity: 0.45; cursor: default; transform: none; }
 .btn svg { width: 16px; height: 16px; flex: none; }
