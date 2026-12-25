@@ -16,7 +16,7 @@ import pytest
 from abdoh_core.phone.tailscale import Tailscale
 from codoh import machines as machines_module
 from codoh.engine import moving
-from codoh.machines import Line, Machines, Refused, clean_address, mark, unmark
+from codoh.machines import Desk, Line, Machines, Refused, clean_address, mark, unmark
 from codoh.phone import views
 from codoh.phone.server import CodohPhoneServer
 from codoh.ui.api import CodohApi, CodohUiState
@@ -467,3 +467,33 @@ def test_a_moved_chat_can_be_used_here_again_and_deleted_for_good(pair):
     assert here.desk.delete(second["new"])["ok"]
     assert here.codoh.store.load(two) is None and there.codoh.store.load(two) is None
     assert there.codoh.store.load(unmark(first["new"])[1])
+
+
+@needs_git
+def test_a_chat_deleted_there_is_back_with_undo(pair):
+    here, there = pair
+    project(there)
+    cid = there.new_chat()
+    there.reply(cid, "hi")
+    gone = here.desk.delete(mark(there.id, cid))
+    assert there.codoh.store.load(cid) is None and unmark(gone["undo"])[0] == there.id
+    assert here.desk.undelete(gone["undo"]) == {"ok": True}
+    assert there.codoh.store.load(cid)["id"] == cid
+
+
+@needs_git
+def test_undo_of_a_moved_chat_brings_back_its_mark_here_too(pair):
+    here, there = pair
+    project(here)
+    cid = here.new_chat()
+    here.reply(cid, "hi")
+    job = moved(here, cid, there.id)
+    gone = here.desk.delete(job["new"])
+    assert here.codoh.store.load(cid) is None
+    assert here.desk.undelete(gone["undo"])["ok"]
+    assert here.codoh.store.load(cid)["moved"] and there.codoh.store.load(unmark(job["new"])[1])
+
+
+def test_an_older_codoh_there_gives_no_undo():
+    assert Desk._undoable("3f9a01bc", {"ok": True}) == {"ok": True}
+    assert Desk._undoable("3f9a01bc", {"ok": True, "undo": "a"})["undo"] == "~3f9a01bc~a"

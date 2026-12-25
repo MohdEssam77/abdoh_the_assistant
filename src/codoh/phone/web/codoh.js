@@ -541,7 +541,7 @@ window.PhoneCodoh = (() => {
       { label: "New chat here", icon: "plus", run: () => newChatSheet(f.path) },
       { label: "Remove project", line: "Its chats are deleted; the folder stays", icon: "trash", danger: true,
         run: () => confirmSheet(`Remove ${f.name}?`, `Codoh forgets this project and deletes its ${plural(f.chats || 0, "chat")}. The folder and its files stay on your computer.`,
-          "Remove", async () => { const r = await tryCall("POST", "/api/codoh/remove_project", { folder: f.path }); if (r && r.ok) { toast(`${f.name} removed`); P.pulse = ""; loadHome(); } }) },
+          "Remove", async () => { const r = await tryCall("POST", "/api/codoh/remove_project", { folder: f.path }); if (r && r.ok) { if (r.undo) backBar(`${f.name} removed`, r.undo); else toast(`${f.name} removed`); P.pulse = ""; loadHome(); } }) },
     ]);
   }
 
@@ -561,16 +561,31 @@ window.PhoneCodoh = (() => {
   }
 
   function deleteChat(c) {
-    confirmSheet("Delete this chat?", `“${c.title}” goes, with its messages. Nothing in the project changes.`, "Delete", async () => {
+    const go = async () => {
       const r = await tryCall("POST", "/api/codoh/delete", { id: c.id });
-      if (r && r.ok) {
-        if (P.chatId === c.id) pop();
-        drafts.keep(c.id);
-        store.drop(`chat.${c.id}`);
-        P.home.chats = (P.home.chats || []).filter((x) => x.id !== c.id);
-        drawHome();
-      }
-    });
+      if (!r || !r.ok) return;
+      const draft = setTimeout(() => drafts.keep(c.id), 8500);  // what was typed goes when Undo does
+      if (P.chatId === c.id) pop();
+      store.drop(`chat.${c.id}`);
+      P.home.chats = (P.home.chats || []).filter((x) => x.id !== c.id);
+      drawHome();
+      backBar(`“${c.title}” is deleted`, r.undo, () => clearTimeout(draft));
+    };
+    if (c.undo && !c.running) go();  // it can be brought back: no need to ask
+    else confirmSheet("Delete this chat?", `“${c.title}” goes, with its messages. Nothing in the project changes.`, "Delete", go);
+  }
+
+  /* Undo after deleting a chat or removing a project (an older Codoh gives no `undo`). */
+  function backBar(said, undo, then = () => {}) {
+    if (!undo) return;
+    const bar = el("div", { class: "pc-undo" }, el("span", {}, said), el("button", { type: "button", onclick: async () => {
+      bar.remove();
+      then();
+      const r = await tryCall("POST", "/api/codoh/undelete", { undo });
+      if (r && r.ok) { toast("Back again"); P.pulse = ""; loadHome(); }
+    } }, icon("undo"), "Undo"));
+    root().append(bar);
+    setTimeout(() => bar.remove(), 8000);
   }
 
   /* ---------- new chat ---------- */

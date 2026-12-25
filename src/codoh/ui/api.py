@@ -565,6 +565,20 @@ class CodohApi:
     def codoh_delete(self, chat_id: str) -> dict:
         return self._desk.delete(str(chat_id))
 
+    def codoh_undelete(self, undo_id: str) -> dict:
+        """The Undo after deleting a chat or removing a project."""
+        return self._desk.undelete(str(undo_id))
+
+    def codoh_trash(self) -> dict:
+        """The chats deleted lately on this computer (Settings → General)."""
+        return self._manager.trash()
+
+    def codoh_trash_restore(self, chat_id: str) -> dict:
+        return self._manager.restore(str(chat_id))
+
+    def codoh_trash_forget(self, chat_id: str) -> dict:
+        return self._manager.forget_deleted(str(chat_id))
+
     def codoh_changes(self, folder: str, repo: str = "") -> dict:
         return self._desk.changes(str(folder), str(repo or ""))
 

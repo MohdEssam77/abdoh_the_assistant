@@ -2182,7 +2182,8 @@
           if (C.chat && C.chat.folder === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
           await refreshState();
           render();
-          toast(result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`);
+          const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
+          if (result.undo) undoToast(said, async () => { if (await undelete(result.undo)) render(); }); else toast(said);
         } }, chats.length ? "Remove project and chats" : "Remove project")],
     });
   }
@@ -7244,22 +7245,43 @@
     setTimeout(() => { input.focus(); input.select(); }, 30);
   }
 
+  /* A deleted chat is back with Undo, or from Settings → General for two weeks: it only asks when
+     something would be lost (work that's going on, or an older Codoh on the other computer). */
   function removeChat(chat) {
+    const working = chat.running || (C.chatId === chat.id && C.chat && C.chat.running);
+    if (!working && CM.can(CM.idOf(chat.id), "undelete")) { deleteChat(chat); return; }
     const dialog = openModal({
       title: "Delete this chat?",
-      body: el("p", {}, `“${chat.title}” goes from Codoh. Changes it made to your files stay.`),
+      body: el("p", {}, `“${chat.title}” goes from Codoh.${working ? " It's working, and will be stopped." : ""} Changes it made to your files stay.`),
       actions: [el("div", { class: "spacer" }),
         el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
         el("button", { class: "btn danger-fill", type: "button", onclick: async () => {
-          await call("codoh_delete", chat.id);
-          drafts.keep(chat.id);
           dialog.close();
-          if (C.chatId !== chat.id) { refreshState(); return; }  // another one: the open chat stays
-          C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", "");
-          await refreshState();
-          render();
+          deleteChat(chat);
         } }, "Delete")],
     });
+  }
+
+  async function deleteChat(chat) {
+    const result = await call("codoh_delete", chat.id);
+    if (!result || !result.ok) { toast((result && result.error) || "Couldn't delete it.", true); return; }
+    const open = C.chatId === chat.id;
+    const draft = setTimeout(() => drafts.keep(chat.id), 10000);  // what you were typing goes when Undo does
+    if (open) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+    await refreshState();
+    if (open) render();
+    if (!result.undo) { toast(`“${chat.title}” is deleted.`); return; }
+    undoToast(`“${chat.title}” is deleted.`, async () => {
+      clearTimeout(draft);
+      if (await undelete(result.undo) && open && !C.chatId) openChat(chat.id);
+    });
+  }
+
+  async function undelete(id) {
+    const back = await call("codoh_undelete", id);
+    if (!back || !back.ok) { toast((back && back.error) || "Couldn't bring it back.", true); return false; }
+    await refreshState();
+    return true;
   }
 
   async function show() {
@@ -7347,6 +7369,7 @@
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
     chatsChanged,
+    refresh: refreshState,
     icon,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
     layoutChanged() {

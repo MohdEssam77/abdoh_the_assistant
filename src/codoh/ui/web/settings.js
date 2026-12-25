@@ -1025,7 +1025,32 @@
       updateRow(info, settings, upd)
     );
 
-    return el("div", {}, generalCard);
+    return el("div", {}, generalCard, deletedCard());
+  }
+
+  /* Chats you deleted lately: back, or gone for good (ABDOH_EPIC_27.md). */
+  function deletedCard() {
+    const lead = el("p", { class: "lead" }, "A chat you delete can be brought back for two weeks.");
+    const rows = el("div", {});
+    const draw = async () => {
+      const r = await call("codoh_trash");
+      if (!r || !rows.isConnected) return;
+      const again = async (name, id, said) => {
+        const done = await call(name, id);
+        if (done && done.ok) toast(said); else toast((done && done.error) || "That didn't work.", true);
+        if (window.Codoh) window.Codoh.refresh();
+        draw();
+      };
+      rows.replaceChildren(...r.chats.map((c) => el("div", { class: "row" },
+        el("div", { class: "label" }, el("b", {}, c.title || "New chat"), el("small", {}, `${String(c.folder).split(/[\\/]/).filter(Boolean).pop() || ""} · deleted ${ago(c.at)}`)),
+        el("button", { class: "btn small", type: "button", onclick: () => again("codoh_trash_restore", c.id, `“${c.title}” is back.`) }, "Restore"),
+        el("button", { class: "btn small danger", type: "button", onclick: async () => {
+          if (await confirmBox(`Delete “${c.title}” for good? It can't be brought back then.`, "Delete for good", true)) again("codoh_trash_forget", c.id, "It's gone for good.");
+        } }, "Delete for good"))));
+      lead.textContent = `A chat you delete can be brought back for two weeks.${r.chats.length ? "" : " There's none now."}`;
+    };
+    if (!state.looking) setTimeout(draw, 0);  // once it's on the page
+    return el("div", { class: "card" }, el("h3", {}, "Recently deleted"), lead, rows);
   }
 
   /* Codoh's version and its update: found, downloaded with a bar and installed here, as in
@@ -1123,6 +1148,7 @@
     "Go on when a limit resets": "usage 5 hour continue", "Pair a new phone": "mobile iphone android qr", "Start at login": "startup autostart boot sign in",
     "Look for updates": "version new", "Link a computer": "laptop pc", "Follow Windows": "system light dark", "Voice engine": "piper speak off",
     "Your themes": "colours dark light make", "Ask your AI": "change codoh mods", "Tailscale HTTPS share": "phone network", "Link with Abdoh": "bridge assistant",
+    "Recently deleted": "trash bin restore undo chats back",
   };
 
   /* Everything there is to find. The open tab first; the others are drawn once, off the page, one

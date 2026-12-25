@@ -120,6 +120,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
     """Codoh's chats (running first, then most recently updated) and known project folders.
     `first`: the pinned ones, which are always among them."""
     names = {m["id"]: m["name"] for m in state.get("machines") or []}
+    undo = {m["id"] for m in state.get("machines") or [] if "undelete" in (m.get("can") or [])}
     found = sorted(
         [c for c in state.get("chats") or [] if c.get("kind") != "theme"],
         key=lambda c: (c["id"] not in first, not c.get("running"), -(c.get("updated") or 0)),
@@ -141,6 +142,8 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "unread": bool(c.get("unread")),
                 "goes_on_at": c.get("goes_on_at") or 0,
                 "title_by": c.get("title_by", ""),
+                # deleting it can be taken back (not on a computer with an older Codoh)
+                "undo": not c.get("machine") or c["machine"] in undo,
                 **({"on": names.get(c["machine"], "")} if c.get("machine") else {}),
                 **({"offline": True} if c.get("offline") else {}),
                 **({"moved": c["moved"].get("name", "")} if c.get("moved") else {}),
@@ -452,6 +455,8 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.name_with_ai(chat_id)
     if route == "/api/codoh/delete":
         return codoh.delete(chat_id)
+    if route == "/api/codoh/undelete":
+        return codoh.undelete(str(d("undo") or ""))
     if route == "/api/codoh/remove_project":
         return codoh.remove_project(known_folder(codoh, str(d("folder") or "")))
     if route == "/api/codoh/steps":

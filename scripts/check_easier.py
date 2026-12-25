@@ -137,4 +137,57 @@ async def check_settings_search(browser, gate: asyncio.Semaphore, at: dict[str, 
     return found
 
 
-CHECKS = [check_keys, check_settings_search]
+async def check_undo(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What's deleted is back with one click, on each page that deletes something."""
+    found: list[str] = []
+
+    async def back(page, app: str, what: str, items: str, delete) -> None:
+        before = await page.locator(items).all_inner_texts()
+        await delete()
+        undo = page.locator(".toast.with-action button")
+        try:
+            await undo.wait_for(timeout=2000)
+            after = await page.locator(items).all_inner_texts()
+            if len(after) != len(before) - 1:
+                found.append(f"{app}: deleting {what} left {len(after)} of {len(before)}")
+            await undo.click()
+            await page.wait_for_timeout(300)
+        except Exception as e:
+            found.append(f"{app}: no Undo after deleting {what}: {str(e)[:80]}")
+            return
+        if await page.locator(items).all_inner_texts() != before:
+            found.append(f"{app}: Undo didn't bring back {what}")
+
+    async with gate:
+        for name in ("commands", "modes", "roles"):
+            items = f"#page-{name} .cmd"
+            url = f"{at['abdoh']}?demo&page={name}"
+            context, page = await fresh(browser, url, found, "Abdoh")
+
+            async def delete(page=page, items=items) -> None:
+                await page.locator(items).last.click()
+                await page.locator(".modal .btn.danger").click()
+
+            await back(page, "Abdoh", name, items, delete)
+            await context.close()
+
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=memory", found, "Abdoh")
+        facts = "#memory-list .memory-item"
+        await back(page, "Abdoh", "a fact", facts,
+                   lambda: page.locator(f"{facts} [title=Delete]").first.click())  # fmt: skip
+        await context.close()
+
+        url = f"{at['codoh']}?demo&chat=demo-1"
+        context, page = await fresh(browser, url, found, "Codoh", (1300, 860))
+        rows = ".cx-side .cx-chat-title"
+
+        async def delete_chat() -> None:
+            await page.locator(rows, has_text="Explain the project").click(button="right")
+            await page.locator(".cx-menu").get_by_text("Delete", exact=False).first.click()
+
+        await back(page, "Codoh", "a chat", rows, delete_chat)
+        await context.close()
+    return found
+
+
+CHECKS = [check_keys, check_settings_search, check_undo]

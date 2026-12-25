@@ -995,7 +995,7 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   session goes on). Codoh never deletes a skill: delete its folder for that.
 - **What a reply changed, and Edit from here** (in a git project): before and after each reply
   Codoh keeps a snapshot of the project's files, in hidden refs (`refs/codoh/checkpoints/...`)
-  that leave your branch, index and stash alone; they go when the chat is deleted, or after 30
+  that leave your branch, index and stash alone; they go when the chat is deleted for good, or after 30
   days. Under a reply that changed files, **N files changed +a −r** shows what that reply did,
   file by file. Hover one of your messages for the pencil, **Edit from here**: the chat goes
   back to before that message, which comes back to the box to change and send again. **Take
@@ -1454,6 +1454,14 @@ the top of Home, or on the phone in Controls → **Wake-up calls**.
 Settings has a search on top (**Ctrl+F** goes there): type "microphone", "headset" or a few words of what
 a setting does. ↑↓ to choose, Enter opens its card and lights the setting up. Cards you have hidden are
 found too. **Codoh's settings** have the same search, across all tabs and themes.
+
+### Undo after deleting
+
+A command, mode, role, memory or day you delete on Abdoh's pages comes back with **Undo** in the line
+at the bottom (about nine seconds), as it was and where it was. In **Codoh** a deleted chat also stays
+under Settings → General → **Recently deleted** for two weeks, with its files and checkpoints: Restore,
+or Delete for good. Removing a project has Undo too, for all its chats. Codoh only asks before deleting
+a chat that's working, or one on a linked computer whose Codoh is older and has no Undo.
 
 ### Your look
 

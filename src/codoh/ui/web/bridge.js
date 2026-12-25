@@ -84,6 +84,9 @@
   const demoGit = { changed: 2, stamp: 1, edits: 0 };  // the demo folder's git state (story 318A)
   window.codohDemoEdit = () => { codoh.scm.unstaged[0].added += 7; demoGit.edits += 1; };  // an editor saves a file
   window.codohDemoCommit = () => { demoGit.changed = 0; demoGit.stamp += 1; };
+  let trash = [];  // chats deleted here
+  const undos = {};
+  const undoable = (put) => { const id = String(Object.keys(undos).length + 1); undos[id] = put; return id; };
   const codoh = {
     folders: [
       { path: WEATHER, name: "weather-app", opened: now - 60, exists: true },
@@ -613,11 +616,16 @@ function demoRoute(chat, text, route) {
     // story 318A: the folder's git state; window.codohDemoCommit() commits "in a terminal"
     codoh_git_stamp: async () => ({ ok: true, stamp: `demo-${demoGit.stamp}`, seen: `${demoGit.edits}` }),
     codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
+    codoh_undelete: async (id) => { if (!undos[id]) return { ok: false, error: "That can't be taken back any more." }; undos[id](); delete undos[id]; return { ok: true }; },
+    codoh_trash: async () => ({ ok: true, days: 14, chats: trash.map((c) => ({ id: c.id, title: c.title, folder: c.folder, at: c.gone })) }),
+    codoh_trash_restore: async (id) => { const c = trash.find((x) => x.id === id); trash = trash.filter((x) => x !== c); codoh.chats[id] = c; return { ok: true }; },
+    codoh_trash_forget: async (id) => { trash = trash.filter((x) => x.id !== id); return { ok: true }; },
     codoh_remove_project: async (path) => {
+      const folders = codoh.folders;
       const gone = Object.values(codoh.chats).filter((c) => c.folder === path);
       for (const c of gone) delete codoh.chats[c.id];
       codoh.folders = codoh.folders.filter((f) => f.path !== path);
-      return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length };
+      return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length, undo: undoable(() => { codoh.folders = folders; for (const c of gone) codoh.chats[c.id] = c; }) };
     },
     codoh_new_chat: async (folder, account, model, mode) => {
       const id = `demo-${Date.now()}`;
@@ -792,7 +800,14 @@ function demoRoute(chat, text, route) {
       chat.title = demoName(first); chat.title_by = "ai";
       return { ok: true, title: chat.title };
     },
-    codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
+    codoh_delete: async (id) => {
+      const chat = codoh.chats[id];
+      delete codoh.chats[id];
+      if (!chat || (!chat.items.length && chat.title === "New chat")) return { ok: true, undo: "" };
+      chat.gone = Date.now() / 1000;
+      trash = [chat, ...trash];
+      return { ok: true, undo: undoable(() => { trash = trash.filter((c) => c !== chat); codoh.chats[id] = chat; }) };
+    },
     codoh_changes: async (folder, repo = "") => ({ ok: true, repos: [{ rel: "", name: "weather-app", branch: "fix/forecast-nan", changed: 4 }], active_repo: repo || "" }),
     codoh_git: async (folder, repo, op, args = {}) => {
       // a little repository the operations change (story 238)
