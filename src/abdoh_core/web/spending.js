@@ -10,15 +10,15 @@ window.CodohSpending = (() => {
   const SPAN = "codoh.spending.span", OPEN = "codoh.spending.open", DAYS = "codoh.spending.days";
   const STYLE = `
 .sp { display: grid; gap: 14px; color: var(--text); font-size: 13.5px; }
-.sp-seg { display: inline-flex; justify-self: start; padding: 2px; gap: 2px; border-radius: 10px; background: var(--panel-2); }
+.sp-seg { display: inline-flex; justify-self: start; padding: 3px; gap: 2px; border-radius: 999px; background: var(--field, var(--panel-2)); }
 .sp-body { display: grid; gap: 14px; min-width: 0; }
 .sp-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--muted); }
 .sp-pick[hidden] { display: none; }
 .sp-pick label { display: inline-flex; align-items: center; gap: 6px; }
-.sp-pick input, .sp-pick button { padding: 5px 9px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.sp-pick input, .sp-pick button { padding: 7px 12px; border: 0; border-radius: 12px; background: var(--field, var(--panel-2)); color: var(--text); font: inherit; }
 .sp-pick button { background: transparent; cursor: pointer; } .sp-pick button:hover { background: var(--panel-2); }
 .sp-pick p { flex-basis: 100%; }
-.sp-seg button { border: 0; border-radius: 8px; padding: 6px 14px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.sp-seg button { border: 0; border-radius: 999px; padding: 6px 14px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
 .sp-seg button[aria-checked=true] { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
 .sp-tiles { display: flex; flex-wrap: wrap; gap: 10px 34px; }
 .sp-tile b { display: block; font-size: 28px; font-weight: 650; line-height: 1.2; }
@@ -34,7 +34,7 @@ window.CodohSpending = (() => {
 .sp-bar:hover, .sp-bar:focus-visible { background: var(--panel-2); }
 .sp-days { display: flex; grid-column: 1; padding-top: 4px; }
 .sp-days small { flex: 1; min-width: 0; text-align: center; white-space: nowrap; font-size: 11.5px; overflow: visible; display: flex; justify-content: center; }
-.sp-tip { position: absolute; bottom: calc(100% - 26px); z-index: 2; pointer-events: none; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--panel); box-shadow: 0 6px 20px rgba(0, 0, 0, .25); white-space: nowrap; display: grid; gap: 3px; }
+.sp-tip { position: absolute; bottom: calc(100% - 26px); z-index: 2; pointer-events: none; padding: 10px 14px; border-radius: 15px; background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--shadow); box-shadow: 0 6px 20px rgba(0, 0, 0, .25); white-space: nowrap; display: grid; gap: 3px; }
 .sp-tip div { display: flex; align-items: center; gap: 8px; }
 .sp-tip div::before { content: ""; width: 12px; height: 3px; border-radius: 2px; background: var(--sp); }
 .sp-claude { --sp: light-dark(#f47230, #e76624); } .sp-chatgpt { --sp: light-dark(#257de0, #338ced); }
@@ -45,7 +45,7 @@ window.CodohSpending = (() => {
 .sp-legend span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
 .sp h4 { margin: 4px 0 0; font-size: 13.5px; }
 .sp-list { display: grid; gap: 6px; }
-.sp-plan { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.sp-plan { border-radius: 18px; background: var(--card, var(--field, var(--panel-2))); overflow: hidden; }
 .sp-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .sp-head:hover, .sp-head:focus-visible { background: var(--panel-2); outline: none; }
 .sp-logo { display: inline-grid; flex: none; width: 20px; height: 20px; } .sp-logo svg { width: 20px; height: 20px; }
@@ -58,7 +58,7 @@ window.CodohSpending = (() => {
 .sp th { color: var(--muted); font-weight: 500; } .sp th, .sp td { padding: 5px 0 5px 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border); }
 .sp th:first-child, .sp td:first-child { text-align: left; padding-left: 0; } .sp tr:last-child td { border-bottom: 0; }
 .sp-pay { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; color: var(--muted); font-size: 12.5px; }
-.sp-pay input { width: 74px; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.sp-pay input { width: 74px; padding: 6px 10px; border: 0; border-radius: 11px; background: var(--field, var(--panel-2)); color: var(--text); font: inherit; }
 .sp-where { display: grid; grid-template-columns: minmax(80px, 34%) 1fr auto; align-items: center; gap: 10px; }
 .sp-where span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-track { height: 8px; } .sp-track i { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--accent); }
