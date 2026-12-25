@@ -2852,7 +2852,10 @@
     }
     markBoxMore();
   }
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitBar());
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => fitBar());
+    document.fonts.addEventListener("loadingdone", () => fitBar());  // Codoh's own letters are wider than the ones before them
+  }
 
   /* A cloud task that Codoh can't stop (Claude's, Codex's): stop it on its own site (story 316). */
   function stuckInCloud() {
