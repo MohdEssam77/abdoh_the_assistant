@@ -512,19 +512,24 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 /* ----- the composer ----- */
 .cx-composer { padding: 0 calc(var(--cx-chat-pad, 28px) + var(--cx-gutter, 10px)) 16px; background: linear-gradient(180deg, transparent, var(--bg) 30%); }
 .cx-composer .cx-box {
-  position: relative; margin: 0 auto; max-width: calc(var(--cx-chat-w, 900px) - 2 * var(--cx-chat-pad, 28px)); border: 1px solid var(--border-strong);
-  border-radius: 18px; background: var(--panel); box-shadow: var(--shadow); padding: 10px 10px 8px 14px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  position: relative; margin: 0 auto; max-width: calc(var(--cx-chat-w, 900px) - 2 * var(--cx-chat-pad, 28px)); border: 1.5px solid transparent;
+  border-radius: 24px; background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(var(--cx-box-line), var(--cx-box-line)) border-box;
+  box-shadow: var(--shadow); padding: 13px 11px 10px 17px; transition: box-shadow 0.2s; --cx-box-line: transparent;
 }
-.cx-composer .cx-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), var(--shadow); }
+/* writing: its edge goes from the colour of the AI you write to, to Codoh's */
+.cx-composer .cx-box:focus-within { background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(100deg, var(--lane, var(--accent)), var(--accent) 45%, var(--accent-2)) border-box; }
+.cx-box:has(#cx-model-pill .cx-dot.claude) { --lane: var(--cx-claude); }
+.cx-box:has(#cx-model-pill .cx-dot.codex) { --lane: var(--cx-codex); }
+.cx-box:has(#cx-model-pill .cx-dot.antigravity) { --lane: var(--cx-antigravity); }
+.cx-box:has(#cx-model-pill .cx-dot.opencode) { --lane: var(--cx-opencode); }
 .cx-composer textarea {
   display: block; width: 100%; min-height: 26px; max-height: 240px; border: 0; outline: 0; resize: none; background: transparent;
-  color: var(--text); font: inherit; font-size: 14.5px; line-height: 1.5; padding: 2px 0;
+  color: var(--text); font: inherit; font-size: 15px; line-height: 1.5; padding: 2px 0;
 }
 /* One row, always (story 291): fitBar() in codoh.js adds fit2…fit5 to the box until it fits. */
-.cx-bar { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: nowrap; min-width: 0; }
+.cx-bar { display: flex; align-items: center; gap: 4px; margin: 10px 0 0 -7px; flex-wrap: nowrap; min-width: 0; }
 .cx-bar > *, .cx-bar-left > * { flex-shrink: 0; }
-.cx-bar-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cx-bar-left { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .cx-pill-name { min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 #cx-model-pill { min-width: 0; max-width: 250px; }
 .cx-pill .short, #cx-tune-pill { display: none; }
@@ -550,21 +555,24 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-box.fit5 .cx-route-pill > .cx-ico.small, .cx-box.fit5 #cx-tune-pill > .cx-ico.small { display: none; }
 .cx-box.fit5 .cx-pill-name { max-width: 70px; }
 .cx-pill {
-  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px;
-  font-weight: 600; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid transparent; background: var(--panel-2); color: var(--text); font: inherit; font-size: 12.5px;
+  font-weight: 500; cursor: pointer; white-space: nowrap; transition: background 0.15s, color 0.15s;
 }
-.cx-pill:hover { border-color: var(--border-strong); background: var(--hover); }
+.cx-pill:hover { background: color-mix(in srgb, var(--text) 13%, transparent); }
+/* in the message box only the model stands out; how it works is said quietly next to it */
+.cx-bar .cx-pill.cx-tunable:not(.mode-full, .mode-plan, .mode-auto_edit) { background: transparent; color: var(--muted); }
+.cx-bar .cx-pill.cx-tunable:not(.mode-full, .mode-plan, .mode-auto_edit):hover { background: var(--hover); color: var(--text); }
 .cx-pill .cx-ico svg { width: 14px; height: 14px; }
 .cx-pill.mode-full { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .cx-pill.mode-plan { color: var(--info); background: var(--info-soft); border-color: transparent; }
 .cx-pill.mode-auto_edit { color: var(--accent-text); background: var(--accent-soft); border-color: transparent; }
 .cx-send {
-  width: 36px; height: 36px; border-radius: 12px; border: 0; display: grid; place-items: center; cursor: pointer;
+  width: 38px; height: 38px; margin-left: 4px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer;
   background: var(--cx-brand); color: #fff; box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--accent-2) 90%, transparent); transition: transform 0.1s, opacity 0.15s;
 }
 .cx-send:hover:not(:disabled) { transform: scale(1.05); }
-.cx-send:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
+.cx-send:disabled { background: var(--panel-2); color: var(--faint); cursor: default; box-shadow: none; }
 .cx-send.stop { background: var(--danger); box-shadow: none; }
 .cx-pill.cloud-decides { opacity: 0.55; }
 .cx-send.stop-there { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
@@ -1108,7 +1116,7 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 .cx-agreed > .cx-ai-body { padding: 4px 16px 12px; }
 
 /* ----- Story 222: dictation, attachments, targeted queue ----- */
-.cx-box.drop-over { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.cx-composer .cx-box.drop-over { --cx-box-line: var(--accent); box-shadow: 0 0 0 5px var(--accent-soft); }
 .cx-atts { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; }
 .cx-atts[hidden] { display: none; }
 .cx-att {
