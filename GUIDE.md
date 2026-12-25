@@ -990,9 +990,14 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   days. Under a reply that changed files, **N files changed +a −r** shows what that reply did,
   file by file. Hover one of your messages for the pencil, **Edit from here**: the chat goes
   back to before that message, which comes back to the box to change and send again. **Take
-  back the files too** puts the project's files back as they were then (a file you changed by
-  hand since is marked first); **Keep the files as they are** only cuts the chat. **Undo** in
-  the toast brings both back. Claude Code goes on from that point of its session, Codex rolls
+  back the files too** puts back the files this chat changed since; **Keep the files as they
+  are** only cuts the chat. **Undo** in the toast brings both back. Several chats and you can
+  work in one folder at once: only the chat's own changes count and go back. Codoh knows them by
+  the files its steps edited, and by when its commands ran (one longer than 10 seconds has to name
+  the file). A file somebody else changed too, or
+  that Codoh isn't sure about, is listed apart and stays as it is unless you tick it. (A file you
+  save yourself just while a short command of the chat runs can't be told apart from what the
+  command did.) Claude Code goes on from that point of its session, Codex rolls
   its thread back; another agent starts afresh with a summary. Not while a reply is running.
 - **Earlier messages with ↑**: in an empty box, ↑ brings back the chat's earlier messages,
   newest first, ↓ goes forward again (and back to the empty box); typing ends it. What you

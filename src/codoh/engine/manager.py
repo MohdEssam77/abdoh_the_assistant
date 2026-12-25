@@ -44,6 +44,7 @@ from codoh.engine import (
     replies,
     triage,
     where,
+    whose,
 )
 from codoh.engine import mentions as codoh_mentions
 from codoh.engine import questions as codoh_questions
@@ -638,6 +639,7 @@ class Codoh:
         self._commands_asking: set[str] = set()
         self._loaded_skills: dict[str, list[dict]] = {}  # folder -> Claude Code's (story 308)
         self.home: Path | None = None  # where the agents' own folders are (tests change it)
+        self._steps = whose.Steps()  # what each chat does, to tell its changes from the rest
         self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end
         self.proc_tree = proc_tree  # tests swap it
@@ -3646,10 +3648,29 @@ class Codoh:
             return
         records.append({"n": n, "user": user, "before": before, "after": "", "key": chat.key,
                         "at": sess.get("at", ""), "session": sess.get("session", ""),
-                        "tree": tree})  # fmt: skip
+                        "tree": tree, "since": time.time()})  # fmt: skip
+
+    def _step_began(self, chat: Chat, item: dict) -> None:
+        """A step of the chat, for telling its changes from another chat's. (The cloud's happen
+        elsewhere.)"""
+        if getattr(chat.proc, "place", "") != "cloud" or chat.workers:
+            self._steps.began(chat.data["id"], item["id"], str(chat.data.get("folder") or ""),
+                              {**item, "kind": item.get("kind_of")})  # fmt: skip
+
+    def _judge(self, chat: Chat, folder: str, paths: list[str], since: float) -> dict[str, str]:
+        """Whose each of these files is, that changed during the reply that just ended."""
+        from codoh.engine import checkpoints
+
+        top = checkpoints.root(folder) or folder
+        same = str(git.top(Path(folder)))
+        return self._steps.judge(
+            chat.data["id"], top, paths, since,
+            lambda other: self._same_folder(str(git.top(Path(other))), same),
+        )  # fmt: skip
 
     def _after_reply(self, chat: Chat) -> None:
-        """The files after the reply: "3 files changed" under it when it changed any."""
+        """The files after the reply: "3 files changed" under it when it changed any (it, not
+        another chat or you meanwhile)."""
         from codoh.engine import checkpoints
 
         records = chat.data.get("checkpoints") or []
@@ -3664,18 +3685,30 @@ class Codoh:
                 folder, ref, parent=before, last=(before, record.get("tree") or "")
             )
             files = checkpoints.changed(folder, before, record["after"])
+            verdicts = self._judge(
+                chat, folder, [f["path"] for f in files], record.get("since", 0.0)
+            )
+            record.update(whose.noted(verdicts))
+            mine = [f for f in files if verdicts[f["path"]] in (whose.OWN, whose.SHARED)]
+            unsure = [f["path"] for f in files if verdicts[f["path"]] == whose.UNSURE]
+            shown = record["after"]
+            if mine and len(mine) < len(files):
+                shown = checkpoints.only(folder, before, shown, [f["path"] for f in mine],
+                                         ref.removesuffix("after") + "own")  # fmt: skip
         except checkpoints.CheckpointError as e:
             log.info("Codoh: no checkpoint after this reply: %s", e)
             return
-        if files:
-            chat.add("changes", files=len(files), checkpoint=record["after"],
-                     added=sum(f["added"] for f in files),
-                     removed=sum(f["removed"] for f in files))  # fmt: skip
+        if mine or unsure:
+            maybe = {"unsure": unsure[:100], "unsure_count": len(unsure),
+                     "whole": record["after"]} if unsure else {}  # fmt: skip
+            chat.add("changes", files=len(mine), checkpoint=shown,
+                     added=sum(f["added"] for f in mine),
+                     removed=sum(f["removed"] for f in mine), **maybe)  # fmt: skip
         self._save(chat)
 
     def rewind_preview(self, chat_id: str, item_id: str) -> dict:
-        """Before Edit from here: can the files go back, which ones, and which of them were
-        changed by hand after the last reply."""
+        """Before Edit from here: can the files go back, which ones (this chat's), and which
+        only if you say so, with why: [{"path", "why"}] (whose.py)."""
         from codoh.engine import checkpoints
 
         chat = self._chat(chat_id)
@@ -3684,24 +3717,50 @@ class Codoh:
         record = self._record_of(chat, item_id)
         folder = str(chat.data.get("folder") or "")
         if record is None or checkpoints.root(folder) is None:
-            return {"ok": True, "files": [], "by_hand": [], "can_files": False}
+            return {"ok": True, "files": [], "others": [], "can_files": False}
         try:
             now = checkpoints.snapshot(folder, "")  # a look: no ref left behind
-            files = [f["path"] for f in checkpoints.changed(folder, record["before"], now)]
-            last = next((r["after"] for r in reversed(chat.data["checkpoints"]) if r["after"]), "")
-            by_hand = [f["path"] for f in checkpoints.changed(folder, last, now)] if last else []
+            found = self._to_take_back(chat, record, now)
         except checkpoints.CheckpointError as e:
             return {"ok": False, "error": str(e)}
-        return {"ok": True, "files": files, "by_hand": [p for p in by_hand if p in files],
+        return {"ok": True, "files": sorted(p for p, (_, why) in found.items() if not why),
+                "others": [{"path": p, "why": found[p][1]} for p in sorted(found) if found[p][1]],
                 "can_files": True}  # fmt: skip
+
+    def _to_take_back(self, chat: Chat, record: dict, now: str) -> dict[str, tuple[str, str]]:
+        """The files this chat changed since that message, up to the checkpoint `now`: {path:
+        (the checkpoint before it did, why it isn't only this chat's or "")}."""
+        from codoh.engine import checkpoints
+
+        folder = str(chat.data.get("folder") or "")
+        top = checkpoints.root(folder) or folder
+        records = [r for r in chat.data["checkpoints"] if r["n"] >= record["n"]]
+        place = {item["id"]: n for n, item in enumerate(chat.items)}
+        segments = []
+        for r, after in zip(records, [*records[1:], None], strict=True):
+            until = after["before"] if after else now
+            end = place.get(after["user"], len(chat.items)) if after else len(chat.items)
+            items = chat.items[place.get(r["user"], end) : end]
+            verdict = whose.of_record(r) or whose.of_items(items, folder, top)
+            segments.append((r["before"], r["after"] or until, verdict))
+            if r["after"]:  # then: steps of a plan, another chat, you
+                steps = [i for i in items if i.get("section")]
+                segments.append((r["after"], until, whose.of_items(steps, folder, top)))
+        segments = [s for s in segments if s[0] != s[1]]
+        found = whose.plan(segments, checkpoints.names(top, [s[:2] for s in segments]))
+        bases = sorted({base for base, _ in found.values()})
+        differ = dict(zip(bases, checkpoints.names(top, [(b, now) for b in bases]), strict=True))
+        still = {base: set(paths) for base, paths in differ.items()}
+        return {p: (base, why) for p, (base, why) in found.items() if p in still[base]}
 
     def _record_of(self, chat: Chat, item_id: str) -> dict | None:
         return next((r for r in chat.data.get("checkpoints") or [] if r["user"] == item_id), None)
 
     @_stays
-    def rewind(self, chat_id: str, item_id: str, files: bool = False) -> dict:
+    def rewind(self, chat_id: str, item_id: str, files: bool = False, also=()) -> dict:
         """Edit from here (as T3 Code): the conversation goes back to before this message of
-        the user's, and with `files` the project's files too. What was cut is kept for Undo.
+        the user's, and with `files` the files this chat changed since too (with `also`: those
+        of the others in rewind_preview that you ticked). What was cut is kept for Undo.
         {"ok", "text", "attachments", "undo", "files"}."""
         from codoh.engine import checkpoints
 
@@ -3727,12 +3786,14 @@ class Codoh:
                     return {"ok": False, "error": "This message has no checkpoint: only the "
                             "conversation can go back."}  # fmt: skip
                 try:
-                    undo["files_at"], changed = checkpoints.restore(
-                        folder, record["before"], f"{checkpoints.PREFIX}/{chat_id}/undo-{undo_id}"
+                    found = self._to_take_back(chat, record, checkpoints.snapshot(folder, ""))
+                    wanted = {p: base for p, (base, why) in found.items() if not why or p in also}
+                    undo["files_at"], put_back = checkpoints.restore_files(
+                        folder, wanted, f"{checkpoints.PREFIX}/{chat_id}/undo-{undo_id}"
                     )
+                    undo["files"] = put_back
                 except checkpoints.CheckpointError as e:
                     return {"ok": False, "error": f"The files couldn't go back: {e}"}
-                put_back = [f["path"] for f in changed]
             self._no_wait(chat)
             user = chat.items[at]
             cut = chat.items[at:]
@@ -3790,7 +3851,11 @@ class Codoh:
             if undo.get("files_at"):
                 try:
                     redo = f"{checkpoints.PREFIX}/{chat_id}/redo-{undo_id}"
-                    checkpoints.restore(chat.data["folder"], undo["files_at"], redo)
+                    if "files" in undo:
+                        back = dict.fromkeys(undo["files"], undo["files_at"])
+                        checkpoints.restore_files(chat.data["folder"], back, redo)
+                    else:  # taken back by an earlier version: the whole folder was
+                        checkpoints.restore(chat.data["folder"], undo["files_at"], redo)
                 except checkpoints.CheckpointError as e:
                     return {"ok": False, "error": f"The files couldn't come back: {e}"}
             for item in undo["items"]:
@@ -4371,6 +4436,7 @@ class Codoh:
                     found["under"] = task["id"]
                 item = chat.add("tool", section=section_id, by=by, **found)
                 worker["tools"][event.get("id", "")] = item["id"]
+                self._step_began(chat, item)
                 self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 header["worker_status"] = f"{doing} {item['title']}".strip()[:60]
@@ -4393,6 +4459,7 @@ class Codoh:
                         Path(chat.data["folder"]),
                     )
                     item["kind_of"], item["kind"] = item["kind"], "tool"
+                    self._steps.ended(chat.data["id"], item["id"], item["ok"])
                     if item["kind_of"] == "task":
                         item["ended"] = time.time()
                     chat.bump(item)
@@ -5465,6 +5532,7 @@ class Codoh:
                     found["under"] = task["id"]
                 item = chat.add("tool", **found)
                 chat.tools[event.get("id", "")] = item["id"]
+                self._step_began(chat, item)
                 self._watch_commands()
                 doing = DOING.get(item["kind_of"], "Working")
                 chat.status = f"{doing} {item['title']}".strip()[:80]
@@ -5484,6 +5552,7 @@ class Codoh:
                         Path(chat.data["folder"]),
                     )  # fmt: skip
                     item["kind_of"], item["kind"] = item["kind"], "tool"
+                    self._steps.ended(chat.data["id"], item["id"], item["ok"])
                     if item["kind_of"] == "task":
                         item["ended"] = time.time()  # how long the subagent took
                     chat.bump(item)
@@ -5678,6 +5747,7 @@ class Codoh:
         chat.running = False
         chat.status = ""
         chat.writing = None
+        self._steps.over(chat.data.get("id", ""))
         for item in chat.items:
             if item.get("kind") == "approval" and item.get("state") == "waiting":
                 item["state"] = "expired"

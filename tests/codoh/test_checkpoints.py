@@ -128,8 +128,10 @@ def test_a_reply_that_changed_nothing_keeps_nothing_new(world):
 def reply(world, cid, text, change=None, uuid=""):
     assert world.codoh.send(cid, text)["ok"]
     eng = world.engines[-1]
-    if change:
+    if change:  # a command that does it
+        eng.on_event({"type": "tool", "id": "t-1", "name": "Bash", "input": {"command": "x"}})
         change()
+        eng.on_event({"type": "tool_result", "id": "t-1", "ok": True, "output": ""})
     eng.on_event({"type": "session", "id": "s-1"})
     eng.on_event({"type": "text", "delta": f"Did: {text}"})
     eng.on_event({"type": "done", "ok": True, "uuid": uuid})
@@ -149,11 +151,12 @@ def test_each_reply_says_what_it_changed_and_edit_from_here_takes_it_back(world)
 
     users = items_of(world.codoh, cid, "user")
     peek = world.codoh.rewind_preview(cid, users[1]["id"])
-    assert peek["can_files"] and peek["files"] == ["f.txt"] and peek["by_hand"] == []
+    assert peek["can_files"] and peek["files"] == ["f.txt"] and peek["others"] == []
     (repo / "f.txt").write_text("footer, by hand\n")
-    assert world.codoh.rewind_preview(cid, users[1]["id"])["by_hand"] == ["f.txt"]
+    peek = world.codoh.rewind_preview(cid, users[1]["id"])
+    assert peek["files"] == [] and peek["others"] == [{"path": "f.txt", "why": "later"}]
 
-    done = world.codoh.rewind(cid, users[1]["id"], files=True)
+    done = world.codoh.rewind(cid, users[1]["id"], files=True, also=["f.txt"])
     assert done["ok"] and done["text"] == "add a footer" and done["files"] == ["f.txt"]
     assert not (repo / "f.txt").exists() and (repo / "a.txt").read_text() == "blue\n"
     assert [u["text"] for u in items_of(world.codoh, cid, "user")] == ["make it blue"]

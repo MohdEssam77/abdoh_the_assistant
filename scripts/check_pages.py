@@ -872,12 +872,14 @@ async def check_edit_from_here(browser, gate: asyncio.Semaphore, at: dict[str, s
         await users.nth(1).locator("button[aria-label='Edit from here']").click()
         dialog = page.locator(".modal")
         await dialog.wait_for()
-        for label in ("Keep the files as they are", "Take back the files too"):
+        for label in ("Keep the files as they are", "Take back 2 files too"):
             if not await dialog.locator("button", has_text=label).count():
                 found.append(f"no {label!r}")
-        if "changed by hand since" not in await dialog.inner_text():
-            found.append("no warning for a file changed by hand")
-        await dialog.locator("button", has_text="Take back the files too").click()
+        ticks = dialog.locator("input[type=checkbox]")  # not only this chat's: off at first
+        if [await ticks.nth(n).is_checked() for n in range(await ticks.count())] != [False] * 2:
+            found.append("a file others changed isn't left alone at first")
+        await dialog.locator("label", has_text="changed again since").click()
+        await dialog.locator("button", has_text="Take back 3 files too").click()
         await page.locator(".toast", has_text="Undo").wait_for()
         if await users.count() != before - 1:
             found.append(f"{await users.count()} messages after the cut (from {before})")
