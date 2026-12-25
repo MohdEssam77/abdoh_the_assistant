@@ -3,7 +3,7 @@
 The test files are shared out over a few pytest processes, the slowest ones first (how long each
 took last time is remembered in the temp folder); a file that takes long by itself is shared out
 test by test. Every part has a temp folder of its own.
-Usage: python scripts/run_tests.py [parts]   (exits 1 when a test failed)
+Usage: python scripts/run_tests.py [parts] [test files]   (exits 1 when a test failed)
 """
 
 import json
@@ -72,8 +72,14 @@ def run(files: list[str], room: Path, n: int) -> tuple[int, str, dict[str, float
 
 
 def main() -> int:
-    parts = int(sys.argv[1]) if len(sys.argv) > 1 else PARTS
+    asked = sys.argv[1:]
+    parts = int(asked.pop(0)) if asked and asked[0].isdigit() else PARTS
     files = [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "tests").rglob("test_*.py"))]
+    if asked:
+        wanted = {Path(name).resolve() for name in asked}
+        files = [f for f in files if ROOT / f in wanted]
+        if len(files) != len(wanted):
+            sys.exit("There's no such test file.")
     began, times = time.perf_counter(), known()
     with ThreadPoolExecutor(4) as pool:
         long = [f for f in files if times.get(f, 0) > LONG]
@@ -94,7 +100,7 @@ def main() -> int:
             print(said[said.find("= FAILURES") :] if "= FAILURES" in said else said[-6000:])
         else:
             print(said.strip().splitlines()[-1])
-    TIMES.write_text(json.dumps(times), encoding="utf-8")
+    TIMES.write_text(json.dumps({**known(), **times}), encoding="utf-8")
     print(f"{'FAILED' if failed else 'All passed'} in {time.perf_counter() - began:.0f} s")
     return int(failed)
 
