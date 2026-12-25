@@ -190,4 +190,62 @@ async def check_undo(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> li
     return found
 
 
-CHECKS = [check_keys, check_settings_search, check_undo]
+async def check_text_size(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Ctrl + - and 0; and nothing of Codoh is cut off or misplaced at any size (a zoomed window
+    is one with fewer, bigger pixels)."""
+    found: list[str] = []
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh", (1500, 950))
+        size = "getComputedStyle(document.documentElement).getPropertyValue('--text-size').trim()"
+        for keys, want in (("Equal", "1.12"), ("Equal", "1.25"), ("Minus", "1.12"), ("0", "1")):
+            await page.keyboard.press(f"Control+{keys}")
+            if (now := await page.evaluate(size)) != want:
+                found.append(f"Abdoh's text size: Ctrl+{keys} gives {now}, not {want}")
+        await context.close()
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        for keys, want in (("Equal", 110), ("Minus", 100), ("Minus", 90), ("0", 100)):
+            await page.keyboard.press(f"Control+{keys}")
+            await page.wait_for_timeout(60)
+            if (now := await page.evaluate("textPercent()")) != want:
+                found.append(f"Codoh's text size: Ctrl+{keys} gives {now}, not {want}")
+        await context.close()
+
+    inside = """(s) => { const n = document.querySelector(s); if (!n) return "isn't there";
+      const r = n.getBoundingClientRect();
+      const inside = r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1;
+      return inside && r.bottom <= innerHeight + 1 ? "" : `is cut off: ${JSON.stringify(r)}`; }"""
+
+    async def at_size(percent: int) -> None:
+        size = (round(1380 * 100 / percent), round(900 * 100 / percent))
+        async with gate:
+            url = f"{at['codoh']}?demo&chat=demo-1"
+            context, page = await fresh(browser, url, found, f"Codoh at {percent} %", size)
+
+            async def look(selector: str) -> None:
+                await page.wait_for_timeout(120)
+                if wrong := await page.evaluate(inside, selector):
+                    found.append(f"Codoh at {percent} %: {selector} {wrong}")
+
+            await page.click("#cx-input")
+            for typed in "@/":
+                await page.keyboard.type(typed)
+                await page.wait_for_timeout(150)
+                menus = await page.evaluate("""() => [...document.querySelectorAll(
+                  "[role=listbox]")].filter((n) => n.checkVisibility()).map((n) => {
+                  const r = n.getBoundingClientRect();
+                  return r.top >= -1 && r.left >= -1 && r.right <= innerWidth + 1
+                    && r.bottom <= innerHeight + 1; })""")
+                if menus != [True]:
+                    found.append(f"Codoh at {percent} %: the {typed} list: {menus}")
+                await page.keyboard.press("Backspace")
+            await page.keyboard.press("Control+Backquote")
+            await look(".cx-term")
+            await look(".cx-composer, .cx-box, #cx-input")
+            await context.close()
+
+    await asyncio.gather(*(at_size(p) for p in (80, 125, 175)))
+    return found
+
+
+CHECKS = [check_text_size, check_keys, check_settings_search, check_undo]

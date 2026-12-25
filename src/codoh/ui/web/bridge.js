@@ -1117,6 +1117,14 @@ function demoRoute(chat, text, route) {
     async set_orchestrator(account, model) { settings.orchestrator_account = account || ""; settings.orchestrator_model = model || ""; return { ok: true, settings }; },
     async get_settings() { return { ...settings }; },
     async layout() { return demoLayout; },
+    text_size: async (by) => {
+      const sizes = [80, 90, 100, 110, 125, 150, 175], now = Number(((demoLayout.places.look || {}).options || {}).text) || 100;
+      const next = !by ? 100 : by > 0 ? sizes.find((z) => z > now) || now : sizes.filter((z) => z < now).pop() || now;
+      const { look, ...places } = demoLayout.places;
+      demoLayout = { turn: demoLayout.turn + 1, places: next === 100 ? places : { ...places, look: { options: { text: String(next) } } } };
+      push("layout", demoLayout);
+      return next;
+    },
     async layout_save(place, value) {
       const { [place]: _, ...rest } = demoLayout.places;
       demoLayout = { turn: demoLayout.turn + 1, places: value ? { ...rest, [place]: value } : rest };

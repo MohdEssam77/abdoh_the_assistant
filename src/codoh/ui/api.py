@@ -31,6 +31,7 @@ from abdoh_core.ipc import LocalBridgeClient
 from abdoh_core.layout import LayoutStore
 from abdoh_core.page_feed import PageFeed
 from abdoh_core.proc import NO_WINDOW
+from abdoh_core.webview_util import zoom_step
 from codoh import __version__, custom_themes
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
@@ -39,6 +40,8 @@ from codoh.engine.manager import CodohManager, lean
 from codoh.machines import Machines, unmark
 from codoh.ui import autostart_config
 from codoh.voice_service import CodohVoiceService
+
+LOOK = "look"  # the place in your layout for the text size
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +156,7 @@ class CodohApi:
             else CodohUiState(voice_notify=cfg.voice_notify, theme=cfg.theme)
         )
         self._window = window
+        self._zoom = 0  # how big the window shows the page, once it was changed
         self._phone = phone_server
         machines = getattr(phone_server, "machines", None)
         self._machines = machines if isinstance(machines, Machines) else None
@@ -233,8 +237,40 @@ class CodohApi:
     def _layout(self) -> LayoutStore:
         store = LayoutStore.of(self._cfg.app_dir)
         if store.changed is None:
-            store.changed = lambda view: self._state.feed("layout", view)
+            store.changed = self._layout_changed
         return store
+
+    def _layout_changed(self, view: dict) -> None:
+        self._state.feed("layout", view)
+        percent = self.text_percent()  # also when everything is reset, or by voice
+        if percent != self._zoom and hasattr(self._window, "set_zoom"):
+            self._zoom = percent
+            self._window.set_zoom(percent)
+
+    # ----- the text size: the window's zoom, kept with the layout (ABDOH_EPIC_27.md) -----
+
+    def text_percent(self) -> int:
+        kept = self._layout().place(LOOK).get("options", {}).get("text")
+        return int(kept) if str(kept).isdecimal() and 25 <= int(kept) <= 500 else 100
+
+    def text_size(self, by: int = 0) -> int:
+        """A step bigger (1) or smaller (-1), or 0: as usual. How many percent it is then."""
+        now = self.text_percent()
+        self._keep_text(zoom_step(now, int(by)) if by else 100)
+        return self.text_percent()
+
+    def text_turned(self, percent: int) -> None:
+        """Ctrl and the mouse wheel zoomed the window: it's kept."""
+        if percent != self.text_percent():
+            self._zoom = percent  # it is that big already
+            self._keep_text(percent)
+
+    def _keep_text(self, percent: int) -> None:
+        store = self._layout()
+        options = {**store.place(LOOK).get("options", {}), "text": str(percent)}
+        if percent == 100:
+            del options["text"]
+        store.save(LOOK, {"options": options} if options else None)
 
     def layout(self) -> dict:
         return self._layout().view()

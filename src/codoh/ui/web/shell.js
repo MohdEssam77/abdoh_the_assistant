@@ -246,6 +246,16 @@ function openSettings(tab = "ai") {
 window.openCodohSettings = openSettings;
 
 /* Your layout changed (arranging, by voice): what shows it is drawn again. */
+/* The text size, kept with your layout: the window's own zoom (ABDOH_EPIC_27.md). */
+const textPercent = () => Number((Arrange.value("look").options || {}).text) || 100;
+async function textSize(by) {
+  const percent = await call("text_size", by);
+  if (!percent) return;
+  document.querySelectorAll(".toast.zoomed").forEach((n) => n.remove());
+  toast(`Text size ${percent} %`);
+  $("#toasts").lastElementChild.classList.add("zoomed");
+}
+
 function layoutChanged() {
   if (window.Codoh && window.Codoh.layoutChanged) window.Codoh.layoutChanged();
   if (window.CodohSettings && window.CodohSettings.layoutChanged) window.CodohSettings.layoutChanged();
@@ -338,7 +348,11 @@ async function bootShell() {
     applyTheme(settings.theme || "system");
   }
 
-  Keys.add({ id: "settings", group: "Codoh", label: "Settings", keys: "ctrl+,", run: () => { openSettings("ai"); } });
+  Keys.add(
+    { id: "text.bigger", group: "Codoh", label: "Bigger text", keys: ["ctrl++", "ctrl+="], run: () => { textSize(1); } },
+    { id: "text.smaller", group: "Codoh", label: "Smaller text", keys: "ctrl+-", run: () => { textSize(-1); } },
+    { id: "text.usual", group: "Codoh", label: "The usual text size", keys: "ctrl+0", run: () => { textSize(0); } },
+    { id: "settings", group: "Codoh", label: "Settings", keys: "ctrl+,", run: () => { openSettings("ai"); } });
 
   window.addEventListener("focus", () => { call("window_focused", true); });
   window.addEventListener("blur", () => { call("window_focused", false); });

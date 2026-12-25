@@ -1022,10 +1022,26 @@
           await refreshData();
         })
       ),
+      textSizeRow(),
       updateRow(info, settings, upd)
     );
 
     return el("div", {}, generalCard, deletedCard());
+  }
+
+  /* The text size: the window's zoom, as in a browser (Ctrl and +, − or 0). */
+  function textSizeRow() {
+    const now = el("b", { class: "st-zoom", "aria-live": "polite" }, `${textPercent()} %`);
+    const by = async (step) => { await call("text_size", step); };
+    return el("div", { class: "row" },
+      el("div", { class: "label" }, el("b", {}, "Text size"), el("small", {}, "How big everything in this window is. Also Ctrl with +, − or the mouse wheel, and Ctrl+0 for the usual size.")),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn small", type: "button", "aria-label": "Smaller", onclick: () => by(-1) }, "−"), now,
+        el("button", { class: "btn small", type: "button", "aria-label": "Bigger", onclick: () => by(1) }, "+")));
+  }
+  function layoutChanged() {
+    renderTabsBar();
+    for (const now of document.querySelectorAll(".st-zoom")) now.textContent = `${textPercent()} %`;
   }
 
   /* Chats you deleted lately: back, or gone for good (ABDOH_EPIC_27.md). */
@@ -1148,6 +1164,7 @@
     "Go on when a limit resets": "usage 5 hour continue", "Pair a new phone": "mobile iphone android qr", "Start at login": "startup autostart boot sign in",
     "Look for updates": "version new", "Link a computer": "laptop pc", "Follow Windows": "system light dark", "Voice engine": "piper speak off",
     "Your themes": "colours dark light make", "Ask your AI": "change codoh mods", "Tailscale HTTPS share": "phone network", "Link with Abdoh": "bridge assistant",
+    "Text size": "zoom font bigger smaller larger letters",
     "Recently deleted": "trash bin restore undo chats back",
   };
 
@@ -1239,7 +1256,7 @@
   window.CodohSettings = {
     open,
     tabs: TABS,
-    layoutChanged: renderTabsBar,
+    layoutChanged,
     modelGroups,
     onDownload(dl) {
       if (state.data.voiceModels && dl) {

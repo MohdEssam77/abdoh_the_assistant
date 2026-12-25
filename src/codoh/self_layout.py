@@ -7,6 +7,7 @@ import re
 
 from abdoh_core.layout import LayoutStore
 from abdoh_core.layout_words import AskFirstError, LayoutError, LayoutWords, Place
+from abdoh_core.webview_util import ZOOMS
 
 PLACES = (
     Place("head", "the chat header", (("files", "Files"), ("terminal", "Terminal"),
@@ -31,6 +32,9 @@ PLACES = (
           ("voice", "Voice & Dictation"), ("phone", "Phone App"), ("computers", "Computers"),
           ("themes", "Themes"), ("customize", "Customize"), ("general", "General"),
           ("abdoh", "Abdoh")), hide=False),
+    Place("look", "the look", (), hide=False,
+          options={"text": tuple((str(z), f"{z} %") for z in ZOOMS)}, steps=("text",),
+          usual={"text": "100"}, words=("window", "text", "text size", "font", "zoom")),
 )  # fmt: skip
 ASK = "That puts the whole window back to the usual. Ask the user, then: layout | reset | everything | yes"  # noqa: E501
 # "Hide the Run chip" needs no AI: what the button is called says where it is.
