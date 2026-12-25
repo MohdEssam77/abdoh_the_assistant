@@ -1548,3 +1548,11 @@ body.customizing .card-body { pointer-events: none; opacity: 0.8; }
 @media (max-width: 800px) { .msg.you .msg-bar { flex-wrap: wrap; width: 58px; margin: -12px 0; } }
 .modal .keys-field { align-items: flex-start; }
 .modal .keys-line { justify-content: flex-start; }
+
+/* ----- a search over a long list (Find.box) ----- */
+.toolbar .find-box { flex: 1 1 200px; max-width: 340px; }
+.content > .find-box, .browser-find .find-box { max-width: 420px; margin-bottom: 16px; }
+.conv-line { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 5px 8px; margin: 2px -8px 0; border: 0; border-radius: calc(10px * var(--round)); background: none; color: var(--text); font: inherit; font-size: 13.5px; text-align: start; cursor: pointer; }
+.conv-line:hover, .conv-line:focus-visible { background: var(--accent-soft); }
+.conv-line small { flex: none; }
+.conv-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1442,115 +1442,20 @@
     return scope === "preview" ? ($("#cx-pane-preview .cx-pv-group.focused .cx-prev-body") || $("#cx-pane-preview .cx-prev-body")) : $("#cx-thread");
   }
 
-  function placeFind() {
-    const f = C.find;
-    if (!f) return;
-    const host = f.scope === "preview" ? $("#cx-pane-preview") : $("#cx-scroll");
-    if (!host) { closeFind(); return; }
-    const r = host.getBoundingClientRect();
-    f.bar.style.top = `${Math.max(8, r.top + 8)}px`;
-    f.bar.style.right = `${Math.max(8, window.innerWidth - r.right + 18)}px`;
-  }
-
   function openFind(scope) {
     if (scope === "preview" && !findRoot("preview")) scope = "chat";
-    const picked = (window.getSelection && String(window.getSelection())) || "";
-    const query = picked && !picked.includes("\n") && picked.length < 80 ? picked : (C.find ? C.find.query : C.lastFind || "");
+    const query = C.find ? C.find.query() : C.lastFind || "";
     closeFind(false);
-    const input = el("input", { class: "cx-find-input", type: "text", value: query, spellcheck: "false",
-      placeholder: scope === "preview" ? "Find in this file" : "Find in this chat", "aria-label": scope === "preview" ? "Find in this file" : "Find in this chat" });
-    const count = el("small", { class: "cx-find-count", "aria-live": "polite" });
-    const bar = el("div", { class: "cx-findbar", id: "cx-find", role: "search" }, icon("search", "small"), input, count,
-      el("button", { class: "cx-icon-btn", type: "button", title: "Previous (Shift+Enter)", onclick: () => findStep(-1) }, el("span", { class: "cx-find-up" }, icon("down", "small"))),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Next (Enter)", onclick: () => findStep(1) }, icon("down", "small")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Close (Esc)", onclick: () => closeFind() }, icon("x", "small")));
-    input.addEventListener("input", () => { C.find.query = input.value; C.find.at = 0; findRun(true); });
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeFind(); }
-    });
-    C.find = { scope, query, at: 0, ranges: [], bar, input, count };
-    document.body.append(bar);
-    placeFind();
-    input.focus();
-    input.select();
-    findRun(true);
+    C.find = Find.bar({ label: scope === "preview" ? "Find in this file" : "Find in this chat", query, skip: ".cx-msg-hidden, button.cx-icon-btn",
+      root: () => findRoot(scope), host: () => $(scope === "preview" ? "#cx-pane-preview" : "#cx-scroll"),
+      closed: (back, words) => { C.lastFind = words; C.find = null; if (back && scope === "chat") focusComposer(); } });
+    if (C.find) C.find.scope = scope;
   }
 
-  function closeFind(back = true) {
-    const f = C.find;
-    if (!f) return;
-    C.lastFind = f.query;
-    if (CAN_FIND) { CSS.highlights.delete("cx-find"); CSS.highlights.delete("cx-find-now"); }
-    f.bar.remove();
-    C.find = null;
-    if (back && f.scope === "chat") focusComposer();
-  }
-
-  /* Every match of the words in what shows (case doesn't matter; a match may cross the parts
-     a highlighted line is made of). */
-  function findRun(go = false) {
-    const f = C.find;
-    if (!f) return;
-    const root = findRoot(f.scope);
-    const words = f.query.trim().toLowerCase();
-    f.ranges = [];
-    if (root && words) {
-      const nodes = [];
-      const starts = [];
-      let text = "";
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => {
-        const host = n.parentElement;
-        if (!host || host.closest("[hidden], .cx-msg-hidden, script, style, button.cx-icon-btn")) return NodeFilter.FILTER_REJECT;
-        return host.getClientRects().length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-      } });
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        nodes.push(n); starts.push(text.length); text += n.nodeValue.toLowerCase();
-      }
-      const where = (at) => {  // the text node an index of `text` falls in
-        let lo = 0, hi = nodes.length - 1;
-        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= at) lo = mid; else hi = mid - 1; }
-        return lo;
-      };
-      for (let i = text.indexOf(words); i >= 0 && f.ranges.length < 5000; i = text.indexOf(words, i + words.length)) {
-        const a = where(i), b = where(i + words.length - 1);
-        const range = new Range();
-        range.setStart(nodes[a], i - starts[a]);
-        range.setEnd(nodes[b], i + words.length - starts[b]);
-        f.ranges.push(range);
-      }
-    }
-    if (f.at >= f.ranges.length) f.at = Math.max(0, f.ranges.length - 1);
-    paintFind(go);
-  }
-
-  function paintFind(go) {
-    const f = C.find;
-    if (!f) return;
-    const now = f.ranges[f.at];
-    if (CAN_FIND) {
-      CSS.highlights.set("cx-find", new Highlight(...f.ranges));
-      if (now) CSS.highlights.set("cx-find-now", new Highlight(now)); else CSS.highlights.delete("cx-find-now");
-    }
-    f.count.textContent = !f.query.trim() ? "" : f.ranges.length ? `${f.at + 1} of ${f.ranges.length}` : "No results";
-    f.bar.classList.toggle("none", Boolean(f.query.trim()) && !f.ranges.length);
-    if (go && now) {
-      const host = now.startContainer.parentElement;
-      if (host) host.scrollIntoView({ block: "center" });
-    }
-  }
-
-  function findStep(by) {
-    const f = C.find;
-    if (!f || !f.ranges.length) return;
-    f.at = (f.at + by + f.ranges.length) % f.ranges.length;
-    paintFind(true);
-  }
-
+  const closeFind = (back = true) => { if (C.find) C.find.close(back); };
+  const findStep = (by) => { if (C.find) C.find.step(by); };
   /* The chat or the file changed under it: the matches again, at the same place. */
-  function findAgain(scope) {
-    if (C.find && C.find.scope === scope && C.find.query.trim()) findRun(false);
-  }
+  const findAgain = (scope) => { if (C.find && C.find.scope === scope) C.find.again(); };
 
   /* ---------- the page ---------- */
 
@@ -7267,7 +7172,6 @@
   document.addEventListener("mousedown", (e) => {
     if (C.visible) C.area = e.target.closest && e.target.closest("#cx-pane-preview") ? "preview" : e.target.closest && e.target.closest("#cx-find") ? C.area : "chat";
   }, true);
-  window.addEventListener("resize", placeFind);
   const noDialog = () => !document.querySelector(".modal");
   const inChat = () => C.visible && Boolean(C.chat);
   const inPreview = () => inChat() && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && Boolean(C.pv);

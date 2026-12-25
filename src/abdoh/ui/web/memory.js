@@ -11,7 +11,7 @@
   const talks = { days: [], keep_days: 7, since: "" }; // the conversations kept
   const FIRST = 7; // days shown before "Show earlier days"
   let earlier = false; // ... pressed
-  let found = null; // the dates a search gave
+  let found = null; // what a search gave: a date -> the lines with those words
 
   async function load() {
     const [result, kept] = await Promise.all([call("memory"), call("conversations")]);
@@ -67,7 +67,14 @@
       : "";
     $("#memory-add").disabled = !!state.error;
     renderConversations();
-    pageTools("memory");
+    listSearch("memory", "Search what Abdoh remembers", () => $$("#memory-list > .memory-item"), { drawn: () => {
+      for (const head of $$("#memory-list > .memory-group")) {  // a heading with nothing under it
+        let next = head.nextElementSibling;
+        while (next && next.hidden) next = next.nextElementSibling;
+        head.hidden = !next || next.matches(".memory-group");
+      }
+      pageTools("memory");
+    } });
   }
 
   /* A switch, and for how long while it's on. */
@@ -134,29 +141,34 @@
     const mine = ++typed;
     const result = text.trim() ? await call("search_conversations", text) : null;
     if (mine !== typed) return; // more was typed meanwhile
-    found = result ? new Set(result.dates) : null;
+    found = result ? new Map(result.dates.map((date) => [date, (result.lines || {})[date] || []])) : null;
     renderConversations();
   }
 
   function dayItem(day) {
     const said = day.count === 1 ? "1 exchange" : `${day.count} exchanges`;
+    const words = $("#conv-search input").value;
+    const lines = ((found && found.get(day.date)) || []).map((line) => el("button", { class: "conv-line", type: "button", onclick: () => openDay(day, line.at) },
+      el("small", {}, `${line.time} · ${line.who}`), el("span", {}, Find.mark(line.text, words))));
     return el("div", { class: "memory-item" },
       el("span", { class: "cmd-icon", html: svg(day.count ? "say" : "calendar") }),
       el("div", { class: "memory-text" }, el("b", {}, day.label), day.headline ? el("span", { class: "conv-headline" }, day.headline) : null,
-        el("small", {}, !day.count ? "The summary" : day.summary ? `${said} and the summary` : said)),
+        el("small", {}, !day.count ? "The summary" : day.summary ? `${said} and the summary` : said), lines),
       el("button", { class: "btn small", onclick: () => openDay(day) }, "Open"),
       el("button", { class: "icon-btn", title: "Delete this day", "aria-label": `Delete ${day.label}`, html: svg("trash"), onclick: () => deleteDay(day) }));
   }
 
   /* One day: its summary, and as it was said: the time, what you said, what Abdoh answered, and
      the board. */
-  async function openDay(day) {
+  async function openDay(day, at = -1) {  // `at`: goes to that exchange
     const result = await call("conversation_day", day.date);
     if (!result) return;
     if (!result.ok) { toast(result.error, true); loadConversations(); return; }
     const body = el("div", { class: "conv-day" }, result.summary ? summary(result.summary) : null,
       result.exchanges.length ? result.exchanges.map(exchange) : el("p", { class: "muted conv-gone" }, "What was said word for word is deleted by now."));
     openModal({ title: result.label === "Today" || result.label === "Yesterday" ? `${result.label}'s conversation` : `Conversation, ${result.label}`, body, wide: true });
+    const there = body.querySelectorAll(".conv-exchange")[at];
+    if (there) goTo(there);
   }
 
   /* The AI's notes: "- " points as a list, **bold**, other lines as they are. */

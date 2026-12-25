@@ -74,6 +74,8 @@ the editor. A command's last action can be ask: a question you answer when it ru
 in the window Make this a command.
 - A command or a mode can have keys of its own (its editor, Keys) that work in every app; the keys \
 of the mode that's on switch it off.
+- Long lists have a search on top; Ctrl+F on Home searches today's conversation (on the phone: \
+Menu, Search the conversation), and Memory's search shows the lines it found.
 - Ctrl+K in the window finds pages, commands, modes, roles, lamps and settings, or asks you. \
 Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
 Settings, General saves what the user set up to one file for another computer, never keys or \

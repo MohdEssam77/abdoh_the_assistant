@@ -1508,6 +1508,13 @@ and pressing the keys of the mode that's on switches it off. They're shown on th
 for {query}", can't have keys. They're kept in `shortcuts.json`, so older versions still read your commands and
 modes.
 
+### Finding things
+
+A list with 8 or more entries has a search on top: Modes, Lamps, Act as, Connectors, Permissions, Memory and
+the routines on Browser. On Memory, searching your days shows the lines that were found, and a click opens the
+day there. **Ctrl+F** on Home searches today's conversation: Enter for the next one, Shift+Enter for the one
+before. On the phone: a search over the Controls, and Menu → **Search the conversation**.
+
 ### Backup
 
 Settings → General → **Backup** in both apps puts what you set up in one file: **Save…**, tick what

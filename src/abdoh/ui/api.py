@@ -823,9 +823,11 @@ class AppApi:
         }
 
     def search_conversations(self, text) -> dict:
-        """The days (their dates) with these words, said or in the summary."""
-        found = self._conversations().search(str(text or "")[:200])
-        return {"ok": True, "dates": [d.isoformat() for d in found]}
+        """The days (their dates) with these words, said or in the summary, and what was said."""
+        kept, text = self._conversations(), str(text or "")[:200]
+        found = kept.search(text)
+        lines = {d.isoformat(): kept.lines(text, d) for d in found[:60]}
+        return {"ok": True, "dates": [d.isoformat() for d in found], "lines": lines}
 
     def delete_conversation_day(self, day) -> dict:
         try:

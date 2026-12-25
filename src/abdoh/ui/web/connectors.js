@@ -473,12 +473,14 @@
         (ai() === "Claude" ? "" : `Only when Claude answers: ${ai()} can't use these. `)
           + "The connectors of your claude.ai account. Claude may read them when you ask, and asks before it sends, creates or changes anything. The connectors above work with every AI.",
         claudeAccount())));
-    pageTools("connectors");
+    const parts = () => $$("#cn-content > [data-part]"), many = (p) => $$(".cn-list > *, .cn-grid > *", p);
+    listSearch("connectors", "Search the connectors", () => parts().flatMap((p) => (many(p).length ? many(p) : [p])),
+      { groups: () => parts().filter((p) => many(p).length), place: (box) => $("#cn-content > .page-head").after(box) });
     content.parentElement.scrollTop = top;
   }
 
   customizable("connectors", {
-    title: "Your connectors", hide: true, draw: render,
+    title: "Your connectors", hide: true, draw: render, searching: () => !!Find.typed("connectors"),
     parts: () => PARTS.filter(([name]) => name !== "chat" || ((state.chats || {}).apps || []).length).map(([name, label]) => ({ name, label })),
     // one that waits for you, or doesn't work, is never hidden
     must: () => (Object.keys(state.waiting).length || state.view.connected.some((c) => c.on && !["connected", "checking"].includes(c.status)) ? ["connected"] : []),

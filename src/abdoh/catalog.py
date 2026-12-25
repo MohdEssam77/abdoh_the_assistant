@@ -1088,6 +1088,22 @@ FEATURES: list[dict] = [
         "tips": ["Say it again works with voice replies off too."],
     },
     {
+        "id": "find-anywhere",
+        "section": "abdoh",
+        "title": "Search on every page",
+        "icon": "search",
+        "line": "Ctrl+F in the conversation, and a search over every long list.",
+        "what": "Long lists have a search on top. On Memory, searching your days shows what was said, and "
+        "a click opens the day right there. Ctrl+F on Home finds words in today's conversation.",
+        "say": [],
+        "steps": [
+            "Press Ctrl+F on Home and type a word.",
+            "Enter goes to the next one, Esc closes it.",
+        ],
+        "where": {"page": "home", "label": "Home"},
+        "tips": ["On the phone: Menu → Search the conversation."],
+    },
+    {
         "id": "own-keys",
         "section": "abdoh",
         "title": "Keys for your commands and modes",

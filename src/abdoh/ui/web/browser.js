@@ -135,6 +135,7 @@
             ${state.connectors.length ? `<button class="btn small" id="br-watch">Watch a connector</button>` : ""}
             <button class="btn small" id="br-task">Add a task</button>
             <button class="btn small primary" id="br-add">Add a routine</button></span></div>
+        <div class="browser-find"></div>
         ${state.routines.length ? `<div class="browser-routine-list">${routines().map((r) => {
           if (r.kind === "task") return taskCard(r);
           const site = siteOf(r);
@@ -168,7 +169,7 @@
           </div>` : ""}
       </section>`;
     bind();
-    pageTools("browser");
+    listSearch("browser", "Search your routines", () => [...root.querySelectorAll(".browser-routine-list > *")], { place: (box) => root.querySelector(".browser-find").append(box) });
   }
 
   /* ---------- routines that do the work (story 331) ---------- */

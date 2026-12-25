@@ -844,6 +844,7 @@ function showPage(name) {
   const previous = App.pages[App.current];
   if (App.current !== name && previous && previous.hide) previous.hide();
   App.current = name;
+  if (HomeFind.bar) HomeFind.bar.close(false);
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   $$(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
   store("abdoh.page", name);
@@ -1307,6 +1308,25 @@ const MessageBar = {
 };
 MessageBar.bind();
 
+/* A search over a page's long list (story 361): it only shows from 8 rows on. */
+function listSearch(page, label, rows, more = {}) {
+  Find.box(page, { label, rows, drawn: () => pageTools(page),
+    place: (box) => { const bar = $(`#page-${page} .toolbar`); bar.insertBefore(box, bar.querySelector(".spacer")); }, ...more });
+}
+
+/* Ctrl+F on Home: today's conversation. */
+const HomeFind = {
+  bar: null, last: "",
+  open() {
+    this.bar = Find.bar({ label: "Search today's conversation", query: this.bar ? this.bar.query() : this.last, skip: ".msg-bar, .avatar, .empty",
+      root: () => $("#chat-inner"), host: () => $("#chat"),
+      closed: (back, words) => { this.bar = null; this.last = words; if (back) $("#prompt").focus(); } });
+  },
+  again() { if (this.bar) this.bar.again(); },
+};
+Keys.add({ id: "home.find", group: "Abdoh", label: "Search today's conversation", keys: "ctrl+f",
+  when: () => App.current === "home" && !$(".modal-back"), run: () => HomeFind.open() });
+
 /* A new day: the conversation starts empty (only today's is kept). */
 function clearHistory() {
   $$(".msg:not(#typing)", $("#chat-inner")).forEach((message) => message.remove());
@@ -1328,7 +1348,7 @@ function showTyping(on) {
 
 function scrollChat() {
   const chat = $("#chat");
-  requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
+  requestAnimationFrame(() => { if (HomeFind.bar) HomeFind.again(); else chat.scrollTop = chat.scrollHeight; });
 }
 
 function renderHowToTalk() {

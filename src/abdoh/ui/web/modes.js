@@ -76,7 +76,7 @@
     $("#mode-empty").hidden = !!state.error || state.modes.length > 0;
     $("#mode-normal").disabled = !App.mode;
     renderScreens();
-    pageTools("modes");
+    listSearch("modes", "Search your modes", () => [...$("#mode-list").children]);
   }
 
   /* ---------- switching ---------- */
@@ -380,7 +380,7 @@
   }
 
   customizable("modes", {
-    title: "Your modes", hide: true, draw: render,
+    title: "Your modes", hide: true, draw: render, searching: () => !!Find.typed("modes"),
     parts: () => (state.displays && state.displays.length ? [{ name: "modes", label: "Your modes", fixed: true }, { name: "screens", label: "Your screens" }] : []),
     lists: () => [{ place: "list.modes", heading: "Your modes", newLast: true, items: state.modes.map((m) => ({ name: m.name, label: m.name, icon: svg(m.icon || "layers") })) }],
   });

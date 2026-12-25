@@ -143,5 +143,158 @@ const Find = (() => {
     }).filter((item) => item.title);
   }
 
-  return { plain, score, mark, best, field, rows, named };
+  /* ----- a field over a list, that hides what doesn't fit (story 361) ----- */
+
+  const LEAST = 8;  // a shorter list needs no search
+  const GLASS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+  const boxes = new Map();  // name -> its field: a page may draw its list again and again
+  const has = (text, typed) => { const t = plain(text); return wordsOf(typed).every((w) => t.includes(w)); };
+
+  /* Called each time the list was drawn. `rows()`: its nodes; `groups()`: what's hidden when
+     nothing in it fits; `place(box)`: puts the field on the page; `drawn(typed)`: what else changes. */
+  function box(name, { label, rows: list, place, groups = () => [], least = LEAST, drawn = () => {} }) {
+    let own = boxes.get(name);
+    if (!own) {
+      const node = document.createElement("label"), input = document.createElement("input"), none = document.createElement("small");
+      node.className = "search find-box";
+      node.innerHTML = GLASS;
+      Object.assign(input, { type: "search", placeholder: label, autocomplete: "off", spellcheck: false });
+      input.setAttribute("aria-label", label);
+      none.setAttribute("role", "status");
+      node.append(input, none);
+      own = { node, input, none, gone: new Set(), left: 0 };
+      const now = () => own.look();
+      input.addEventListener("input", now);
+      input.addEventListener("blur", () => { own.left = performance.now(); });
+      input.addEventListener("keydown", (e) => { if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; now(); } });
+      boxes.set(name, own);
+    }
+    own.look = () => {
+      const typed = own.input.value.trim(), all = list();
+      const show = (n, on) => {  // what's hidden for another reason stays hidden
+        if (!on && !n.hidden) { n.hidden = true; own.gone.add(n); } else if (on && own.gone.delete(n)) n.hidden = false;
+      };
+      for (const n of own.gone) if (!n.isConnected) own.gone.delete(n);
+      own.node.hidden = all.length < least && !typed;
+      let some = false;
+      for (const n of all) { const fits = !typed || has(n.textContent, typed); show(n, fits); some = some || fits; }
+      for (const g of groups()) show(g, !typed || all.some((n) => g.contains(n) && !n.hidden));
+      own.none.textContent = typed && !some ? "Nothing found" : "";
+      drawn(typed);
+    };
+    if (!own.node.isConnected) {
+      const back = own.left && performance.now() - own.left < 100;  // the page was drawn again while you typed
+      place(own.node);
+      if (back) own.input.focus({ preventScroll: true });
+    }
+    own.look();
+    return own.node;
+  }
+  const typed = (name) => (boxes.has(name) ? boxes.get(name).input.value.trim() : "");
+  const clear = (name) => { const own = boxes.get(name); if (own && own.input.value) { own.input.value = ""; own.look(); } };
+
+  /* ----- the bar that finds words in what shows (Ctrl+F) ----- */
+
+  const CAN_MARK = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight !== "undefined";
+  let open = null;
+
+  /* `root()`: where it looks, but not in `skip` (a selector); `host()`: the part of the window the
+     bar sits in the corner of; `closed(back, query)`: `back`, when you closed it yourself. */
+  function bar({ label, query = "", root, host, skip = "", closed = () => {} }) {
+    if (open) open.close(false);
+    const picked = String((window.getSelection && window.getSelection()) || "");
+    const button = (title, path, run, cls = "") => {
+      const b = document.createElement("button");
+      Object.assign(b, { className: "cx-icon-btn", type: "button", title, onclick: run });
+      b.setAttribute("aria-label", title);
+      b.innerHTML = `<span class="cx-ico small ${cls}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg></span>`;
+      return b;
+    };
+    const node = document.createElement("div"), input = document.createElement("input"), count = document.createElement("small");
+    Object.assign(node, { className: "cx-findbar", id: "cx-find", innerHTML: `<span class="cx-ico small">${GLASS}</span>` });
+    node.setAttribute("role", "search");
+    Object.assign(input, { className: "cx-find-input", type: "text", spellcheck: false, placeholder: label, enterKeyHint: "search",
+      value: picked && !picked.includes("\n") && picked.length < 80 ? picked : query });
+    input.setAttribute("aria-label", label);
+    count.className = "cx-find-count";
+    count.setAttribute("aria-live", "polite");
+    let at = 0, ranges = [];
+
+    /* Every match in what shows (case doesn't matter; a match may cross the parts a line is made of). */
+    function look(go = false) {
+      const where = root(), words = input.value.trim().toLowerCase();
+      ranges = [];
+      if (where && words) {
+        const nodes = [], starts = [], out = `[hidden], script, style${skip ? `, ${skip}` : ""}`;
+        let text = "";
+        const walker = document.createTreeWalker(where, NodeFilter.SHOW_TEXT, { acceptNode: (n) => {
+          const inside = n.parentElement;
+          return !inside || inside.closest(out) || !inside.getClientRects().length ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+        } });
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) { nodes.push(n); starts.push(text.length); text += n.nodeValue.toLowerCase(); }
+        const part = (i) => {  // the text node an index of `text` falls in
+          let lo = 0, hi = nodes.length - 1;
+          while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= i) lo = mid; else hi = mid - 1; }
+          return lo;
+        };
+        for (let i = text.indexOf(words); i >= 0 && ranges.length < 5000; i = text.indexOf(words, i + words.length)) {
+          const a = part(i), b = part(i + words.length - 1), range = new Range();
+          range.setStart(nodes[a], i - starts[a]);
+          range.setEnd(nodes[b], i + words.length - starts[b]);
+          ranges.push(range);
+        }
+      }
+      if (at >= ranges.length) at = Math.max(0, ranges.length - 1);
+      paint(go);
+    }
+
+    function paint(go) {
+      const now = ranges[at], words = input.value.trim();
+      if (CAN_MARK) {
+        CSS.highlights.set("cx-find", new Highlight(...ranges));
+        if (now) CSS.highlights.set("cx-find-now", new Highlight(now)); else CSS.highlights.delete("cx-find-now");
+      }
+      count.textContent = !words ? "" : ranges.length ? `${at + 1} of ${ranges.length}` : "No results";
+      node.classList.toggle("none", !!words && !ranges.length);
+      if (go && now && now.startContainer.parentElement) now.startContainer.parentElement.scrollIntoView({ block: "center" });
+    }
+
+    const me = {
+      query: () => input.value,
+      step(by) { if (ranges.length) { at = (at + by + ranges.length) % ranges.length; paint(true); } },
+      again() { if (input.value.trim()) look(false); },  // what's there changed: at the same place
+      place() {
+        const there = host();
+        if (!there) { me.close(); return; }
+        const r = there.getBoundingClientRect();
+        node.style.top = `${Math.max(8, r.top + 8)}px`;
+        node.style.right = `${Math.max(8, window.innerWidth - r.right + 18)}px`;
+      },
+      close(back = true) {
+        if (open !== me) return;
+        open = null;
+        removeEventListener("resize", me.place);
+        if (CAN_MARK) { CSS.highlights.delete("cx-find"); CSS.highlights.delete("cx-find-now"); }
+        node.remove();
+        closed(back, input.value);
+      },
+    };
+    node.append(input, count, button("Previous (Shift+Enter)", '<path d="m6 15 6-6 6 6"/>', () => me.step(-1)),
+      button("Next (Enter)", '<path d="m6 9 6 6 6-6"/>', () => me.step(1)), button("Close (Esc)", '<path d="M6 6l12 12M18 6 6 18"/>', () => me.close()));
+    input.addEventListener("input", () => { at = 0; look(true); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); me.step(e.shiftKey ? -1 : 1); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); me.close(); }
+    });
+    open = me;
+    document.body.append(node);
+    addEventListener("resize", me.place);
+    me.place();
+    input.focus();
+    input.select();
+    look(true);
+    return me;
+  }
+
+  return { plain, score, mark, best, field, rows, named, box, typed, clear, bar };
 })();

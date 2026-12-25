@@ -557,7 +557,10 @@ const Bridge = (() => {
       },
       search_conversations: async (text) => {
         const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-        return { ok: true, dates: Object.entries(demoTalks).filter(([, d]) => words.every((w) => JSON.stringify(d).toLowerCase().includes(w))).map(([date]) => date) };
+        const dates = Object.entries(demoTalks).filter(([, d]) => words.every((w) => JSON.stringify(d).toLowerCase().includes(w))).map(([date]) => date);
+        const lines = Object.fromEntries(dates.map((date) => [date, demoTalks[date].exchanges.flatMap((x, at) => [["You", x.you], ["Abdoh", x.abdoh]]
+          .filter(([, said]) => words.every((w) => String(said || "").toLowerCase().includes(w))).map(([who, text]) => ({ at, time: x.at, who, text }))).slice(0, 3)]));
+        return { ok: true, dates, lines };
       },
       delete_conversation_day: async (date) => { const before = demoTalks; demoTalks = { ...demoTalks }; delete demoTalks[date]; return { ok: true, undo: undoable(() => { demoTalks = before; }) }; },
       forget_conversations: async () => { const n = Object.keys(demoTalks).length; demoTalks = {}; return { ok: true, days: n }; },

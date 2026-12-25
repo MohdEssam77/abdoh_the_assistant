@@ -20,6 +20,7 @@ SHORTCUTS = (
              words=("quick box", "the quick box", "type to abdoh", "type to you", "typing box")),
     Shortcut("palette", "Abdoh", "Search everything, or ask Abdoh", ("ctrl+k",),
              words=("search", "the search", "search everything")),
+    Shortcut("home.find", "Abdoh", "Search today's conversation", ("ctrl+f",)),
     Shortcut("customize", "Abdoh", "Make Abdoh yours: pages, cards and looks", ("ctrl+shift+e",)),
     Shortcut("text.bigger", "Abdoh", "Bigger text", ("ctrl++", "ctrl+=")),
     Shortcut("text.smaller", "Abdoh", "Smaller text", ("ctrl+-",)),

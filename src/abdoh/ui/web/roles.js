@@ -103,7 +103,7 @@
     $("#role-list").replaceChildren(...Arrange.list("list.roles", state.roles, (r) => r.name, { newLast: true }).map(card));
     $("#role-empty").hidden = !!state.error || state.roles.length > 0;
     renderNow();
-    pageTools("roles");
+    listSearch("roles", "Search your roles", () => [...$("#role-list").children]);
   }
 
   /* ---------- starting and stopping ---------- */
@@ -211,7 +211,7 @@
   window.Roles = { load, board };
 
   customizable("roles", {
-    title: "Your roles", draw: render,
+    title: "Your roles", draw: render, searching: () => !!Find.typed("roles"),
     lists: () => [{ place: "list.roles", newLast: true, items: state.roles.map((r) => ({ name: r.name, label: r.name })) }],
   });
 

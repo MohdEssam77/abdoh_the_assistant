@@ -231,7 +231,8 @@ const LAYERS = { menu: "menu-close", wakeups: "wakeups-close", controls: "contro
 
 const layers = () => Object.entries(LAYERS).map(([id, button]) => ({ node: $(`#${id}`), button }))
   .filter(({ node }) => !node.hidden && !node.classList.contains("docked"))
-  .map(({ node, button }) => ({ node, close: button ? () => $(`#${button}`).click() : null }));
+  .map(({ node, button }) => ({ node, close: button ? () => $(`#${button}`).click() : null }))
+  .concat(findBar ? [{ node: document.querySelector(".cx-findbar"), close: () => findBar.close() }] : []);
 
 async function openApp() {
   $("#screen").hidden = true;
@@ -1167,7 +1168,7 @@ const COMMAND_ICONS = {
   lamp: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3z"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/>',
 };
-const commands = { list: [], query: "", open: "" };
+const commands = { list: [], open: "" };
 /* A section of the controls that folds (modes, your commands, lamps, timers and reminders): its title says how many,
    and it stays as you last left it on this phone; at first, folded when it holds more than `many`. */
 const foldKey = (name) => (name === "commands" ? "abdoh.commands.shown" : `abdoh.fold.${name}`);
@@ -1209,10 +1210,21 @@ function renderCommands() {
   const list = commands.list;
   $("#commands-group").hidden = !list.length;
   fold("commands", list.length, 6);
-  $("#commands-search").hidden = list.length < 7;
-  const query = commands.query.trim().toLowerCase();
-  const shown = list.filter((c) => !query || c.name.toLowerCase().includes(query) || c.phrase.toLowerCase().includes(query));
-  $("#commands").replaceChildren(...(shown.length ? shown.map(commandRow) : [el("p", { class: "muted" }, "No command has that in its name.")]));
+  $("#commands").replaceChildren(...list.map(commandRow));
+  searchControls();
+}
+
+/* One search over the controls (story 361): modes, commands, lamps, timers, and the rest. A folded
+   section opens while you search. */
+function searchControls() {
+  const parts = () => [...$("#controls-parts").children];
+  const LISTS = "#modes > button, #commands > *, #lamps > *, #alarms > *";
+  Find.box("controls", {
+    label: "Search the controls", place: (box) => $("#controls-find").append(box),
+    rows: () => parts().flatMap((p) => { const rows = [...p.querySelectorAll(LISTS)]; return rows.length ? rows : [p]; }),
+    groups: () => parts().filter((p) => p.querySelector(LISTS)), least: 14,
+    drawn: (typed) => $("#controls").classList.toggle("searching", !!typed),
+  });
 }
 
 function commandRow(command) {
@@ -1278,6 +1290,7 @@ function renderLamps() {
   const rows = list.map(lampRow);
   if (list.length > 1 && answering.length) rows.unshift(lampRow(allLamps(answering)));
   $("#lamps").replaceChildren(...rows);
+  searchControls();
 }
 
 /* All lamps: on only when every lamp that answers is (its switch turns them all on or off). */
@@ -2377,6 +2390,12 @@ function bubble(who, text, label = null) {
   return place(el("div", { class: "bubble" }, label ? el("span", { class: "from" }, label) : null,
     file ? el("span", { class: "sent-file" }, `📎 ${file}`) : null,
     el("span", { class: "text" }, words)), `msg ${who}`);
+}
+
+/* The words of today's conversation, from the menu. */
+let findBar = null;
+function findInChat() {
+  findBar = Find.bar({ label: "Search the conversation", root: () => $("#messages"), host: () => $("#chat"), closed: () => { findBar = null; } });
 }
 
 /* A long press on a message (story 357): Copy, Ask again and Edit; for Abdoh's, Say it again.
@@ -3496,6 +3515,8 @@ async function openControls() {
   $("#alarms").replaceChildren(...(data.alarms || []).map(alarmRow));
   $("#alarms-group").hidden = !(data.alarms || []).length;
   fold("alarms", (data.alarms || []).length, 4);
+  Find.clear("controls");
+  searchControls();
   loadLamps(); // they answer over the network: shown when they have
   loadCommands();
   const pick = (name) => async () => {
@@ -3567,7 +3588,7 @@ function setupControls() {
   $("#board-pdf").addEventListener("click", boardPdf);
   bindMessages();
   $("#clipboard").addEventListener("click", openClipboard);
-  $("#commands-search").addEventListener("input", (e) => { commands.query = e.target.value; renderCommands(); });
+  $("#open-find").addEventListener("click", () => { $("#menu").hidden = true; findInChat(); });
   setupFolds();
   $("#clip-copy").addEventListener("click", copyHere);
   $("#clip-send").addEventListener("click", sendClipboard);

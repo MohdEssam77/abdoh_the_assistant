@@ -632,6 +632,8 @@ async def check_messages(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
           for (const what of ['send', 'say_again'])
             App.api[what] = async (...a) => { did.push([what, ...a]); return true; };
           addHistory('Abdoh: It is ten.'); addHistory('You: open Slack and be quiet.'); }""")
+        await page.wait_for_function("""() => { const c = document.querySelector('#chat');
+          return c.scrollTop + c.clientHeight > c.scrollHeight - 2; }""")  # scrolled: it stays put
         mine = page.locator(".msg.you").last
         his = page.locator(".msg.abdoh:not(.chat-card):not(.typing)").last
         tall = await mine.evaluate("(m) => m.offsetHeight")
@@ -721,7 +723,107 @@ async def check_own_keys(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
+async def check_lists(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The search over a long list, in memory's days, in today's conversation, on the phone."""
+    found: list[str] = []
+    visible = "[...document.querySelectorAll(%r)].filter((n) => n.offsetParent).length"
+
+    async def types(page, box, word: str, rows: str, what: str) -> None:
+        await box.fill("")
+        before = await page.evaluate(visible % rows)
+        await box.fill(word)
+        after = await page.evaluate(visible % rows)
+        if not 0 < after < before:
+            found.append(f"The search on {what}: {before} rows, and {after} with “{word}”")
+        await box.fill("zzzz")
+        if (
+            await page.evaluate(visible % rows)
+            or "Nothing" not in await box.locator("xpath=..").inner_text()
+        ):
+            found.append(f"The search on {what} doesn't say when there's nothing")
+        await box.press("Escape")
+        if await page.evaluate(visible % rows) != before:
+            found.append(f"The search on {what}: Esc doesn't bring everything back")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=modes", found, "Abdoh")
+        if await page.locator("#page-modes .find-box").is_visible():
+            found.append("A short list of modes has a search")
+        await page.evaluate("""async () => { const real = App.api.modes;
+          App.api.modes = async () => { const r = await real(), more = [...Array(9).keys()];
+            r.modes = [...r.modes, ...more.map((i) => ({ ...r.modes[0], name: `Extra ${i}` }))];
+            return r; };
+          showPage('home'); showPage('modes'); }""")  # fmt: skip
+        box = page.locator("#page-modes .find-box input")
+        await box.wait_for()
+        await types(page, box, "extra 3", "#mode-list > .cmd", "Modes")
+        for name, word, rows in (("permissions", "youtube", "#perm-content .row"),
+                                 ("connectors", "todoist", ".cn-grid > *")):  # fmt: skip
+            await page.evaluate("(name) => showPage(name)", name)
+            box = page.locator(f"#page-{name} .find-box input")
+            await box.wait_for()
+            await box.fill(word)
+            await page.evaluate("App.pages[App.current].settingsChanged()")  # drawn again
+            if not await box.evaluate("(n) => n === document.activeElement && !!n.value"):
+                found.append(f"The search on {name} loses what you type when the page changes")
+            await types(page, box, word, rows, name)
+        await page.evaluate("showPage('memory')")
+        days = page.locator("#conv-search input")
+        await days.wait_for()
+        said = await page.evaluate("""async () => { const all = await App.api.conversations();
+          for (const { date } of all.days) { const day = await App.api.conversation_day(date);
+            if ((day.exchanges || []).length) return day.exchanges[0].you; } }""")  # fmt: skip
+        word = max(said.split(), key=len).strip(".,?!")
+        await days.fill(word)
+        line = page.locator(".conv-line").first
+        await line.wait_for()
+        if not await line.locator("mark").count():
+            found.append("Memory: the found line isn't marked")
+        await line.click()
+        await page.locator(".conv-day .conv-exchange.lit").wait_for()
+        await page.keyboard.press("Escape")
+        await page.evaluate("showPage('home'); addHistory('Abdoh: pebble one'); "
+                            "addHistory('You: Pebble two')")  # fmt: skip
+        await page.keyboard.press("Control+f")
+        await page.keyboard.type("pebble")
+        count = page.locator(".cx-find-count")
+        first = await count.inner_text()
+        await page.keyboard.press("Shift+Enter")
+        last = await count.inner_text()
+        many = first.split()[-1]
+        if not first.startswith("1 of") or int(many) < 2 or last != f"{many} of {many}":
+            found.append(f"Ctrl+F on Home: {first!r}, then {last!r}")
+        await page.keyboard.press("Escape")
+        if await page.locator("#cx-find").count():
+            found.append("Ctrl+F on Home: Esc doesn't close it")
+        await context.close()
+
+        context = await browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+        page = await context.new_page()
+        page.on("pageerror", lambda e: found.append(f"Abdoh's phone: {e}"))
+        await page.goto(f"{at['abdoh_phone']}?demo")
+        await page.locator(".msg.abdoh .text").last.wait_for()
+        await page.evaluate("openControls()")
+        box = page.locator("#controls .find-box input")
+        await box.wait_for()
+        await page.locator(".lamp-row, #lamps > *").first.wait_for(state="attached")
+        await types(page, box, "lamp", "#controls-parts > *", "the phone's controls")
+        await page.click("#controls-close")
+        await page.evaluate("findInChat()")
+        await page.locator(".cx-find-input").fill("jazz")
+        if not (await page.locator(".cx-find-count").inner_text()).startswith("1 of"):
+            found.append("Abdoh's phone: the conversation's search finds nothing")
+        wide = await page.evaluate(
+            "document.querySelector('#cx-find').getBoundingClientRect().right"
+        )
+        if wide > 390:
+            found.append("Abdoh's phone: the search is wider than the screen")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_lists,
     check_own_keys,
     check_messages,
     check_describe,

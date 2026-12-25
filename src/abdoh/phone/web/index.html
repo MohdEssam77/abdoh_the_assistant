@@ -184,6 +184,7 @@
       <button class="sheet-close" id="controls-customize" type="button" aria-label="Customize"></button>
       <button class="sheet-close" id="controls-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
+    <div id="controls-find"></div>
     <div id="controls-parts">
     <div class="control-group" data-part="music">
       <small>Music</small>
@@ -214,7 +215,6 @@
         <small>Your commands <span id="commands-count"></span></small><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
       <div id="commands-body">
-        <input class="code-input cx-own commands-search" id="commands-search" type="search" placeholder="Find a command" aria-label="Find a command" hidden>
         <div class="command-list" id="commands"></div>
       </div>
     </div>
@@ -423,6 +423,7 @@
       <button class="sheet-close" id="menu-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <button class="sheet-button" id="open-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>Abdoh's settings</button>
+    <button class="sheet-button" id="open-find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search the conversation</button>
     <button class="sheet-button" id="open-camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Camera</button>
     <button class="sheet-button" id="open-siri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/></svg>Add to Siri</button>
     <button class="sheet-button" id="open-share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>Add to the share sheet</button>
@@ -452,6 +453,7 @@
 <script src="wakeup.js"></script>
 <script src="timerange.js"></script>
 <script src="looks.js"></script>
+<script src="find.js"></script>
 <script src="phone.js"></script>
 </body>
 </html>

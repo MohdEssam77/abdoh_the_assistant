@@ -1636,21 +1636,6 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-tool-ask .cx-tag { font-size: 11px; }
 .cx-tool-ask .cx-tool-body { padding: 8px 10px; }
 
-/* Story 257: find in the chat and in Preview (Ctrl+F) */
-.cx-findbar {
-  position: fixed; z-index: 70; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px;
-  border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: var(--pop);
-}
-.cx-findbar:focus-within { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow); }
-.cx-findbar > .cx-ico { color: var(--muted); }
-.cx-find-input { width: 200px; height: 28px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
-.cx-find-count { min-width: 64px; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; }
-.cx-findbar.none .cx-find-count { color: var(--danger, #d23b3b); }
-.cx-findbar .cx-icon-btn { width: 26px; height: 26px; }
-.cx-find-up { display: inline-flex; transform: rotate(180deg); }
-::highlight(cx-find) { background-color: rgba(250, 204, 21, .38); color: inherit; }
-::highlight(cx-find-now) { background-color: rgba(249, 115, 22, .75); color: #111; }
-
 /* Story 264: dictation shows as it's said */
 .cx-composer textarea.dictating { caret-color: transparent; }
 .cx-composer textarea.finishing { opacity: .7; }

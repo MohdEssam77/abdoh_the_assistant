@@ -154,7 +154,7 @@
     const cards = Arrange.list("list.lamps", state.lamps, (l) => l.mac, { newLast: true }).map(card);
     if (state.lamps.filter((l) => l.answers).length > 1) cards.unshift(allCard());
     list.replaceChildren(...cards);
-    pageTools("lamps");
+    listSearch("lamps", "Search your lamps", () => [...list.children]);
   }
 
   function stopRefresh() {
@@ -163,7 +163,7 @@
   }
 
   customizable("lamps", {
-    title: "Your lamps", draw: render,
+    title: "Your lamps", draw: render, searching: () => !!Find.typed("lamps"),
     lists: () => [{ place: "list.lamps", newLast: true, items: state.lamps.map((l) => ({ name: l.mac, label: l.name })) }],
   });
 

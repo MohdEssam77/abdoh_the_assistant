@@ -748,7 +748,6 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 
 /* Your commands in the controls (story 162). */
 .command-list { display: flex; flex-direction: column; gap: 6px; }
-.commands-search { margin: 0 0 8px; }
 .command { display: flex; align-items: center; gap: 13px; width: 100%; text-align: left; padding: 11px 13px; border-radius: calc(20px * var(--round)); background: var(--field); color: var(--text); }
 .command:active { background: var(--accent-soft); }
 .command-icon { flex: none; width: 40px; height: 40px; border-radius: calc(13px * var(--round)); display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); }
@@ -864,3 +863,19 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 /* ----- a long press on a message ----- */
 @media (pointer: coarse) { #messages .msg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
 .message-words { margin: 0; color: var(--muted); font-size: 14px; max-height: 30vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+
+/* ----- searching the controls and the conversation (find.js) ----- */
+.find-box { display: flex; align-items: center; gap: 10px; height: 44px; margin: 0 0 14px; padding: 0 14px; border-radius: calc(999px * var(--round)); background: var(--field); }
+.find-box[hidden] { display: none; }
+.find-box svg { flex: none; width: 17px; height: 17px; color: var(--muted); }
+.find-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 16px; }
+.find-box small { flex: none; color: var(--muted); }
+#controls.searching [id$="-body"] { display: block !important; }
+.cx-findbar { position: fixed; z-index: 6; left: 12px; right: 12px !important; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px; border-radius: calc(999px * var(--round)); background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+.cx-findbar .cx-ico { display: inline-flex; color: var(--muted); }
+.cx-findbar svg { width: 18px; height: 18px; }
+.cx-find-input { flex: 1; min-width: 0; height: 36px; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 16px; }
+.cx-find-count { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.cx-findbar .cx-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: none; }
+::highlight(cx-find) { background-color: rgba(250, 204, 21, .38); color: inherit; }
+::highlight(cx-find-now) { background-color: rgba(249, 115, 22, .75); color: #111; }
