@@ -103,3 +103,23 @@ def test_an_idle_agent_isnt_closed_while_a_message_starts_it(world):
         assert not looking.is_alive() and not agent.closed
     codoh._close_idle()
     assert agent.closed
+
+
+def test_a_chat_that_works_on_by_itself_isnt_closed(world):
+    codoh = world.codoh
+    cid = world.new_chat()
+    codoh.send(cid, "start the build")
+    agent, chat = world.engines[-1], codoh._chat(cid)
+    agent.on_event({"type": "done"})
+    agent.last_used = time.monotonic() - engine.IDLE_SECONDS - 1
+    left = [True]
+    agent.in_use = lambda: left[0]  # the build runs in the background
+    codoh._close_idle()
+    assert not agent.closed and not chat.running
+    left[0] = False
+    agent.on_event({"type": "working"})  # it ended, and the agent goes on
+    codoh._close_idle()
+    assert not agent.closed and chat.running and chat.status == "Working"
+    agent.on_event({"type": "done"})
+    codoh._close_idle()
+    assert agent.closed and not chat.running
