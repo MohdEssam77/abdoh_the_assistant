@@ -38,6 +38,11 @@ from codoh.phone.hub import CodohPhoneHub
 
 log = logging.getLogger(__name__)
 
+PORT_TAKEN = (
+    "The phone app couldn't start: port {port} is taken by another program, maybe another Codoh "
+    "that's open. Close it, then turn this off and on again."
+)
+
 WEB_DIR = Path(__file__).resolve().parent / "web"
 SHARED = ("markdown.js", "mentions.js", "replies.js", "graph.js", "logos.js", "themes.js",
           "spending.js", "kept_page.js", "back.js", "arrange.js")  # fmt: skip
@@ -373,6 +378,7 @@ class CodohPhoneServer:
         self._server_class = server_class
         self._http: PhoneHTTPServer | None = None
         self._running = False
+        self.error = ""  # why it couldn't start (its port is taken)
 
     @property
     def running(self) -> bool:
@@ -399,12 +405,19 @@ class CodohPhoneServer:
                     stream_routes=self.app.door.streams(),
                 ),
             )
-        http.start()
+        try:
+            http.start()
+        except OSError:
+            self.hub.close()
+            self.error = PORT_TAKEN.format(port=self.port)
+            raise
+        self.error = ""
         self.port = int(getattr(http, "port", self.port))
         self._http = http
         self._running = True
 
     def stop(self) -> None:
+        self.error = ""
         if not self._running and self._http is None:
             return
         self._running = False
@@ -461,6 +474,7 @@ class CodohPhoneServer:
             "available": True,
             "enabled": bool(getattr(self.cfg, "phone", False)),
             "running": self.running,
+            "error": self.error,
             "port": int(self.port),
             "https_port": int(self.https_port),
             "phone_terminal": bool(getattr(self.cfg, "phone_terminal", False)),

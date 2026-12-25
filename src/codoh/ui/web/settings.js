@@ -632,7 +632,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Enable Codoh Phone App"),
-          el("small", {}, phone.running ? `Listening on 127.0.0.1:${phone.port}` : "Start Codoh's local phone server.")
+          el("small", phone.error ? { style: "color:var(--danger)", role: "alert" } : {}, phone.error || (phone.running ? `Listening on 127.0.0.1:${phone.port}` : "Start Codoh's local phone server."))
         ),
         switchControl(phone.enabled || settings.phone, async (on) => {
           const r = await call("phone_toggle", on);
