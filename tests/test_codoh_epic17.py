@@ -27,6 +27,7 @@ def test_removing_a_project_deletes_its_chats_and_stops_the_running_one(world, t
     # the path as typed differently (case, slashes) is the same project
     done = codoh.remove_project(str(world.folder).upper().replace("\\", "/"))
 
+    assert done.pop("undo")
     assert done == {"ok": True, "chats": 2, "stopped": 1}
     assert engine.closed
     state = codoh.state()
@@ -41,7 +42,8 @@ def test_removing_a_project_deletes_its_chats_and_stops_the_running_one(world, t
 
 def test_removing_a_project_without_chats(world):
     world.codoh.open_folder(str(world.folder))
-    assert world.codoh.remove_project(str(world.folder)) == {"ok": True, "chats": 0, "stopped": 0}
+    done = world.codoh.remove_project(str(world.folder))
+    assert (done["ok"], done["chats"], done["stopped"]) == (True, 0, 0)
     assert world.codoh.state()["folders"] == []
 
 
