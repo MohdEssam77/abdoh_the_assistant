@@ -129,12 +129,21 @@ function applyPhoneTheme(theme) {
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
   try { localStorage.setItem(THEME, theme || "system"); } catch (error) { /* private mode */ }
-  const dark = theme === "dark" || (theme !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  const colour = dark ? "#0b2e23" : "#0b3d2e";  // --frame in phone.css
+  wearLook(Looks.options());
+}
+
+/* The window's look (looks.js), kept for the next start: the app opens in it at once. The phone's
+   own bar at the top gets the frame's colour. */
+const LOOK = "abdoh.look";
+function wearLook(look) {
+  Looks.wear(look);
+  try { localStorage.setItem(LOOK, JSON.stringify(look || {})); } catch (error) { /* private mode */ }
+  const colour = getComputedStyle(document.documentElement).getPropertyValue("--frame").trim();
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute("content", colour);
 }
 
 async function start() {
+  try { wearLook(JSON.parse(localStorage.getItem(LOOK)) || {}); } catch (error) { /* private mode, or damaged */ }
   if (params.get("theme")) document.documentElement.dataset.theme = params.get("theme");
   else {
     try { applyPhoneTheme(localStorage.getItem(THEME) || "system"); } catch (error) { /* private mode */ }
@@ -329,6 +338,7 @@ async function load() {
   setAway(state.away || null);
   wakeCall(state.wake || null);
   if (state.theme) applyPhoneTheme(state.theme);
+  if (state.look) wearLook(state.look);
   S.status = state.status || "";
   online(true);
   scrollDown(true);
@@ -403,6 +413,7 @@ function take(event) {
       if (event.key === "theme" && event.value) applyPhoneTheme(event.value);
       if (prefs.open) showSettings();
       break;
+    case "look": wearLook(event.look || {}); break;
     case "live": if (event.for === S.me) openLive(event.screen || "follow"); break;
     case "alarm": if (event.for === S.me && !event.notified) ringAlarm(event.text || ""); break;
     case "ring": if (event.for === S.me) ringPhone(event); break;

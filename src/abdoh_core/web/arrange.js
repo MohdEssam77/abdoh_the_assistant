@@ -402,7 +402,8 @@ const Arrange = (() => {
       box.classList.add("arr-sliding");
       row.classList.add("dragged");
       const place = () => {
-        const by = y - e.clientY + (scroller.scrollTop - top0);
+        // (a page whose text is larger is zoomed: the mouse is measured outside of that)
+        const by = (y - e.clientY) / (row.currentCSSZoom || 1) + (scroller.scrollTop - top0);
         const last = rects[rects.length - 1];
         const top = Math.max(rects[first].top - 8, Math.min(last.top + last.h - rects[from].h + 8, rects[from].top + by));
         row.style.transform = `translateY(${top - rects[from].top}px)`;

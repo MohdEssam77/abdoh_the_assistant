@@ -8,7 +8,7 @@
 const VERSION = "0";
 const CACHE = `abdoh-phone-${VERSION}`;
 const SHARED = "abdoh-share"; // what Android's share sheet sent, until the page takes it
-const PAGE = ["./", "index.html", "phone.css", "phone.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
+const PAGE = ["./", "index.html", "phone.css", "phone.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "looks.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {
   const page = PAGE.map((name) => new Request(name, { cache: "no-cache" }));  // each as it is now

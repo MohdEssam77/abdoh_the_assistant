@@ -9,9 +9,10 @@ import sys
 import threading
 from pathlib import Path
 
-from abdoh import day_chat
+from abdoh import day_chat, looks
 from abdoh.config import Config
 from abdoh.events import Bus
+from abdoh.looks import frame_colour
 from abdoh.ui.api import AppApi, UiState
 from abdoh_core import webview_util as _wv
 from abdoh_core.web import SHARED_WEB_DIR
@@ -22,7 +23,6 @@ from abdoh_core.webview_util import (
     apply_window_theme,
     forget_answered,
     forget_old_page,
-    is_dark_theme,
     own_window_focused,  # noqa: F401  (the daemon takes it from here)
     webview2_available,  # noqa: F401
     windows_dark_mode,  # noqa: F401
@@ -63,15 +63,6 @@ def _escape(text: str) -> str:
     return html.escape(text)
 
 
-# The green frame around the page (--frame in web/app.css): the title bar has its colour, and so
-# does the window while the page loads.
-FRAME_DARK, FRAME_LIGHT = "#0b2e23", "#0b3d2e"
-
-
-def frame_colour(theme: str) -> str:
-    return FRAME_DARK if is_dark_theme(theme) else FRAME_LIGHT
-
-
 class WebWindow:
     _open: bool | None = None  # the window is open (shown, not minimized); None: not known yet
     _minimized = False
@@ -88,6 +79,9 @@ class WebWindow:
         self.restart_requested = False  # the page's Restart button
         self.api = AppApi(bus, self.state, cfg, window=self)
         self._theme = getattr(cfg, "theme", "system") or "system"
+        # The frame around the page: the title bar has its colour, and the window while it loads
+        self._app_dir = Path(cfg.app_dir)
+        self._frame = self._usual_frame()
         self._assets = LocalAssetServer(
             WEB_DIR, SHARED_WEB_DIR, port_file=Path(cfg.app_dir) / "page_port.txt"
         )
@@ -101,7 +95,7 @@ class WebWindow:
             min_size=(760, 540),
             hidden=start_hidden,
             text_select=True,
-            background_color=frame_colour(self._theme),
+            background_color=self._frame,
         )
         self.window.events.closing += self._on_closing
         if hasattr(self.window.events, "shown"):
@@ -136,12 +130,22 @@ class WebWindow:
 
     def set_theme(self, theme: str) -> None:
         self._theme = str(theme or "system")
+        self._frame = self._usual_frame()
         self._paint_frame()
 
+    def _usual_frame(self) -> str:
+        return frame_colour(self._theme, looks.worn(self._app_dir).get("colours", ""))
+
+    def set_frame(self, colour: str) -> None:
+        """The page has another look, with this frame."""
+        if colour != self._frame:
+            self._frame = colour
+            self._paint_frame()
+
     def _paint_frame(self) -> None:
-        """The title bar in the colour of the page's frame, which is a deep green in light too:
-        so its own buttons are always the white ones."""
-        apply_window_theme(self.window, True, frame=frame_colour(self._theme))
+        """The title bar in the colour of the page's frame, which is a deep one in light too: so
+        its own buttons are always the white ones."""
+        apply_window_theme(self.window, True, frame=self._frame)
 
     def show(self) -> None:
         """Bring the window up. Only a minimized one is restored: a maximized window stays

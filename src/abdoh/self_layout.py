@@ -7,6 +7,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh import looks
 from abdoh_core.layout import LayoutStore
 from abdoh_core.layout_words import AskFirstError, LayoutError, LayoutWords, Place
 
@@ -57,6 +58,12 @@ PLACES = (
            ("instructions", "Your instructions for Abdoh")), hide=False),
     Place("modes", "the Modes page", (("modes", "Your modes"), ("screens", "Your screens")),
           fixed=frozenset({"modes"})),
+    Place(looks.PLACE, "the look", (), hide=False,
+          options={"colours": tuple((name, look[0]) for name, look in looks.LOOKS.items()),
+                   "corners": looks.CORNERS, "text": looks.TEXT},
+          own_colour="colours", steps=("corners", "text"),
+          usual={"corners": "soft", "text": "normal"},
+          words=("look", "looks", "colours", "colors", "appearance")),
     Place("memory", "the Memory page",
           (("facts", "What Abdoh remembers"), ("conversations", "Conversations")), hide=False),
 )  # fmt: skip

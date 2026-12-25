@@ -389,6 +389,7 @@ const Bridge = (() => {
     };
     return {
       demo: true,
+      frame_colour: async () => true,
       layout_reset: async () => { demoLayout = { turn: demoLayout.turn + 1, places: {} }; return demoLayout; },
       layout_save: async (place, value) => {
         const { [place]: _, ...rest } = demoLayout.places;

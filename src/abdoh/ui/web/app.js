@@ -1254,7 +1254,7 @@ function customizeSidebar() {
     more, changed: arrangeSidebar,
   };
   const leave = () => { if (Arrange.hidden("sidebar").has(App.current)) showPage("home"); };
-  if (window.innerWidth <= 900) {  // the sidebar is only icons wide
+  if (!$(".brand b").offsetWidth) {  // the sidebar is only icons wide
     const body = el("div");
     const dialog = openModal({ title: "Customize", body, onClose: () => { Arrange.stop(); leave(); } });
     Arrange.start({ ...opts, into: body, done: () => dialog.close() });
@@ -1329,6 +1329,8 @@ function reveal(node) {
   part.removeAttribute("data-away");
 }
 
+window.Customizing = { can: (page) => !!Customize[page] && pageLists(page).length > 0 };
+
 function customizePage(page) {
   const spec = Customize[page];
   const content = $(`#page-${page} .content`);
@@ -1400,6 +1402,8 @@ function customizeHome() {
 /* Your layout changed by voice or in another window: what shows it is drawn again. */
 function layoutChanged(view) {
   if (!Arrange.changed(view)) return;
+  window.Studio.wear();
+  window.Studio.redraw();
   arrangeSidebar();
   arrangeHome();
   if (Customize[App.current]) { Customize[App.current].draw(); pageTools(App.current); }
@@ -1603,7 +1607,7 @@ function bindHome() {
   $("#banner-close").addEventListener("click", () => hideBanner());
   $$(".nav button").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
   $("#side-customize").prepend(el("span", { html: Arrange.icon("arrange"), style: "display:contents" }));
-  $("#side-customize").addEventListener("click", customizeSidebar);
+  $("#side-customize").addEventListener("click", () => window.Studio.open());
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && (App.status === "Thinking..." || App.status === "Speaking")) call("stop_speaking");
   });
@@ -1680,6 +1684,7 @@ async function start() {
   const initialTheme = params.get("theme") || (App.settings && App.settings.theme) || store("abdoh.theme") || "system";
   applyTheme(initialTheme);
   if (!params.get("theme") && App.settings && App.settings.theme) store("abdoh.theme", App.settings.theme);
+  window.Studio.wear();
   const state = boot.state || {};
   (state.history || []).forEach(addHistory);
   watchShown = state.watching || [];

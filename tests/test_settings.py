@@ -230,7 +230,7 @@ def test_theme_setting_persists_and_validates(tmp_path):
 
 
 def test_is_dark_theme():
-    from abdoh.ui.app import is_dark_theme
+    from abdoh_core.webview_util import is_dark_theme
 
     assert is_dark_theme("dark", read=lambda *_: 1) is True
     assert is_dark_theme("light", read=lambda *_: 0) is False

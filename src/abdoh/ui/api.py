@@ -17,7 +17,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
-from abdoh import __version__, conversations
+from abdoh import __version__, conversations, looks
 from abdoh.commands.registry import CommandsFileError
 from abdoh.commands.store import TEMPLATES, CommandsStore
 from abdoh.config import Config, load_config
@@ -339,6 +339,13 @@ class AppApi:
         store = self._layout()
         store.save(str(place or ""), value)
         return store.view()
+
+    def frame_colour(self, colour) -> bool:
+        """The page wears another look: the title bar gets its frame's colour."""
+        if not looks.COLOUR.fullmatch(str(colour or "")) or not hasattr(self._window, "set_frame"):
+            return False
+        self._window.set_frame(str(colour))
+        return True
 
     def layout_reset(self, place="") -> dict:
         """One place as usual again, or everything."""

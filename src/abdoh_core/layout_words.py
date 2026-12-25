@@ -8,6 +8,8 @@ An AI writes one line, `LayoutWords.do` changes the app's `LayoutStore` and says
     hide | sidebar | Lamps                      (or show)
     reset | sidebar                             (reset | everything asks first)
     start | sidebar | Connectors                (an option of a place: which page opens first)
+    colours | look | Ocean                      (or #3a6cf0, where a place takes a colour)
+    text | look | up                            (or down: one step of an option that has steps)
     undo
     hidden                                      (what's hidden, said in words)
 """
@@ -21,6 +23,7 @@ from dataclasses import dataclass, field
 
 from abdoh_core.layout import LayoutStore, in_zones
 
+COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
 EVERYTHING = ("everything", "all", "whole window", "window")
 
 
@@ -44,6 +47,9 @@ class Place:
     zones: dict[str, tuple[str, ...]] = field(default_factory=dict)  # sides, with their usual names
     menu: str = ""  # the side that hiding moves to
     options: dict[str, tuple[tuple[str, str], ...]] = field(default_factory=dict)  # name: choices
+    own_colour: str = ""  # the option that takes any colour too (kept as "own")
+    steps: tuple[str, ...] = ()  # options whose choices go from less to more: up, down
+    usual: dict[str, str] = field(default_factory=dict)  # what such an option is by itself
     words: tuple[str, ...] = ()  # other names of the place
 
     def names(self) -> list[str]:
@@ -171,11 +177,25 @@ class LayoutWords:
         place = self._place(where)
         if place is None or option not in place.options:
             raise LayoutError("I can't arrange it like that.")
-        found = _find(value, place.options[option])
+        now = self.store.place(place.id)
+        options = now.get("options", {})
+        choices = place.options[option]
+        new = {}
+        if option == place.own_colour and COLOUR.fullmatch(value):
+            found, new = "own", {"own": value.lower()}
+        elif option in place.steps and value.lower() in ("up", "down"):
+            names = [name for name, _ in choices]
+            usual = place.usual.get(option, names[0])
+            now_is = options[option] if options.get(option) in names else usual
+            at = names.index(now_is) + (1 if value.lower() == "up" else -1)
+            if not 0 <= at < len(names):
+                raise LayoutError(f"That's as far as it goes: {dict(choices)[now_is]}.")
+            found = names[at]
+        else:
+            found = _find(value, choices)
         if found is None:
             raise LayoutError(f"I can't do that with {value or 'nothing'}.")
-        now = self.store.place(place.id)
-        self.store.save(place.id, {**now, "options": {**now.get("options", {}), option: found}})
+        self.store.save(place.id, {**now, "options": {**options, option: found, **new}})
         return ""
 
     def _hide(self, place: Place, name: str, hidden: bool) -> str:
@@ -258,6 +278,11 @@ class LayoutWords:
         rows = []
         for p in self.places():
             things = "the user's own, by name" if p.new_last else ", ".join(n for _, n in p.items)
+            if not p.items and p.options:
+                things = "; ".join(
+                    f"{name} ({', '.join(label for _, label in choices)})"
+                    for name, choices in p.options.items()
+                )
             notes = []
             if p.zones:
                 notes.append("sides: " + ", ".join(z for z in p.zones if z != p.menu))
