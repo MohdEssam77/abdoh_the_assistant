@@ -527,6 +527,35 @@ def test_http_server_tailscale_and_api_wiring(tmp_path):
         voice.close()
 
 
+def test_a_taken_port_is_never_shared_and_says_so(tmp_path):
+    """Windows would let two copies of Codoh share it, and a phone could reach the wrong one."""
+
+    def codoh(name, port):
+        cfg = CodohConfig(app_dir=tmp_path / name)
+        cfg.phone_port = port
+        return CodohPhoneServer(cfg, FakeManager(tmp_path), tailscale=_fake_tailscale())
+
+    first = codoh("one", 0)
+    first.start()
+    second = codoh("two", first.port)
+    try:
+        with pytest.raises(OSError):
+            second.start()
+        assert not second.running
+        assert f"port {first.port} is taken" in second.state()["error"]
+        first.stop()
+        for _ in range(3):  # free again at once, also when it's turned off and on
+            second.start()
+            assert second.running and second.state()["error"] == ""
+            url = f"http://127.0.0.1:{second.port}/manifest.webmanifest"
+            with urllib.request.urlopen(url, timeout=5) as got:
+                assert got.status == 200
+            second.stop()
+    finally:
+        first.stop()
+        second.stop()
+
+
 def test_static_assets_and_icons_served(tmp_path):
     project = tmp_path / "repo"
     project.mkdir()

@@ -16,6 +16,7 @@ import re
 import socket
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +34,7 @@ HOST = "127.0.0.1"
 MAX_JSON = 64 * 1024
 MAX_VOICE = 60 * 16000 * 2  # a minute of 16 kHz 16-bit audio
 CHUNK = 256 * 1024
+LINGER = 2.0  # seconds a refused upload still comes in, so that its answer arrives
 PACK_FROM = 1024  # bytes: a smaller answer is one packet anyway
 PACK_LEVEL = 4  # nearly as small as the slowest level, in a third of its time
 PACKS = ("text/", "application/json", "application/manifest+json", "image/svg+xml")
@@ -407,8 +409,8 @@ def make_handler(
                 self._stream(streams[route], length)
                 return
             if length < 0 or length > max_body:
-                self.close_connection = True
                 self._send(error(413, "That's too big."), method)
+                self._let_go(length)
                 return
             body = self.rfile.read(length) if length else b""
             headers = {k.lower(): v for k, v in self.headers.items()}
@@ -427,13 +429,31 @@ def make_handler(
             except Exception:
                 log.exception("A streamed request from the phone failed")
                 response = error(500, "Something went wrong on your computer.")
+            left = length - reader.count
             if response.status != 200:
-                left = length - reader.count
                 if response.status != 401 and 0 < left <= max_drain:
                     while left > 0 and (piece := self.rfile.read(min(CHUNK, left))):
                         left -= len(piece)
                 self.close_connection = True
             self._send(response, "POST")
+            if response.status != 200:
+                self._let_go(left)
+
+        def _let_go(self, left: int) -> None:
+            """It's answered, but `left` bytes of the request weren't read (below 0: nobody knows
+            how many). Closing on them would throw the answer away before it's read, so they come
+            in first, looked at by nobody and only for a moment."""
+            self.close_connection = True
+            end = time.monotonic() + LINGER
+            try:
+                while left and (wait := end - time.monotonic()) > 0:
+                    self.connection.settimeout(wait)
+                    piece = self.rfile.read1(min(CHUNK, left) if left > 0 else CHUNK)
+                    if not piece:
+                        return
+                    left -= len(piece) if left > 0 else 0
+            except OSError:
+                pass  # it hung up, or the moment is over
 
         def _send(self, response: Response, method: str) -> None:
             self.send_response(response.status)
@@ -474,6 +494,7 @@ def make_handler(
 
 
 class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = sys.platform != "win32"  # Windows would share a port someone listens on
     request_queue_size = 128  # connections that may wait while the computer is busy (not 5)
     daemon_threads = True
     logger = log
