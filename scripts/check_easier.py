@@ -685,7 +685,44 @@ async def check_messages(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
+async def check_own_keys(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Keys for a command and a mode: from Save on, shown on the card and in the list."""
+    found: list[str] = []
+    async with gate:
+        for kind, keys, shown in (("command", "Control+Alt+j", "CtrlAltJ"),
+                                  ("mode", "Control+Alt+w", "CtrlAltW")):  # fmt: skip
+            url = f"{at['abdoh']}?demo&page={kind}s"
+            context, page = await fresh(browser, url, found, "Abdoh")
+            cards = page.locator(f"#{'cmd' if kind == 'command' else 'mode'}-list .cmd")
+            name = await cards.first.locator(".cmd-name").inner_text()
+            card = cards.filter(has=page.get_by_text(name, exact=True))
+            await card.locator(".cmd-name").click()
+            field = page.locator(".modal .keys-field")
+            await field.get_by_role("button", name="Change the keys").click()
+            await page.keyboard.press("Control+k")
+            await field.get_by_role("button", name="Leave it").click()  # Ctrl+K is the search's
+            await field.get_by_role("button", name="Change the keys").click()
+            await page.keyboard.press(keys)
+            await field.locator(".keys").wait_for()
+            if await page.evaluate("Keys.everywhere().length") != 2:
+                found.append(f"Keys for a {kind}: kept before Save")
+            await page.locator(".modal .btn", has_text="Save").last.click()
+            await card.locator(".keys").wait_for()
+            if (got := await card.locator(".keys").inner_text()).replace("\n", "") != shown:
+                found.append(f"Keys for a {kind}: its card shows {got!r}")
+            await page.evaluate("showPage('settings')")
+            row = page.locator(f".keys-list [data-keys='{kind}:{name}']")
+            await row.wait_for(state="attached")
+            await page.evaluate("showSetting('Shortcuts')")
+            await row.locator(".keys-x").click()
+            if "No keys" not in await row.inner_text():
+                found.append(f"Keys for a {kind}: the list can't take them away")
+            await context.close()
+    return found
+
+
 CHECKS = [
+    check_own_keys,
     check_messages,
     check_describe,
     check_everything,

@@ -31,14 +31,18 @@ const Bridge = (() => {
     const demoKeys = { own: {}, everywhere: [{ id: "talk", group: "In every app", label: "Talk to Abdoh, or stop it", keys: ["ctrl+alt+space"], usual: ["ctrl+alt+space"] },
       { id: "quick", group: "In every app", label: "Type to Abdoh, over any app", keys: [], usual: [], suggest: "ctrl+shift+space" }] };
     const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
-    const demoShortcut = (id, keys, sure) => {  // as abdoh_core/shortcuts.py, in short
-      const all = [...demoKeys.everywhere, ...Keys.list()], one = all.find((s) => s.id === id), wanted = keys === null ? one.usual : [keys].filter(Boolean);
+    const demoShortcut = (id, keys, sure, fresh) => {  // as abdoh_core/shortcuts.py, in short
+      const [kind, name] = id.split(":"), all = [...demoKeys.everywhere, ...Keys.list()];
+      const one = all.find((s) => s.id === id) || { id, group: `Your ${kind}s`, label: kind === "mode" ? `${name} mode` : name, keys: [], usual: [] }, wanted = keys === null ? one.usual : [keys].filter(Boolean);
       if (/^ctrl\+[cvxaz]$/.test(keys || "")) return { ok: false, error: `${Keys.words(keys)} is for text: copy, paste, undo.` };
       const other = all.find((s) => s.id !== id && (s.group === "Settings") === (one.group === "Settings") && keysOf(s).some((k) => wanted.includes(k)));
       if (other && !sure) return { ok: false, ask: `${Keys.words(wanted[0])} is “${other.label}”. Use it for this instead?` };
+      if (fresh) return { ok: true };
       if (other) demoKeys.own[other.id] = "";
+      if (name && !all.includes(one)) demoKeys.everywhere.push(one);
       if (keys === null) delete demoKeys.own[id]; else demoKeys.own[id] = keys;
       for (const s of demoKeys.everywhere) s.keys = keysOf(s);
+      demoKeys.everywhere = demoKeys.everywhere.filter((s) => !s.id.includes(":") || s.keys.length);
       return { ok: true, own: { ...demoKeys.own }, everywhere: demoKeys.everywhere };
     };
     let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
@@ -417,9 +421,9 @@ const Bridge = (() => {
         push("layout", demoLayout);
         return demoLayout;
       },
-      shortcut_set: async (id, keys, sure) => {
-        const got = demoShortcut(id, keys, sure);
-        if (got.ok) push("shortcuts", got);
+      shortcut_set: async (id, keys, sure, fresh) => {
+        const got = demoShortcut(id, keys, sure, fresh);
+        if (got.ok && !fresh) push("shortcuts", got);
         return got;
       },
       shortcuts_rest: async () => true,

@@ -1500,6 +1500,14 @@ sign: Ctrl+Alt+Q is @ there. By voice: "change the shortcut for the terminal to 
 shortcut for the side panel?", "undo that". Only what you changed is kept, in `shortcuts.json` beside
 the settings (the hotkey to talk stays in `config.yaml`).
 
+### Keys for a command or a mode
+
+In the editor of a command or a mode, **Keys** → **Set keys**, press them, and **Save**. They work in every app,
+and pressing the keys of the mode that's on switches it off. They're shown on the cards and in Settings →
+**Shortcuts**, and by voice: "put Work mode on Ctrl+Alt+W". A command that needs your words, like "search youtube
+for {query}", can't have keys. They're kept in `shortcuts.json`, so older versions still read your commands and
+modes.
+
 ### Backup
 
 Settings → General → **Backup** in both apps puts what you set up in one file: **Save…**, tick what

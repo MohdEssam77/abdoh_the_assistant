@@ -1088,6 +1088,23 @@ FEATURES: list[dict] = [
         "tips": ["Say it again works with voice replies off too."],
     },
     {
+        "id": "own-keys",
+        "section": "abdoh",
+        "title": "Keys for your commands and modes",
+        "icon": "keyboard",
+        "line": "Ctrl+Alt+W for work, in any app.",
+        "what": "Give a command or a mode keys of its own. They work in every app, also while Abdoh's "
+        "window is closed. The keys of the mode that's on switch it off again.",
+        "say": ["Put Work mode on Ctrl+Alt+W"],
+        "steps": [
+            "Open a command or a mode.",
+            "At Keys, press Set keys and then the keys you want.",
+            "Press Save.",
+        ],
+        "where": {"page": "modes", "label": "Modes"},
+        "tips": ["All of them are listed in Settings → Shortcuts."],
+    },
+    {
         "id": "ctrl-k",
         "section": "abdoh",
         "title": "Find anything with Ctrl+K",

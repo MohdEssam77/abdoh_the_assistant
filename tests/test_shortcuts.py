@@ -2,6 +2,7 @@
 
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -248,3 +249,86 @@ def test_the_hotkey_by_voice_says_when_another_app_has_it(tmp_path):
     assert daemon.change_setting("hotkey", "Ctrl + Alt + J")["ok"]
     assert daemon.cfg.hotkey == "ctrl+alt+j" == tried[-1]
     assert not daemon.change_setting("hotkey", "ctrl+c")["ok"]
+
+
+# ----- keys for your commands and modes (story 360) -----
+
+
+@pytest.fixture
+def yours(tmp_path):
+    """The app's page with one command and one mode, and what Windows would have as hotkeys."""
+    from abdoh.config import Config
+    from abdoh.events import Bus
+    from abdoh.shortcuts import book
+    from abdoh.ui.api import AppApi, UiState
+
+    cfg, now = Config(app_dir=tmp_path), {}
+
+    def listen(changed):
+        now.clear()
+        now.update({**mine.everywhere(), **changed})
+        return {}
+
+    mine = book(cfg, listen)
+    api = AppApi(Bus(), UiState(), cfg)
+    api._attach(SimpleNamespace(shortcuts=mine, hotkeys=None))
+    say = [{"type": "say", "value": "x"}]
+    assert api.save_command({"name": "Work", "triggers": ["work"], "actions": say})["ok"]
+    assert api.save_command({"name": "Find", "triggers": ["find {x}"], "actions": say})["ok"]
+    assert api.save_mode({"name": "Movie", "settings": {"volume": 40}})["ok"]
+    return SimpleNamespace(api=api, book=mine, now=now, say=say)
+
+
+def test_a_command_and_a_mode_have_keys_that_go_along_with_the_name(yours):
+    api, now = yours.api, yours.now
+    assert api.shortcut_set("command:Work", "ctrl+alt+w")["ok"]
+    assert "used" not in str(api.shortcut_set("mode:Movie", "ctrl+alt+w").get("error", ""))
+    assert "“Work”" in api.shortcut_set("mode:Movie", "ctrl+alt+w")["ask"]
+    assert api.shortcut_set("mode:Movie", "ctrl+alt+m")["ok"]
+    assert now["command:Work"] == "ctrl+alt+w" and now["mode:Movie"] == "ctrl+alt+m"
+    api.save_command({"name": "Office", "triggers": ["work"], "actions": yours.say}, "Work")
+    api.save_mode({"name": "Film", "settings": {"volume": 40}}, "Movie")
+    assert now["command:Office"] == "ctrl+alt+w" and now["mode:Film"] == "ctrl+alt+m"
+    assert "command:Work" not in now
+    gone = api.delete_command("Office")
+    assert "command:Office" not in now
+    api.undelete(gone["undo"])
+    assert now["command:Office"] == "ctrl+alt+w"
+    labels = {s["id"]: s["label"] for s in yours.book.view()["everywhere"]}
+    assert labels["command:Office"] == "Office" and labels["mode:Film"] == "Film mode"
+    assert api.shortcut_set("mode:Film", "")["ok"] and not now["mode:Film"]
+    assert yours.book.store.own() == {"command:Office": "ctrl+alt+w"}
+
+
+def test_keys_for_one_thats_still_being_written_are_only_checked(yours):
+    api = yours.api
+    assert api.shortcut_set("command:New", "ctrl+alt+n", False, True) == {"ok": True}
+    assert "ask" in api.shortcut_set("mode:", "ctrl+k", False, True)
+    assert "error" in api.shortcut_set("command:Work", "ctrl+c", False, True)
+    assert yours.book.store.own() == {}
+    assert not api.shortcut_set("command:New", "ctrl+alt+n")["ok"]  # not there
+    assert not api.shortcut_set("command:Find", "ctrl+alt+f")["ok"]  # it needs your words
+
+
+def test_yours_by_voice_and_not_in_what_the_ai_always_gets(yours):
+    assert "Work" not in yours.book.for_ai()
+    assert yours.book.do("movie mode | ctrl+alt+m") == ("done", "Movie mode: Ctrl+Alt+M.")
+    assert yours.now["mode:Movie"] == "ctrl+alt+m"
+    assert yours.book.do("movie mode | none") == ("done", "Movie mode: no keys now.")
+
+
+def test_pressing_them_runs_it_and_the_same_keys_switch_the_mode_off():
+    from abdoh.daemon import Daemon
+
+    asked = []
+    daemon = SimpleNamespace(
+        bus=SimpleNamespace(request=lambda *what: asked.append(what)),
+        modes=SimpleNamespace(current=None),
+    )
+    Daemon._hotkey_pressed(daemon, "command:Good: morning")
+    Daemon._hotkey_pressed(daemon, "mode:Movie")
+    daemon.modes.current = "Movie"
+    Daemon._hotkey_pressed(daemon, "mode:Movie")
+    Daemon._hotkey_pressed(daemon, "mode:Work")
+    assert asked[0] == ("command", "Good: morning")
+    assert asked[1:] == [("mode", "Movie"), ("mode", ""), ("mode", "Work")]

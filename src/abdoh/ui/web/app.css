@@ -1546,3 +1546,5 @@ body.customizing .card-body { pointer-events: none; opacity: 0.8; }
 .msg-bar .icon-btn svg { width: 15px; height: 15px; }
 .msg-bar .icon-btn:hover, .msg-bar .icon-btn:focus-visible { color: var(--text); }
 @media (max-width: 800px) { .msg.you .msg-bar { flex-wrap: wrap; width: 58px; margin: -12px 0; } }
+.modal .keys-field { align-items: flex-start; }
+.modal .keys-line { justify-content: flex-start; }

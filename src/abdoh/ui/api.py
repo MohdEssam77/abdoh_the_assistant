@@ -362,10 +362,15 @@ class AppApi:
 
         return book(self._config())
 
-    def shortcut_set(self, name, keys=None, sure=False) -> dict:
-        """New keys for one ("": none, None: the usual). See ShortcutBook.set."""
-        keys = None if keys is None else str(keys)
-        return self._shortcuts().set(str(name or ""), keys, bool(sure))
+    def shortcut_set(self, name, keys=None, sure=False, new=False) -> dict:
+        """New keys for one ("": none, None: the usual). See ShortcutBook.set. `new`: only
+        whether a command or mode that's still being written can have them."""
+        from abdoh import shortcuts
+
+        name, keys = str(name or ""), None if keys is None else str(keys)
+        what, _, called = name.partition(":")
+        one = {"command": shortcuts.command, "mode": shortcuts.mode}.get(what) if new else None
+        return self._shortcuts().set(name, keys, bool(sure), one(called) if one else None)
 
     def shortcuts_rest(self, on) -> None:
         """The page waits for new keys: Abdoh's hotkeys rest until it has them (15 s at most)."""
@@ -432,8 +437,19 @@ class AppApi:
         return store.view()
 
     def _renamed(self, place: str, old, new: str) -> None:
+        """A command, mode or role was saved, maybe under a new name: its place and its keys go
+        along."""
         if old:
             self._layout().rename(place, str(old), new)
+        self._keys_of(place, str(old or new), new)
+
+    def _keys_of(self, place: str, old: str = "", new: str = "") -> None:
+        """What has keys changed: only what's there now has its keys in Windows."""
+        kind = {"list.commands": "command:", "list.modes": "mode:"}.get(place)
+        if kind:
+            book = self._shortcuts()
+            book.store.rename(kind + old, kind + new)
+            book.refresh()
 
     def events(self, wait: float = 0) -> list:
         """What happened since the last call, as [kind, value] pairs. When nothing did, it
@@ -674,13 +690,16 @@ class AppApi:
 
     def delete_command(self, name) -> dict:
         try:
-            undo = self._delete_from(
-                self._store(), str(name), lambda: self._bus.request("commands_changed")
-            )
+            undo = self._delete_from(self._store(), str(name), self._commands_back)
         except CommandsFileError as e:
             return {"ok": False, "error": str(e)}
+        self._keys_of("list.commands")
         self._bus.request("commands_changed")
         return {"ok": True, "undo": undo}
+
+    def _commands_back(self) -> None:
+        self._keys_of("list.commands")
+        self._bus.request("commands_changed")
 
     # ----- undo after deleting (ABDOH_EPIC_27.md) -----
 
@@ -1010,9 +1029,12 @@ class AppApi:
         from abdoh.modes.model import ModesFileError
 
         try:
-            undo = self._delete_from(self._modes_store(), str(name))
+            undo = self._delete_from(
+                self._modes_store(), str(name), lambda: self._keys_of("list.modes")
+            )
         except ModesFileError as e:
             return {"ok": False, "error": str(e)}
+        self._keys_of("list.modes")
         return {"ok": True, "undo": undo}
 
     def activate_mode(self, name) -> None:

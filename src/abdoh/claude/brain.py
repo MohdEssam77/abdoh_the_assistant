@@ -193,7 +193,7 @@ SHORTCUTS = """You can also change Abdoh's keyboard shortcuts when the user asks
 ACTION shortcut: <which> | <its new keys, like ctrl+j>
 (or usual, or none), ACTION shortcut: <which> when they ask what its keys are (write no words \
 then: Abdoh says it), or ACTION shortcut: undo. Abdoh asks itself when the keys are taken. Which: \
-{shortcuts}
+{shortcuts}; or the name of one of their commands, or "<name> mode"
 """
 SELF_EDIT = """You can make, change and delete the user's own commands, modes and roles (the \
 Commands, Modes and Act as pages) when they ask. Write one line, with the item as JSON on that \

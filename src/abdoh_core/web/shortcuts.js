@@ -95,10 +95,10 @@ const Shortcuts = (() => {
   }
 
   /* One of the app's shortcuts. */
-  const of = (id) => Keys.everywhere().find((s) => s.id === id) || Keys.list().find((s) => s.id === id);
+  const of = (id) => Keys.everywhere().find((s) => s.id === id) || Keys.list().find((s) => s.id === id) || { keys: [], usual: [] };
   function one(id) {
     return field({
-      label: of(id).label, keys: () => of(id).keys, usual: () => of(id).usual, suggest: of(id).suggest,
+      label: of(id).label, keys: () => of(id).keys, usual: of(id).usual.length || of(id).suggest ? () => of(id).usual : null, suggest: of(id).suggest,
       set: async (keys, sure) => {
         const got = await call("shortcut_set", id, keys, sure);
         if (got && got.ok) { Keys.wear(got); redraw(); }

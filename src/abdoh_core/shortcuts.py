@@ -50,6 +50,7 @@ class Shortcut:
     fixed: bool = False  # can't be changed
     words: tuple[str, ...] = ()  # what else it's called
     suggest: str = ""  # keys to offer when it has none by itself
+    yours: bool = False  # for something you made: only listed once it has keys
 
 
 def pieces(keys: str) -> tuple[list[str], str]:
@@ -174,6 +175,13 @@ class ShortcutStore:
             write_atomic(self.path, text + "\n")
             return own
 
+    def rename(self, old: str, new: str) -> None:
+        """What has those keys is called something else now."""
+        with self._lock:
+            own = self.own()
+            if old != new and old in own:
+                self.save({old: None, new: own[old]})
+
 
 class ShortcutBook:
     """All shortcuts of an app, as they are now, and changing one.
@@ -224,16 +232,19 @@ class ShortcutBook:
             "everywhere": [
                 {"id": s.id, "group": s.group, "label": s.label, "keys": self._keys(s, own),
                  "usual": s.keys, "suggest": s.suggest}
-                for s in self.table() if s.everywhere
+                for s in self.table() if s.everywhere and (not s.yours or s.id in own)
             ],
         }  # fmt: skip
 
-    def set(self, name: str, keys: str | None, sure: bool = False) -> dict:
+    def set(
+        self, name: str, keys: str | None, sure: bool = False, new_one: Shortcut | None = None
+    ) -> dict:
         """New keys for one ("": none, None: the usual). {"ok": True, ...view}, or {"ok": False,
-        "error"}, or {"ok": False, "ask"}: a question, and then again with `sure`."""
+        "error"}, or {"ok": False, "ask"}: a question, and then again with `sure`. `new_one`:
+        only whether something that isn't saved yet can have them."""
         with self._lock:
             table, own = self.table(), self.store.own()
-            one = next((s for s in table if s.id == name), None)
+            one = next((s for s in table if s.id == name), new_one)
             if one is None or one.fixed:
                 return {"ok": False, "error": "That one can't be changed."}
             if keys and one.keys == (plain(keys),):
@@ -257,10 +268,15 @@ class ShortcutBook:
                     ask.append(f"{written(new[0])} then stops working in all other apps.")
             if ask and not sure:
                 return {"ok": False, "ask": " ".join([*ask, "Use it for this instead?"])}
+            if new_one is not None:
+                return {"ok": True}
             changes: dict[str, str | None] = {name: None if keys is None else "".join(new[:1])}
             for s in others:
                 left = [k for k in self._keys(s, own) if k not in new]
                 changes[s.id] = left[0] if left else ""
+            for s in (one, *others):  # yours without keys: like before it had some
+                if s.yours and not changes[s.id]:
+                    changes[s.id] = None
             if error := self._keep(changes, {s.id: s for s in table}, own):
                 return {"ok": False, "error": error}
             return {"ok": True, **self.view()}
@@ -298,6 +314,12 @@ class ShortcutBook:
         if rest := {n: k for n, k in changes.items() if n not in self.kept}:
             self.store.save(rest)
         self.tell()
+
+    def refresh(self) -> None:
+        """What you made changed: a new name, gone, or back. (Their ids have a ":".)"""
+        if any(":" in name for name in self.store.own()):
+            self.listen({})
+            self.tell()
 
     def tell(self) -> None:
         try:
@@ -346,4 +368,4 @@ class ShortcutBook:
 
     def for_ai(self) -> str:
         """What there is to change, in one line; without the keys: they change."""
-        return "; ".join(f"{s.id} ({s.label})" for s in self.table() if not s.fixed)
+        return "; ".join(f"{s.id} ({s.label})" for s in self.table() if not s.fixed and not s.yours)

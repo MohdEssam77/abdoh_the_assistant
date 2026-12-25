@@ -72,6 +72,8 @@ any app: "Type to Abdoh" in the tray's menu, or keys of the user's choice (off u
 the editor. A command's last action can be ask: a question you answer when it runs.
 - Messages on Home have buttons (on the phone: hold one): Copy, Ask again, Edit, Say it again, and \
 in the window Make this a command.
+- A command or a mode can have keys of its own (its editor, Keys) that work in every app; the keys \
+of the mode that's on switch it off.
 - Ctrl+K in the window finds pages, commands, modes, roles, lamps and settings, or asks you. \
 Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
 Settings, General saves what the user set up to one file for another computer, never keys or \

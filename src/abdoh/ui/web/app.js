@@ -1678,6 +1678,36 @@ function shortcutsChanged(view) {
   if (typeof Shortcuts !== "undefined") Shortcuts.redraw();
 }
 
+/* The keys of one of your commands or modes (story 360): shown on its card, and a field for its
+   editor. New ones count from Save on: `keep(name)`. */
+const keysOf = (kind, name) => ((Keys.everywhere().find((s) => s.id === `${kind}:${name}`) || {}).keys || [])[0] || "";
+function keysChip(kind, name) {
+  const keys = keysOf(kind, name);
+  return keys ? el("span", { class: "keys", title: "Works in every app" }, Keys.parts(keys).map((k) => el("kbd", {}, k))) : null;
+}
+function keysField(kind, name, waiting) {
+  const had = name ? keysOf(kind, name) : "";
+  let now = waiting === undefined ? had : waiting;
+  const box = el("div");
+  need("shortcuts.js").then(() => box.append(Shortcuts.field({
+    label: name || "this", keys: () => [now].filter(Boolean),
+    set: async (keys, sure) => {
+      const got = keys ? await call("shortcut_set", `${kind}:${name || ""}`, keys, sure, true) : { ok: true };
+      if (got && got.ok) now = keys || "";
+      return got;
+    },
+  })));
+  return {
+    box, now: () => now,
+    keep: async (saved) => {
+      if (now === had) return;
+      const got = await call("shortcut_set", `${kind}:${saved}`, now, true);
+      if (got && got.ok) shortcutsChanged(got);
+      else if (got) toast(`Saved, but without the keys: ${got.error}`, true);
+    },
+  };
+}
+
 /* While the phone uses this computer's mouse and keyboard: a banner with Stop, so someone at
    the computer knows. */
 function setRemote(value) {

@@ -57,7 +57,7 @@
     const node = el("div", { class: on ? "cmd on" : "cmd", tabindex: "0", role: "button", title: "Edit" },
       el("div", { class: "cmd-head" },
         el("span", { class: "cmd-icon", html: svg(mode.icon || "sparkles") }),
-        el("span", { class: "cmd-name" }, mode.name),
+        el("span", { class: "cmd-name" }, mode.name), keysChip("mode", mode.name),
         on ? el("span", { class: "tag good" }, "On") : null,
         el("button", { class: on ? "btn small" : "btn small primary", onclick: (e) => { e.stopPropagation(); on ? endMode() : tryMode(mode); } },
           on ? "Turn off" : "Turn on")),
@@ -244,12 +244,13 @@
     const when = schedulePicker(start.schedule);
     const actions = actionRows(start.actions || [], true);
     const exits = actionRows(start.exit_actions || [], true);
+    const keys = keysField("mode", editing, (draft || {}).keys);
     const error = el("p", { class: "error-text", hidden: true });
     const setRow = (label, control) => el("div", { class: "set-row" }, el("b", {}, label), el("div", { class: "set-control" }, control));
 
     const body = el("div", {},
       describeBox({ kind: "mode", placeholder: "Say it in your words: only the TV, lights warm and low, and start Netflix", now: () => read(), ...draft,
-        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left }); } }),
+        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left, keys: keys.now() }); } }),
       el("div", { class: "field" }, el("label", {}, "Name"), name),
       el("div", { class: "field" }, el("label", {}, "Icon"), icons),
       el("div", { class: "field" }, el("label", {}, "Say"), phrases.box,
@@ -273,6 +274,8 @@
       el("div", { class: "field" }, el("label", {}, "Switch it on by itself"), when.node,
         el("small", {}, "Abdoh switches this mode on at that time (while it's running).")),
       el("div", { class: "field" }, el("label", {}, "When the mode ends"), exits.box),
+      el("div", { class: "field" }, el("label", {}, "Keys"), keys.box,
+        el("small", {}, "Press them in any app to switch it on, and again to switch it off.")),
       error);
 
     const read = () => {
@@ -299,6 +302,7 @@
       if (!result) return;
       if (!result.ok) { error.textContent = result.error; error.hidden = false; return; }
       dialog.close();
+      await keys.keep(result.mode.name);
       await load();
       if (andTry) tryMode(result.mode);
       else toast(`Saved. Now say: “${result.mode.name.toLowerCase()} mode”`);
@@ -392,7 +396,7 @@
     },
     event(kind) {
       if (!$("#page-modes").classList.contains("active")) return;
-      if (kind === "mode") render();
+      if (kind === "mode" || kind === "shortcuts") render();
       else if (kind === "modes") load();  // Abdoh changed one when you asked
     },
   });

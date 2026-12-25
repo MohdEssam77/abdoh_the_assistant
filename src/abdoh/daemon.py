@@ -2809,6 +2809,12 @@ class Daemon:
             self.push_to_talk()
         elif name == "quick":
             self.bus.emit("quick")  # the window shows it at once, while the key still counts
+        elif name.startswith("command:"):
+            self.bus.request("command", name.removeprefix("command:"))
+        elif name.startswith("mode:"):  # the keys of the mode that's on: back to normal
+            mode = name.removeprefix("mode:")
+            on = getattr(self.modes, "current", None) or ""
+            self.bus.request("mode", "" if on.casefold() == mode.casefold() else mode)
 
     def push_to_talk(self) -> None:
         """The hotkey: stop a reply that's being spoken, otherwise listen for one request."""
@@ -5499,6 +5505,7 @@ class Daemon:
                 if configure:
                     configure(rate=self._speech_rate())
         self.bus.emit(f"{kind}s", None)  # "commands", "modes", "roles"
+        self.shortcuts.refresh()  # one that's gone has no keys in Windows any more
 
     def _listening_changed(self, on: bool) -> None:
         self._show_listening()
