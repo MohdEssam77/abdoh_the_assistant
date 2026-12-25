@@ -151,7 +151,7 @@
       "--cx-brand": brand(t), "--pc-brand": brand(t), "--pc-brand-solid": t.brand[0],
       "--cx-code-bg": t.code, "--pc-code": t.dark ? t.code : t.panel2,
       "--tk-k": t.tokens[0], "--tk-s": t.tokens[1], "--tk-n": t.tokens[2],
-      "--you": t.dark ? t.panel2 : t.brand[0], "--you-text": t.dark ? t.text : "#ffffff",
+      "--you": mix(t.panel, t.accent, 0.14), "--you-text": t.text,
     });
     return out;
   }
