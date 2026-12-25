@@ -58,7 +58,8 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 UI_WEB_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 SHARED_DIR = SHARED_WEB_DIR
 # the window's scripts, for the phone
-SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "looks.js")
+SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "timerange.js",
+          "looks.js")  # fmt: skip
 _MEDIA = re.compile(r"/media/([0-9a-f]{32})")
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when

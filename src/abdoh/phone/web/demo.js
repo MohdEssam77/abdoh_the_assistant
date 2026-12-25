@@ -113,6 +113,7 @@
       b("voice_interrupts", "Stop when I start talking", true, "Abdoh goes quiet as soon as it hears you."),
       c("voice_interrupt_sensitivity", "How easily your voice stops Abdoh", "medium", [["low", "Low"], ["medium", "Medium"], ["high", "High"]], "Higher reacts sooner; lower is for loud rooms."),
       b("duck_others", "Lower other sounds while I talk to Abdoh", true, "Music and videos go quieter while Abdoh listens and answers.")] },
+    { title: "General", settings: [{ key: "quiet_hours", label: "Quiet hours", help: "Routine news waits until they're over. Urgent news still comes through.", kind: "hours", value: "23:00-07:30", on: true, choices: [] }] },
     { title: "Memory", settings: [b("memory", "Remember things about me", true, "Abdoh remembers what you tell it."), n("conversation_days", "How long conversations are kept", 7, 1, 30, 1, "days"), b("day_summaries", "A summary of each day", true, "When a day is over, the AI sums it up, so Abdoh remembers it much longer.")] },
   ];
 

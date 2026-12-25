@@ -3468,7 +3468,7 @@ class Daemon:
             self._notifier = Notifier(
                 is_away=self._presence_now().away, say_later=self.say_later,
                 to_phones=self._routine_to_phones, show_card=self._routine_card,
-                quiet_hours=lambda: self.cfg.quiet_hours,
+                quiet_hours=lambda: self.cfg.quiet_hours if self.cfg.quiet_hours_on else "",
                 allow_phone=lambda: self.cfg.routines_to_phone,
                 voice_on=lambda: self.voice_enabled, folder=self.cfg.app_dir,
             )  # fmt: skip

@@ -1993,14 +1993,16 @@ async function showSettings() {
 }
 
 function settingRow(s) {
-  const save = async (value, undo) => {
+  const save = async (value, undo, key = s.key) => {
     try {
-      const result = await api("POST", "/api/settings", { key: s.key, value });
-      if (!result.ok) { toast(result.error || "That can't be changed."); undo(); return; }
+      const result = await api("POST", "/api/settings", { key, value });
+      if (!result.ok) { toast(result.error || "That can't be changed."); undo(); return false; }
       toast(result.restart ? `${result.text} · after a restart` : result.text);
+      return true;
     } catch (error) {
       toast(error.shown ? error.message : "Can't reach your computer right now.");
       undo();
+      return false;
     }
   };
   let control;
@@ -2012,6 +2014,9 @@ function settingRow(s) {
       s.choices.map(([value, name]) => el("option", { value, selected: value === s.value }, name)));
     const was = s.value;
     control.addEventListener("change", () => save(control.value, () => { control.value = was; }));
+  } else if (s.kind === "hours") {
+    control = TimeRange.control({ label: s.label, on: s.on, hours: s.value, input: "prefs-time",
+      save: ({ on, hours }) => save(hours || on, () => {}, hours ? s.key : `${s.key}_on`) });
   } else {
     const shown = el("span", { class: "prefs-value" });
     const show = (v) => {
@@ -2024,7 +2029,7 @@ function settingRow(s) {
     slider.addEventListener("change", () => save(Number(slider.value), () => { slider.value = was; show(was); }));
     control = el("div", { class: "prefs-number" }, slider, shown);
   }
-  const wide = s.kind === "number";
+  const wide = s.kind === "number" || s.kind === "hours";
   return el("div", { class: `prefs-row${wide ? " stacked" : ""}` },
     el("span", { class: "prefs-label" }, el("b", {}, s.label), s.help ? el("small", {}, s.help) : null), control);
 }

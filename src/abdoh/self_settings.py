@@ -17,6 +17,7 @@ import json
 from dataclasses import dataclass, fields
 
 from abdoh.config import ClaudeConfig, Config
+from abdoh_core.quiet import quiet_range
 
 
 class SettingError(ValueError):
@@ -29,7 +30,7 @@ class Knob:
     label: str  # as the window's row calls it
     section: str  # the window's card ("Voice", "Conversation"...)
     help: str
-    kind: str  # "bool", "number" or "choice"
+    kind: str  # "bool", "number", "choice" or "hours" ("23:00-07:30")
     choices: tuple[tuple[str, str], ...] = ()  # (value, what it's called)
     low: float = 0
     high: float = 0
@@ -61,6 +62,7 @@ def _voices():
 
 _ENGLISH, _GERMAN = _voices()
 
+QUIET_HELP = "Routine news waits until they're over. Urgent news still comes through."
 KNOBS: tuple[Knob, ...] = (
     Knob("tts_rate", "Speed", "Voice", "How fast Abdoh talks.", "number", low=120, high=260,
          step=5, unit="words a minute"),
@@ -148,6 +150,8 @@ KNOBS: tuple[Knob, ...] = (
          "When one AI account hits its limit, continue with the next connected AI.", "bool"),
     Knob("use_gpu", "Use graphics card for speech", "General",
          "Run local speech recognition on your NVIDIA GPU when available.", "bool", restart=True),
+    Knob("quiet_hours_on", "Quiet hours", "General", QUIET_HELP, "bool"),
+    Knob("quiet_hours", "Quiet hours", "General", QUIET_HELP, "hours"),
     Knob("reminders_to_phone", "Reminders on my phone too", "General",
          "Send laptop reminders and timers to your paired phone too.", "bool"),
     Knob("calendar_heads_up_minutes", "Tell me before events", "General",
@@ -317,6 +321,13 @@ def value_of(knob: Knob, raw, cfg: Config):
         default = current(knob, Config())
         whole = isinstance(default, int) and not isinstance(default, bool)
         return int(round(number)) if whole else round(number, 2)
+    if knob.kind == "hours":
+        if str(raw).strip().lower() in _OFF | {"none", ""}:
+            return ""
+        try:
+            return quiet_range(str(raw).strip().strip("\"'"))
+        except ValueError as e:
+            raise SettingError(f"{knob.label} {e}") from None
     if knob.kind == "text":
         text = str(raw).strip()
         if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
@@ -374,6 +385,8 @@ def parse(arg: str, cfg: Config) -> tuple[Knob, object]:
 
 def changes(knob: Knob, value) -> dict:
     """For save_settings: {"tts_rate": 200} or {"claude": {"listen_after_question": True}}."""
+    if knob.kind == "hours":  # saying the times switches them on; "off" keeps the times
+        return {knob.key: value, f"{knob.key}_on": True} if value else {f"{knob.key}_on": False}
     group, _, name = knob.key.rpartition(".")
     return {"claude": {name: value}} if group == "claude" else {name: value}
 
@@ -384,6 +397,8 @@ def shown(knob: Knob, value) -> str:
         text = "on" if value else "off"
     elif knob.kind == "list":
         text = ", ".join(value) if value else "none"
+    elif knob.kind == "hours":
+        text = value.replace("-", " to ") if value else "off"
     elif knob.kind == "text":
         text = value if value else "none"
     elif knob.kind == "choice":
@@ -404,7 +419,9 @@ def view(cfg: Config) -> list[dict]:
     """The phone's Settings: each section and its settings, with what they are now."""
     out = []
     for section in SECTIONS:
-        knobs = [k for k in KNOBS if k.section == section]
+        # one row for a time range and its switch
+        both = {f"{k.key}_on" for k in KNOBS if k.kind == "hours"}
+        knobs = [k for k in KNOBS if k.section == section and k.key not in both]
         out.append({
             "title": section,
             "settings": [{
@@ -412,6 +429,7 @@ def view(cfg: Config) -> list[dict]:
                 "value": current(k, cfg), "choices": [list(c) for c in k.choices],
                 "low": k.low, "high": k.high, "step": k.step, "unit": k.unit,
                 "restart": k.restart,
+                **({"on": getattr(cfg, f"{k.key}_on")} if k.kind == "hours" else {}),
             } for k in knobs],
         })  # fmt: skip
     return out
@@ -428,6 +446,8 @@ def for_claude(cfg: Config | None = None) -> str:
         elif k.kind == "number":
             unit = f" {k.unit}" if k.unit else ""
             what = f"{_num(k.low)}..{_num(k.high)}{unit}"
+        elif k.kind == "hours":
+            what = "HH:MM-HH:MM, 24 hours (switches them on too)"
         else:
             what = "|".join(value for value, _ in k.choices[:12])
         lines.append(f"{k.key}: {k.label}: {what}")

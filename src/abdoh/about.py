@@ -71,6 +71,8 @@ any app: "Type to Abdoh" in the tray's menu, or keys of the user's choice (off u
 - Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
 Settings, General saves what the user set up to one file for another computer, never keys or \
 sign-ins, and loads it. What's deleted on Abdoh's pages comes back with Undo.
+- Quiet hours (Settings, General; settings quiet_hours_on and quiet_hours): routine news waits, \
+urgent news, timers, reminders and wake-up calls don't. The user picks the times, or off.
 - A yes is any answer that means yes ("sure", "go for it", "تمام"), to every question Abdoh asks.
 - Routines can also be tasks (ACTION routine: task): a whole job on a schedule, like an agent \
 ("every Monday find companies that could buy my app and draft them emails"). Each run, the AI \

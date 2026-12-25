@@ -1869,6 +1869,10 @@ addresses. On an **ask first** site, before anything that would change something
 solution"), it stops and asks: a card with a picture of the page on the Browser page, a
 notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or say "yes" / "no".
 
+**Quiet hours.** Settings → General (or the phone's Settings): a switch, and the two times you like, over
+midnight or in the day. Meanwhile routines keep their normal news; timers, reminders and wake-up calls
+ring as always. By voice: "quiet hours from 11 to 8", "turn off quiet hours" (the times are kept).
+
 **Routines.** "Keep checking my CMS courses for new sheets and deadlines, every 3 hours": a
 routine remembers what it saw and tells you only what's new: a new item, a deadline that moved,
 a deadline 48 hours and again 6 hours away, each once; what one check finds comes as one message
@@ -1877,8 +1881,8 @@ A check reads the pages it learned and asks the AI only when they changed; a cal
 (`.ics`) needs no AI at all. With your mail or calendar as the source ("every morning, check if
 the exam office wrote"), it looks there instead. At the laptop Abdoh says it when it's free, and
 the whole message also comes to your phone as a notification (`routines_to_phone`; long news
-is cut only after a whole sentence) and waits in the chat. During `quiet_hours`
-(23:00-07:30) normal news waits and comes as one summary in the morning; urgent news (due within
+is cut only after a whole sentence) and waits in the chat. During your quiet
+hours (23:00 to 07:30 unless you change it) normal news waits and comes as one summary afterwards; urgent news (due within
 3 hours, a deadline moved to today, a sign-in needed) comes at once. After the laptop slept, what
 the routines found comes as one summary. When a site wants you to sign in again, the routine
 pauses and tells you once: press **Sign in again**, sign in, close the window, and it goes on.
@@ -2696,7 +2700,8 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `mic_device` | `""` | A microphone's name; empty means Windows' default microphone (also used while the chosen one isn't connected) |
 | `allow_run` | `false` | Allow `run:` actions |
 | `phone_control` | `false` | The phone may use the mouse and keyboard (Control in its live view) |
-| `quiet_hours` | `"23:00-07:30"` | Routines keep normal news until then (urgent news comes at once); `""` = none |
+| `quiet_hours_on` | `true` | Quiet hours: routines keep normal news until they're over (urgent news comes at once) |
+| `quiet_hours` | `"23:00-07:30"` | From and to, also in the day |
 | `routines_to_phone` | `true` | Away from the laptop, routine news goes to your phone |
 | `check_updates` | `true` | Look for a new version once a day |
 | `setup_done` | `false` | The first-start setup was finished or skipped |

@@ -479,17 +479,18 @@ async def check_quick_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
         if await page.evaluate("getComputedStyle(document.documentElement)"
                                ".getPropertyValue('--accent').trim()") != worn:  # fmt: skip
             wrong("it doesn't wear Abdoh's colours")
+        await page.evaluate("""() => { window.seen = [];
+          const said = document.querySelector("#said"), look = () => seen.push(said.textContent);
+          new MutationObserver(look).observe(said, { childList: true }); }""")
         await page.keyboard.type("one")
         await page.keyboard.press("Shift+Enter")
         await page.keyboard.type("two")
         await page.keyboard.press("Enter")
         if await page.evaluate("window.sent_") != "one\ntwo":
             wrong(f"it sent {await page.evaluate('window.sent_')!r}")
-        said = page.locator("#said")
-        await said.filter(has_text="with Sara").wait_for()
-        if "Before that" in await said.inner_text():
+        await page.locator("#said", has_text="Before that you're free.").wait_for()
+        if not await page.evaluate("seen.some((t) => t.endsWith('about the offer.'))"):
             wrong("the answer isn't shown as it comes")
-        await said.filter(has_text="Before that you're free.").wait_for()
         await page.locator("#state", has_text="Esc closes this").wait_for()
         await page.keyboard.press("Escape")
         await page.click("#open")
@@ -499,7 +500,36 @@ async def check_quick_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return found
 
 
+async def check_quiet_hours(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The switch and the two times, in Settings and on the phone."""
+    found: list[str] = []
+    async with gate:
+        for app, url in (("Abdoh", f"{at['abdoh']}?demo&page=settings"),
+                         ("Abdoh's phone", f"{at['abdoh_phone']}?demo")):  # fmt: skip
+            size = (390, 844) if "phone" in app else (1200, 860)
+            context, page = await fresh(browser, url, found, app, size)
+            if "phone" in app:
+                await page.evaluate("openSettings()")
+            row = page.locator(".time-range")
+            await row.wait_for()
+            start = row.locator("input[type=time]").first
+            await start.fill("07:30")
+            await start.blur()
+            if "two different" not in await row.inner_text():
+                found.append(f"{app}: quiet from 07:30 to 07:30 says nothing")
+            await start.fill("22:15")
+            await start.press("Enter")
+            await page.locator(".toast", has_text="22:15").first.wait_for()
+            await row.locator(".switch").click()
+            await page.wait_for_timeout(150)
+            if not await start.is_disabled() or await start.input_value() != "22:15":
+                found.append(f"{app}: off doesn't keep the times")
+            await context.close()
+    return found
+
+
 CHECKS = [
+    check_quiet_hours,
     check_quick_box,
     check_message_box,
     check_text_size,

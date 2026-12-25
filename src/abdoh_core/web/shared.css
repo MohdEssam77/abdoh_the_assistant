@@ -53,3 +53,11 @@
 .bk-how { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .bk-how .bk-part { box-shadow: inset 0 0 0 1px var(--border); }
 .bk-how .bk-part:has(:checked) { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* ----- a time range (timerange.js) ----- */
+.time-range { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 14px; }
+.time-range-times { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.time-range-times.off { opacity: 0.5; }
+.time-range-times input { width: 108px; }
+.time-range-said { flex-basis: 100%; text-align: end; color: var(--danger); font-size: 12px; }
+.time-range-said:empty { display: none; }

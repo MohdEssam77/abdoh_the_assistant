@@ -686,6 +686,12 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   flex: none; max-width: 52%; height: 40px; padding: 0 13px; border-radius: calc(14px * var(--round)); border: 1px solid transparent;
   background: var(--field); color: var(--text); font: inherit; font-size: 14px;
 }
+.time-range { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.time-range-times { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+.time-range-times.off { opacity: 0.5; }
+.time-range-said { flex-basis: 100%; color: var(--danger); font-size: 12.5px; }
+.time-range-said:empty { display: none; }
+.prefs-time { min-height: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: calc(12px * var(--round)); background: var(--field, var(--panel)); color: inherit; font: inherit; font-size: 16px; }
 .prefs-number { display: flex; align-items: center; gap: 12px; }
 .prefs-range { flex: 1; accent-color: var(--accent); }
 .prefs-value { flex: none; min-width: 64px; text-align: right; font-size: 14px; font-weight: 600; color: var(--accent-text); font-variant-numeric: tabular-nums; }

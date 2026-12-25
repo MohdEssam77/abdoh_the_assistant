@@ -74,7 +74,7 @@ def test_quiet_hours_keep_it_for_the_morning_even_across_a_restart(tmp_path):
     morning = out.notifier(tmp_path)  # Abdoh restarted overnight
     assert morning.waiting() == 2
     assert morning.flush(now=MORNING) == "laptop"
-    assert out.spoken == [("2 updates from your routines overnight", "notice")]
+    assert out.spoken == [("2 updates from your routines while it was quiet", "notice")]
     assert out.cards[0]["kind"] == "digest" and out.cards[0]["text"].count("- New in CMS") == 2
     assert morning.waiting() == 0 and out.notifier(tmp_path).waiting() == 0
 

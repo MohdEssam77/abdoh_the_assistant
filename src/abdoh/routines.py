@@ -133,36 +133,6 @@ def item_key(course: str, title: str) -> str:
     return hashlib.sha1(utf8(words)).hexdigest()[:12]
 
 
-def _minutes(hhmm: str) -> int | None:
-    try:
-        h, m = (int(x) for x in hhmm.strip().split(":", 1))
-    except ValueError:
-        return None
-    return h * 60 + m if 0 <= h <= 23 and 0 <= m <= 59 else None
-
-
-def valid_quiet_hours(spec: str) -> bool:
-    """ "" (none) or "HH:MM-HH:MM"."""
-    spec = str(spec or "").strip()
-    if not spec:
-        return True
-    parts = spec.split("-", 1)
-    return len(parts) == 2 and all(_minutes(p) is not None for p in parts)
-
-
-def in_quiet_hours(now: datetime | None, quiet_hours: str) -> bool:
-    """`now` is inside `quiet_hours` ("23:00-07:30" wraps past midnight)."""
-    spec = str(quiet_hours or "").strip()
-    if not valid_quiet_hours(spec) or not spec:
-        return False
-    start, end = (_minutes(p) for p in spec.split("-", 1))
-    ref = now or datetime.now().astimezone()
-    cur = ref.hour * 60 + ref.minute
-    if start == end:
-        return False
-    return start <= cur < end if start < end else (cur >= start or cur < end)
-
-
 def compute_next_at(schedule: str, now_ts: float | None = None,
                     shortest: float = SHORTEST_SECONDS) -> float:  # fmt: skip
     """When a schedule ("every 2h", "daily 08:00", "weekdays 19:00", "hourly") next comes; an

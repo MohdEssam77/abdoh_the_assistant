@@ -1072,6 +1072,23 @@ FEATURES: list[dict] = [
         "tips": ["Codoh has the same list, also with Ctrl+/."],
     },
     {
+        "id": "quiet-hours",
+        "section": "abdoh",
+        "title": "Quiet hours",
+        "icon": "wake",
+        "line": "Routine news waits until you want it. You pick the times.",
+        "what": "What your routines find in your quiet hours comes as one summary afterwards. Urgent "
+        "news still comes through, and timers, reminders and wake-up calls ring.",
+        "say": [
+            "Quiet hours from 11 to 8",
+            "Quiet from 9 to 5",
+            "Turn off quiet hours",
+        ],
+        "steps": ["In Settings, General, switch Quiet hours on.", "Pick from when to when."],
+        "where": {"page": "settings", "label": "Settings → General"},
+        "tips": ["Switching them off keeps your times."],
+    },
+    {
         "id": "quick-box",
         "section": "abdoh",
         "title": "Type to Abdoh from any app",

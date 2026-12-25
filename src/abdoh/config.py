@@ -20,6 +20,7 @@ from abdoh_core.env import (
 )
 from abdoh_core.files import read_settings, read_text, write_atomic  # noqa: F401
 from abdoh_core.paths import is_models_path, resolve_model, writable_models_dir
+from abdoh_core.quiet import USUAL as QUIET_HOURS
 
 log = logging.getLogger(__name__)
 
@@ -184,7 +185,8 @@ class Config:
     # A reminder set here also comes to your paired phones as a notification (story 185).
     reminders_to_phone: bool = True
     # Proactive routine alerts (Epic 16): quiet hours defer non-urgent alerts until morning.
-    quiet_hours: str = "23:00-07:30"
+    quiet_hours_on: bool = True  # off keeps the times
+    quiet_hours: str = QUIET_HOURS
     routines_to_phone: bool = True
     # Abdoh speaks up this many minutes before a calendar event (0: never; story 186).
     calendar_heads_up_minutes: int = 10
@@ -394,6 +396,10 @@ def load_config(app_dir: Path | None = None, broken: list | None = None) -> Conf
         log.warning("Unknown claude.backend %r; using 'auto'", claude.backend)
         claude.backend = "auto"
     claude.order = ai_order(claude.order)
+
+    if not str(kwargs.get("quiet_hours", QUIET_HOURS) or "").strip():
+        # Until 0.24 an empty time was the way to switch them off (epic 27, story 356).
+        kwargs |= {"quiet_hours": QUIET_HOURS, "quiet_hours_on": False}
 
     cfg = Config(
         **kwargs,
