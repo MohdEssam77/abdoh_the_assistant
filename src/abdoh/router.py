@@ -76,7 +76,12 @@ from abdoh.commands.matcher import (
     strip_leading_fillers,
     strip_wake_words,
 )
-from abdoh.commands.registry import Command, CommandRegistry
+from abdoh.commands.registry import (
+    BUILTIN_PLACEHOLDERS,
+    PLACEHOLDER,
+    Command,
+    CommandRegistry,
+)
 from abdoh.commands.steps import StepRecorder
 from abdoh.computer import length_left
 from abdoh.config import Config
@@ -1012,19 +1017,7 @@ class Router:
         found = match_command(request, self.registry.commands, self.cfg.match_threshold)
         if found:
             log.info("Matched command %r (score %.0f)", found.command.name, found.score)
-            try:
-                computer = StepRecorder(self.computer, self._note_done) if self.computer else None
-                # Not among steps with Claude: there everything is said in turn, as it streams.
-                now = {"say_now": self.say_now} if self.say_now and not self._in_steps else {}
-                spoken = self._run(
-                    found.command, self.cfg.allow_run, computer=computer, slots=found.slots, **now
-                )
-                text = " ".join(spoken)
-                if any(isinstance(line, Question) for line in spoken):
-                    return Question(text)  # a mode asks first: listen for the answer
-                return text or Done("")  # your own "say" actions are spoken
-            except ActionError as e:
-                return str(e)
+            return self._run_yours(found.command, found.slots)
 
         # 3. Built-in skills that need no Claude (timers, media keys, open an app, ...)
         if self.local is not None:
@@ -1034,6 +1027,37 @@ class Router:
                 return reply
 
         return None
+
+    def _run_yours(self, command, slots=None) -> str:
+        """One of your commands: what it says, or done."""
+        try:
+            computer = StepRecorder(self.computer, self._note_done) if self.computer else None
+            # Not among steps with Claude: there everything is said in turn, as it streams.
+            now = {"say_now": self.say_now} if self.say_now and not self._in_steps else {}
+            spoken = self._run(command, self.cfg.allow_run, computer=computer, slots=slots, **now)
+            text = " ".join(spoken)
+            if any(isinstance(line, Question) for line in spoken):
+                return Question(text)  # a mode asks first: listen for the answer
+            return text or Done("")  # your own "say" actions are spoken
+        except ActionError as e:
+            return str(e)
+
+    def run_command(self, name: str) -> str:
+        """One of your commands by its name (Ctrl+K, its keys), whatever is asked right now."""
+        self.registry.refresh()
+        command = next((c for c in self.registry.commands if c.name == name), None)
+        if command is None:
+            return f"There's no command called {name}."
+        gaps = {gap for _, arg in command.actions for gap in PLACEHOLDER.findall(arg)}
+        if gaps - BUILTIN_PLACEHOLDERS:
+            return f"{name} needs your words: say “{command.triggers[0]}”."
+        log.info("Command %r, by its name", name)
+        self._requests += 1
+        self._done.clear()
+        if self.computer is not None:
+            self.computer.open_check = []  # an app already open is asked about (story 193)
+        self._open_turn = []
+        return self._then_ask_open(self._run_yours(command))
 
     # ----- several things at once -----
 

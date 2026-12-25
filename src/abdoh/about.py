@@ -68,7 +68,8 @@ undone, reset. What's hidden still works. Codoh's window too, and the phone's Co
 - The message box on Home takes several lines (Shift+Enter), earlier messages with the up arrow, \
 and files: the clip, dropped on the window, or a pasted picture. The quick box is a small one over \
 any app: "Type to Abdoh" in the tray's menu, or keys of the user's choice (off until they set them).
-- Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
+- Ctrl+K in the window finds pages, commands, modes, roles, lamps and settings, or asks you. \
+Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
 Settings, General saves what the user set up to one file for another computer, never keys or \
 sign-ins, and loads it. What's deleted on Abdoh's pages comes back with Undo.
 - Quiet hours (Settings, General; settings quiet_hours_on and quiet_hours): routine news waits, \

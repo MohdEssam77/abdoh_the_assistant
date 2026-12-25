@@ -488,6 +488,11 @@ const Bridge = (() => {
       quit: async () => {},
       open_link: async () => true,
       commands: async () => ({ ok: true, commands, templates }),
+      everything: async () => ({ commands: commands.map((c) => ({ name: c.name, trigger: c.triggers[0] })), modes: modes.map((m) => m.name), mode: currentMode,
+        roles: roles.map((r) => r.name), role: currentRole || "", lamps: ["Desk lamp", "Shelf"], settings: [
+          { label: "Speed", section: "Voice", help: "How fast Abdoh talks.", page: "settings" }, { label: "Quiet hours", section: "General", help: "Routine news waits until they're over.", page: "settings" },
+          { label: "Remember things about me", section: "Memory", help: "Abdoh remembers what you tell it.", page: "memory" }] }),
+      run_command: async (name) => { push("history", `You: ${name}`); push("history", "Abdoh: Done."); },
       save_command: async (command, oldName) => {
         if (!command.name.trim()) return { ok: false, error: "Give the command a name." };
         if (!command.triggers.length) return { ok: false, error: "Add at least one phrase that triggers the command." };
@@ -933,6 +938,7 @@ const Bridge = (() => {
     return {
       ...api,
       commands: async () => ({ ok: true, commands: [], templates: [] }),
+      everything: async () => ({ commands: [], modes: [], mode: null, roles: [], role: "", lamps: [], settings: [] }),
       modes: async () => ({ ok: true, modes: [], templates: [], current: null, displays: [], outputs: [], icons: {}, roles: [] }),
       roles: async () => ({ ok: true, roles: [], suggestions: [], current: null }),
       memory: async () => ({ ok: true, entries: [], max_entries: 60, max_chars: 4000, chars: 0 }),

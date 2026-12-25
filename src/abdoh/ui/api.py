@@ -1753,6 +1753,40 @@ class AppApi:
 
         return {"lamps": self._lamp_list().states(), "options": options()}
 
+    # ----- Ctrl+K (web/everything.js) -----
+
+    def everything(self) -> dict:
+        """What Ctrl+K finds besides the pages. Nothing here waits for the network."""
+        from abdoh.commands.store import CommandsFileError
+        from abdoh.modes.model import ModesFileError
+        from abdoh.self_settings import KNOBS
+
+        try:
+            commands = [{"name": c["name"], "trigger": c["triggers"][0]}
+                        for c in self._store().load()]  # fmt: skip
+        except CommandsFileError:
+            commands = []
+        try:
+            modes = [m["name"] for m in self._modes_store().forms()]
+        except ModesFileError:
+            modes = []
+        acting = getattr(self._daemon, "acting", None)
+        role = getattr(acting, "current", None)
+        return {
+            "commands": commands,
+            "modes": modes,
+            "mode": self._state.snapshot_mode(),
+            "roles": self._role_names(),
+            "role": role.name if role is not None else "",
+            "lamps": [lamp.name for lamp in self._lamp_list().all()],
+            "settings": [{"label": k.label, "section": k.section, "help": k.help, "page": k.page}
+                         for k in KNOBS if not k.key.endswith("_hours_on")],
+        }  # fmt: skip
+
+    def run_command(self, name) -> None:
+        """One of your commands, by its name."""
+        self._bus.request("command", str(name or ""))
+
     # ----- the cards on Home (web/cards.js) -----
 
     def timers(self) -> list[dict]:

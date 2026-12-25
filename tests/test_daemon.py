@@ -204,6 +204,28 @@ def test_typed_text_uses_same_router(tmp_path):
     assert daemon.speaker.said == ["Morning!"]
 
 
+def test_a_command_runs_by_its_name(tmp_path):
+    (tmp_path / "commands.yaml").write_text(
+        '- name: Greet\n  triggers: ["good morning"]\n  actions:\n    - say: "Morning!"\n'
+        '- name: Find\n  triggers: ["look up {what}"]\n  actions:\n'
+        '    - open_url: "https://x.org/{what}"\n'
+        '- name: Sums\n  triggers: ["bye"]\n  actions:\n    - run: "calc"\n',
+        encoding="utf-8",
+    )
+    cfg = Config(app_dir=tmp_path)
+    bus = Bus()
+    daemon = make_daemon(Router(cfg, CommandRegistry(cfg.commands_path)), cfg=cfg, bus=bus)
+    daemon.handle_request("command", "Greet")
+    assert daemon.speaker.said == ["Morning!"]
+    assert ("history", "You: Greet") in bus.pending_events()
+    daemon.handle_request("command", "Find")  # it needs your words
+    assert daemon.speaker.said[-1] == "Find needs your words: say “look up {what}”."
+    daemon.handle_request("command", "Sums")  # what isn't allowed isn't by its name either
+    assert "turned off" in daemon.speaker.said[-1]
+    daemon.handle_request("command", "Gone")
+    assert daemon.speaker.said[-1] == "There's no command called Gone."
+
+
 def test_set_key_saves_env_and_connects(tmp_path):
     cfg, router = real_router(tmp_path)
     cfg.claude = ClaudeConfig(backend="api")  # don't depend on Claude Code being installed

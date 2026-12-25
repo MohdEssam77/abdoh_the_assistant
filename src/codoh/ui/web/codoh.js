@@ -3200,61 +3200,23 @@
     return [...chats, ...commands, ...projects, ...settings];
   }
 
+  const PAL_ICONS = { chat: "bubble", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" };
+
   function openPalette() {
-    if ($(".cx-palette")) { $(".cx-palette input").focus(); return; }
     closeMenu();
-    const box = el("input", { class: "cx-palette-box", type: "search", placeholder: "Search chats, files, commands, settings…", "aria-label": "Search everything",
-      spellcheck: "false", autocomplete: "off" });
-    const list = el("div", { class: "cx-palette-list", role: "listbox" });
-    const back = el("div", { class: "cx-palette-back", onmousedown: (e) => { if (e.target === back) shut(); } },
-      el("div", { class: "cx-palette", role: "dialog", "aria-label": "Search everything" }, el("div", { class: "cx-palette-head" }, icon("search"), box), list,
-        el("div", { class: "cx-palette-foot" }, el("span", {}, "↑↓ to choose"), el("span", {}, "Enter to open"), el("span", {}, "Esc to close"))));
-    const before = document.activeElement;
-    const shut = () => { back.remove(); if (before && before.isConnected && before.focus) before.focus(); };
-    const base = palEntries();
-    let runs = [], files = [], shown = [], at = 0;
-    const draw = () => {
-      const q = box.value.trim().toLowerCase();
-      const all = [...base, ...runs, ...(q ? files : [])];
-      shown = all.map((e) => ({ e, s: Math.max(Find.score(e.title, q), e.also ? Math.min(30, Find.score(e.also, q)) : 0) }))
-        .filter((x) => x.s > 0)
-        .sort((a, b) => b.s - a.s || PAL_ORDER.indexOf(a.e.kind) - PAL_ORDER.indexOf(b.e.kind) || (b.e.when || 0) - (a.e.when || 0))
-        .slice(0, q ? 40 : 14).map((x) => x.e);
-      at = Math.min(at, Math.max(0, shown.length - 1));
-      list.replaceChildren(...shown.map((e, i) => el("button", { class: `cx-palette-row${i === at ? " on" : ""}`, type: "button", role: "option", "aria-selected": i === at ? "true" : "false",
-        onmousemove: () => { if (at !== i) { at = i; mark(); } }, onclick: () => go(i) },
-        icon({ chat: "bubble", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" }[e.kind] || "dots", "small"),
-        el("span", { class: "cx-palette-text" }, el("b", {}, e.title), e.line ? el("small", {}, e.line) : null),
-        el("span", { class: "cx-palette-kind" }, PAL_KINDS[e.kind]))),
-      shown.length ? "" : el("p", { class: "cx-palette-empty" }, "Nothing found."));
-    };
-    const mark = () => list.querySelectorAll(".cx-palette-row").forEach((n, i) => {
-      n.classList.toggle("on", i === at); n.setAttribute("aria-selected", i === at ? "true" : "false");
-      if (i === at) n.scrollIntoView({ block: "nearest" });
-    });
-    const go = (i) => { const e = shown[i]; if (!e) return; back.remove(); e.run(); };
-    box.addEventListener("input", () => { at = 0; draw(); });
-    box.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowDown") { e.preventDefault(); at = Math.min(shown.length - 1, at + 1); mark(); }
-      else if (e.key === "ArrowUp") { e.preventDefault(); at = Math.max(0, at - 1); mark(); }
-      else if (e.key === "Enter") { e.preventDefault(); go(at); }
-      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); }
-    });
-    document.body.append(back);
-    draw();
-    box.focus();
-    if (C.chat) {  // the open project's files and Run scripts, as they come
-      loadPaths().then((p) => {
-        if (!p || !back.isConnected) return;
-        files = p.entries.filter((x) => x.kind === "file").map((x) => ({ kind: "file", title: x.path.split("/").pop(), line: x.path, also: x.path, run: () => openFilePreview(x.path, 1) }));
-        draw();
-      });
-      call("codoh_runs", C.chatId).then((r) => {
-        if (!r || !r.ok || !back.isConnected) return;
-        runs = [...r.found, ...r.own].map((x) => ({ kind: "run", title: `Run ${x.name}`, line: x.command, run: () => (x.running ? showRun(x.term_id) : startRun(x)) }));
-        draw();
-      });
-    }
+    need("palette.js").then(() => Palette.open({
+      placeholder: "Search chats, files, commands, settings…", kinds: PAL_KINDS, order: PAL_ORDER, entries: palEntries(),
+      icon: (kind) => icon(PAL_ICONS[kind] || "dots", "small"),
+      later: (add) => {  // the open project's files and Run scripts, as they come
+        if (!C.chat) return;
+        loadPaths().then((p) => {
+          if (p) add(p.entries.filter((x) => x.kind === "file").map((x) => ({ kind: "file", title: x.path.split("/").pop(), line: x.path, also: x.path, typed: true, run: () => openFilePreview(x.path, 1) })));
+        });
+        call("codoh_runs", C.chatId).then((r) => {
+          if (r && r.ok) add([...r.found, ...r.own].map((x) => ({ kind: "run", title: `Run ${x.name}`, line: x.command, run: () => (x.running ? showRun(x.term_id) : startRun(x)) })));
+        });
+      },
+    }));
   }
 
   /* ---------- Run buttons (story 311) ---------- */

@@ -1527,6 +1527,13 @@ phone keeps its own text size.
 By voice: "make yourself ocean blue", "use the twilight look", "bigger text", "round corners",
 "reset the look". It's kept with your layout (`layout.json`), so "undo that" works too.
 
+### Ctrl+K: find anything
+
+**Ctrl+K** searches the pages, your commands, modes, roles and lamps, and the settings. Enter opens or
+runs it: a command runs, a mode or a role switches on (or off, when it's on), a setting is shown and lit.
+A command with a gap ("search youtube for …") goes into the message box for your words. The last line always
+asks Abdoh what you typed.
+
 ### Cards on Home
 
 **Customize → Cards** puts what you use every day on Home: the clock, timers and reminders, music and

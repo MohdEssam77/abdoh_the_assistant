@@ -528,7 +528,66 @@ async def check_quiet_hours(browser, gate: asyncio.Semaphore, at: dict[str, str]
     return found
 
 
+async def check_everything(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Ctrl+K in Abdoh: a page, a command, one with a gap, a mode, a lamp, a setting, a question."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Abdoh's Ctrl+K: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        commands = await page.evaluate("App.api.commands().then((c) => c.commands)")
+        gap = next(c for c in commands if "{" in c["triggers"][0])
+        plain = next(c for c in commands if "{" not in c["triggers"][0])
+        await page.evaluate("""() => { window.did = [];
+          for (const what of ['run_command', 'activate_mode', 'set_lamp', 'send']) {
+            const real = App.api[what];
+            App.api[what] = async (...a) => { did.push([what, ...a]); return real(...a); }; } }""")
+
+        async def go(typed: str, kind: str, keys: str = "Enter") -> None:
+            await page.keyboard.press("Control+k")
+            box = page.locator(".cx-palette-box")
+            await box.wait_for()
+            await page.locator(".cx-palette-kind", has_text="Command").first.wait_for()
+            await box.fill(typed)
+            row = page.locator(".cx-palette-row.on")
+            if keys == "ArrowUp":  # the last line
+                row = page.locator(".cx-palette-row").last
+                await row.click()
+                return
+            first = await row.locator(".cx-palette-kind").inner_text()
+            if first != kind:
+                wrong(f"“{typed}” finds a {first} first, not a {kind}")
+            await page.keyboard.press(keys)
+            await page.wait_for_timeout(80)
+
+        await go("lamps", "Page")
+        if await page.evaluate("App.current") != "lamps":
+            wrong("a page isn't opened")
+        await go(plain["name"], "Command")
+        await go("Desk lamp off", "Lamp")
+        await go(gap["name"], "Command")
+        typed = await page.locator("#prompt").input_value()
+        if not typed or not gap["triggers"][0].startswith(typed):
+            wrong(f"a command with a gap puts {typed!r} into the box")
+        await page.fill("#prompt", "")
+        await go("quiet hours", "Setting")
+        await page.locator(".row.lit", has_text="Quiet hours").wait_for()
+        await go("remember things", "Setting")
+        await page.locator(".row.lit", has_text="Remember things about me").wait_for()
+        await go("how old is the moon", "Ask", "ArrowUp")
+        did = await page.evaluate("did")
+        wanted = [["run_command", plain["name"]], ["set_lamp", "Desk lamp", "off"],
+                  ["send", "how old is the moon"]]  # fmt: skip
+        if did != wanted:
+            wrong(f"it did {did}")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_everything,
     check_quiet_hours,
     check_quick_box,
     check_message_box,

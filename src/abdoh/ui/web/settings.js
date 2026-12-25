@@ -1082,6 +1082,8 @@
     pick: ({ node }) => goTo(node.closest(".row, .ai-account, .model-item, .phone-step") || node.closest(".card") || node),
   });
 
+  Keys.add({ id: "palette", group: "Abdoh", label: "Search everything, or ask Abdoh", keys: "ctrl+k", when: () => !$(".modal-back"),
+    run: () => { need("palette.js").then(() => need("everything.js")).then(() => Everything.open()); } });
   Keys.add({ id: "shortcuts", group: "Abdoh", label: "All shortcuts", keys: "ctrl+/", when: () => !$(".modal-back"),
     run: () => { showPage("settings"); setTimeout(() => showSetting("Shortcuts"), 250); } });
   Keys.add({ id: "settings.find", group: "Settings", label: "Search the settings", keys: "ctrl+f",

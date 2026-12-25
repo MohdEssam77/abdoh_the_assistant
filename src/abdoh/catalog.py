@@ -1054,6 +1054,19 @@ FEATURES: list[dict] = [
         "tips": ["What Abdoh changed for you by voice goes back with “undo that”."],
     },
     {
+        "id": "ctrl-k",
+        "section": "abdoh",
+        "title": "Find anything with Ctrl+K",
+        "icon": "keyboard",
+        "line": "Pages, commands, modes, lamps, settings: a few letters and Enter.",
+        "what": "Enter runs a command, switches a mode or a lamp, or shows a setting. The last line "
+        "asks Abdoh what you typed.",
+        "say": ["Change the shortcut for search to Ctrl+P"],
+        "steps": ["Press Ctrl+K in Abdoh's window.", "Type a few letters.", "Press Enter."],
+        "where": {"page": "home", "label": "Ctrl+K, on every page"},
+        "tips": ["Codoh has the same, for chats and files."],
+    },
+    {
         "id": "shortcuts",
         "section": "abdoh",
         "title": "Your shortcuts",

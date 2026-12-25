@@ -13,6 +13,8 @@ SHORTCUTS = (
     Shortcut("quick", ANYWHERE, "Type to Abdoh, over any app", (), everywhere=True,
              suggest="ctrl+shift+space",
              words=("quick box", "the quick box", "type to abdoh", "type to you", "typing box")),
+    Shortcut("palette", "Abdoh", "Search everything, or ask Abdoh", ("ctrl+k",),
+             words=("search", "the search", "search everything")),
     Shortcut("customize", "Abdoh", "Make Abdoh yours: pages, cards and looks", ("ctrl+shift+e",)),
     Shortcut("text.bigger", "Abdoh", "Bigger text", ("ctrl++", "ctrl+=")),
     Shortcut("text.smaller", "Abdoh", "Smaller text", ("ctrl+-",)),

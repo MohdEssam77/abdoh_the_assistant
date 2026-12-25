@@ -2926,6 +2926,7 @@ class Daemon:
         files=None,
         camera: str = "",
         screen: bool = False,
+        command: str = "",
     ) -> str:
         """Route one request and speak the reply. Never raises.
 
@@ -2938,6 +2939,7 @@ class Daemon:
         phone's id). `spoken`: it was said into the phone, not typed (the laptop doesn't listen
         afterwards). `files`: what came with it (full paths on this computer).
         `camera`: the phone camera's picture with it, or (`screen`) a screenshot of the phone.
+        `command`: run this one of your commands; `text` is what the conversation shows.
         """
         with self._handle_lock:
             self._phone_turn = self.router.phone = bool(phone)
@@ -2948,7 +2950,7 @@ class Daemon:
             if phone:
                 self._phone_app = ""  # a new request: nothing opened for it yet
             try:
-                return self._handle_text(text, voice, aside, woken, phone, spoken)
+                return self._handle_text(text, voice, aside, woken, phone, spoken, command)
             finally:
                 self._phone_turn = self.router.phone = False
                 self._phone_asker = ""
@@ -2962,8 +2964,9 @@ class Daemon:
         return self._phone_asker if self._phone_turn else ""
 
     def _handle_text(
-        self, text: str, voice: bool, aside: bool, woken, phone: bool, spoken: bool = False
-    ) -> str:
+        self, text: str, voice: bool, aside: bool, woken, phone: bool, spoken: bool = False,
+        command: str = "",
+    ) -> str:  # fmt: skip
         self._interrupted.clear()
         self._hands.reset()  # a previous turn's stop must never block a new request
         self._you_stopped = False
@@ -2994,7 +2997,10 @@ class Daemon:
         try:
             try:
                 maybe = {"aside": aside} if aside else {"woken": woken} if woken else {}
-                reply = self._to_wake_call(text, voice, phone, woken, spoken)
+                if command:
+                    reply = self.router.run_command(command)
+                else:
+                    reply = self._to_wake_call(text, voice, phone, woken, spoken)
                 if reply is None:
                     reply = self.router.handle(text, **maybe)
             except Exception:
@@ -4566,6 +4572,8 @@ class Daemon:
             given = value if isinstance(value, dict) else {"text": value}
             if text := str(given.get("text") or "").strip():
                 self.handle_text(text, files=given.get("files"))
+        elif kind == "command":  # one of your commands, by its name
+            self.handle_text(str(value), command=str(value))
         elif kind == "phone":  # the phone page (phone/hub.py): {"text", "spoken"?, "files"?}
             text = str((value or {}).get("text") or "").strip()
             if text:

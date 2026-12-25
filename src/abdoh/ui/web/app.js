@@ -1087,7 +1087,8 @@ function showSetting(section, label) {
     return text || h2.textContent.trim();
   };
   const card = cards.find((c) => titleOf(c) === section);
-  const row = card && [...card.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === label);
+  const named = (box) => label && [...box.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === label);
+  const row = (card && named(card)) || named($(".page.active"));
   if (row || card) goTo(row || card);
 }
 
