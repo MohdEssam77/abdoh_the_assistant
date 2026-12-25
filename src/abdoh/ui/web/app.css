@@ -287,7 +287,7 @@ main {
 .status[data-kind="busy"] .dot { background: var(--accent); animation: pulse 1.1s infinite; }
 .status[data-kind="error"] { background: var(--danger-soft); color: var(--danger); box-shadow: none; }
 .status[data-kind="error"] .dot { background: var(--danger); }
-.status-hint { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-hint { flex: 1000 1 0; min-width: 0; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 /* ----- switches ----- */
@@ -1206,10 +1206,25 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .browser-deadlines-table th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .browser-approval { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; border-color: var(--accent); }
 .browser-approval-shot { max-width: 100%; max-height: 360px; object-fit: contain; object-position: left top; border-radius: 10px; border: 1px solid var(--border); }
-@media (max-width: 900px) {  /* only their icons: the switches and Customize must fit */
-  .topbar { gap: 10px; padding: 14px 16px; }
-  .topbar .browser-quick-btn span { display: none; }
+/* The top row keeps to one line: the buttons show only their icons when it's tight (sooner beside a
+   mode), then the switches too. What still has no room (a mode, a role and control at once) goes on
+   a second line, and nothing is cut off. */
+.topbar { flex-wrap: wrap; justify-content: flex-end; }
+.switch-icon { display: none; width: 17px; height: 17px; flex: none; }
+@media (max-width: 1260px) {
+  .topbar { gap: 10px; }
+  .status-hint { display: none; }
+  .topbar:has(.mode-chip:not([hidden])) .browser-quick-btn span { display: none; }
+  .topbar:has(.mode-chip:not([hidden]) ~ .mode-chip:not([hidden])) .switch-row span { display: none; }
+  .topbar:has(.mode-chip:not([hidden]) ~ .mode-chip:not([hidden])) .switch-icon { display: block; }
 }
+@media (max-width: 1060px) {
+  .topbar .browser-quick-btn span, .topbar:has(.mode-chip:not([hidden])) .switch-row span { display: none; }
+  .topbar:has(.mode-chip:not([hidden])) .switch-icon { display: block; }
+  .topbar:has(.mode-chip:not([hidden])) { gap: 8px; }
+  .topbar .mode-chip { margin-right: 0; }
+}
+@media (max-width: 900px) { .topbar { padding: 14px 16px; } }
 .browser-quick-btn.active { border-color: var(--accent); color: var(--accent-text); }
 
 /* ----- Story 251: changing a routine ----- */
