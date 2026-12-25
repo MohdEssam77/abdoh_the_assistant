@@ -1024,16 +1024,23 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .lamp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .lamp-card { display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 16px; box-shadow: var(--shadow-sm);
   background: var(--panel); align-items: flex-start; }
+.lamp-card { position: relative; overflow: hidden; }
+.lamp-card > * { position: relative; }
 .lamp-card.all { grid-column: 1 / -1; }
 .lamp-card.is-off .lamp-card-now { color: var(--muted); }
 .lamp-card.off-line { opacity: .65; }
 .lamp-card-head { display: flex; align-items: center; gap: 14px; width: 100%; }
 .lamp-card-head .switch { margin-left: auto; }
-.lamp-card .lamp-bulb { width: 48px; height: 48px; box-shadow: 0 0 22px 4px var(--glow, transparent); }
+/* the card is lit by its lamp, in the lamp's own colour */
+.lamp-card .lamp-bulb {
+  width: 52px; height: 52px;
+  box-shadow: 0 0 26px 4px var(--glow, transparent), 0 0 150px 70px color-mix(in srgb, var(--glow, transparent) 42%, transparent);
+}
+.lamp-card.is-off .lamp-bulb { box-shadow: none; }
 .lamp-bulbs { display: flex; margin-right: 14px; }
 .lamp-bulbs .lamp-bulb { margin-right: -14px; border: 2px solid var(--panel); }
 .lamp-card-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.lamp-card-name b { font-size: 16px; }
+.lamp-card-name b { font-size: 18px; font-weight: 600; }
 .lamp-card-now { font-weight: 550; }
 .lamp-level { width: 100%; }
 
