@@ -176,6 +176,20 @@
     for (const [rule, text] of rules) rule.media.mediaText = text.replace(/([\d.]+)px/g, (_, px) => `${px * size}px`);
     draw();
   }
+  /* Ctrl and +, − or 0: through the same text sizes. */
+  function textSize(by) {
+    const sizes = Object.keys(window.Looks.TEXT), at = Math.max(0, sizes.indexOf(look().text || "normal"));
+    const next = by ? sizes[at + by] || sizes[at] : "normal";
+    if (next !== sizes[at]) change({ text: next });
+    document.querySelectorAll(".toast.zoomed").forEach((n) => n.remove());
+    toast(fitted < wantedText() ? "The window is too small for text this big." : `Text size: ${window.Looks.TEXT[next][0].toLowerCase()}`);
+    $("#toasts").lastElementChild.classList.add("zoomed");
+  }
+  Keys.add(
+    { id: "text.bigger", group: "Abdoh", label: "Bigger text", keys: ["ctrl++", "ctrl+="], run: () => textSize(1) },
+    { id: "text.smaller", group: "Abdoh", label: "Smaller text", keys: "ctrl+-", run: () => textSize(-1) },
+    { id: "text.usual", group: "Abdoh", label: "The usual text size", keys: "ctrl+0", run: () => textSize(0) });
+
   window.addEventListener("resize", fit);
   // the title bar is outside of the page: the window is told
   let framed = "";

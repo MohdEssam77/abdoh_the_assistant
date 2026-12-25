@@ -988,7 +988,10 @@ FEATURES: list[dict] = [
             "Press Done.",
         ],
         "where": {"page": "home", "label": "Customize, in the sidebar"},
-        "tips": ["The text size on your phone stays the phone's own."],
+        "tips": [
+            "Ctrl + and Ctrl − change the text size too, and Ctrl 0 is the usual one.",
+            "The text size on your phone stays the phone's own.",
+        ],
     },
     {
         "id": "home-cards",

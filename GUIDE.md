@@ -1463,6 +1463,13 @@ under Settings → General → **Recently deleted** for two weeks, with its file
 or Delete for good. Removing a project has Undo too, for all its chats. Codoh only asks before deleting
 a chat that's working, or one on a linked computer whose Codoh is older and has no Undo.
 
+### Text size
+
+**Ctrl +** and **Ctrl −** make the text bigger or smaller in both apps, **Ctrl 0** is the usual size.
+Abdoh steps through the four sizes of its look. Codoh has seven steps (80 to 175 %), also under
+Settings → General → **Text size** and with Ctrl and the mouse wheel, and opens with the size you had.
+By voice in Codoh: "make the text bigger", "undo that".
+
 ### Your look
 
 **Customize** (at the bottom of the sidebar, or **Ctrl+Shift+E**) opens a bar under the window.
