@@ -46,6 +46,8 @@ const PATHS = {
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+  again: '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   play: '<path d="M7 5v14l11-7z"/>',
@@ -289,7 +291,7 @@ const ACTIONS = {
 /* "Say it in your words, and Abdoh fills the editor in" (story 359): on top of the editors for
    commands and modes. `now()` is the form as it is, `fill(form, said)` puts the draft in it.
    Nothing is saved before you press Save. */
-function describeBox({ kind, placeholder, now, fill, said = "", left = [] }) {
+function describeBox({ kind, placeholder, now, fill, said = "", left = [], fresh = false }) {
   const text = el("textarea", { class: "input", rows: 2, maxlength: 1500, placeholder, "aria-label": "Describe it in your words" });
   text.value = said;
   const note = el("small", { class: "describe-note", role: "status" });
@@ -302,7 +304,7 @@ function describeBox({ kind, placeholder, now, fill, said = "", left = [] }) {
   };
   const tell = (words, bad = false) => { note.textContent = words; note.classList.toggle("bad", bad); };
   if (left.length) tell(`Left out: ${left.join("; ")}`, true);
-  else if (said) tell("Filled in. Look it over, then Save.");
+  else if (said && !fresh) tell("Filled in. Look it over, then Save.");
   async function go() {
     if (button.textContent === "Cancel") { turn += 1; look(false); tell(""); return; }
     if (!text.value.trim()) return;
@@ -1065,6 +1067,7 @@ function addHistory(line) {
   }
   if (phone) bubble.prepend(el("span", { class: "from-phone", title: "Asked from your phone" }, "Phone"));
   const message = el("div", { class: `msg ${who}` }, who === "abdoh" ? avatar() : null, bubble);
+  if (who !== "note") MessageBar.on(message, sent ? sent[1] : text, !!sent);
   const inner = $("#chat-inner");
   const typing = $("#typing");
   inner.insertBefore(message, typing || null);
@@ -1083,6 +1086,7 @@ function replaceHistory(line) {
     const bubble = last.querySelector(".bubble");
     if (bubble) {
       bubble.textContent = match[1];
+      MessageBar.on(last, match[1]);
       Box.said.pop();
       Box.heard(match[1]);
       scrollChat();
@@ -1227,6 +1231,81 @@ $("#wakeup-quick-btn").addEventListener("click", openWakeUps);
 for (const [id, what] of [["up", "up"], ["snooze", "snooze"]]) {
   $(`#wake-call-${id}`).addEventListener("click", () => { $("#wake-call").hidden = true; call("wakeup", what); });
 }
+
+/* Buttons on a message (story 357): one bar for the whole conversation, that goes to the message
+   under the mouse or with the keyboard focus (Tab reaches the last one, ↑ and ↓ the others). */
+const MessageBar = {
+  bar: null,
+  at: null,
+
+  on(message, text, files = false) {
+    message.said = text;
+    message.withFiles = files;
+    $$(".msg[tabindex='0']", $("#chat-inner")).forEach((m) => { m.tabIndex = -1; });
+    message.tabIndex = 0;
+    if (this.at === message) this.at = null;
+  },
+
+  choices(message) {
+    const text = message.said;
+    if (message.classList.contains("abdoh")) return [
+      ["copy", "Copy", () => this.copy(text)],
+      ["volume", "Say it again", async () => { if (await call("say_again", text) === false) toast("Abdoh is busy. Try again in a moment.", true); }],
+    ];
+    return [
+      ["copy", "Copy", () => this.copy(text)],
+      message.withFiles ? null : ["again", "Ask again", () => sendText(text)],  // its files may be gone
+      ["pencil", "Edit: put it in the message box", () => { const typed = Box.typed().trim(); Box.put(typed ? `${typed}\n${text}` : text); $("#prompt").focus(); }],
+      ["bolt", "Make this a command", () => { showPage("commands"); App.pages.commands.make(text); }],
+    ].filter(Boolean);
+  },
+
+  async copy(text) {
+    try { await navigator.clipboard.writeText(text); toast("Copied."); } catch (e) { toast("It couldn't be copied.", true); }
+  },
+
+  show(message) {
+    if (!message || message.said === undefined || message === this.at) return;
+    this.at = message;
+    this.bar = this.bar || el("div", { class: "msg-bar", role: "toolbar", "aria-label": "This message" });
+    this.bar.replaceChildren(...this.choices(message).map(([icon, title, run]) => el("button", { class: "icon-btn", type: "button", tabindex: -1, title, "aria-label": title, html: svg(icon), onclick: run })));
+    message.append(this.bar);
+  },
+
+  hide() {
+    if (this.bar) this.bar.remove();
+    this.at = null;
+  },
+
+  keys(e) {
+    const message = e.target.closest(".msg");
+    if (!message || e.ctrlKey || e.altKey || e.metaKey) return;
+    const across = { ArrowLeft: -1, ArrowRight: 1 }[e.key], along = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (across && this.at === message) {
+      const buttons = [...this.bar.children], now = buttons.indexOf(document.activeElement);
+      buttons[now < 0 ? (across > 0 ? 0 : buttons.length - 1) : (now + across + buttons.length) % buttons.length].focus();
+    } else if (along) {
+      const all = $$(".msg", $("#chat-inner")).filter((m) => m.said !== undefined);
+      const next = all[all.indexOf(message) + along];
+      if (!next) return;
+      message.tabIndex = -1;
+      next.tabIndex = 0;
+      next.focus();
+    } else if (e.key === "Escape") $("#prompt").focus();
+    else return;
+    e.preventDefault();
+  },
+
+  bind() {
+    const list = $("#chat-inner");
+    list.addEventListener("mouseover", (e) => this.show(e.target.closest(".msg")));
+    list.addEventListener("mouseleave", () => { if (!list.contains(document.activeElement)) this.hide(); });
+    list.addEventListener("focusin", (e) => this.show(e.target.closest(".msg")));
+    list.addEventListener("focusout", (e) => { if (!list.contains(e.relatedTarget) && !list.matches(":hover")) this.hide(); });
+    list.addEventListener("keydown", (e) => this.keys(e));
+  },
+};
+MessageBar.bind();
 
 /* A new day: the conversation starts empty (only today's is kept). */
 function clearHistory() {

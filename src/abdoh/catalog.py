@@ -1072,6 +1072,22 @@ FEATURES: list[dict] = [
         "tips": ["Open a command that's there and say what should change."],
     },
     {
+        "id": "message-buttons",
+        "section": "abdoh",
+        "title": "Buttons on messages",
+        "icon": "say",
+        "line": "Copy, ask again, edit, hear it again, or make it a command.",
+        "what": "Point at a message in the conversation and its buttons show up beside it. What you ask "
+        "often becomes a command from there. On the phone, hold a message.",
+        "say": [],
+        "steps": [
+            "Point at a message on Home, or press Tab to reach it.",
+            "Press the lightning to make what you said a command, then Fill in.",
+        ],
+        "where": {"page": "home", "label": "Home"},
+        "tips": ["Say it again works with voice replies off too."],
+    },
+    {
         "id": "ctrl-k",
         "section": "abdoh",
         "title": "Find anything with Ctrl+K",

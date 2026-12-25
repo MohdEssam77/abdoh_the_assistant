@@ -1535,3 +1535,14 @@ body.customizing .card-body { pointer-events: none; opacity: 0.8; }
 .describe-note { display: block; margin-top: 8px; color: var(--muted); font-size: 12.5px; }
 .describe-note:empty { display: none; }
 .describe-note.bad { color: var(--warn); }
+
+/* ----- buttons on a message (MessageBar): in the space beside it, so nothing moves ----- */
+.msg { position: relative; }
+.msg[tabindex]:focus { outline: none; }
+.msg[tabindex]:focus-visible .bubble { outline: 2px solid var(--accent); outline-offset: 2px; }
+.msg-bar { display: flex; align-self: center; gap: 2px; animation: fade 0.12s; }
+.msg.you .msg-bar { order: -1; }
+.msg-bar .icon-btn { width: 28px; height: 28px; color: var(--muted); }
+.msg-bar .icon-btn svg { width: 15px; height: 15px; }
+.msg-bar .icon-btn:hover, .msg-bar .icon-btn:focus-visible { color: var(--text); }
+@media (max-width: 800px) { .msg.you .msg-bar { flex-wrap: wrap; width: 58px; margin: -12px 0; } }

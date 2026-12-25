@@ -773,3 +773,16 @@ def test_a_new_hotkey_works_at_once(monkeypatch, app_dir):
     assert daemon._listen_now.is_set()
     daemon.apply_settings(save_settings(app_dir, {"hotkey": ""}))
     assert not window.there
+
+
+def test_a_reply_is_said_again_also_with_voice_replies_off():
+    daemon = make_daemon(StubRouter([]), bus=Bus())
+    daemon.set_voice(False)
+    daemon.bus.pending_events()
+    with daemon._handle_lock:
+        assert not daemon.say_again("It's ten.")  # busy
+    assert daemon.say_again("It's ten.")
+    with daemon._handle_lock:  # it's over
+        assert daemon.speaker.said == ["It's ten."]
+    kinds = [event[0] for event in daemon.bus.pending_events()]
+    assert "history" not in kinds and "status" in kinds

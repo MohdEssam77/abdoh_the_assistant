@@ -499,6 +499,7 @@ const Bridge = (() => {
           ? { name: "Cinema", icon: "film", phrases: ["film night"], settings: { volume: 40, dark_mode: true }, actions: [{ type: "open_app", value: "Netflix" }], exit_actions: [], schedule: [] }
           : { name: "Work time", triggers: ["work time", "let's work"], actions: [{ type: "open_app", value: "Slack" }, { type: "volume", value: "30" }, { type: "ask", value: "What's on my calendar today?" }] } };
       },
+      say_again: async () => true,
       run_command: async (name) => { push("history", `You: ${name}`); push("history", "Abdoh: Done."); },
       save_command: async (command, oldName) => {
         if (!command.name.trim()) return { ok: false, error: "Give the command a name." };

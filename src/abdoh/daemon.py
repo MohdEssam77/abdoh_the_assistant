@@ -2649,6 +2649,26 @@ class Daemon:
         names = ", ".join(j.title for j in stopped)
         return f"Stopped {names}."
 
+    def say_again(self, text: str) -> bool:
+        """Say one of the replies once more, because you asked (also with voice replies off). Not
+        a new message in the conversation; the hotkey stops it. False: busy, not said."""
+        if not self._handle_lock.acquire(blocking=False):
+            return False
+
+        def run() -> None:
+            try:
+                self._interrupted.clear()
+                self._floor.set()
+                self._answered = True  # a notice, not an answer being thought about
+                self._speak(text, always=True)
+                self._unduck_unless_listening()
+                self._status_idle()
+            finally:
+                self._handle_lock.release()
+
+        threading.Thread(target=run, name="abdoh-say-again", daemon=True).start()
+        return True
+
     def announce(self, text: str, phone: str = "") -> None:
         """Something finished on its own (a timer): get attention, then say it. Set from a
         phone (`phone`: its id), it rings there, and is only shown here; on the laptop when

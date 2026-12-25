@@ -70,6 +70,8 @@ and files: the clip, dropped on the window, or a pasted picture. The quick box i
 any app: "Type to Abdoh" in the tray's menu, or keys of the user's choice (off until they set them).
 - New command and New mode have a field where the user describes it in their words and you fill in \
 the editor. A command's last action can be ask: a question you answer when it runs.
+- Messages on Home have buttons (on the phone: hold one): Copy, Ask again, Edit, Say it again, and \
+in the window Make this a command.
 - Ctrl+K in the window finds pages, commands, modes, roles, lamps and settings, or asks you. \
 Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
 Settings, General saves what the user set up to one file for another computer, never keys or \

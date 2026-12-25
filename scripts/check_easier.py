@@ -623,7 +623,70 @@ async def check_describe(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
+async def check_messages(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The buttons on messages: with the mouse, the keyboard, and a long press on the phone."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        await page.evaluate("""() => { window.did = [];
+          for (const what of ['send', 'say_again'])
+            App.api[what] = async (...a) => { did.push([what, ...a]); return true; };
+          addHistory('Abdoh: It is ten.'); addHistory('You: open Slack and be quiet.'); }""")
+        mine = page.locator(".msg.you").last
+        his = page.locator(".msg.abdoh:not(.chat-card):not(.typing)").last
+        tall = await mine.evaluate("(m) => m.offsetHeight")
+        await his.hover()
+        await page.click(".msg-bar [title='Say it again']")
+        await mine.hover()
+        if await page.locator(".msg-bar").count() != 1:
+            found.append("Message buttons: not one bar")
+        if await mine.evaluate("(m) => m.offsetHeight") != tall:
+            found.append("Message buttons: the message moves")
+        await page.click(".msg-bar [title='Ask again']")
+        await page.click(".msg-bar [title^='Edit']")
+        if await page.locator("#prompt").input_value() != "open Slack and be quiet.":
+            found.append("Message buttons: Edit doesn't fill the box")
+        if await page.evaluate("did") != [["say_again", "It is ten."],
+                                          ["send", "open Slack and be quiet."]]:  # fmt: skip
+            found.append(f"Message buttons: {await page.evaluate('did')}")
+        await page.mouse.move(5, 5)
+        await page.evaluate("document.querySelector('.msg[tabindex=\"0\"]').focus()")
+        for key in ("ArrowUp", "ArrowDown", "ArrowLeft", "Enter"):  # the last button: a command
+            await page.keyboard.press(key)
+        await page.locator(".describe").wait_for()
+        said = await page.locator(".describe textarea").input_value()
+        phrases = await page.locator(".modal .chips, .modal .chips-input").first.inner_text()
+        if said != "open Slack and be quiet." or "open Slack and be quiet" not in phrases:
+            found.append(f"Make this a command: {said!r}, {phrases!r}")
+        await context.close()
+
+        context = await browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+        page = await context.new_page()
+        page.on("pageerror", lambda e: found.append(f"Abdoh's phone: {e}"))
+        await page.goto(f"{at['abdoh_phone']}?demo")
+        await page.locator(".msg.abdoh .text").last.wait_for()
+        for who, wanted in (("you", ["Copy", "Ask again", "Edit"]),
+                            ("abdoh", ["Copy", "Say it again"])):  # fmt: skip
+            node = page.locator(f".msg.{who}:not(.media):not(:has(.sent-file)) .text").last
+            await node.evaluate("""(n) => { n.scrollIntoView({ block: 'center' });
+              setTimeout(() => { const r = n.getBoundingClientRect();
+                const touch = new Touch({ identifier: 1, target: n, clientX: r.x, clientY: r.y });
+                const all = { bubbles: true, touches: [touch], changedTouches: [touch] };
+                n.dispatchEvent(new TouchEvent('touchstart', all)); }, 200); }""")
+            await page.locator("#message").wait_for()
+            choices = await page.locator("#message-choices button").all_inner_texts()
+            if choices != wanted:
+                found.append(f"Abdoh's phone: a long press on {who} offers {choices}")
+            if who == "you":
+                await page.click("#message-choices button >> nth=2")
+                if not await page.locator("#text").input_value():
+                    found.append("Abdoh's phone: Edit doesn't fill the box")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_messages,
     check_describe,
     check_everything,
     check_quiet_hours,

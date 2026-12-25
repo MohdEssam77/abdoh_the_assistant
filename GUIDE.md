@@ -1538,6 +1538,13 @@ already, say what should change. It needs a connected AI.
 my calendar today?". Going back to Abdoh 0.24 or older: remove commands with that step first, because an older
 Abdoh stops reading the whole file at a step it doesn't know. From now on such a command is only left out.
 
+### Buttons on messages
+
+Point at a message on Home: **Copy**, and for yours **Ask again**, **Edit** (it goes into the message box) and
+**Make this a command** (the editor opens with your words, then **Fill in**). For Abdoh's: **Say it again**, also
+with voice replies off. With the keyboard: Tab to the last message, ↑ ↓ for another, → for its buttons. On the
+phone, hold a message for the same, without making a command.
+
 ### Ctrl+K: find anything
 
 **Ctrl+K** searches the pages, your commands, modes, roles and lamps, and the settings. Enter opens or

@@ -169,6 +169,11 @@
   });
 
   registerPage("commands", {
+    /* "Make this a command": your words are what you say, and what Abdoh is asked to fill in from. */
+    make(words) {
+      const triggers = words.length <= 80 ? [words.replace(/[{}]/g, "").replace(/[.!?\s]+$/, "")] : [];
+      openEditor({ name: "", triggers, actions: [] }, true, { editing: null, said: words, fresh: true });
+    },
     boot() { bind(); },
     event(kind) { if (kind === "commands" && $("#page-commands").classList.contains("active")) load(); },
     async show() {

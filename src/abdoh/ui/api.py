@@ -1189,6 +1189,11 @@ class AppApi:
             return True
         return daemon.speak_sample(language=language if language in SAMPLES else "")
 
+    def say_again(self, text: str) -> bool:
+        """A reply's "Say it again" button. False while Abdoh is busy with something else."""
+        daemon, text = self._daemon, str(text or "").strip()
+        return bool(text and daemon is not None and daemon.say_again(text))
+
     def show_drawing(self) -> bool:
         """Settings -> Show me: Abdoh draws a few marks on the screen you're using (story 271)."""
         daemon = self._daemon
