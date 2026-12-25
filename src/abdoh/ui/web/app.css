@@ -1,6 +1,8 @@
 /* Abdoh's app window. Plain CSS, light and dark (follows Windows unless chosen in Settings).
 
-   Two voices, two colours, everywhere: green (--accent) is Abdoh, gold (--voice) is you. */
+   The look: a deep green frame (the pages' list sits on it, the window's title bar has its colour)
+   around one rounded page. Two voices, two colours, everywhere: green (--accent) is Abdoh, gold
+   (--voice) is you. Cards are told apart by their tone, not by an outline. */
 
 @font-face { font-family: "Readex Pro"; src: url("vendor/fonts/readex-pro-latin.woff2") format("woff2"); font-weight: 160 700; font-display: swap;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
@@ -120,8 +122,8 @@ html, body { height: 100%; }
 body {
   margin: 0;
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
-  background: var(--bg);
+  grid-template-columns: 224px minmax(0, 1fr);
+  background: var(--frame);
   color: var(--text);
   font: 13.5px/1.55 var(--font);
   -webkit-font-smoothing: antialiased;
@@ -149,84 +151,115 @@ kbd {
 ::-webkit-scrollbar-thumb:hover { background: var(--faint); border-width: 2px; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-/* ----- sidebar ----- */
+/* ----- sidebar: the pages, on the frame. The page that's open is a tab of the page itself: it has
+   its colour and flows into it. ----- */
 .sidebar {
+  --text: #eafaf2;
+  --muted: #a9cbbd;
+  --faint: #7fa495;
+  --hover: rgba(214, 255, 236, 0.08);
+  --panel: #10493a;
+  --panel-2: #0d4233;
+  --border: rgba(214, 255, 236, 0.12);
+  --border-strong: rgba(214, 255, 236, 0.26);
+  --accent: #3fe0a5;
+  --accent-text: #7cf0c6;
+  --accent-soft: rgba(63, 224, 165, 0.16);
+  --on-accent: #03271a;
+  color: var(--text);
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 18px 12px 14px;
-  border-right: 1px solid var(--border);
-  background: var(--panel-2);
+  padding: 16px 0 14px 12px;
   min-height: 0;
 }
-.brand { display: flex; align-items: center; gap: 10px; padding: 2px 10px 18px; }
-.brand b { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .sidebar { --panel: #12392c; --panel-2: #0f3428; } }
+:root[data-theme="dark"] .sidebar { --panel: #12392c; --panel-2: #0f3428; }
+.brand { display: flex; align-items: center; gap: 11px; padding: 2px 10px 20px; }
+.brand b { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 .logo {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
   display: grid;
   place-items: center;
   flex: none;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  box-shadow: 0 6px 16px -8px var(--accent);
+  background: linear-gradient(140deg, #17b17f, #0fa3b1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 .logo svg { width: 60%; height: 60%; }
-.nav { display: flex; flex-direction: column; gap: 2px; }
+.nav { display: flex; flex-direction: column; gap: 2px; overflow: hidden auto; scrollbar-width: none; margin: -14px 0; padding: 14px 0; min-height: 0; }
 .nav button {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   width: 100%;
   padding: 9px 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 13px 0 0 13px;
   background: transparent;
   color: var(--muted);
-  font-weight: 560;
+  font-weight: 450;
   text-align: left;
   cursor: pointer;
+  transition: color 0.15s;
 }
-.nav button:hover { background: var(--hover); color: var(--text); }
-.nav button.active { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
+.nav button:not(.active)::before {
+  content: ""; position: absolute; inset: 0 12px 0 0; border-radius: 13px; background: var(--hover); opacity: 0; transition: opacity 0.15s;
+}
+.nav button:hover { color: var(--text); }
+.nav button:not(.active):hover::before { opacity: 1; }
+.nav button.active { background: var(--stage); color: var(--stage-text); font-weight: 550; }
+.nav button.active svg { color: var(--stage-accent); }
+/* the two hollow corners where the open page's tab meets the page */
+.nav button.active::before {
+  content: ""; position: absolute; right: 0; top: -14px; bottom: -14px; width: 14px; pointer-events: none;
+  background:
+    radial-gradient(circle at 0 0, transparent 13.5px, var(--stage) 14px) 0 0 / 14px 14px no-repeat,
+    radial-gradient(circle at 0 100%, transparent 13.5px, var(--stage) 14px) 0 100% / 14px 14px no-repeat;
+}
+body { --stage: var(--bg); --stage-text: var(--text); --stage-accent: var(--accent); }
 .nav svg { width: 18px; height: 18px; flex: none; }
 .nav button[data-away]:not(.active) { display: none; }
-.nav button.trouble::after { content: ""; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--warn); }
-.side-customize { display: flex; align-items: center; gap: 11px; margin-top: auto; padding: 9px 12px; border: 0; border-radius: 10px;
-  background: transparent; color: var(--muted); font-weight: 560; cursor: pointer; }
+.nav button.trouble::after { content: ""; width: 8px; height: 8px; margin-left: auto; margin-right: 10px; border-radius: 50%; background: #ffb648; }
+.side-customize { display: flex; align-items: center; gap: 12px; margin: auto 12px 0 0; padding: 9px 12px; border: 0; border-radius: 13px;
+  background: transparent; color: var(--faint); font-weight: 450; cursor: pointer; }
 .side-customize:hover { background: var(--hover); color: var(--text); }
 .side-customize svg { width: 18px; height: 18px; flex: none; }
 body.arranging-side { grid-template-columns: 304px minmax(0, 1fr); }
 body.arranging-side .side-customize { display: none; }
-.sidebar .arr { overflow-y: auto; min-height: 0; padding: 2px; }
+.sidebar .arr { overflow-y: auto; min-height: 0; padding: 2px; margin-right: 12px; }
 .side-start { display: flex; flex-direction: column; gap: 6px; padding: 8px 4px; font-size: 13px; color: var(--muted); }
 
 /* ----- pages ----- */
-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+main {
+  position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  margin: 8px 8px 8px 0; border-radius: 22px; background: var(--bg);
+}
 .page { display: none; flex: 1; min-height: 0; flex-direction: column; }
 .page.active { display: flex; }
 .topbar {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 14px 24px;
-  border-bottom: 1px solid var(--border);
+  gap: 14px;
+  padding: 14px 20px 10px;
   min-height: 62px;
 }
-.topbar h1 { font-size: 18px; font-weight: 650; }
+.topbar h1 { font-size: 18px; font-weight: 600; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }  /* no jump between pages */
-.content { max-width: 860px; margin: 0 auto; padding: 24px 28px 48px; }
-.page-head { position: relative; margin: 4px 0 20px; }
-.page-head h1 { font-size: 24px; font-weight: 700; padding-right: 44px; }
-.page-head .arr-start { position: absolute; top: 1px; right: 0; }
+.content { max-width: 880px; margin: 0 auto; padding: 34px 28px 56px; }
+.page-head { position: relative; margin: 0 0 26px; }
+.page-head h1 { font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -0.03em; padding-right: 44px; }
+.page-head .arr-start { position: absolute; top: 3px; right: 0; }
 .page-head .arr-start:disabled { opacity: .4; cursor: default; }
 [data-part][data-away] { display: none !important; }
 .away-line { margin: 14px 0 0; text-align: center; font-size: 13px; color: var(--muted); }
-.link-btn { border: 0; background: none; padding: 2px 4px; color: var(--accent-text); font-weight: 600; cursor: pointer; }
+.link-btn { border: 0; background: none; padding: 2px 4px; color: var(--accent-text); font-weight: 550; cursor: pointer; }
 .link-btn:hover { text-decoration: underline; }
 .suggestion-row { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
 .suggestion-row .input { flex: 1; min-width: 0; }
-.page-head p { margin: 4px 0 0; color: var(--muted); }
+.page-head p { margin: 8px 0 0; max-width: 68ch; color: var(--muted); font-size: 14px; text-wrap: pretty; }
 
 /* ----- status pill ----- */
 .status {
