@@ -2,6 +2,7 @@
 
 import io
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -359,14 +360,15 @@ def test_a_file_goes_with_a_voice_message_too(tmp_path):
     assert bus.next_request(0)[1]["files"] == [str(tmp_path / "photo.jpg")]
 
 
-def upload_through_the_handler(app, body, key=None):
+def handler_for(app, rfile, key=None):
     from email.message import Message
 
     from abdoh.phone.server import _handler
 
     handler = _handler(app).__new__(_handler(app))
-    handler.rfile = io.BytesIO(body)
+    handler.rfile = rfile
     handler.wfile = io.BytesIO()
+    handler.connection = SimpleNamespace(settimeout=lambda seconds: None)
     handler.headers = Message()
     if key:
         handler.headers["Authorization"] = f"Bearer {key}"
@@ -375,6 +377,11 @@ def upload_through_the_handler(app, body, key=None):
     handler.requestline = "POST /api/upload HTTP/1.1"
     handler.command = "POST"
     handler.client_address = ("127.0.0.1", 0)
+    return handler
+
+
+def upload_through_the_handler(app, body, key=None):
+    handler = handler_for(app, io.BytesIO(body), key)
     handler._upload(len(body))
     return handler
 
@@ -386,6 +393,30 @@ def test_a_refused_upload_is_read_to_the_end_so_the_phone_hears_why(tmp_path):
     handler = upload_through_the_handler(app, body, key=paired(app, phones))
     assert handler.wfile.getvalue().split(b"\r\n")[0].endswith(b"400 Bad Request")
     assert handler.rfile.tell() == len(body) and handler.close_connection
-    stranger = upload_through_the_handler(app, body)  # not paired: not read at all
-    assert stranger.wfile.getvalue().split(b"\r\n")[0].endswith(b"401 Unauthorized")
-    assert stranger.rfile.tell() == 0 and stranger.close_connection
+
+
+def test_a_strangers_upload_is_refused_first_and_never_keeps_the_computer_busy(
+    tmp_path, monkeypatch
+):
+    """Its answer goes out before a byte is read. What still comes in reaches nobody, and only for
+    a moment, however long it is."""
+    from abdoh_core.phone import http_base
+
+    bus, hub, phones, app = make_app(tmp_path, uploads_to=lambda: tmp_path / "in")
+    seen = []
+
+    class Endless(io.RawIOBase):
+        def read(self, size=-1):
+            raise AssertionError("the app got something of a stranger's file")
+
+        def read1(self, size=-1):
+            seen.append(handler.wfile.getvalue()[:12])
+            return b"x" * min(size, 1000)
+
+    monkeypatch.setattr(http_base, "LINGER", 0.05)
+    handler = handler_for(app, Endless())
+    start = time.monotonic()
+    handler._upload(10**12)
+    assert time.monotonic() - start < 2 and handler.close_connection
+    assert seen and set(seen) == {b"HTTP/1.1 401"}
+    assert not (tmp_path / "in").exists()

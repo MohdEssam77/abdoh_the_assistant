@@ -6,7 +6,9 @@ import gzip
 import http.client
 import json
 import re
+import socket
 import subprocess
+import time
 import urllib.error
 import urllib.request
 
@@ -20,6 +22,8 @@ from abdoh_core.phone.http_base import (
     PhoneHTTPServer,
     Response,
     answer,
+    error,
+    make_handler,
     qr_svg,
 )
 from abdoh_core.phone.push import KEYS_FILE, PushStore
@@ -369,3 +373,21 @@ def test_the_phone_learns_of_a_newer_page_from_its_worker(tmp_path):
 def test_both_workers_have_a_place_for_the_version(app):
     worker = SHARED_WEB_DIR.parent.parent / app / "phone" / "web" / WORKER
     assert worker.read_bytes().count(VERSION) == 1
+
+
+@pytest.mark.parametrize("route, says", [("/api/up", "Not linked."), ("/api/x", "too big")])
+def test_a_refused_upload_still_gets_its_answer(tmp_path, route, says):
+    """Closing on what wasn't read yet makes Windows throw the answer away."""
+    app = PhoneHTTPBase(Phones(tmp_path / "phones.json"), tmp_path)
+    refuse = {"/api/up": lambda *_: error(401, "Not linked.")}
+    handler = make_handler(app, max_body=1000, stream_routes=refuse)
+    with PhoneHTTPServer(app, 0, handler_class=handler) as server:
+        for _ in range(5):
+            with socket.create_connection(("127.0.0.1", server.port), 5) as line:
+                head = f"POST {route} HTTP/1.1\r\nHost: x\r\nContent-Length: 200000\r\n\r\n"
+                line.sendall(head.encode() + b"x" * 200_000)
+                time.sleep(0.05)  # it reads its answer only when all of it is sent
+                got = b""
+                while piece := line.recv(4096):
+                    got += piece
+            assert says in got.decode()
