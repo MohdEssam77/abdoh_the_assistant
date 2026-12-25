@@ -2301,7 +2301,7 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
 
 async def check_small_window(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Abdoh's window as small as it goes: every page and Customize have their place,
-    and Home's top row fits on one line, also while you talk in a mode."""
+    and Home's top row fits on one line, also while you talk in a mode, and in the biggest text."""
     found: list[str] = []
     async with gate:
         context = await browser.new_context(viewport={"width": 760, "height": 540})
@@ -2316,15 +2316,57 @@ async def check_small_window(browser, gate: asyncio.Semaphore, at: dict[str, str
             found.append(f"Abdoh in a small window: the last page is {over:.0f} px over Customize")
         await page.evaluate("handleEvent(['mode', 'Movie'])")
         await page.evaluate("handleEvent(['status', 'Listening to you...'])")
-        for width in (760, 900, 920, 1060, 1100, 1260, 1280):
-            await page.set_viewport_size({"width": width, "height": 540})
+        widths = [(w, "normal") for w in (760, 900, 920, 1060, 1100, 1260, 1280)]
+        for width, text in [*widths, (1100, "larger"), (1280, "larger")]:
+            await page.set_viewport_size(
+                {"width": width, "height": 540 if text == "normal" else 740}
+            )
+            await page.evaluate(
+                "(t) => Arrange.setOption('look', 'text', t) || Studio.wear()", text
+            )
             wide, high = await page.evaluate("""() => {
               const home = document.querySelector('#page-home');
               const row = document.querySelector('.topbar');
               return [home.scrollWidth - home.clientWidth, row.offsetHeight];
             }""")
             if wide > 1 or high > 85:
-                found.append(f"Abdoh's top row at {width} px: {wide} px too wide, {high} px high")
+                where = f"at {width} px, {text} text"
+                found.append(f"Abdoh's top row {where}: {wide} px too wide, {high} px high")
+        await context.close()
+    return found
+
+
+async def check_looks(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Customizing Abdoh: a look colours the whole window at once, Undo and Done work, and with
+    larger text everything still fits the window."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1100, "height": 740})
+        page = await context.new_page()
+        await page.goto(f"{at['abdoh']}?demo&theme=dark", wait_until="networkidle")
+        colour = "getComputedStyle(document.documentElement).getPropertyValue('--frame').trim()"
+        usual = await page.evaluate(colour)
+        await page.click("#side-customize")
+        await page.click('[data-look="ocean"]')
+        if await page.evaluate(colour) == usual:
+            found.append("Abdoh: the Ocean look didn't colour the frame")
+        await page.click('[data-choice="larger"]')
+        wide = await page.evaluate(
+            "[...document.querySelectorAll('.sidebar, main, .page.active, .composer')]"
+            ".filter((n) => { const r = n.getBoundingClientRect();"
+            " return r.right > innerWidth + 1 || r.bottom > innerHeight + 1; })"
+            ".map((n) => n.className || n.tagName)"
+        )
+        if wide:
+            found.append(f"Abdoh: with larger text these stick out of the window: {wide}")
+        for _ in range(2):
+            await page.click('[data-tool="undo"]')
+        if await page.evaluate(colour) != usual or await page.is_enabled('[data-tool="undo"]'):
+            found.append("Abdoh: Undo didn't bring the usual look back")
+        await page.keyboard.press("Escape")  # the panel
+        await page.keyboard.press("Escape")  # the bar
+        if await page.locator(".studio").count():
+            found.append("Abdoh: Escape didn't end customizing")
         await context.close()
     return found
 
@@ -2728,6 +2770,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_update_bar,
             check_small_window,
             check_dialog_cursor,
+            check_looks,
             check_voice_setting,
             check_answer_sign,
             check_phone_call_news,
