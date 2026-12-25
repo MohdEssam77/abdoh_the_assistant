@@ -1449,6 +1449,12 @@ the top of Home, or on the phone in Controls → **Wake-up calls**.
 - It isn't made for emergencies: don't rely on it alone. They're kept in `wakeups.json` in Abdoh's data
   folder, and a restart in the middle goes on calling.
 
+### Finding a setting
+
+Settings has a search on top (**Ctrl+F** goes there): type "microphone", "headset" or a few words of what
+a setting does. ↑↓ to choose, Enter opens its card and lights the setting up. Cards you have hidden are
+found too. **Codoh's settings** have the same search, across all tabs and themes.
+
 ### Your look
 
 **Customize** (at the bottom of the sidebar, or **Ctrl+Shift+E**) opens a bar under the window.

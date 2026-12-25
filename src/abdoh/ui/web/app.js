@@ -1052,28 +1052,31 @@ async function settingChanged(info) {
   }
   if (!info || !info.show) return;
   showPage(info.page || "settings");
-  setTimeout(() => {
-    const cards = [...document.querySelectorAll(".page.active .card, .page.active details")];
-    const titleOf = (c) => {
-      const h2 = c.querySelector("h2");
-      if (!h2) return "";
-      const text = [...h2.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-      return text || h2.textContent.trim();
-    };
-    const card = cards.find((c) => titleOf(c) === info.section);
-    const row = card && [...card.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === info.label);
-    const target = row || card;
-    if (!target) return;
-    reveal(target);
-    if (card && card.tagName === "DETAILS") card.open = true;
-    if (target.tagName === "DETAILS") target.open = true;
-    const ancestor = target.closest("details");
-    if (ancestor) ancestor.open = true;
-    target.scrollIntoView({ block: "center", behavior: "smooth" });
-    target.classList.add("lit");
-    setTimeout(() => target.classList.remove("lit"), 2600);
-  }, 250);
+  setTimeout(() => showSetting(info.section, info.label), 250);
   toast(info.text);
+}
+
+/* To a setting on the page that's open, by its card's title and its own name, and lit. */
+function showSetting(section, label) {
+  const cards = [...document.querySelectorAll(".page.active .card, .page.active details")];
+  const titleOf = (c) => {
+    const h2 = c.querySelector("h2");
+    if (!h2) return "";
+    const text = [...h2.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+    return text || h2.textContent.trim();
+  };
+  const card = cards.find((c) => titleOf(c) === section);
+  const row = card && [...card.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === label);
+  if (row || card) goTo(row || card);
+}
+
+/* To a part of the page: whatever it's folded or hidden in opens. */
+function goTo(target) {
+  reveal(target);
+  for (let box = target.closest("details"); box; box = box.parentElement.closest("details")) box.open = true;
+  target.scrollIntoView({ block: "center", behavior: "smooth" });
+  target.classList.add("lit");
+  setTimeout(() => target.classList.remove("lit"), 2600);
 }
 
 /* A file the phone sent: open it, or show it in its folder. */

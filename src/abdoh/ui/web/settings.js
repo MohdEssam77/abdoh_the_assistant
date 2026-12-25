@@ -1062,6 +1062,24 @@
   let usual = [];  // the cards there are, in the usual order
   const titleOf = (card) => [...card.querySelector("summary h2").childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
 
+  /* Other names people look for (the names on the page are found by themselves). */
+  const ALSO = {
+    "Microphone": "mic headset input", "Appearance": "dark light theme mode colours looks", "Updates": "version new", "Speed": "faster slower voice",
+    "Start Abdoh when I sign in": "startup autostart boot login", "Your files": "data folder logs", "Hotkey": "shortcut keyboard keys",
+    "Voice replies": "speak talk sound mute silent", "Wake words": "hey abdoh name", "Languages you speak to Abdoh": "german arabic english",
+    "Windows volume": "loud quiet microphone level", "Use the graphics card": "gpu", "Draw on your screen": "ink pen",
+    "Use Abdoh from your phone": "mobile iphone android tailscale", "Your email": "mail gmail outlook imap", "Google Calendar": "events appointments",
+    "Desk lamp": "light bulb", "First-start setup": "wizard tutorial", "Your layout": "customize arrange reset",
+  };
+  const finder = Find.field({
+    label: "Search settings",
+    items: (give) => give(Find.rows($("#settings-content"), ALSO)),
+    pick: ({ node }) => goTo(node.closest(".row, .ai-account, .model-item, .phone-step") || node.closest(".card") || node),
+  });
+
+  Keys.add({ id: "settings.find", group: "Settings", label: "Search the settings", keys: "ctrl+f",
+    when: () => App.current === "settings" && !$(".modal-back"), run: () => finder.querySelector("input").focus() });
+
   async function render() {
     const [voices, mics, login, models, munsit] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models"),
       App.settings.has_munsit_key ? call("munsit_voices") : null]);
@@ -1074,7 +1092,7 @@
     const scroller = $("#settings-content").closest(".scroll");
     const top = scroller ? scroller.scrollTop : 0;  // drawn again: stays where you were
     $("#settings-content").replaceChildren(...[
-      el("div", { class: "page-head" }, el("h1", {}, "Settings")),
+      el("div", { class: "page-head" }, el("h1", {}, "Settings"), finder),
       restartBanner(),
       ...extra,
       makeCollapsible(generalCard(login), "general", true),

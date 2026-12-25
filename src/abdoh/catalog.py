@@ -1016,6 +1016,22 @@ FEATURES: list[dict] = [
         "tips": ["The music card works whatever is playing on your computer."],
     },
     {
+        "id": "find-setting",
+        "section": "abdoh",
+        "title": "Search in Settings",
+        "icon": "search",
+        "line": "Type a word, and go straight to the setting.",
+        "what": "The search on top of Settings finds every setting by its name, by what it does, or by "
+        'another word for it ("headset" finds the microphone).',
+        "say": ["Where can I change the voice speed?"],
+        "steps": [
+            "Open Settings and press Ctrl+F, or click the search.",
+            "Type a word; ↑↓ to choose, Enter to go there.",
+        ],
+        "where": {"page": "settings", "label": "Settings, on top"},
+        "tips": ["Codoh's settings have the same search, across all of its tabs."],
+    },
+    {
         "id": "layout",
         "section": "memory",
         "title": "Your layout",
