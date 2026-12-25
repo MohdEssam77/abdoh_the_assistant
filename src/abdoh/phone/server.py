@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from abdoh import day_chat
+from abdoh import day_chat, looks
 from abdoh.phone.files import MAX_UPLOAD
 from abdoh.phone.hub import (
     CAMERA_FOLDER,
@@ -58,7 +58,7 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 UI_WEB_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 SHARED_DIR = SHARED_WEB_DIR
 # the window's scripts, for the phone
-SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js")
+SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "looks.js")
 _MEDIA = re.compile(r"/media/([0-9a-f]{32})")
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
@@ -498,7 +498,8 @@ class PhoneService:
                             wakeups=wakeups,
                             camera_to=lambda: cfg.app_dir / CAMERA_FOLDER,
                             lines=day_chat.texts(day_chat.load(cfg)),
-                            theme=getattr(cfg, "theme", "system"))  # fmt: skip
+                            theme=getattr(cfg, "theme", "system"),
+                            look=lambda: looks.worn(cfg.app_dir))  # fmt: skip
         # The phone may use the mouse and keyboard: as the settings say now (they change)
         allowed = remote_allowed or (lambda: False)
         self.remote = Remote(live, bus, allowed) if live is not None else None

@@ -966,6 +966,56 @@ FEATURES: list[dict] = [
         ],
     },
     {
+        "id": "your-look",
+        "section": "memory",
+        "title": "Your look",
+        "icon": "layers",
+        "line": "Other colours, or your own, rounder or square corners, and bigger text.",
+        "what": "Customize in the sidebar opens a bar under the window. Look has seven looks, each "
+        "for light and dark, and a colour of your own that Abdoh makes a whole look of. The window "
+        "changes while you try them, Undo takes a change back, and your phone wears the same "
+        "colours. Text stays easy to read in every one.",
+        "say": [
+            "Make yourself ocean blue",
+            "Use the twilight look",
+            "Bigger text, please",
+            "Round corners",
+            "Reset the look",
+        ],
+        "steps": [
+            "Press Customize at the bottom of the sidebar (or Ctrl+Shift+E).",
+            "Pick a look, or Your own and a colour.",
+            "Press Done.",
+        ],
+        "where": {"page": "home", "label": "Customize, in the sidebar"},
+        "tips": ["The text size on your phone stays the phone's own."],
+    },
+    {
+        "id": "home-cards",
+        "section": "memory",
+        "title": "Cards on Home",
+        "icon": "board",
+        "line": "Your timers, music, lamps, modes and more beside the conversation.",
+        "what": "Eight small cards for what you use every day: the clock, timers and reminders, "
+        "music and volume, your lamps, your modes, your commands, the next wake-up call, and a "
+        "note. None is there until you add one. They stand beside the conversation or above it, "
+        "and in the order you drag them to.",
+        "say": [
+            "Put the timers card on Home",
+            "Show the music card on Home",
+            "Put the cards above the conversation",
+            "Take the lamps card away",
+            "Undo that",
+        ],
+        "steps": [
+            "Press Customize at the bottom of the sidebar (or Ctrl+Shift+E), then Cards.",
+            "Tap a card to add it, and drag it by its grip.",
+            "Press Done.",
+        ],
+        "where": {"page": "home", "label": "Customize → Cards"},
+        "tips": ["The music card works whatever is playing on your computer."],
+    },
+    {
         "id": "layout",
         "section": "memory",
         "title": "Your layout",
@@ -983,7 +1033,8 @@ FEATURES: list[dict] = [
             "Reset the sidebar",
         ],
         "steps": [
-            "Press Customize at the bottom of the sidebar, or on the page you want to change.",
+            "Press Customize at the bottom of the sidebar and then Pages, or Customize on the page you "
+            "want to change.",
             "Drag the rows, or hide one with its eye.",
             "Press Done.",
         ],

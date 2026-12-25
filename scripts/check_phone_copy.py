@@ -19,8 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from abdoh.phone.server import SHARED as ABDOH_SHARED  # noqa: E402
 from abdoh_core.phone.devices import Phones  # noqa: E402
 from abdoh_core.phone.http_base import PhoneHTTPBase, PhoneHTTPServer, answer  # noqa: E402
+from codoh.phone.server import SHARED as CODOH_SHARED  # noqa: E402
 
 CHAT = {"id": "c1", "title": "Fix the forecast", "folder": "C:/weather", "agent": "claude",
         "model": "opus", "updated": 1.0}  # fmt: skip
@@ -58,14 +60,11 @@ APPS = {
     "Abdoh": {
         "web": "abdoh/phone/web", "key": "abdoh.key", "script": "phone.js",
         "shown": "#messages .msg", "box": "#text",
-        "shared": ("board.js", "kept_page.js", "back.js", "arrange.js",
-                   "wakeup.js"), "extra": ("abdoh/ui/web",),
+        "shared": ABDOH_SHARED, "extra": ("abdoh/ui/web",),
     },
     "Codoh": {
         "web": "codoh/phone/web", "key": "codoh.phone.key", "script": "app.js", "shown": ".pc-chat",
-        "shared": ("markdown.js", "mentions.js", "replies.js", "graph.js", "logos.js",
-                   "themes.js", "spending.js", "kept_page.js", "back.js", "arrange.js"),
-        "extra": (), "box": "#pc-input",
+        "shared": CODOH_SHARED, "extra": (), "box": "#pc-input",
     },
 }  # fmt: skip
 

@@ -7,6 +7,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+from abdoh import looks
 from abdoh_core.layout import LayoutStore
 from abdoh_core.layout_words import AskFirstError, LayoutError, LayoutWords, Place
 
@@ -39,12 +40,26 @@ CARDS = (
     ("phone", "Phone"),
     ("advanced", "Advanced"),
 )
+HOME_CARDS = (
+    ("clock", "Clock"),
+    ("timers", "Timers and reminders"),
+    ("music", "Music and volume"),
+    ("lamps", "Lamps"),
+    ("modes", "Modes"),
+    ("commands", "Your commands"),
+    ("wakeup", "Wake-up call"),
+    ("note", "Note"),
+)
 PLACES = (
     Place("sidebar", "the sidebar", PAGES, fixed=frozenset({"home", "settings"}),
           options={"start": (("last", "The last page"), *PAGES)}, words=("pages", "menu")),
     Place("home.top", "Home's top row", (("control", "Control"), ("browser", "Browser"),
           ("wakeup", "Wake-up calls"), ("wake", "Wake word"),
           ("voice", "Voice replies")), words=("home", "top row")),
+    Place("home.cards", "the cards on Home", HOME_CARDS, menu="away",
+          zones={"shown": (), "away": tuple(name for name, _ in HOME_CARDS)},
+          options={"side": (("beside", "Beside the conversation"), ("above", "Above it"))},
+          words=("home cards", "cards on home")),
     Place("settings", "Settings", CARDS, words=("settings cards", "cards")),
     Place("browser", "the Browser page",
           (("sites", "Your sites"), ("routines", "Routines and deadlines"))),
@@ -57,6 +72,12 @@ PLACES = (
            ("instructions", "Your instructions for Abdoh")), hide=False),
     Place("modes", "the Modes page", (("modes", "Your modes"), ("screens", "Your screens")),
           fixed=frozenset({"modes"})),
+    Place(looks.PLACE, "the look", (), hide=False,
+          options={"colours": tuple((name, look[0]) for name, look in looks.LOOKS.items()),
+                   "corners": looks.CORNERS, "text": looks.TEXT},
+          own_colour="colours", steps=("corners", "text"),
+          usual={"corners": "soft", "text": "normal"},
+          words=("look", "looks", "colours", "colors", "appearance")),
     Place("memory", "the Memory page",
           (("facts", "What Abdoh remembers"), ("conversations", "Conversations")), hide=False),
 )  # fmt: skip

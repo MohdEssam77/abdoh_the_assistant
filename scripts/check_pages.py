@@ -2301,7 +2301,7 @@ async def check_update_bar(browser, gate: asyncio.Semaphore, at: dict[str, str])
 
 async def check_small_window(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Abdoh's window as small as it goes: every page and Customize have their place,
-    and Home's top row fits on one line, also while you talk in a mode."""
+    and Home's top row fits on one line, also while you talk in a mode, and in the biggest text."""
     found: list[str] = []
     async with gate:
         context = await browser.new_context(viewport={"width": 760, "height": 540})
@@ -2316,15 +2316,140 @@ async def check_small_window(browser, gate: asyncio.Semaphore, at: dict[str, str
             found.append(f"Abdoh in a small window: the last page is {over:.0f} px over Customize")
         await page.evaluate("handleEvent(['mode', 'Movie'])")
         await page.evaluate("handleEvent(['status', 'Listening to you...'])")
-        for width in (760, 900, 920, 1060, 1100, 1260, 1280):
-            await page.set_viewport_size({"width": width, "height": 540})
+        widths = [(w, "normal") for w in (760, 900, 920, 1060, 1100, 1260, 1280)]
+        for width, text in [*widths, (1100, "larger"), (1280, "larger")]:
+            await page.set_viewport_size(
+                {"width": width, "height": 540 if text == "normal" else 740}
+            )
+            await page.evaluate(
+                "(t) => Arrange.setOption('look', 'text', t) || Studio.wear()", text
+            )
             wide, high = await page.evaluate("""() => {
               const home = document.querySelector('#page-home');
               const row = document.querySelector('.topbar');
               return [home.scrollWidth - home.clientWidth, row.offsetHeight];
             }""")
             if wide > 1 or high > 85:
-                found.append(f"Abdoh's top row at {width} px: {wide} px too wide, {high} px high")
+                where = f"at {width} px, {text} text"
+                found.append(f"Abdoh's top row {where}: {wide} px too wide, {high} px high")
+        await context.close()
+    return found
+
+
+async def check_looks(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Customizing Abdoh: a look colours the whole window at once, Undo and Done work, and with
+    larger text everything still fits the window."""
+    found: list[str] = []
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1100, "height": 740})
+        page = await context.new_page()
+        await page.goto(f"{at['abdoh']}?demo&theme=dark", wait_until="networkidle")
+        colour = "getComputedStyle(document.documentElement).getPropertyValue('--frame').trim()"
+        usual = await page.evaluate(colour)
+        await page.click("#side-customize")
+        await page.click('[data-look="ocean"]')
+        if await page.evaluate(colour) == usual:
+            found.append("Abdoh: the Ocean look didn't colour the frame")
+        await page.click('[data-choice="larger"]')
+        wide = await page.evaluate(
+            "[...document.querySelectorAll('.sidebar, main, .page.active, .composer')]"
+            ".filter((n) => { const r = n.getBoundingClientRect();"
+            " return r.right > innerWidth + 1 || r.bottom > innerHeight + 1; })"
+            ".map((n) => n.className || n.tagName)"
+        )
+        if wide:
+            found.append(f"Abdoh: with larger text these stick out of the window: {wide}")
+        for _ in range(2):
+            await page.click('[data-tool="undo"]')
+        if await page.evaluate(colour) != usual or await page.is_enabled('[data-tool="undo"]'):
+            found.append("Abdoh: Undo didn't bring the usual look back")
+        await page.keyboard.press("Escape")  # the panel
+        await page.keyboard.press("Escape")  # the bar
+        if await page.locator(".studio").count():
+            found.append("Abdoh: Escape didn't end customizing")
+        await context.close()
+    return found
+
+
+async def check_home_cards(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Cards on Home: added in the bar, dragged and moved with the arrows, taken away, and kept;
+    beside the conversation, above it, and in a narrow window nothing lies over anything."""
+    found: list[str] = []
+    names = "[...document.querySelectorAll('.home-card')].map((n) => n.dataset.card)"
+    boxes = """() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const [cards, chat, box] = [r('#home-cards'), r('#chat'), r('.composer')];
+      const over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1
+        && b.top < a.bottom - 1;
+      return over(cards, chat) || over(cards, box) || chat.height < 80
+        || box.bottom > innerHeight + 1;
+    }"""
+
+    async def expect(page, want: list[str], when: str) -> None:
+        if (got := await page.evaluate(names)) != want:
+            found.append(f"Abdoh's cards on Home {when}: {got}, not {want}")
+
+    async with gate:
+        context = await browser.new_context(viewport={"width": 1240, "height": 860})
+        page = await context.new_page()
+        page.on("pageerror", lambda e: found.append(f"Abdoh's cards on Home: {e}"))
+        await page.goto(f"{at['abdoh']}?demo", wait_until="networkidle")
+        await expect(page, [], "before any was added")
+        await page.click("#side-customize")
+        await page.click('[data-tool="cards"]')
+        every = await page.evaluate("Object.keys(Cards.CARDS)")
+        for name in every:
+            await page.click(f'.card-pick[data-choice="{name}"]')
+        await expect(page, every, "after adding all")
+        for name in every[3:]:
+            await page.click(f'.card-pick[data-choice="{name}"]')
+        await page.click('[data-tool="cards"]')  # the panel closes, the bar stays
+        first, second, third = every[:3]
+        await page.focus(f'[data-card="{first}"] .card-grip')
+        await page.keyboard.press("ArrowDown")
+        await expect(page, [second, first, third], "after an arrow key")
+        grip = await page.locator(f'[data-card="{second}"] .card-grip').bounding_box()
+        last = await page.locator(f'[data-card="{third}"]').bounding_box()
+        await page.mouse.move(grip["x"] + 60, grip["y"] + 12)
+        await page.mouse.down()
+        end = last["y"] + last["height"] / 2
+        for step in range(1, 13):
+            await page.mouse.move(grip["x"] + 60, grip["y"] + 12 + (end - grip["y"]) * step / 12)
+            await page.wait_for_timeout(15)
+        await page.mouse.up()
+        await expect(page, [first, third, second], "after dragging")
+        await page.click('[data-tool="undo"]')
+        await expect(page, [second, first, third], "after Undo")
+        await page.click(f'[data-card="{first}"] .card-off')
+        await page.click('[data-tool="done"]')
+        await expect(page, [second, third], "after taking one away")
+        if await page.locator(".card-grip").count():
+            found.append("Abdoh's cards on Home keep their grips after Done")
+        found += await page.evaluate("""async () => {
+          const bad = [], wait = () => new Promise((done) => setTimeout(done, 60));
+          const keep = (names) => Arrange.set('home.cards', { zones: { shown: names, away: [] } });
+          const mine = Arrange.value('home.cards').zones;
+          keep(['timers', 'modes']);
+          Cards.draw();
+          await wait();
+          const chip = document.querySelector('.is-timers .chip');
+          chip.focus();
+          await Cards.refresh('timers');
+          if (document.activeElement !== chip) bad.push('the timers card takes the cursor away');
+          const [mode] = (await App.api.modes()).modes;
+          await App.api.activate_mode(mode.name);
+          handleEvent(['mode', mode.name]);
+          await wait();
+          const on = document.querySelector('.is-modes .chip.on');
+          if (!on || on.textContent !== mode.name) bad.push('the modes card stays behind');
+          Arrange.set('home.cards', { zones: mine });
+          return bad;
+        }""")
+        for width, side in ((1240, "beside"), (1240, "above"), (820, "beside")):
+            await page.set_viewport_size({"width": width, "height": 860})
+            await page.evaluate(f"Arrange.setOption('home.cards', 'side', '{side}'); Cards.draw()")
+            if await page.evaluate(boxes):
+                found.append(f"Abdoh's cards on Home, {side} at {width} px: they cover something")
         await context.close()
     return found
 
@@ -2728,6 +2853,8 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_update_bar,
             check_small_window,
             check_dialog_cursor,
+            check_looks,
+            check_home_cards,
             check_voice_setting,
             check_answer_sign,
             check_phone_call_news,

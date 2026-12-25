@@ -1444,9 +1444,34 @@ the top of Home, or on the phone in Controls → **Wake-up calls**.
 - It isn't made for emergencies: don't rely on it alone. They're kept in `wakeups.json` in Abdoh's data
   folder, and a restart in the middle goes on calling.
 
+### Your look
+
+**Customize** (at the bottom of the sidebar, or **Ctrl+Shift+E**) opens a bar under the window.
+**Look** has seven looks (Abdoh, Ocean, Twilight, Raspberry, Ember, Honey, Graphite), each for
+light and dark, and **Your own**: pick one colour and Abdoh makes a whole look of it. Beside them
+are light or dark, square to round corners, and four text sizes. The window changes while you try
+them, **Undo** (Ctrl+Z) takes back one change after the other, and **Done** closes the bar. Text
+stays easy to read in every look. The title bar and Abdoh on your phone wear the same colours; the
+phone keeps its own text size.
+
+By voice: "make yourself ocean blue", "use the twilight look", "bigger text", "round corners",
+"reset the look". It's kept with your layout (`layout.json`), so "undo that" works too.
+
+### Cards on Home
+
+**Customize → Cards** puts what you use every day on Home: the clock, timers and reminders, music and
+volume, your lamps, your modes, your commands, the next wake-up call, and a note of your own. None is
+there until you add one. Tap a card to add it or take it away, then drag it by its grip (or use the
+arrow keys on the grip). They stand beside the conversation or above it; in a narrow window they're
+always above.
+
+By voice: "put the timers card on Home", "put the cards above the conversation", "take the lamps card
+away". The music card presses the same keys as your keyboard's play and volume keys. The cards are on
+the computer only, not on the phone.
+
 ### Your layout
 
-**Customize** (at the bottom of the sidebar, on Home, and on each page) turns on arranging: drag a row
+**Customize** (at the bottom of the sidebar, then **Pages**; on Home, and on each page) turns on arranging: drag a row
 by its grip, or use the arrows, and hide it with the eye. Keyboard: Space picks a row up, the arrows
 move it, Space drops it. Every change is saved at once; **Undo** and **Reset** take it back. You can
 arrange the sidebar and the page Abdoh opens on, the buttons at the top of Home and its suggestions,

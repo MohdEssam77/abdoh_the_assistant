@@ -52,6 +52,7 @@ async def check_sidebar(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
             if words in await page.locator("body").inner_text():
                 wrong("a line that was removed is still there", words)
         await page.click("#side-customize")
+        await page.click('[data-tool="pages"]')
         await drag(page, "memory", "browser")
         rows = await page.evaluate(ROWS)
         if rows[:3] != ["home", "memory", "browser"]:
@@ -88,6 +89,7 @@ async def check_sidebar(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
         if "modes" not in await page.evaluate(NAV):
             wrong("a hidden page that's open isn't in the sidebar", await page.evaluate(NAV))
         await page.click("#side-customize")
+        await page.click('[data-tool="pages"]')
         await page.click('[data-arr="reset"]')
         await page.click('[data-arr="done"]')
         if (shown := await page.evaluate(NAV)) != usual:
@@ -189,6 +191,8 @@ async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         there = {
             "sidebar": await page.evaluate("NAV.map((n) => [n, pageName(n)])"),
             "home.top": await page.evaluate("TOP"),
+            "home.cards": await page.evaluate("Object.entries(Cards.CARDS)"),
+            "look": [],  # only options, compared in tests/test_looks.py
         }
         for place in PLACES:
             if place.id not in there:

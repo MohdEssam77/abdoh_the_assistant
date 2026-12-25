@@ -185,6 +185,7 @@ class PhoneHub:
         camera_to: Callable[[], Path] | None = None,
         wakeups: Callable[..., dict] | None = None,
         theme: str = "system",
+        look: Callable[[], dict] = dict,
         today=conversations.today,
         lines=(),
         clock=time.monotonic,
@@ -211,6 +212,7 @@ class PhoneHub:
         self._uploads: dict[str, tuple[Path, float]] = {}  # saved, for the next request
         self._clipboard = clipboard  # the computer's clipboard: read...
         self._set_clipboard = set_clipboard  # ... and written
+        self._look = look  # the window's look (abdoh/looks.py): the phone wears it too
         self._today = today
         self._clock = clock
         self.boot = secrets.token_hex(4)  # a new hub (Abdoh restarted): the page starts over
@@ -395,6 +397,8 @@ class PhoneHub:
                 log.warning("A picture for the phone was empty or too big")
                 return
             self._show({"type": "image", "id": key, "caption": str(value.get("caption") or "")})
+        elif kind == "layout":  # the window was arranged, maybe its look
+            self._add({"type": "look", "look": self._look()})
         elif kind == "setting_changed":  # {"key", "text", ...}: the phone's Settings refresh
             value = value if isinstance(value, dict) else {}
             key = str(value.get("key") or "")
@@ -641,6 +645,7 @@ class PhoneHub:
                 "ai": dict(self._ai),
                 "mode": self._mode,
                 "theme": self._theme,
+                "look": self._look(),
                 "away": dict(self._away) if self._away else None,
                 "wake": dict(self._wake) if self._wake else None,
             }
