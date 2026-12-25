@@ -28,6 +28,7 @@ from abdoh_core.audio.mic import input_devices, same_name
 from abdoh_core.env import MUNSIT_KEY, save_api_key
 from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient
+from abdoh_core.layout import LayoutStore
 from abdoh_core.page_feed import PageFeed
 from abdoh_core.proc import NO_WINDOW
 from codoh import __version__, custom_themes
@@ -226,6 +227,23 @@ class CodohApi:
                 self._state.feed("chats")
         except Exception:
             log.debug("Codoh: couldn't look at the list of chats", exc_info=True)
+
+    # ----- your layout: the order of buttons, tabs and lists (ABDOH_EPIC_26.md) -----
+
+    def _layout(self) -> LayoutStore:
+        store = LayoutStore.of(self._cfg.app_dir)
+        if store.changed is None:
+            store.changed = lambda view: self._state.feed("layout", view)
+        return store
+
+    def layout(self) -> dict:
+        return self._layout().view()
+
+    def layout_save(self, place: str, value=None) -> dict:
+        """A place as it was arranged; None: as usual again. Gives the whole layout."""
+        store = self._layout()
+        store.save(str(place or ""), value)
+        return store.view()
 
     def page_shown(self, name: str = "codoh") -> None:
         self._manager.page_open = str(name or "codoh") == "codoh"

@@ -10,6 +10,8 @@
   if (!params.has("demo")) return;
   const empty = params.get("demo") === "empty";
   const demoPay = { claude: 20 };
+  // your layout (abdoh_core/layout.py): ?layout={"place": {...}} starts with one
+  let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
   if (params.get("chat")) {
     try { localStorage.setItem("abdoh.codoh.chat", params.get("chat")); } catch (e) { /* no storage: the list shows */ }
   }
@@ -1099,6 +1101,12 @@ function demoRoute(chat, text, route) {
     async save_munsit_key(k) { settings.has_munsit_key = Boolean((k || "").trim()); return { ok: true, has_key: settings.has_munsit_key }; },
     async set_orchestrator(account, model) { settings.orchestrator_account = account || ""; settings.orchestrator_model = model || ""; return { ok: true, settings }; },
     async get_settings() { return { ...settings }; },
+    async layout() { return demoLayout; },
+    async layout_save(place, value) {
+      const { [place]: _, ...rest } = demoLayout.places;
+      demoLayout = { turn: demoLayout.turn + 1, places: value ? { ...rest, [place]: value } : rest };
+      return demoLayout;
+    },
     async save_settings(patch) { Object.assign(settings, patch || {}); return { ok: true, settings: { ...settings } }; },
     async set_voice_notify(on) { settings.voice_notify = Boolean(on); return { ok: true, settings: { ...settings } }; },
     async microphones() { return { devices: [{ name: "Demo Microphone", default: true, chosen: false }], current: "", connected: true }; },

@@ -16,6 +16,7 @@ import re
 import sys
 from pathlib import Path
 
+from check_arranging import CHECKS as ARRANGING
 from check_phone_copy import check_phone_copy
 from playwright.async_api import TimeoutError as PageTimeout
 from playwright.async_api import async_playwright
@@ -74,8 +75,8 @@ BOX = """() => {
   if (Math.abs(b.left - left) > 2 || Math.abs(b.right - right) > 2)
     return `the box (${px(b.left, b.right)}) isn't as wide as the chat (${px(left, right)})`;
   const send = document.querySelector('#cx-send').getBoundingClientRect();
-  const model = document.querySelector('#cx-model-pill').getBoundingClientRect();
-  if (send.top > model.bottom) return 'the send button is on a second row';
+  const more = document.querySelector('#cx-box-more').getBoundingClientRect();
+  if (send.top > more.bottom) return 'the send button is on a second row';
   const bar = box.querySelector('.cx-bar');
   if (bar.scrollWidth > bar.clientWidth + 1) return 'the buttons do not fit in the box';
   return '';
@@ -759,7 +760,16 @@ async def check_box_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             found.append("a plan at 91% left no dot on the box's ⋯")
         await more.click()
         labels = await page.locator(".cx-menu .cx-menu-item b").all_text_contents()
-        want = ["Usage", "Spending", "Context", "Compact now", "Skills", "Commands", "Start afresh"]
+        want = [
+            "Usage",
+            "Spending",
+            "Context",
+            "Compact now",
+            "Skills",
+            "Commands",
+            "Start afresh",
+            "Customize this bar",
+        ]
         if [x.strip() for x in labels] != want:
             found.append(f"the box's ⋯ holds {labels}")
         await page.locator(".cx-menu-item:has(b:text-is('Usage'))").click()
@@ -2691,6 +2701,7 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_answer_sign,
             check_phone_call_news,
             check_menu_status,
+            *ARRANGING,
         ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
         checks = [step(browser, gate, at) for step in steps]

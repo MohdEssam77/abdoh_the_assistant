@@ -463,7 +463,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Music while Codoh talks"),
-          el("small", {}, "What happens to music and videos during a spoken alert. They come back after it, and live calls are never paused." + (withAbdoh() ? " While Abdoh runs, it goes by Abdoh's own setting." : ""))
+          el("small", {}, "What happens to music and videos during a spoken alert or a call with Codoh. They come back after it, and live calls are never paused." + (withAbdoh() ? " While Abdoh runs, it goes by Abdoh's own setting." : ""))
         ),
         (() => {
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Music while Codoh talks" },
@@ -802,9 +802,13 @@
     return el("div", {},
       safe ? el("div", { class: "card st-mods-safe" }, el("b", {}, "Codoh opened without your changes."),
         el("span", {}, " Close and open it again (without Shift) to have them back.")) : null,
+      el("div", { class: "card" },
+        el("h3", {}, "Arrange it yourself"),
+        el("p", { class: "lead" }, "Move and hide the chat header's buttons, the right panel's tabs, the message box's bar, the menus and these tabs."),
+        el("button", { class: "btn", type: "button", id: "st-arrange", onclick: () => { state.dialog.close(); window.CodohLayout.open(); } }, "Customize the window")),
       el("div", { class: "card st-theme-make" },
-        el("h3", {}, "Change Codoh"),
-        el("p", { class: "lead" }, "Say what you'd like different and your AI changes it in a chat: hide a button, rename or move something, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here."),
+        el("h3", {}, "Ask your AI"),
+        el("p", { class: "lead" }, "For anything else, say what you'd like different and your AI changes it in a chat: rename something, make it bigger, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here."),
         el("div", { class: "st-theme-form" }, box, el("div", { class: "st-theme-go" }, ideas, go)),
         el("p", { class: "muted small" }, "Only what you see and touch can change. How Codoh works inside (how it runs the agents, its settings) is part of the app and is replaced by every update, so a mod can't change it.")),
       el("div", { class: "card" },
@@ -820,6 +824,7 @@
     const r = await call("codoh_customize", words);
     button.disabled = false;
     if (!r || !r.ok) { toast((r && r.error) || "Couldn't start it.", true); return; }
+    if (r.said) { toast(r.said); return; }  // hiding a button needs no AI: it's done
     if (state.dialog) state.dialog.close();
     if (window.Codoh && window.Codoh.open) window.Codoh.open(r.chat);
     toast("Your AI is making the change. Codoh reloads when it's done.");
@@ -1075,7 +1080,7 @@
   function renderTabsBar() {
     if (!state.tabBar) return;
     state.tabBar.replaceChildren(
-      ...TABS.map(([id, label]) =>
+      ...Arrange.list("settings", TABS, ([id]) => id, { all: true }).map(([id, label]) =>
         el(
           "button",
           {
@@ -1143,6 +1148,8 @@
 
   window.CodohSettings = {
     open,
+    tabs: TABS,
+    layoutChanged: renderTabsBar,
     modelGroups,
     onDownload(dl) {
       if (state.data.voiceModels && dl) {

@@ -26,7 +26,7 @@ your own Claude account (or your ChatGPT plan, or an API key).
 ### What it does
 
 - **Your commands**: "good morning", "focus time": links, apps, timers and more, done at once.
-- **Everyday things**: timers, reminders, volume and music, opening apps, screenshots, screens.
+- **Everyday things**: timers, reminders, wake-up calls that don't stop until you're up, volume and music, opening apps, screenshots, screens.
 - **Claude for everything else**: questions, files, the web. Or your ChatGPT plan, Gemini, or
   any model through OpenRouter; **Automatic** moves to the next account when one's limit is hit.
 - **Gmail and Google Calendar**: "anything from Anna this week?", "reply that 8 is fine", "put

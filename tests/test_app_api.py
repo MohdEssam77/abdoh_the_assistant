@@ -448,6 +448,15 @@ def test_showing_restores_a_minimized_window(bus):
     assert win.window.calls == ["show", "restore", "show"]
 
 
+def test_a_wake_up_call_brings_the_window_up_and_reaches_the_page(bus):
+    win = window_without_gui(bus)
+    win.route("wake_call", {"id": "w1", "round": 1})
+    win.route("wake_call", {"id": "w1", "round": 2})
+    assert win.window.calls == ["show"]  # once: not over what you do meanwhile
+    assert [k for k, _ in win.state.drain()] == ["wake_call", "wake_call"]
+    assert win.state.snapshot()["wake_call"]["round"] == 2
+
+
 def test_the_page_gets_the_status_even_if_the_tray_fails(bus):
     win = window_without_gui(bus)
 

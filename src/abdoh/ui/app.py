@@ -242,6 +242,8 @@ class WebWindow:
                 and value.get("value")
             ):
                 self.set_theme(str(value["value"]))
+            if kind == "wake_call" and value and value.get("round") == 1:
+                self.show()  # its buttons, big, without looking for the window
             self.state.feed(kind, value)
 
     def _end(self) -> None:

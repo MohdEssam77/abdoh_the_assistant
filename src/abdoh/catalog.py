@@ -658,6 +658,36 @@ FEATURES: list[dict] = [
         "tips": ["In a role with a board, they go on the board instead."],
     },
     {
+        "id": "wake-up",
+        "section": "do",
+        "title": "Wake-up calls",
+        "icon": "clock",
+        "line": "Abdoh calls until you're really up, then starts your day.",
+        "what": "Abdoh rings, calls your name, plays your music or sings to you, a little louder "
+        "each time, until you say you're up. Your phone rings too. Then it does what you chose: "
+        "the weather and your day, a mode, anything you can ask for. Good for pills and flights "
+        "too: “and don't let go”.",
+        "say": [
+            "Wake me up at 7 every weekday",
+            "Wake me up at 7 with loud jazz",
+            "From now on wake me up by singing",
+            "Call me at 3 until I pick up",
+            "Remind me to take my pills at 9, and don't let go",
+            "Don't wake me up tomorrow",
+            "Cancel my wake-up call",
+        ],
+        "steps": [
+            "Say when, or press Wake-up at the top of Home.",
+            "Choose how it wakes you, and what it does once you're up.",
+        ],
+        "where": {"page": "home", "label": "Home → Wake-up"},
+        "needs": "",
+        "tips": [
+            "The computer has to be on: Abdoh offers to keep it awake.",
+            "It isn't made for emergencies: don't rely on it alone.",
+        ],
+    },
+    {
         "id": "speaks-up",
         "section": "claude",
         "title": "Before events, and a brief of the day",
@@ -933,6 +963,35 @@ FEATURES: list[dict] = [
         "setting": "claude.allow_self_edit",
         "tips": [
             "API keys stay private in Settings → AI and can never be read or changed by voice."
+        ],
+    },
+    {
+        "id": "layout",
+        "section": "memory",
+        "title": "Your layout",
+        "icon": "layers",
+        "line": "Put pages, cards and lists in your order, and hide what you don't need.",
+        "what": "The Customize button in the sidebar, on Home and on each page turns on arranging: "
+        "drag by the grip or use the arrows, hide with the eye, then Done. Every change is saved "
+        "at once, and Undo and Reset take it back. What you hide still works: by voice, from the "
+        "Catalog, and with “Show” at the bottom of its page. Or just ask.",
+        "say": [
+            "Put Modes above Browser",
+            "Hide the Lamps page",
+            "What have I hidden?",
+            "Open on Connectors",
+            "Reset the sidebar",
+        ],
+        "steps": [
+            "Press Customize at the bottom of the sidebar, or on the page you want to change.",
+            "Drag the rows, or hide one with its eye.",
+            "Press Done.",
+        ],
+        "where": {"page": "home", "label": "Customize, in the sidebar"},
+        "tips": [
+            "Home and Settings always stay in the sidebar.",
+            "Your suggestions in an empty chat can be your own words: Customize on Home.",
+            "On your phone, the Controls have a layout of their own.",
         ],
     },
     # ----- Codoh -----

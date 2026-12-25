@@ -100,9 +100,10 @@
   function render() {
     $("#role-error").hidden = !state.error;
     $("#role-error-text").textContent = state.error ? `Your roles file has an error: ${state.error}` : "";
-    $("#role-list").replaceChildren(...state.roles.map(card));
+    $("#role-list").replaceChildren(...Arrange.list("list.roles", state.roles, (r) => r.name, { newLast: true }).map(card));
     $("#role-empty").hidden = !!state.error || state.roles.length > 0;
     renderNow();
+    pageTools("roles");
   }
 
   /* ---------- starting and stopping ---------- */
@@ -209,6 +210,11 @@
   }
 
   window.Roles = { load, board };
+
+  customizable("roles", {
+    title: "Your roles", draw: render,
+    lists: () => [{ place: "list.roles", newLast: true, items: state.roles.map((r) => ({ name: r.name, label: r.name })) }],
+  });
 
   registerPage("roles", {
     boot() { bind(); },

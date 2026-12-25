@@ -22,6 +22,7 @@ const PAGE = [
   "spending.js",
   "kept_page.js",
   "back.js",
+  "arrange.js",
   "manifest.webmanifest",
   "icon-180.png",
   "icon-192.png",

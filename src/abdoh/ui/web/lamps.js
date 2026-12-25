@@ -151,15 +151,21 @@
       list.replaceChildren(el("p", { class: "muted" }, "Asking your lamps…"));
       return;
     }
-    const cards = state.lamps.map(card);
+    const cards = Arrange.list("list.lamps", state.lamps, (l) => l.mac, { newLast: true }).map(card);
     if (state.lamps.filter((l) => l.answers).length > 1) cards.unshift(allCard());
     list.replaceChildren(...cards);
+    pageTools("lamps");
   }
 
   function stopRefresh() {
     clearInterval(state.refresh);
     state.refresh = null;
   }
+
+  customizable("lamps", {
+    title: "Your lamps", draw: render,
+    lists: () => [{ place: "list.lamps", newLast: true, items: state.lamps.map((l) => ({ name: l.mac, label: l.name })) }],
+  });
 
   registerPage("lamps", {
     boot() {

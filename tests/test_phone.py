@@ -771,3 +771,21 @@ def test_real_wav_is_compressed_to_mp3_and_rendered_without_blocking_events(tmp_
         assert len(resp.body) < len(wav_bytes) // 3
     finally:
         hub.close()
+
+
+def test_the_controls_come_in_the_order_chosen_on_the_computer(tmp_path):
+    from abdoh_core.layout import LayoutStore
+
+    class Lamps:
+        def states(self):
+            return [{"mac": "aa", "name": "Desk"}, {"mac": "bb", "name": "Hall"}]
+
+    service = PhoneService(Config(app_dir=tmp_path), Bus(ui_attached=False),
+                           modes=lambda: ["work", "sleep", "gaming"], lamps=Lamps,
+                           server_class=lambda app, port: None)  # fmt: skip
+    layout = LayoutStore.of(tmp_path)
+    assert service.hub.controls()["modes"] == ["work", "sleep", "gaming"]
+    layout.save("list.modes", {"order": ["gaming", "gone", "work"]})
+    layout.save("list.lamps", {"order": ["bb", "aa"]})
+    assert service.hub.controls()["modes"] == ["gaming", "work", "sleep"]  # a new one: last
+    assert [lamp["id"] for lamp in service.hub.lamps()["lamps"]] == ["bb", "aa"]

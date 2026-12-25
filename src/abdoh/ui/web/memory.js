@@ -67,6 +67,7 @@
       : "";
     $("#memory-add").disabled = !!state.error;
     renderConversations();
+    pageTools("memory");
   }
 
   /* A switch, and for how long while it's on. */
@@ -243,6 +244,11 @@
     if (result && result.ok) { toast("Forgotten."); load(); }
     else if (result) toast(result.error, true);
   }
+
+  customizable("memory", {
+    title: "Your memory page", draw: render,
+    parts: () => [{ name: "facts", label: "What Abdoh remembers" }, { name: "conversations", label: "Conversations" }],
+  });
 
   registerPage("memory", {
     boot() {

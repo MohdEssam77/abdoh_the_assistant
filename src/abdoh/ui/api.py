@@ -26,6 +26,7 @@ from abdoh.day_chat import ChatLines, mail_card
 from abdoh.events import Bus
 from abdoh.settings import RESTART_KEYS, SettingsError, settings_view
 from abdoh.settings import save_settings as _save_settings
+from abdoh_core.layout import LayoutStore
 from abdoh_core.page_feed import PageFeed
 
 log = logging.getLogger(__name__)
@@ -115,6 +116,7 @@ class UiState(PageFeed):
         self._mails: dict[str, dict] = {}  # emails shown in the chat, by key (story 189)
         self._watching: list[dict] = []  # things Abdoh keeps an eye on (story 191)
         self._away: dict | None = None  # an away period (story 323)
+        self._wake_call: dict | None = None  # the wake-up call that's ringing (story 344B)
 
     def _new_day(self) -> None:
         """Called with the lock held: a new day starts with an empty conversation."""
@@ -176,6 +178,8 @@ class UiState(PageFeed):
                 kind = "clear"
             elif kind == "watching":
                 self._watching = [dict(w) for w in value or []]
+            elif kind == "wake_call":  # a wake-up call that's ringing, or None
+                self._wake_call = dict(value) if value else None
             elif kind == "away":
                 self._away = dict(value) if value else None
             elif kind == "jobs":
@@ -221,6 +225,7 @@ class UiState(PageFeed):
                 "jobs": [dict(j) for j in self._jobs],
                 "watching": [dict(w) for w in self._watching],
                 "away": dict(self._away) if self._away else None,
+                "wake_call": dict(self._wake_call) if self._wake_call else None,
                 "remote": dict(self._remote) if self._remote else None,
                 "ai_control": self._ai_control,
                 "control_mode": self._control_mode,
@@ -318,7 +323,32 @@ class AppApi:
             "settings": settings_view(cfg),
             "restart": self._restart_needed(cfg),
             "state": self._state.snapshot(),
+            "layout": self._layout().view(),
         }
+
+    # ----- your layout: the order of pages, cards and lists (ABDOH_EPIC_26.md) -----
+
+    def _layout(self) -> LayoutStore:
+        store = LayoutStore.of(self._cfg.app_dir)
+        if store.changed is None:
+            store.changed = lambda view: self._bus.emit("layout", view)
+        return store
+
+    def layout_save(self, place, value=None) -> dict:
+        """A place as it was arranged; None: as usual again. Gives the whole layout."""
+        store = self._layout()
+        store.save(str(place or ""), value)
+        return store.view()
+
+    def layout_reset(self, place="") -> dict:
+        """One place as usual again, or everything."""
+        store = self._layout()
+        store.reset(str(place or ""))
+        return store.view()
+
+    def _renamed(self, place: str, old, new: str) -> None:
+        if old:
+            self._layout().rename(place, str(old), new)
 
     def events(self, wait: float = 0) -> list:
         """What happened since the last call, as [kind, value] pairs. When nothing did, it
@@ -510,6 +540,7 @@ class AppApi:
             saved = self._store().save(command, old_name or None)
         except CommandsFileError as e:
             return {"ok": False, "error": str(e)}
+        self._renamed("list.commands", old_name, saved["name"])
         self._bus.request("commands_changed")
         return {"ok": True, "command": saved}
 
@@ -664,6 +695,7 @@ class AppApi:
             saved = self._roles_store().save(role, old_name or None)
         except RolesFileError as e:
             return {"ok": False, "error": str(e)}
+        self._renamed("list.roles", old_name, saved.name)
         acting = getattr(self._daemon, "acting", None)
         current = acting.current if acting is not None else None
         if current is not None and current.name.lower() in (
@@ -800,6 +832,7 @@ class AppApi:
             return {"ok": False, "error": str(e)}
         from abdoh.modes.model import as_form
 
+        self._renamed("list.modes", old_name, saved.name)
         return {"ok": True, "mode": as_form(saved)}
 
     def delete_mode(self, name) -> dict:
@@ -1319,6 +1352,13 @@ class AppApi:
 
         choices = CONNECTOR_SCHEDULE_CHOICES if connector else SCHEDULE_CHOICES
         return [{"value": v, "label": label} for v, label in choices]
+
+    def wakeup(self, what, wakeup_id="", fields=None) -> dict:
+        """Wake-up calls: the list, a new or changed one, "I'm up", ... (WakeCalls.do)."""
+        wake = getattr(self._daemon, "wake", None)
+        if wake is None:
+            return {"ok": False, "error": "Wake-up calls aren't available right now."}
+        return wake.do(str(what or ""), str(wakeup_id or ""), dict(fields or {}))
 
     def routine_edit(self, routine_id, changes=None) -> dict:
         """Change a routine's name, what it watches, schedule, notes or downloads folder."""

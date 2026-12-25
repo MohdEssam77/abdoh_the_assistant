@@ -98,14 +98,18 @@
       [el("div", { class: "btn-row" }, el("button", { class: "btn small", onclick: () => showPage("connectors") }, "Open Connectors"))]);
   }
 
+  const PARTS = ["act", "see", "computer", "connectors", "instructions"];
+  function named(name, node) { node.dataset.part = name; return node; }
+  function part(name, ...rest) { return named(name, card(...rest)); }
+
   function render() {
     const settings = App.settings;
     $("#perm-content").replaceChildren(
       el("div", { class: "page-head" }, el("h1", {}, "Permissions"),
         el("p", {}, `What Abdoh may do on your computer when ${ai()} handles a request. Your own commands always work.`)),
-      card(`What ${ai()} may do`, `When you ask ${ai()} for something, Abdoh can also do these things for you.`,
+      part("act", `What ${ai()} may do`, `When you ask ${ai()} for something, Abdoh can also do these things for you.`,
         CLAUDE_ACTIONS.map(([name, title, help]) => row(title, help, actionSwitch(name)))),
-      card(`What ${ai()} may see and use`, null, [
+      part("see", `What ${ai()} may see and use`, null, [
         row("Search the web", "For news, weather, prices and anything recent.", claudeSwitch("allow_web")),
         row("Look at your screen when you ask",
           `When what you say is about something on your screen (“what does this error mean?”, “read this to me”), ${ai()} asks to see it, and Abdoh sends a picture of the screen you're using. Abdoh always says when it looks. When you ask it to watch you work (“tell me if I get this wrong”), it looks whenever the screen changes until you say “stop watching”.`,
@@ -126,7 +130,7 @@
           `When you ask (“make a command called good evening that locks the screen”, “add Spotify to work mode”). ${ai()} asks for what's missing, Abdoh says what it changed, and “undo that” puts it back.`,
           claudeSwitch("allow_self_edit")),
       ]),
-      card("Your computer", null, [
+      part("computer", "Your computer", null, [
         row("Your commands may run programs", "Needed for the “Run a program” action on the Commands page.",
           toggle(settings.allow_run, (on, input) => saveOrUndo({ allow_run: on }, input), "allow_run")),
         row("Sleep, shut down and restart", "When you ask (“shut down in 30 minutes”, “restart the computer”). Abdoh asks before shutting down now.",
@@ -135,9 +139,15 @@
           "In the phone's live view of a screen, with Control on: taps click, drags drag, and what you type on the phone is typed here. This computer shows a banner while it happens, with Stop.",
           toggle(!!settings.phone_control, (on, input) => saveOrUndo({ phone_control: on }, input), "phone_control")),
       ]),
-      connectorsCard(),
-      instructionsCard());
+      named("connectors", connectorsCard()),
+      named("instructions", instructionsCard()));
+    pageTools("permissions");
   }
+
+  customizable("permissions", {  // moved only: hiding one could hide something that's allowed
+    title: "Your permission cards", draw: render,
+    parts: () => $$("#perm-content > [data-part]").length ? PARTS.map((name) => ({ name, label: $(`#perm-content > [data-part="${name}"] h2`).textContent })) : [],
+  });
 
   registerPage("permissions", {
     show: render,

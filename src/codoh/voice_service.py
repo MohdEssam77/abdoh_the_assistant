@@ -133,6 +133,7 @@ class CodohVoiceService:
         self._ducker: Ducker | None = None  # pauses or lowers the music when Abdoh isn't there
         self._holder = ""  # who holds it now: "abdoh", "codoh" or nobody
         self._holder_lock = threading.Lock()
+        self._in_call = False  # a voice call is on: music waits until it's over
 
         self._speaker = None
         self._speaker_lock = threading.Lock()
@@ -231,7 +232,19 @@ class CodohVoiceService:
             except Exception:
                 log.exception("Codoh couldn't pause or lower the other apps")
 
+    def music_for_call(self, on: bool) -> None:
+        """During a voice call music and videos wait, as they do for a notice (a notice that's
+        said meanwhile doesn't bring them back). Called again while it lasts: Abdoh's hold runs
+        out."""
+        self._in_call = on
+        if on:
+            self._hold_music()
+        else:
+            self._give_music_back()
+
     def _give_music_back(self) -> None:
+        if self._in_call:
+            return
         with self._holder_lock:
             holder, self._holder = self._holder, ""
             if holder == "abdoh":
@@ -1121,4 +1134,4 @@ class CodohVoiceService:
             worker = self._worker
         if worker is not None and worker.is_alive():
             worker.join(timeout=2.0)
-        self._give_music_back()  # nothing stays paused after Codoh
+        self.music_for_call(False)  # nothing stays paused after Codoh

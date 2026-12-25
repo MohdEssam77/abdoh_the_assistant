@@ -77,6 +77,7 @@ ACTIONS = {
     "brightness": "Brightness: {arg}%",
     "app_volume": "Volume of {arg}",
     "remind": "Reminder: {arg}",
+    "wake_up": "Wake-up call: {arg}",
     "note": "Note added: {arg}",
     "mode": "Mode: {arg}",
     "displays": "Screens: {arg}",
@@ -129,6 +130,9 @@ def action_step(kind: str, arg: str) -> str:
         from abdoh.self_settings import describe_arg
 
         return _cut(describe_arg(arg), 90)
+    if kind == "layout":
+        parts = [p.strip() for p in arg.split("|")]
+        return _cut(f"My window: {' '.join(p for p in (parts[0], *parts[2:]) if p)}", 90)
     if kind == "codoh":
         parts = [p.strip() for p in arg.split("|")]
         verb = parts[0].lower()

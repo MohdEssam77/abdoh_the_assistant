@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from codoh import pins
 from codoh.engine.manager import lean
 from codoh.machines import unmark
 
@@ -115,12 +116,13 @@ def slim(item: dict) -> dict:
     return out
 
 
-def chats(state: dict) -> dict:
-    """Codoh's chats (running first, then most recently updated) and known project folders."""
+def chats(state: dict, first: list[str] = ()) -> dict:
+    """Codoh's chats (running first, then most recently updated) and known project folders.
+    `first`: the pinned ones, which are always among them."""
     names = {m["id"]: m["name"] for m in state.get("machines") or []}
     found = sorted(
         [c for c in state.get("chats") or [] if c.get("kind") != "theme"],
-        key=lambda c: (not c.get("running"), -(c.get("updated") or 0)),
+        key=lambda c: (c["id"] not in first, not c.get("running"), -(c.get("updated") or 0)),
     )[:CHATS]
     return {
         "chats": [
@@ -173,7 +175,12 @@ def _machines(state: dict) -> list[dict]:
 
 def home(codoh) -> dict:
     """Home view payload: chats, projects, live running status, and waiting approval cards."""
-    out = chats(codoh.state())
+    layout = getattr(codoh, "layout", None)
+    state = codoh.state()
+    first = pins.pinned(layout, "chats") if layout else []
+    out = chats(state, first)
+    if layout:
+        pins.arrange(layout, out)
     live = []
     for c in out["chats"]:
         if not c["running"]:
@@ -190,11 +197,11 @@ def pulse(home_data: dict) -> str:
     """Fingerprint of home state changes for long-poll invalidation."""
     parts = [
         f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['unread']}:{c['goes_on_at']}"
-        f":{c['title']}:{c.get('offline')}"
+        f":{c['title']}:{c.get('offline')}:{c.get('pinned')}"
         for c in home_data.get("chats") or []
     ]
     parts += [f"{x['id']}:{x['status']}:{len(x['needs'])}" for x in home_data.get("live") or []]
-    parts += [f.get("path", "") for f in home_data.get("folders") or []]
+    parts += [f"{f.get('path', '')}:{f.get('pinned')}" for f in home_data.get("folders") or []]
     parts += [f"{m['id']}:{m['name']}:{m['online']}" for m in home_data.get("machines") or []]
     return str(hash("|".join(parts)))
 
@@ -426,6 +433,11 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.tidy_dictation(str(d("text") or "")[:20000])
     if route == "/api/codoh/rename":
         return codoh.rename(chat_id, str(d("title") or ""))
+    if route == "/api/codoh/pin":  # a chat, or a project (its folder)
+        folder = str(d("folder") or "")
+        name = known_folder(codoh, folder) if folder else chat_id
+        pins.pin(codoh.layout, "projects" if folder else "chats", name, bool(d("on")))
+        return {"ok": True}
     if route == "/api/codoh/clear":  # /clear (story 306)
         return codoh.clear(chat_id)
     if route == "/api/codoh/move":

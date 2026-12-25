@@ -58,7 +58,8 @@
         tip(`Say ${wakePhrases()}`, "then your request, like “what time is it” or “set a timer for 10 minutes”."),
         tip("Press the hotkey", ...kbds(App.settings.hotkey), " anywhere, then talk. Press it again to stop a reply."),
         tip("Or type", "in the box at the bottom of the window."),
-        tip("It stays in the tray", "Closing the window keeps Abdoh running. Click the tray icon to come back.")));
+        tip("It stays in the tray", "Closing the window keeps Abdoh running. Click the tray icon to come back."),
+        tip("Make it yours", "Reorder or hide pages with Customize in the sidebar, or say “put Modes above Browser”.")));
   }
 
   const BUILD = [welcome, microphone, voice, claude, talk];

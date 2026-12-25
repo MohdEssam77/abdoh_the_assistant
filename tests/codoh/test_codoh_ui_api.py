@@ -228,7 +228,7 @@ def test_codoh_api_exposes_every_method_called_by_frontend_scripts():
     """Every call("<name>", ...) in codoh.js, shell.js, and settings.js exists on CodohApi."""
     pattern = re.compile(r'call\(\s*["\']([a-zA-Z0-9_]+)["\']')
     needed: set[str] = set()
-    for name in ("codoh.js", "shell.js", "settings.js", "call.js", "machines.js"):
+    for name in ("codoh.js", "shell.js", "settings.js", "call.js", "machines.js", "customize.js"):
         src = (WEB_DIR / name).read_text(encoding="utf-8")
         needed.update(pattern.findall(src))
     # Plus dynamic SETUPS calls from codoh.js

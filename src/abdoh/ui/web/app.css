@@ -159,11 +159,16 @@ kbd {
 .nav button:hover { background: var(--hover); color: var(--text); }
 .nav button.active { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
 .nav svg { width: 18px; height: 18px; flex: none; }
-.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 10px 2px; }
-.side-line { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--muted); line-height: 1.35; }
-.side-line svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
-.side-line span { overflow-wrap: anywhere; }
-.version { font-size: 12px; color: var(--faint); }
+.nav button[data-away]:not(.active) { display: none; }
+.nav button.trouble::after { content: ""; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--warn); }
+.side-customize { display: flex; align-items: center; gap: 11px; margin-top: auto; padding: 9px 12px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--muted); font-weight: 560; cursor: pointer; }
+.side-customize:hover { background: var(--hover); color: var(--text); }
+.side-customize svg { width: 18px; height: 18px; flex: none; }
+body.arranging-side { grid-template-columns: 304px minmax(0, 1fr); }
+body.arranging-side .side-customize { display: none; }
+.sidebar .arr { overflow-y: auto; min-height: 0; padding: 2px; }
+.side-start { display: flex; flex-direction: column; gap: 6px; padding: 8px 4px; font-size: 13px; color: var(--muted); }
 
 /* ----- pages ----- */
 main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -180,8 +185,16 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .topbar h1 { font-size: 18px; font-weight: 650; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }  /* no jump between pages */
 .content { max-width: 860px; margin: 0 auto; padding: 24px 28px 48px; }
-.page-head { margin: 4px 0 20px; }
-.page-head h1 { font-size: 24px; font-weight: 700; }
+.page-head { position: relative; margin: 4px 0 20px; }
+.page-head h1 { font-size: 24px; font-weight: 700; padding-right: 44px; }
+.page-head .arr-start { position: absolute; top: 1px; right: 0; }
+.page-head .arr-start:disabled { opacity: .4; cursor: default; }
+[data-part][data-away] { display: none !important; }
+.away-line { margin: 14px 0 0; text-align: center; font-size: 13px; color: var(--muted); }
+.link-btn { border: 0; background: none; padding: 2px 4px; color: var(--accent-text); font-weight: 600; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.suggestion-row { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+.suggestion-row .input { flex: 1; min-width: 0; }
 .page-head p { margin: 4px 0 0; color: var(--muted); }
 
 /* ----- status pill ----- */
@@ -728,7 +741,10 @@ select.input.compact { width: 280px; max-width: 46vw; }
 
 @media (max-width: 900px) {
   body { grid-template-columns: 72px minmax(0, 1fr); }
-  .brand b, .nav span, .side-foot { display: none; }
+  .brand b, .nav span, .side-customize > span:last-child { display: none; }
+  .side-customize { justify-content: center; padding: 10px; }
+  .nav button { position: relative; }
+  .nav button.trouble::after { position: absolute; top: 7px; right: 11px; }
   .brand { justify-content: center; padding: 2px 0 18px; }
   .nav button { justify-content: center; padding: 10px; }
 }
@@ -1079,6 +1095,10 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .browser-deadlines-table th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .browser-approval { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; border-color: var(--accent); }
 .browser-approval-shot { max-width: 100%; max-height: 360px; object-fit: contain; object-position: left top; border-radius: 8px; border: 1px solid var(--border); }
+@media (max-width: 900px) {  /* only their icons: the switches and Customize must fit */
+  .topbar { gap: 10px; padding: 14px 16px; }
+  .topbar .browser-quick-btn span { display: none; }
+}
 .browser-quick-btn.active { border-color: var(--accent); color: var(--accent-text); }
 
 /* ----- Story 251: changing a routine ----- */
@@ -1215,3 +1235,14 @@ select.input.cn-perm { width: auto; flex: none; min-height: 32px; padding: 4px 3
 .browser-may { display: grid; gap: 6px; }
 .browser-may-row { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 .browser-task .browser-routine-info { flex: 1 1 420px; min-width: 0; }
+
+/* A wake-up call that's ringing (story 344B): over the page until you're up. */
+.wake-call {
+  position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; padding: 24px; text-align: center; background: var(--bg);
+}
+.wake-call[hidden] { display: none; }
+.wake-call b { font-size: 34px; line-height: 1.2; overflow-wrap: anywhere; }
+.wake-call p { margin: 0; max-width: 46ch; color: var(--muted); font-size: 17px; line-height: 1.5; }
+.wake-call-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 10px; }
+.wake-call-buttons .btn { min-height: 52px; padding: 0 26px; font-size: 17px; }

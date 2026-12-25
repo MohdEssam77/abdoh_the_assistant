@@ -1343,10 +1343,10 @@ def test_by_voice_a_new_chat_in_the_cloud(cloudy):
 def test_by_voice_codoh_changes_how_it_looks(world):
     from codoh.engine import voice
 
-    done = voice.act(world.codoh, "customize | hide the Run chip")
+    done = voice.act(world.codoh, "customize | make the Run chip purple")
     assert done.said == "" and done.chat and world.codoh.viewing == done.chat
     chat = world.codoh._chat(done.chat)
     assert Path(chat.data["folder"]).name == "mods"
-    assert chat.data["title"] == "Customize: hide the Run chip"
-    assert world.engines[-1].sent[-1].endswith("What the user wants: hide the Run chip")
+    assert chat.data["title"] == "Customize: make the Run chip purple"
+    assert world.engines[-1].sent[-1].endswith("What the user wants: make the Run chip purple")
     assert voice.act(world.codoh, "customize |  ").said == "Say what you'd like to change."

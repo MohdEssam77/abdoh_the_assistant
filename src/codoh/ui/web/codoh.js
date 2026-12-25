@@ -42,6 +42,8 @@
     codoh: '<path d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/><path d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/><path class="wave" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/>',
     volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
     mute: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+    pin: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/>',
+    arrange: '<path d="M4 6h8M4 12h8M4 18h8"/><path d="m15 8 3-3 3 3M18 5v14M15 16l3 3 3-3"/>',
     sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
     phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.1-1.1"/>',
@@ -121,6 +123,7 @@
   const icon = (name, cls = "") => el("span", { class: `cx-ico ${cls}`.trim(), html: name === "codoh" ? codohSvg() : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.other}</svg>` });
 
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
+  const CL = window.CodohLayout;
   const C = {
     state: null, models: null, modelsKey: "", chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
@@ -1507,6 +1510,7 @@
   function render() {
     const page = root();
     if (!page) return;
+    if (C.arrangingList) Arrange.stop();
     // the terminal's card stays as it is: what you're typing there, how far you scrolled
     for (const node of [...page.children]) if (node !== C.termEl) node.remove();
     page.prepend(side(), main(), inspectorPanel(), ...splitters(),
@@ -1610,7 +1614,11 @@
     const top = (C.state || {}).usage_top;
     const near = Boolean(top && top.used >= 0.9);
     btn.classList.toggle("usage-near", near);
-    btn.title = near ? `More · ${top.name} has used ${Math.round(top.used * 100)}% of its ${top.label.toLowerCase()} limit` : "More: usage, context, skills, commands";
+    // Full access is never out of sight: with its pill hidden, the ⋯ has its colour
+    const pill = $("#cx-mode-pill"), tune = $("#cx-tune-pill");
+    const full = Boolean(C.chat && C.chat.mode === "full" && !(pill && pill.offsetParent) && !(tune && tune.offsetParent));
+    btn.classList.toggle("mode-full", full);
+    btn.title = full ? "Full access is on · More" : near ? `More · ${top.name} has used ${Math.round(top.used * 100)}% of its ${top.label.toLowerCase()} limit` : "More: usage, context, skills, commands";
   }
 
   function boxMenu(e) {
@@ -1620,17 +1628,89 @@
     const who = agentName(C.chat && C.chat.agent);
     const agents = subagents();
     const working = agents.filter(busyAgent).length;
+    const line = {
+      usage: { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
+      spending: { label: "Spending", icon: "coins", line: "What the tokens are worth: a day, a week, a month", run: () => openSpending() },
+      compact: { label: "Compact now", icon: "shrink", line: "Sum up the chat so far, to free the context", run: () => compactNow() },
+      skills: { label: "Skills", icon: "sparkle", line: `${who}'s skills and commands; add one`, run: () => openSkills() },
+      commands: { label: "Commands", icon: "command", line: "Every / command (or type / in the box)", run: () => slashFromMenu() },
+      afresh: { label: "Start afresh", icon: "refresh", line: `/clear: ${who} forgets this chat, the messages stay`, run: () => clearChat() },
+      context: { label: "Context", icon: "list", line: ctx ? `${ctx.percent}% full · ${tok(ctx.used)} of ${tok(ctx.size)} tokens` : "How full the chat's context is", run: () => openContext(anchor) },
+      ...pillLines(anchor),
+    };
+    const menu = CL.box().menu;
+    const names = [...noRoom(), ...menu];
+    // the context's line is there with its ring on the bar too
+    if (!names.includes("context")) names.splice(names.indexOf("spending") + 1 || names.length, 0, "context");
     popover(anchor, [{ options: [
       agents.length ? { label: "Agent map", icon: "agents", run: () => openAgents(anchor),
         line: `${agents.length} agent${agents.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` } : null,
-      { label: "Usage", icon: "gauge", line: usageLine(), run: () => openUsage(anchor) },
-      { label: "Spending", icon: "coins", line: "What the tokens are worth: a day, a week, a month", run: () => openSpending() },
-      { label: "Context", icon: "list", line: ctx ? `${ctx.percent}% full · ${tok(ctx.used)} of ${tok(ctx.size)} tokens` : "How full the chat's context is", run: () => openContext(anchor) },
-      { label: "Compact now", icon: "shrink", line: "Sum up the chat so far, to free the context", run: () => compactNow() },
-      { label: "Skills", icon: "sparkle", line: `${who}'s skills and commands; add one`, run: () => openSkills() },
-      { label: "Commands", icon: "command", line: "Every / command (or type / in the box)", run: () => slashFromMenu() },
-      { label: "Start afresh", icon: "refresh", line: `/clear: ${who} forgets this chat, the messages stay`, run: () => clearChat() },
+      ...names.map((name) => line[name]),
+      { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open("box") },
     ] }], "up");
+  }
+
+  /* The bar's buttons as lines of the ⋯ menu, with what's set now (story 342A). */
+  function pillLines(anchor) {
+    const at = { currentTarget: anchor };
+    const chat = C.chat;
+    const mode = MODES.find((m) => m[0] === chat.mode) || MODES[0];
+    const where = whereOf(chat), effort = effortInfo(chat);
+    return {
+      model: { label: `Model · ${C.queueTarget ? `Next → ${C.queueTarget.name}` : modelName(chat)}`, dot: chat.agent, run: () => modelMenu(at) },
+      access: { label: `Access · ${mode[1]}`, icon: mode[3], line: mode[2], run: () => modeMenu(at) },
+      where: { label: `Where · ${where[0] === "local" && away() ? `On ${CM.nameOf(away())}` : where[1]}`, icon: where[3], run: () => whereMenu(at) },
+      effort: { label: `Effort · ${effort.none || effort.label === "Effort" ? "Auto" : effort.label}`, icon: "gauge", line: effort.title, run: () => effortMenu(at) },
+      attach: { label: "Attach files", icon: "clip", line: "Files or images (or paste, or drop them)", run: pickAttachments },
+      call: { label: "Voice call", icon: "call", line: "Talk with Codoh", run: () => window.CodohCall && window.CodohCall.toggle() },
+      mic: { label: "Voice input", icon: "mic", line: "Speech to text", run: toggleDictation },
+    };
+  }
+
+  /* ---------- the bar in your order (story 342A) ---------- */
+
+  const BAR = { model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", call: "cx-call", mic: "cx-mic" };
+  const TUNED = ["access", "where", "effort"];
+  const barNode = (name, root = document) => root.querySelector(`#${BAR[name] || `cx-do-${name}`}`);
+
+  /* A line of the ⋯ menu that you put on the bar: its icon. */
+  function doButton(name) {
+    const [, label, ic] = CL.BOX.find((x) => x[0] === name);
+    const run = { usage: openUsage, spending: openSpending, compact: () => compactNow(), skills: () => openSkills(), commands: slashFromMenu, afresh: () => clearChat() }[name];
+    return el("button", { class: "cx-icon-btn", id: `cx-do-${name}`, type: "button", title: label, "aria-label": label, onclick: (e) => run(e.currentTarget) }, icon(ic));
+  }
+
+  /* Everything stays in the page, hidden or not, with the same ids: the shortcuts, the / commands
+     and mods find it. The route and agents pills, ⋯ and Send have their own places. */
+  function arrangeBar(root = document) {
+    const bar = root.querySelector("#cx-bar");
+    if (!bar) return;
+    const { left, right, menu } = CL.box();
+    const node = (name) => barNode(name, bar) || doButton(name);
+    for (const old of bar.querySelectorAll('[id^="cx-do-"]')) if (menu.includes(old.id.slice(6))) old.remove();
+    const start = bar.querySelector(".cx-bar-left"), more = $("#cx-box-more") && bar.contains($("#cx-box-more")) ? $("#cx-box-more") : bar.querySelector(".cx-box-more");
+    const tune = bar.querySelector("#cx-tune-pill"), send = bar.querySelector("#cx-send"), cancel = bar.querySelector("#cx-mic-cancel");
+    const hidden = menu.filter((n) => BAR[n]);
+    const focus = bar.contains(document.activeElement) ? document.activeElement : null;
+    more.before(...left.map(node));
+    send.before(...right.map(node), ...hidden.map(node));  // hidden ones: by Send, where a recording's mic shows
+    for (const name of [...left, ...right]) node(name).removeAttribute("data-away");
+    for (const name of hidden) node(name).setAttribute("data-away", "");
+    const tuned = [...left, ...right].filter((n) => TUNED.includes(n));
+    tune.toggleAttribute("data-away", !tuned.length);
+    if (tuned.length) node(tuned[0]).before(tune);
+    node("mic").before(cancel);
+    start.classList.toggle("empty", !left.length);
+    if (focus && focus !== document.activeElement && focus.isConnected) focus.focus({ preventScroll: true });
+  }
+
+  const tunedShown = () => { const { left, right } = CL.box(); return [...left, ...right].filter((n) => TUNED.includes(n)); };
+
+  /* What had no room on the bar just now: it's in the ⋯ menu meanwhile. */
+  function noRoom() {
+    const over = (id) => { const n = $(`#${id}`); return Boolean(n && n.classList.contains("cx-over")); };
+    const { left, right } = CL.box();
+    return [...left, ...right].filter((n) => over(BAR[n] || `cx-do-${n}`) || (TUNED.includes(n) && over("cx-tune-pill")));
   }
 
   /* The / menu from the box's ⋯: a "/" where a command can start. */
@@ -1776,16 +1856,20 @@
     C.nextMenu = "app"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const link = App.abdohLink || {};
     const settings = (tab) => () => window.openCodohSettings(tab);
+    const lines = {
+      phone: { label: "Phone app", icon: "phone", run: settings("phone"), line: SAYS.phone(), says: "phone" },
+      abdoh: link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"), line: SAYS.abdoh(), says: "abdoh" } : null,
+      alerts: { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
+        line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
+      spending: { label: "Spending", icon: "coins", line: "What your AIs' tokens are worth", run: openSpending },
+      themes: { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
+      customize: { label: "Customize the window", icon: "arrange", line: "Move and hide buttons, tabs and menus", run: () => CL.open(C.chat ? "head" : "app") },
+      settings: { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
+    };
     popover(e.currentTarget, [
       { options: [
         App.update ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
-        { label: "Phone app", icon: "phone", run: settings("phone"), line: SAYS.phone(), says: "phone" },
-        link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"), line: SAYS.abdoh(), says: "abdoh" } : null,
-        { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
-          line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
-        { label: "Spending", icon: "coins", line: "What your AIs' tokens are worth", run: openSpending },
-        { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
-        { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
+        ...CL.shown("app", CL.APP).map((name) => lines[name]),
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
     ], "down");
@@ -1796,7 +1880,7 @@
      was scrolled to, and the search box above it keeps its words. */
   function drawList() {
     const list = $(".cx-projects");
-    if (!list) return;
+    if (!list || C.arrangingList) return;
     const next = projects();
     if (next.dataset.key === list.dataset.key) return;
     const top = list.scrollTop, held = list.contains(document.activeElement) && document.activeElement.dataset.chat;
@@ -1834,11 +1918,63 @@
       if (!byFolder.has(chat.folder)) byFolder.set(chat.folder, { folder: { path: chat.folder, name: chat.folder.split(/[\\/]/).pop(), exists: true }, chats: [] });
       byFolder.get(chat.folder).chats.push(chat);
     }
-    const groups = [...byFolder.values()].filter((g) => g.chats.length || !filter);
+    const all = [...byFolder.values()];
+    const pinned = pins("chats");
+    const rank = (chat) => { const i = pinned.indexOf(chat.id); return i < 0 ? pinned.length : i; };
+    for (const g of all) g.chats.sort((a, b) => rank(a) - rank(b));  // the pinned ones first, the rest stay latest first
+    const by = new Map(all.map((g) => [g.folder.path, g]));
+    const zones = projectZones(all.map((g) => g.folder));
+    const groups = [...zones.pinned, ...zones.rest].map((path) => by.get(path)).filter((g) => g.chats.length || !filter);
     C.unsent = drafts.chats();
-    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c)])]);
+    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id)])]);
     return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter]) }, groups.length ? groups.map(projectGroup)
       : el("p", { class: "cx-side-empty" }, filter ? "No chats match." : "Open a folder to start your first chat."));
+  }
+
+  /* ---------- pinned projects and chats, and your order (story 343; codoh/pins.py for the phone) ---------- */
+
+  const pins = (place) => (Arrange.value(place).zones || {}).pinned || [];
+
+  function setPin(place, name, on) {
+    const { pinned = [], ...more } = Arrange.value(place).zones || {};
+    const rest = pinned.filter((n) => n !== name);
+    if (more.rest) more.rest = [...(on ? [] : [name]), ...more.rest.filter((n) => n !== name)];
+    Arrange.set(place, { zones: { ...more, pinned: on ? [...rest, name] : rest } });
+    drawList();
+  }
+
+  const pinItem = (place, name, what) => (pins(place).includes(name)
+    ? { label: "Unpin", icon: "pin", run: () => setPin(place, name, false) }
+    : { label: "Pin", icon: "pin", line: `Keep this ${what} on top`, run: () => setPin(place, name, true) });
+
+  /* The projects' paths: pinned, and the rest, latest first or as you arranged them. */
+  const projectZones = (folders) => Arrange.zones("projects", { pinned: [], rest: folders.map((f) => f.path) });
+
+  /* The list, turned into rows to arrange. */
+  function arrangeList() {
+    const state = C.state || {};
+    const folders = state.folders || [], chats = (state.chats || []).filter((c) => c.kind !== "theme");
+    const latest = folders.map((f) => f.path), held = pins("chats").filter((id) => chats.some((c) => c.id === id));
+    const mine = () => Boolean((Arrange.value("projects").zones || {}).rest);
+    const more = (change) => {
+      const pick = el("select", { class: "input", "aria-label": "Order of the projects" },
+        el("option", { value: "" }, "Latest first"), el("option", { value: "mine" }, "My order"));
+      const line = el("label", { class: "cx-list-sort" }, el("span", {}, "Projects"), pick);
+      pick.addEventListener("change", () => change(["projects"], () => {
+        const { rest, ...zones } = Arrange.value("projects").zones || {};
+        Arrange.set("projects", { zones: pick.value ? { pinned: [], ...zones, rest: projectZones(folders).rest } : zones });
+      }));
+      line.redraw = () => { pick.value = mine() ? "mine" : ""; };
+      return line;
+    };
+    C.arrangingList = true;
+    Arrange.start({ title: "Your projects", narrow: true, host: $(".cx-projects"), more, cls: "cx-arranging",
+      lists: [
+        { place: "projects", items: folders.map((f) => ({ name: f.path, label: f.name, note: CM.idOf(f.path) ? CM.nameOf(CM.idOf(f.path)) : "" })),
+          zones: [{ id: "pinned", label: "Pinned", note: "always on top", names: [] }, { id: "rest", label: "Projects", names: latest, loose: true }] },
+        ...(held.length > 1 ? [{ place: "chats", heading: "Pinned chats", zones: [{ id: "pinned", label: "", names: held }],
+          items: held.map((id) => { const c = chats.find((x) => x.id === id); return { name: id, label: c.title }; }) }] : [])],
+      done: () => { C.arrangingList = false; drawList(); } });
   }
 
   /* Whose project it is, when it's another computer's: [its name, can it be reached]. */
@@ -1870,7 +2006,8 @@
         appMenuButton(),
         C.chat ? el("button", { class: "cx-icon-btn cx-side-hide", type: "button", title: "Hide chats (Ctrl+B)", "aria-label": "Hide chats", onclick: () => setSideHidden(true) }, icon("hide")) : null),
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
-      el("label", { class: "cx-find" }, icon("search"), search),
+      el("div", { class: "cx-find-row" }, el("label", { class: "cx-find" }, icon("search"), search),
+        el("button", { class: "cx-icon-btn", id: "cx-list-arrange", type: "button", title: "Pin and reorder projects", "aria-label": "Pin and reorder projects", onclick: arrangeList }, icon("arrange"))),
       projects(),
       el("button", { class: "cx-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder…"));
   }
@@ -1881,6 +2018,8 @@
       e.stopPropagation();
       popover(e.currentTarget, [{ title: short(folder.path), options: [
         { label: "New chat here", icon: "plus", run: () => newChat(folder.path) },
+        pinItem("projects", folder.path, "project"),
+        { label: "Reorder projects", icon: "arrange", run: arrangeList },
         there ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
         there ? null : { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
         { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
@@ -1888,7 +2027,7 @@
     };
     return el("div", { class: `cx-project${folder.exists === false ? " gone" : ""}${there && !there[1] ? " off" : ""}` },
       el("div", { class: "cx-project-head" },
-        icon("folder"), el("span", { class: "cx-project-name", title: CM.plain(folder.path) }, folder.name),
+        icon(pins("projects").includes(folder.path) ? "pin" : "folder"), el("span", { class: "cx-project-name", title: CM.plain(folder.path) }, folder.name),
         there ? el("small", { class: "cx-on", title: there[1] ? `On ${there[0]}` : `${there[0]} can't be reached now` }, icon("monitor", "small"), el("span", {}, there[0])) : null,
         el("button", { class: "cx-icon-btn", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
         el("button", { class: "cx-icon-btn", title: "More", type: "button", onclick: menu }, icon("dots"))),
@@ -1902,6 +2041,7 @@
             onclick: () => openChat(chat.id),
           }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
             : el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
+          pins("chats").includes(chat.id) ? el("span", { class: "cx-pinned", title: "Pinned" }, icon("pin", "small")) : null,
           el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title),
           mark === "moved" ? el("small", { class: "cx-chat-moved", title: `It's on ${chat.moved.name || "your other computer"} now` }, "Moved")
             : mark === "needs" ? el("small", { class: "cx-chat-needs" }, "Needs you")
@@ -1927,6 +2067,8 @@
     C.nextMenu = "chat"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const open = chat.id === C.chatId;
     popover(anchor, [{ options: [
+      ...(anchor.id === "cx-chat-more" ? awayInHead(anchor) : []),
+      isThemeChat(chat) ? null : pinItem("chats", chat.id, "chat"),
       { label: "Rename", icon: "pencil", run: () => rename(chat) },
       { label: "Name it with AI", icon: "sparkle", run: () => nameWithAI(chat.id) },
       open && !chat.running ? { label: "Fork", line: "A new chat that goes on from here", icon: "branch", run: () => forkChat() } : null,
@@ -2040,13 +2182,47 @@
 
   function gitChips(git) {
     return el("span", { class: "cx-git-chips", id: "cx-git-chips" },
-      git ? el("button", { class: "cx-chip quiet", id: "cx-chip-branch", type: "button", title: "Branches and history", onclick: (e) => branchChip(e) },
+      git ? el("button", { class: "cx-chip quiet", id: "cx-chip-branch", "data-part": "branch", type: "button", title: "Branches and history", onclick: (e) => branchChip(e) },
         icon("branch"), el("span", { class: "cx-chip-name" }, git.branch),
         git.ahead ? el("span", { class: "cx-ab up", title: `${git.ahead} to push` }, `↑${git.ahead}`) : null,
         git.behind ? el("span", { class: "cx-ab down", title: `${git.behind} to pull` }, `↓${git.behind}`) : null) : null,
       git ? el("button", { class: `cx-chip ${git.changed ? "warn" : "quiet"}${C.changesOpen && C.inspectorTab === "changes" ? " on" : ""}`,
-        id: "cx-chip-changes", type: "button", title: "What changed", onclick: () => toggleInspector("changes") },
+        id: "cx-chip-changes", "data-part": "changes", type: "button", title: "What changed", onclick: () => toggleInspector("changes") },
       icon("diff"), git.changed ? `${git.changed} changed` : "No changes") : null);
+  }
+
+  /* The header's chips in your order (story 342): `head`, before it's on the page. They stay in the
+     page where they are, so mods and the shortcuts find them, hidden or not. */
+  function arrangeHead(head = $(".cx-head")) {
+    if (!head) return;
+    const away = Arrange.hidden("head");
+    Arrange.arranged(Arrange.value("head").order, CL.HEAD.map(([n]) => n)).forEach((name, i) => {
+      const chip = head.querySelector(`[data-part="${name}"]`);
+      if (!chip) return;
+      chip.style.order = i + 1;
+      chip.toggleAttribute("data-away", away.has(name));
+    });
+  }
+
+  /* What you hid from the header, for the chat's ⋯ menu. */
+  function awayInHead(anchor) {
+    const away = Arrange.hidden("head");
+    const git = C.git[C.chat.folder];
+    const lines = {
+      files: { label: "Files", icon: "file", run: () => toggleInspector("files") },
+      terminal: { label: "Terminal", icon: "command", run: toggleTerminal },
+      run: isThemeChat(C.chat) ? null : { label: "Run", icon: "play", line: "The project's scripts", run: () => openRuns(anchor) },
+      branch: git ? { label: `Branch · ${git.branch}`, icon: "branch", run: () => branchChip({ currentTarget: anchor }) } : null,
+      changes: git ? { label: git.changed ? `${git.changed} changed` : "No changes", icon: "diff", run: () => toggleInspector("changes") } : null,
+    };
+    return Arrange.list("head", CL.HEAD.map(([n]) => n), undefined, { all: true }).filter((n) => away.has(n)).map((n) => lines[n]);
+  }
+
+  function drawGitChips(git) {
+    const slot = $("#cx-git-chips");
+    if (!slot) return;
+    slot.replaceWith(gitChips(git));
+    arrangeHead();
   }
 
   /* A chat where the user's AI makes one of their themes (it isn't in the projects list). */
@@ -2068,17 +2244,18 @@
           icon("monitor"), el("span", { class: "cx-chip-name" }, `${chatFolder().split(/[\\/]/).pop()} · ${CM.nameOf(away())}`))
         : el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
           icon("folder"), el("span", { class: "cx-chip-name" }, chat.folder.split(/[\\/]/).pop())),
-      el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
+      el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", "data-part": "files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
         icon("file"), "Files"),
-      el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", type: "button", title: "Integrated terminal", onclick: toggleTerminal },
+      el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", "data-part": "terminal", type: "button", title: "Integrated terminal", onclick: toggleTerminal },
         icon("command"), "Terminal"),
-      isThemeChat(chat) ? null : el("button", { class: "cx-chip quiet", id: "cx-chip-run", type: "button", title: "Run the project's scripts", "aria-haspopup": "dialog",
+      isThemeChat(chat) ? null : el("button", { class: "cx-chip quiet", id: "cx-chip-run", "data-part": "run", type: "button", title: "Run the project's scripts", "aria-haspopup": "dialog",
         onclick: (e) => openRuns(e.currentTarget) }, icon("play"), "Run"),
       gitChips(git),
       el("span", { class: "spacer" }),
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
       el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
+    arrangeHead(head);
     const thread = el("div", { class: "cx-thread", id: "cx-thread" });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
     scroll.addEventListener("scroll", () => { saveScroll(); drawJump(); }, { passive: true });
@@ -2406,6 +2583,7 @@
     refit();
     btn.classList.toggle("recording", C.dictating);
     if (cancelBtn) cancelBtn.hidden = !C.dictating;
+    btn.classList.toggle("shown", C.dictating);  // also when you hid it: that you're recorded is never out of sight
     if (C.dictating) {
       const s = Math.max(0, Math.floor((Date.now() - C.dictateStart) / 1000));
       const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -2495,6 +2673,7 @@
     C.sendWhenTidy = false;
     C.reply = RP.attach(box, { el, icon, before: above, after: below, cls: "cx", paint: marked, open: openPart,
       locked: () => C.dictating || box.readOnly, leave: leavePart, changed: () => partChanged(box) });
+    arrangeBar(footer);
     fillPills(footer);
     if (C.barWatch) C.barWatch.disconnect();
     if (window.ResizeObserver) {
@@ -2631,10 +2810,17 @@
     const tune = q("cx-tune-pill");
     if (tune) {
       tune.className = `cx-pill mode-${chat.mode}`;
-      const words = `${MODE_SHORT[mode[0]] || mode[1]} · ${whereWord} · ${effort.short || "Auto"}`;
-      tune.title = `${mode[1]} · runs ${on ? `on ${on}` : where[1].toLowerCase()} · ${effort.title}`;
+      const parts = {  // the ones you have on the bar
+        access: [MODE_SHORT[mode[0]] || mode[1], mode[1], mode[3]],
+        where: [whereWord, `runs ${on ? `on ${on}` : where[1].toLowerCase()}`, where[3]],
+        effort: [effort.short || "Auto", effort.title, "gauge"],
+      };
+      const shown = tunedShown().map((n) => parts[n]);
+      if (!tunedShown().includes("access")) tune.className = "cx-pill";
+      const words = shown.map((p) => p[0]).join(" · ");
+      tune.title = shown.map((p) => p[1]).join(" · ");
       tune.setAttribute("aria-label", `Mode, where it runs and effort: ${words}`);
-      tune.replaceChildren(icon(mode[3]), icon(where[3]), icon("gauge"), el("span", { class: "cx-tune-text" }, words), icon("down", "small"));
+      tune.replaceChildren(...shown.map((p) => icon(p[2])), el("span", { class: "cx-tune-text" }, words), icon("down", "small"));
     }
     requestAnimationFrame(fitBar);
   }
@@ -2649,11 +2835,22 @@
     const bar = box && box.querySelector(".cx-bar");
     if (!bar || !bar.isConnected) return;
     box.classList.remove(...FIT);
+    for (const node of bar.querySelectorAll(".cx-over")) node.classList.remove("cx-over");
     const over = () => bar.scrollWidth > bar.clientWidth + 1;
     for (const level of FIT) {
       if (!over()) break;
       box.classList.add(level);
     }
+    // still too much (your own order): the last ones on the left go into the ⋯ for now, then the right's
+    if (over()) {
+      const left = [...bar.querySelector(".cx-bar-left").children].filter((n) => n.id !== "cx-box-more").reverse();
+      const right = CL.box().right.map((n) => barNode(n, bar)).filter((n) => n && !(n.id === "cx-mic" && C.dictating));
+      for (const node of [...left, ...right]) {
+        if (!over()) break;
+        if (node.offsetParent) node.classList.add("cx-over");
+      }
+    }
+    markBoxMore();
   }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitBar());
 
@@ -2907,7 +3104,7 @@
 
   /* Codoh's own commands, for every agent: they run here, never sent. Later stories add theirs
      (context, compact, fork, skills). `anchor` is where a menu they open goes. */
-  const pillOr = (id) => { const p = $(`#${id}`); return p && p.offsetParent ? p : $("#cx-input"); };
+  const pillOr = (id) => { const p = $(`#${id}`); return p && p.offsetParent ? p : $("#cx-box-more") || $("#cx-input"); };  // hidden: at the ⋯
   const CODOH_COMMANDS = [
     { name: "context", about: "How full the context is", run: () => openContext(pillOr("cx-ctx")) },
     { name: "compact", about: "Sum up the chat so far, to free the context", hint: "[what to keep]", sendAsTyped: true, run: () => compactNow() },
@@ -3455,7 +3652,7 @@
     if (ring) {
       ring.hidden = !ctx;
       if (ctx) {
-        ring.className = `cx-ctx ${ctxLevel(ctx.percent)}`;
+        ring.className = `cx-ctx ${ctxLevel(ctx.percent)}`;  // (cx-over comes back with fitBar)
         ring.innerHTML = ringSvg(ctx.percent);
         ring.title = `Context: ${tok(ctx.used)} of ${tok(ctx.size)} tokens (${ctx.percent}%)`;
         ring.setAttribute("aria-label", ring.title);
@@ -3796,9 +3993,11 @@
   async function tuneMenu(e) {
     C.nextMenu = "tune"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const pill = e.currentTarget, id = C.chatId;
-    const where = await whereSection();
+    const shown = tunedShown();
+    const where = shown.includes("where") ? await whereSection() : [];
     if (C.chatId !== id || !pill.isConnected) return;
-    popover(pill, [modeSection(), ...where, effortSection()]);
+    const sections = { access: [modeSection()], where, effort: [effortSection()] };
+    popover(pill, shown.flatMap((n) => sections[n]));
   }
 
   const WHERE = [
@@ -3818,7 +4017,7 @@
     const pill = e.currentTarget, id = C.chatId;
     const sections = await whereSection();
     if (C.chatId !== id || !pill.isConnected) return;
-    popover(pill, sections, pill.id === "cx-where-pill" ? "up" : "down");
+    popover(pill, sections, sideOf(pill));
   }
 
   /* The sections of "Where it runs": this chat's place, and your computers. */
@@ -3985,7 +4184,7 @@
     });
     return el("aside", { class: "cx-changes", id: "cx-changes" },
       el("div", { class: "cx-changes-head" },
-        el("div", { class: "cx-insp-tabs" }, tab("files", "Files"), tab("preview", "Preview"), tab("changes", "Changes"), tab("history", "History")),
+        el("div", { class: "cx-insp-tabs" }, Arrange.list("panel", CL.PANEL, ([id]) => id, { all: true }).map(([id, label]) => tab(id, label))),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn cx-insp-refresh", id: "cx-insp-refresh", type: "button", title: REFRESH_TITLE[C.inspectorTab] || "Refresh",
           "aria-label": REFRESH_TITLE[C.inspectorTab] || "Refresh", onclick: refreshInspector }, icon("refresh")),
@@ -4008,7 +4207,24 @@
         el("div", { class: "cx-hist-detail", id: "cx-hist-detail" })));
   }
 
+  /* The panel's tabs in your order. A hidden one shows while it's open (a file from the chat). */
+  function arrangeTabs() {
+    const box = $(".cx-insp-tabs");
+    if (!box) return;
+    const away = Arrange.hidden("panel");
+    const order = Arrange.arranged(Arrange.value("panel").order, CL.PANEL.map(([id]) => id));
+    if (order.join() !== [...box.children].map((b) => b.dataset.tab).join()) box.append(...order.map((id) => box.querySelector(`[data-tab="${id}"]`)));
+    for (const b of box.children) b.toggleAttribute("data-away", away.has(b.dataset.tab) && !(C.changesOpen && b.dataset.tab === C.inspectorTab));
+  }
+
+  /* The tab the panel opens on when nothing asks for one: the last one, at first your first. */
+  function panelTab() {
+    const mine = CL.shown("panel", CL.PANEL);
+    return C.tabAsked && mine.includes(C.inspectorTab) ? C.inspectorTab : mine[0] || "files";
+  }
+
   function syncInspectorChips() {
+    arrangeTabs();
     const page = root();
     if (page) {
       page.classList.toggle("changes-open", C.changesOpen && !!C.chat);
@@ -4029,6 +4245,7 @@
 
   function openInspector(tab) {
     C.inspectorTab = tab;
+    C.tabAsked = true;
     C.changesOpen = true;
     syncInspectorChips();
     applySizes();
@@ -5198,8 +5415,7 @@
     const git = C.git[C.chat.folder] || {};
     if (!C.activeRepo) {
       C.git[C.chat.folder] = { ...git, branch: result.branch, changed: result.changed, ahead: result.ahead, behind: result.behind };
-      const slot = $("#cx-git-chips");
-      if (slot) slot.replaceWith(gitChips(C.git[C.chat.folder]));
+      drawGitChips(C.git[C.chat.folder]);
     }
     drawScm();
   }
@@ -6412,8 +6628,7 @@
     const info = await call("codoh_folder", folder);
     if (!info || !C.chat || C.chat.folder !== folder) return;
     C.git[folder] = info.git;
-    const slot = $("#cx-git-chips");
-    if (slot) slot.replaceWith(gitChips(info.git));
+    drawGitChips(info.git);
   }
 
   function nearBottom() {
@@ -7071,7 +7286,7 @@
       refreshInspector();
     } else if (e.ctrlKey && !e.shiftKey && key === "b") {
       e.preventDefault();
-      if (e.altKey) { if (C.changesOpen) closeInspector(); else openInspector(C.inspectorTab || "files"); } else toggleSide();
+      if (e.altKey) { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); } else toggleSide();
     } else if (e.ctrlKey && !e.altKey && (e.key === "`" || e.code === "Backquote")) {
       e.preventDefault();
       toggleTerminal();
@@ -7085,6 +7300,15 @@
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
     chatsChanged,
+    icon,
+    /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
+    layoutChanged() {
+      arrangeHead();
+      arrangeTabs();
+      arrangeBar();
+      fillPills();
+      drawList();
+    },
     /* A newer Codoh is out (App.update): its name and its menu say so. */
     statusChanged,
     updateFound: () => {

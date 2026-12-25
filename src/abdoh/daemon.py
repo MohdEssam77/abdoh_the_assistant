@@ -321,6 +321,7 @@ class Daemon:
         self._phone_turn = False
         self._phone_asker = ""  # ... and which phone it is (its id): timers set now ring there
         self._open_call: dict | None = None  # Abdoh calls the phone about open apps (194)
+        self.wake = None  # wake-up calls (wakeup_calls.WakeCalls), set in create()
         self.start_timer = _start_timer  # (seconds, what): tests run it themselves
         if hasattr(speaker, "on_missing_voice"):
             speaker.on_missing_voice = self._missing_voice
@@ -367,6 +368,7 @@ class Daemon:
         router.on_send_file = self._send_file
         router.on_save_picture = self._save_picture
         router.on_setting = self._claude_setting
+        router.on_layout = self._claude_layout
         router.on_connector_form = self._connector_form  # "connect GitHub": its token form
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
@@ -1731,6 +1733,28 @@ class Daemon:
             return f"That changes what I'm allowed to do, so I ask first: {shown(knob, value)}?"
         return self._setting_said(knob.key, value, show=not self._phone_turn)
 
+    def _claude_layout(self, arg: str) -> tuple[bool, str]:
+        """Claude: ACTION layout: the window's pages, cards and lists in another order, or
+        hidden (abdoh/self_layout.py). (done, what to say)."""
+        from abdoh.self_layout import SelfLayout
+
+        lists = {
+            "list.modes": lambda: [(n, n) for n in (self.modes.names() if self.modes else [])],
+            "list.commands": lambda: [(c.name, c.name) for c in self._commands()],
+            "list.roles": lambda: [(r["name"], r["name"]) for r in self._role_items()],
+            "list.lamps": lambda: [(x.mac, x.name) for x in self._lamps_all()],
+        }
+        return SelfLayout(self.cfg.app_dir, lists, self.router.ask_first).do(arg)
+
+    def _role_items(self) -> list[dict]:
+        from abdoh.roles.store import RoleStore
+
+        return RoleStore(self.cfg.app_dir / "roles.yaml").items()
+
+    def _lamps_all(self) -> list:
+        lamps = self._lamps()
+        return lamps.all() if lamps is not None else []
+
     def _setting_said(self, key: str, value, show: bool, yes: bool = False) -> str:
         """Change it; "" when that's all, else what to say (why not, or the restart offer)."""
         result = self.change_setting(key, value, show=show, yes=yes)
@@ -2335,9 +2359,9 @@ class Daemon:
         if self._say_thread is not None:
             self._say_thread.join()
 
-    def _speak(self, text: str, prepared=None) -> bool:
+    def _speak(self, text: str, prepared=None, always: bool = False) -> bool:
         """Say it, after you've finished talking and in one voice with everything else. False
-        if it wasn't said (stopped meanwhile, or voice replies are off)."""
+        if it wasn't said (stopped meanwhile, or voice replies are off and it isn't `always`)."""
         self.earcons.stop_ticking()
         if self._phone_turn:  # a request from the phone: its reply is said there
             if self._interrupted.is_set():
@@ -2345,7 +2369,7 @@ class Daemon:
             self._spoke = True
             self.bus.emit("phone_say", text)
             return True
-        if not self._wait_for_floor() or not self.voice_enabled:
+        if not self._wait_for_floor() or not (self.voice_enabled or always):
             return False
         with self._voice_lock:  # one voice at a time: never two things over each other
             if self._interrupted.is_set():
@@ -2689,6 +2713,8 @@ class Daemon:
             items = getattr(getattr(computer, source, None), "items", None)
             if items is not None:
                 found.extend(items())
+        if self.wake is not None:
+            found.extend(self.wake.store.items())
         return sorted(found, key=lambda item: item["at"])
 
     def cancel_alarm(self, key: str) -> bool:
@@ -2699,10 +2725,12 @@ class Daemon:
             if cancel is not None and cancel(key):
                 log.info("Cancelled a timer or reminder from the phone")
                 return True
-        return False
+        return self.wake is not None and self.wake.store.cancel(key)
 
     def push_to_talk(self) -> None:
         """The hotkey: stop a reply that's being spoken, otherwise listen for one request."""
+        if self.wake is not None and self.wake.up():
+            return  # it answers a wake-up call
         if self._handle_lock.locked():
             self._stopped_by_you()
         elif self._recording:
@@ -2786,6 +2814,8 @@ class Daemon:
     def _heard_nothing(self, loudest: int) -> None:
         """Nothing was said after the hotkey or Claude's question. If you pressed the hotkey
         and the mic was nearly silent, say so: it's probably muted."""
+        if self.wake is not None and self.wake.calling():
+            return  # it calls again by itself
         log.info("Heard nothing (loudest sound %d of 32768)", loudest)
         if self._via_hotkey and loudest < QUIET_MIC_PEAK:
             self.say(MIC_TOO_QUIET)
@@ -2811,6 +2841,8 @@ class Daemon:
     def _stopped_by_you(self) -> None:
         """The window's Stop, the tray or the hotkey: the reply ends, and whatever Abdoh is
         hearing over it right now (someone in the room, say) isn't taken as a request."""
+        if self.wake is not None and self.wake.up():
+            return  # it stops a wake-up call, everywhere
         self._you_stopped = True
         self.stop_speaking()
 
@@ -2899,7 +2931,9 @@ class Daemon:
         try:
             try:
                 maybe = {"aside": aside} if aside else {"woken": woken} if woken else {}
-                reply = self.router.handle(text, **maybe)
+                reply = self._to_wake_call(text, voice, phone, woken, spoken)
+                if reply is None:
+                    reply = self.router.handle(text, **maybe)
             except Exception:
                 log.exception("Error handling %r", text)
                 reply = SORRY
@@ -2958,6 +2992,12 @@ class Daemon:
         self._quiet_for_hearing()
         self._status_idle()
         return reply
+
+    def _to_wake_call(self, text: str, voice, phone, woken, spoken) -> str | None:
+        """Your answer to a wake-up call that's ringing (story 344B); None: it isn't one."""
+        if self.wake is None:
+            return None
+        return self.wake.heard(text, voice, self._phone_asker if phone else "", woken, spoken)
 
     def _sound(self, name: str) -> None:
         if self.voice_enabled:
@@ -4201,6 +4241,8 @@ class Daemon:
             return
         if self._handle_lock.locked() or self.router.is_paused():
             return
+        if self.wake is not None and self.wake.calling():
+            return  # first you get up
         threading.Thread(target=self.handle_text, args=(ASK,), daemon=True,
                          name="morning-brief").start()  # fmt: skip
 
@@ -4620,7 +4662,8 @@ class Daemon:
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
                                remote_allowed=lambda: self.cfg.phone_control,
-                               lamps=self._lamps, commands=self._commands)  # fmt: skip
+                               lamps=self._lamps, commands=self._commands,
+                               wakeups=self.wake.do if self.wake else None)  # fmt: skip
         try:
             service.start()
         except OSError as e:
@@ -4748,6 +4791,9 @@ class Daemon:
         if self.device_watch is not None:
             self.device_watch.start(self.stop_event)
         threading.Thread(target=self._housekeeping, name="abdoh-housekeeping", daemon=True).start()
+        if self.wake is not None:
+            threading.Thread(target=self.wake.store.run, args=(self.stop_event,),
+                             name="abdoh-wake-ups", daemon=True).start()  # fmt: skip
         self.chat_apps.start()  # the linked chat apps' pages, watched while Abdoh runs
         threading.Thread(
             target=self.calendar_heads_up.run,
@@ -5950,6 +5996,11 @@ class Daemon:
             pictures=user_folders()["Pictures"] / "Screenshots",
             displays=Displays(cfg.app_dir / "displays.json"),
         )
+        from abdoh.awake import Power
+        from abdoh.wakeup_calls import WakeCalls
+
+        daemon.wake = router.computer.wake = WakeCalls(daemon, power=Power())
+        router.on_wake_up = daemon.wake.action
         router.computer.lamps = Lamps(cfg.app_dir / "lamps.json")
         router.computer.own_window = lambda action: daemon.bus.emit("own_window", action)
         router.computer.paused_for_talk = lambda: bool(

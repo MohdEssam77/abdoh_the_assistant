@@ -784,6 +784,8 @@ function showPage(name) {
   if (!$(`#page-${name}`)) name = "home";
   const already = App.current === name && $(`#page-${name}`).classList.contains("active");
   if (already) return;
+  Arrange.stop();
+  App.revealed.clear();
   const previous = App.pages[App.current];
   if (App.current !== name && previous && previous.hide) previous.hide();
   App.current = name;
@@ -834,7 +836,7 @@ const STATUS = {
       ? "Just talk: no “Hey Abdoh” needed while I watch"
       : App.listening && App.listening.now
         ? "Just talk: no “Hey Abdoh” needed in this lesson"
-        : `Say “Hey Abdoh” or press ${hotkeyText(App.settings.hotkey)}`)],
+        : "")],
   "Paused": ["idle", "Paused", () => "Not listening for the wake word. The hotkey still works."],
   "Hotkey only": ["listening", "Hotkey only", () => `The wake word couldn't start. Press ${hotkeyText(App.settings.hotkey)} to talk.`],
   "Listening to you...": ["hearing", "Listening to you", () => "Go ahead, I'm listening"],
@@ -1057,6 +1059,7 @@ async function settingChanged(info) {
     const row = card && [...card.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === info.label);
     const target = row || card;
     if (!target) return;
+    reveal(target);
     if (card && card.tagName === "DETAILS") card.open = true;
     if (target.tagName === "DETAILS") target.open = true;
     const ancestor = target.closest("details");
@@ -1127,6 +1130,37 @@ function renderJobs(items) {
   if (jobsShown.some((j) => j.status === "running")) jobsTimer = setInterval(() => renderJobs(), 30000);
 }
 
+/* Wake-up calls (ABDOH_EPIC_26.md, story 344B): the next one on Home's button, the list behind it,
+   and the call itself over the page until you're up. */
+let wakeList = null;
+async function renderWakeUps() {
+  const got = await call("wakeup", "list").catch(() => null);
+  const next = got && got.ok && got.items[0];
+  $("#wakeup-next").textContent = next ? WakeUps.clockText(next.clock) : "Wake-up";
+  if (wakeList) wakeList.refresh();
+}
+function openWakeUps() {
+  if (wakeList) return;
+  const body = el("div");
+  const dialog = openModal({ title: "Wake-up calls", body, onClose: () => { wakeList = null; } });
+  wakeList = WakeUps.mount(body, { go: (what, id, fields) => call("wakeup", what, id, fields), said: (text) => toast(text) });
+  return dialog;
+}
+function renderWakeCall(event) {
+  const box = $("#wake-call");
+  const was = box.hidden;
+  box.hidden = !event;
+  if (!event) return;
+  $("#wake-call-title").textContent = event.check ? "Still up?" : event.title === "Wake-up call" ? "Time to get up" : event.title;
+  $("#wake-call-text").textContent = event.text;
+  $("#wake-call-snooze").hidden = !event.snooze || event.check;
+  if (was) { showPage("home"); $("#wake-call-up").focus(); }
+}
+$("#wakeup-quick-btn").addEventListener("click", openWakeUps);
+for (const [id, what] of [["up", "up"], ["snooze", "snooze"]]) {
+  $(`#wake-call-${id}`).addEventListener("click", () => { $("#wake-call").hidden = true; call("wakeup", what); });
+}
+
 /* A new day: the conversation starts empty (only today's is kept). */
 function clearHistory() {
   $$(".msg:not(#typing)", $("#chat-inner")).forEach((message) => message.remove());
@@ -1169,14 +1203,203 @@ function setClaude(value) {
   const info = typeof value === "string" ? { name: "Claude", label: "Claude", status: value } : (value || {});
   App.aiInfo = info;  // the AI card's "Answering now"
   App.ai = info.name || "Claude";
-  $("#side-claude").textContent = `${info.label || App.ai}: ${info.status || "checking…"}`;
+  showTrouble(info.trouble || "");
   for (const name of document.querySelectorAll(".ai-name")) name.textContent = App.ai;
   document.dispatchEvent(new CustomEvent("ai-changed"));
 }
 /* What to call the AI that answers, in a sentence ("Claude", "ChatGPT", "the AI"). */
 function ai() { return App.ai || "Claude"; }
 function Ai() { const name = ai(); return name[0].toUpperCase() + name.slice(1); }
-function setWake(text) { $("#side-wake").textContent = `Wake word: ${text}`; }
+function setWake(text) { App.wakeText = text; }  // Settings → "Listening with"
+
+/* A dot on Settings while the AI can't answer (signed out, none connected), with the reason. */
+function showTrouble(text) {
+  const button = $('.nav button[data-page="settings"]');
+  button.classList.toggle("trouble", !!text);
+  button.title = text ? `Settings: ${text}` : "Settings";
+}
+
+const NAV = $$(".nav button").map((b) => b.dataset.page);  // the usual order of the pages
+const navButton = (name) => $(`.nav button[data-page="${name}"]`);
+const pageName = (name) => navButton(name).querySelector("span").textContent;
+
+/* The pages in your order. A hidden one shows while it's open (by voice, from the Catalog). */
+function arrangeSidebar() {
+  const away = Arrange.hidden("sidebar");
+  $(".nav").append(...Arrange.arranged(Arrange.value("sidebar").order, NAV).map(navButton));
+  for (const name of NAV) navButton(name).toggleAttribute("data-away", away.has(name));
+}
+
+function customizeSidebar() {
+  const there = NAV.filter((name) => !navButton(name).hidden);
+  const items = there.map((name) => ({ name, label: pageName(name), icon: navButton(name).querySelector("svg").outerHTML, fixed: name === "home" || name === "settings" }));
+  const first = () => Arrange.option("sidebar", "start", "last");
+  const start = () => el("select", { class: "input", "aria-label": "Open Abdoh on" },
+    [["last", "The last page"], ...there.map((name) => [name, pageName(name)])]
+      .map(([value, label]) => el("option", { value, selected: value === first() }, label)));
+  const more = (change) => {
+    const pick = start();
+    pick.addEventListener("change", () => change(["sidebar"], () => Arrange.setOption("sidebar", "start", pick.value)));
+    const line = el("label", { class: "side-start" }, el("span", {}, "Open Abdoh on"), pick);
+    line.redraw = () => { pick.value = first(); };
+    return line;
+  };
+  const opts = {
+    title: "Your pages", lists: [{ place: "sidebar", items, hide: true }],
+    more, changed: arrangeSidebar,
+  };
+  const leave = () => { if (Arrange.hidden("sidebar").has(App.current)) showPage("home"); };
+  if (window.innerWidth <= 900) {  // the sidebar is only icons wide
+    const body = el("div");
+    const dialog = openModal({ title: "Customize", body, onClose: () => { Arrange.stop(); leave(); } });
+    Arrange.start({ ...opts, into: body, done: () => dialog.close() });
+    return;
+  }
+  document.body.classList.add("arranging-side");
+  Arrange.start({ ...opts, host: $(".nav"), narrow: true, done: () => { document.body.classList.remove("arranging-side"); leave(); } });
+}
+
+/* ---------- arranging a page (its parts are [data-part]) and its lists ---------- */
+
+/* spec: title, parts() -> [{name, label, icon, fixed}] in the usual order, hide (they can be
+   hidden), lists() -> more lists for Arrange, must() -> parts that show now whatever you hid,
+   draw(): the page again. */
+const Customize = {};
+function customizable(page, spec) { Customize[page] = spec; }
+
+const pageLists = (page) => {
+  const spec = Customize[page];
+  const parts = spec.parts ? spec.parts() : [];
+  const lists = (spec.lists ? spec.lists() : []).filter((l) => l.items.length > 1);
+  return [...(parts.length > 1 ? [{ place: page, items: parts, hide: spec.hide, heading: lists.length ? "This page" : "" }] : []), ...lists];
+};
+
+/* After each drawing of a page: its Customize button, its parts in your order without the hidden
+   ones, and a line that shows those. */
+function pageTools(page) {
+  const spec = Customize[page];
+  const content = $(`#page-${page} .content`);
+  const head = content && content.querySelector(".page-head");
+  if (!spec || !head) return;
+  let button = head.querySelector(".arr-start");
+  if (!button) {
+    button = Arrange.button(() => customizePage(page), "Customize this page");
+    head.append(button);
+  }
+  const searching = spec.searching && spec.searching();
+  button.hidden = !pageLists(page).length;
+  button.disabled = !!searching;
+  button.title = searching ? "Clear the search to customize this page" : "Customize this page";
+  if (!spec.parts) return;
+  const nodes = [...content.querySelectorAll(":scope > [data-part]")];
+  if (!nodes.length) return;
+  const by = new Map(nodes.map((n) => [n.dataset.part, n]));
+  const order = Arrange.arranged(Arrange.value(page).order, spec.parts().map((p) => p.name)).filter((n) => by.has(n));
+  if (order.join() !== nodes.map((n) => n.dataset.part).join()) {
+    const before = nodes[0].previousElementSibling;
+    before.after(...order.map((n) => by.get(n)));
+  }
+  const away = Arrange.hidden(page);
+  const must = new Set(spec.must ? spec.must() : []);
+  const hidden = order.filter((n) => away.has(n) && !must.has(n));
+  for (const n of order) by.get(n).toggleAttribute("data-away", hidden.includes(n) && !App.revealed.has(n));
+  const old = content.querySelector(":scope > .away-line");
+  if (old) old.remove();
+  if (!hidden.length) return;
+  const all = hidden.every((n) => App.revealed.has(n));
+  const names = spec.parts().filter((p) => hidden.includes(p.name)).map((p) => p.label).join(", ");
+  by.get(order[order.length - 1]).after(el("p", { class: "away-line" }, `${hidden.length} hidden: ${names} `,
+    el("button", { class: "link-btn", type: "button", onclick: () => {
+      for (const n of hidden) if (all) App.revealed.delete(n); else App.revealed.add(n);
+      pageTools(page);
+    } }, all ? "Hide" : "Show")));
+}
+App.revealed = new Set();  // hidden parts shown for now, until you leave the page
+
+/* A link, the Catalog or your voice leads to something in a hidden part: it shows. */
+function reveal(node) {
+  const part = node && node.closest("[data-part][data-away]");
+  if (!part) return;
+  App.revealed.add(part.dataset.part);
+  part.removeAttribute("data-away");
+}
+
+function customizePage(page) {
+  const spec = Customize[page];
+  const content = $(`#page-${page} .content`);
+  const scroller = content.closest(".scroll");
+  const top = scroller.scrollTop;
+  Arrange.start({
+    title: spec.title, cls: "content", host: content, lists: pageLists(page),
+    done: () => { spec.draw(); pageTools(page); scroller.scrollTop = top; },
+  });
+  scroller.scrollTop = 0;
+}
+
+/* The buttons at the top of Home, and your suggestions in an empty chat. */
+const TOP = [["control", "Control"], ["browser", "Browser"], ["wakeup", "Wake-up calls"], ["wake", "Wake word"], ["voice", "Voice replies"]];
+const SUGGESTIONS = $$("#suggestions .chip").map((c) => c.textContent);
+const MOST_SUGGESTIONS = 8;
+const suggestions = () => (Arrange.value("home.suggestions").zones || {}).own || SUGGESTIONS;
+
+function arrangeHome() {
+  const away = Arrange.hidden("home.top");
+  const nodes = Arrange.arranged(Arrange.value("home.top").order, TOP.map(([n]) => n)).map((n) => $(`.topbar [data-part="${n}"]`));
+  $("#home-customize").before(...nodes);
+  for (const node of nodes) node.toggleAttribute("data-away", away.has(node.dataset.part));
+  $("#suggestions").replaceChildren(...suggestions().map((text) => el("button", { class: "chip", onclick: () => sendText(text) }, text)));
+}
+
+function suggestionRows(change) {
+  const box = el("div", { class: "own-suggestions" });
+  const save = (list) => change(["home.suggestions"], () => Arrange.set("home.suggestions", { zones: { own: list } }));
+  box.redraw = () => {
+    const list = suggestions();
+    const swap = (i, j) => save(list.map((t, k) => (k === i ? list[j] : k === j ? list[i] : t)));
+    const add = el("input", { class: "input", maxlength: 200, placeholder: "Add one: something you often ask", "aria-label": "Add a suggestion" });
+    const put = () => { const text = add.value.trim(); if (text && !list.includes(text)) save([...list, text]); };
+    add.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      put();
+      const next = box.querySelector(".suggestion-add input");
+      if (next) next.focus();
+    });
+    box.replaceChildren(el("h3", { class: "arr-heading" }, "Suggestions in an empty chat"),
+      ...list.map((text, i) => {
+        const input = el("input", { class: "input", value: text, maxlength: 200, "aria-label": `Suggestion ${i + 1}` });
+        input.addEventListener("change", () => {
+          const words = input.value.trim();
+          save(words && !list.includes(words) ? list.map((t, k) => (k === i ? words : t)) : words ? list : list.filter((_, k) => k !== i));
+          input.value = words || text;
+        });
+        return el("div", { class: "suggestion-row" }, input,
+          el("button", { class: "icon-btn", type: "button", title: "Move up", html: svg("up"), disabled: !i, onclick: () => swap(i, i - 1) }),
+          el("button", { class: "icon-btn", type: "button", title: "Move down", html: svg("down"), disabled: i === list.length - 1, onclick: () => swap(i, i + 1) }),
+          el("button", { class: "icon-btn", type: "button", title: "Remove", html: svg("x"), onclick: () => save(list.filter((_, k) => k !== i)) }));
+      }),
+      list.length < MOST_SUGGESTIONS ? el("div", { class: "suggestion-row suggestion-add" }, add,
+        el("button", { class: "btn small", type: "button", onclick: put }, "Add")) : null);
+  };
+  return box;
+}
+
+function customizeHome() {
+  const body = el("div");
+  const dialog = openModal({ title: "Customize Home", body, wide: true, onClose: () => Arrange.stop() });
+  Arrange.start({
+    title: "The buttons at the top", into: body, lists: [{ place: "home.top", hide: true, items: TOP.map(([name, label]) => ({ name, label })) }],
+    also: ["home.suggestions"], more: suggestionRows, changed: arrangeHome, done: () => dialog.close(),
+  });
+}
+
+/* Your layout changed by voice or in another window: what shows it is drawn again. */
+function layoutChanged(view) {
+  if (!Arrange.changed(view)) return;
+  arrangeSidebar();
+  arrangeHome();
+  if (Customize[App.current]) { Customize[App.current].draw(); pageTools(App.current); }
+  for (const page of Object.values(App.pages)) if (page.layoutChanged) page.layoutChanged();
+}
 function setVoice(on) { $("#voice-toggle").checked = !!on; }
 // Why Abdoh can't hear you over its own voice ("" when it can).
 function setHearing(why) { App.hearing = why || ""; }
@@ -1260,6 +1483,8 @@ const HANDLERS = {
   jobs: renderJobs,
   watching: renderWatching,
   away: renderAway,
+  wake_call: renderWakeCall,
+  wakeups: renderWakeUps,
   chat_card: addChatCard,
   mail_view: addMailCard,
   clear: clearHistory,
@@ -1284,6 +1509,7 @@ const HANDLERS = {
   gpu: (text) => { App.gpu = text || ""; },
   voice_download: (value) => { App.voiceDownload = value || null; },
   page: showPage,
+  layout: layoutChanged,
   update: setUpdate,  // installing an update: how it's going
   remote_control: setRemote,  // the phone uses the mouse and keyboard (story 160)
   ai_control: setAiControl,  // the AI uses the mouse and keyboard (epic 21)
@@ -1361,7 +1587,8 @@ function bindHome() {
     sendText(text);
     prompt.focus();
   });
-  $$("#suggestions .chip").forEach((chip) => chip.addEventListener("click", () => sendText(chip.textContent)));
+  $("#home-customize").innerHTML = Arrange.icon("arrange");
+  $("#home-customize").addEventListener("click", customizeHome);
   $("#talk").addEventListener("click", () => {
     const busy = App.status === "Thinking..." || App.status === "Speaking";
     call(busy ? "stop_speaking" : "talk");
@@ -1370,6 +1597,8 @@ function bindHome() {
   $("#voice-toggle").addEventListener("change", (e) => call("set_voice", e.target.checked));
   $("#banner-close").addEventListener("click", () => hideBanner());
   $$(".nav button").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
+  $("#side-customize").prepend(el("span", { html: Arrange.icon("arrange"), style: "display:contents" }));
+  $("#side-customize").addEventListener("click", customizeSidebar);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && (App.status === "Thinking..." || App.status === "Speaking")) call("stop_speaking");
   });
@@ -1439,7 +1668,9 @@ async function start() {
   App.restart = boot.restart || [];
   App.version = boot.version || "";
   App.demo = !!boot.demo;
-  $("#version").textContent = App.version ? `Abdoh ${App.version}` : "";
+  Arrange.setup({ view: boot.layout, save: (place, value) => call("layout_save", place, value) });
+  arrangeSidebar();
+  arrangeHome();
   const params = new URLSearchParams(location.search);
   const initialTheme = params.get("theme") || (App.settings && App.settings.theme) || store("abdoh.theme") || "system";
   applyTheme(initialTheme);
@@ -1457,6 +1688,8 @@ async function start() {
   setWatch(state.watch);
   setControlMode(state.control_mode);
   if (state.remote) setRemote(state.remote);
+  renderWakeCall(state.wake_call || null);
+  renderWakeUps();
   if (state.ai_control) setAiControl(state.ai_control);
   App.listening = state.listening || { on: false, now: false };
   App.board = state.board || [];
@@ -1493,7 +1726,8 @@ async function start() {
   }
   loadLamps(); // for the lamp pickers in commands and modes
   for (const page of Object.values(App.pages)) if (page.boot) page.boot(boot);
-  showPage(params.get("page") || store("abdoh.page") || "home");
+  const first = Arrange.option("sidebar", "start", "last");
+  showPage(params.get("page") || (first === "last" ? store("abdoh.page") : first) || "home");
   const reportFocus = () => call("window_focused", !document.hidden && document.hasFocus());
   window.addEventListener("focus", reportFocus);
   window.addEventListener("blur", reportFocus);

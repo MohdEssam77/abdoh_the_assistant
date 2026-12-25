@@ -58,12 +58,13 @@ APPS = {
     "Abdoh": {
         "web": "abdoh/phone/web", "key": "abdoh.key", "script": "phone.js",
         "shown": "#messages .msg", "box": "#text",
-        "shared": ("board.js", "kept_page.js", "back.js"), "extra": ("abdoh/ui/web",),
+        "shared": ("board.js", "kept_page.js", "back.js", "arrange.js",
+                   "wakeup.js"), "extra": ("abdoh/ui/web",),
     },
     "Codoh": {
         "web": "codoh/phone/web", "key": "codoh.phone.key", "script": "app.js", "shown": ".pc-chat",
         "shared": ("markdown.js", "mentions.js", "replies.js", "graph.js", "logos.js",
-                   "themes.js", "spending.js", "kept_page.js", "back.js"),
+                   "themes.js", "spending.js", "kept_page.js", "back.js", "arrange.js"),
         "extra": (), "box": "#pc-input",
     },
 }  # fmt: skip

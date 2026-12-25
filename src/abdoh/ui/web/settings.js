@@ -24,9 +24,16 @@
   /* Shared with other pages (e.g. the first-start setup). */
   window.Settings = { micCard, voiceCard, startMeter, stopMeter };
 
-  /* Open/closed state of each collapsible Settings card within the session.
+  /* Which Settings cards are open, also after Abdoh starts again.
      AI and General stay open by default at the top; secondary cards start collapsed. */
-  const cardOpen = {};
+  const cardOpen = (() => {
+    try { return JSON.parse(store("abdoh.cards")) || {}; } catch (e) { return {}; }
+  })();
+  function keepOpen(key, open) {
+    if (cardOpen[key] === open) return;
+    cardOpen[key] = open;
+    store("abdoh.cards", JSON.stringify(cardOpen));
+  }
   const CARD_ICONS = {
     general: "sliders",
     voice: "volume",
@@ -42,7 +49,7 @@
 
   function makeCollapsible(node, key, defaultOpen = false, fallbackSub = "") {
     if (!node || node.tagName === "DETAILS") return node;
-    const box = el("details", { class: "card collapsible", id: node.id || null, "data-section": key });
+    const box = el("details", { class: "card collapsible", id: node.id || null, "data-section": key, "data-part": key });
     const isOpen = Object.prototype.hasOwnProperty.call(cardOpen, key) ? cardOpen[key] : defaultOpen;
     box.open = isOpen;
     const h2 = node.querySelector(":scope > h2");
@@ -63,7 +70,7 @@
     if (sub.childNodes.length) label.append(sub);
     box.append(el("summary", {}, label, el("span", { class: "chev", html: svg("down") })));
     while (node.firstChild) box.append(node.firstChild);
-    box.addEventListener("toggle", () => { cardOpen[key] = box.open; });
+    box.addEventListener("toggle", () => keepOpen(key, box.open));
     return box;
   }
 
@@ -304,7 +311,7 @@
         toggle(settings.keep_unclear_clips, (on, input) => saveSettings({ keep_unclear_clips: on }).then((ok) => { if (!ok) input.checked = !on; }), "Keep unclear recordings")),
       row("Hotkey", "Press it anywhere to talk without the wake word, or to stop a reply. Empty turns it off.",
         el("div", { class: "btn-row" }, hotkey, saveHotkey)),
-      row("Listening with", null, el("span", { class: "tag", id: "wake-engine" }, $("#side-wake").textContent.replace(/^Wake word: /, ""))));
+      row("Listening with", null, el("span", { class: "tag", id: "wake-engine" }, App.wakeText || "starting…")));
   }
 
   /* ---------- your voice check ---------- */
@@ -703,21 +710,19 @@
 
   /* ---------- advanced: choosing the models (abdoh/models.py) ---------- */
 
-  let advancedOpen = false; // stays open when the page draws itself again
   const mb = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} GB` : `${n} MB`);
 
   function openAdvanced() {
-    advancedOpen = true;
     const box = $("#advanced-card");
-    if (box) { box.open = true; box.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    if (box) { reveal(box); box.open = true; box.scrollIntoView({ behavior: "smooth", block: "start" }); }
   }
 
   function advancedCard(models) {
     if (!models) return null;
-    const box = el("details", { class: "card advanced", id: "advanced-card" });
-    box.open = advancedOpen;
+    const box = el("details", { class: "card advanced", id: "advanced-card", "data-part": "advanced" });
+    box.open = !!cardOpen.advanced;
     box.addEventListener("toggle", () => {
-      advancedOpen = box.open;
+      keepOpen("advanced", box.open);
       if (box.open) loadLog();
     });
     const languages = (App.settings.languages || ["en"]).map((c) => (LANGUAGES.find(([code]) => code === c) || [c, c])[1]);
@@ -922,6 +927,7 @@
     if (!(drawnMunsit && drawnMunsit.ok) && App.settings.has_munsit_key) drawnMunsit = await call("munsit_voices");
     old.replaceWith(makeCollapsible(voiceCard(drawnVoices, drawnMunsit), "voice", false,
       "Voices for each language, speaking speed, and voice replies."));
+    pageTools("settings");
   }
 
   /* The speech card and Advanced drawn again in place (not the whole page): after a model's
@@ -936,6 +942,7 @@
       next.id = "speech-card";
       speech.replaceWith(makeCollapsible(next, "speech", false));
     }
+    pageTools("settings");
   }
 
   /* ---------- updates: found, downloaded and installed right here ---------- */
@@ -1033,6 +1040,16 @@
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => call("open_folder", "data") }, "Open data folder"),
           el("button", { class: "btn small", onclick: () => call("open_folder", "logs") }, "Open logs"))),
+      row("Your layout", "Pages, cards and lists as you arranged them (the Customize buttons).",
+        el("button", { class: "btn small", disabled: !Arrange.any(), onclick: async (e) => {
+          const button = e.currentTarget;
+          if (!(await confirmBox("Everything goes back to its usual place, and what you hid shows again.", "Reset everything"))) return;
+          Arrange.changed(await call("layout_reset"));
+          arrangeSidebar();
+          arrangeHome();
+          button.disabled = true;
+          render();
+        } }, "Reset everything")),
       row("First-start setup", "Check the microphone and the voice, and connect your AI, step by step.",
         el("button", { class: "btn small", onclick: () => window.Setup && window.Setup.open() }, "Run setup again")));
     box.id = "general-card";
@@ -1041,6 +1058,9 @@
 
   /* ---------- the page ---------- */
 
+  let usual = [];  // the cards there are, in the usual order
+  const titleOf = (card) => [...card.querySelector("summary h2").childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+
   async function render() {
     const [voices, mics, login, models, munsit] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models"),
       App.settings.has_munsit_key ? call("munsit_voices") : null]);
@@ -1048,7 +1068,7 @@
     speech.id = "speech-card";
     const extra = (window.SettingsExtras || []).map((make, i) => {
       const made = make();
-      return made ? makeCollapsible(made, `ai-${i}`, true) : null;
+      return made ? makeCollapsible(made, make.key || `ai-${i}`, true) : null;
     }).filter(Boolean);
     const scroller = $("#settings-content").closest(".scroll");
     const top = scroller ? scroller.scrollTop : 0;  // drawn again: stays where you were
@@ -1069,9 +1089,15 @@
       advancedCard(models),
       el("p", { class: "faint", style: "text-align:center;margin:8px 0 0" }, `Abdoh ${App.version}`),
     ].filter(Boolean));
+    usual = $$("#settings-content > [data-part]").map((n) => ({
+      name: n.dataset.part, label: titleOf(n), icon: (n.querySelector("summary h2 svg") || {}).outerHTML,
+    }));
+    pageTools("settings");
     if (scroller) scroller.scrollTop = top;
     startMeter();
   }
+
+  customizable("settings", { title: "Your settings cards", hide: true, parts: () => usual, draw: render });
 
   registerPage("settings", {
     show: render,
@@ -1094,6 +1120,7 @@
         const mics = await call("microphones");
         const old = $("#mic-card");
         if (old) old.replaceWith(makeCollapsible(micCard(mics), "mic", false));
+        pageTools("settings");
       }
     },
     settingsChanged() {

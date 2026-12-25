@@ -306,6 +306,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 
 /* ----- quick controls (story 143) ----- */
 .sheet-title { font-size: 17px; margin: 2px 2px 6px; }
+[data-part][data-away] { display: none !important; }
+#controls .arr-bar { position: static; box-shadow: none; }
+#controls .arr { padding-top: 10px; }
 .control-group { padding: 10px 2px 12px; border-bottom: 1px solid var(--border); }
 .control-group small { display: block; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 .keys { display: flex; gap: 10px; }
@@ -668,6 +671,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .alarm-card .sheet-button { width: 100%; margin: 0; }
 .incoming-buttons { display: flex; gap: 10px; width: 100%; }
 .incoming-buttons .sheet-button { flex: 1; }
+.incoming[data-wake] .incoming-buttons { flex-direction: column-reverse; }
+.incoming[data-wake] .incoming-buttons .sheet-button { flex: none; }
 .alarm-icon {
   width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
   background: var(--accent-soft); color: var(--accent-text); animation: alarm-ring 1s ease-in-out infinite;

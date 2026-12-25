@@ -25,6 +25,7 @@ from abdoh.phone.hub import (
 from abdoh.phone.media import SHOWN
 from abdoh.phone.remote import MAX_TEXT as MAX_INPUT_TEXT
 from abdoh.phone.remote import PhoneRefused, Remote
+from abdoh_core.layout import LayoutStore, arranged
 from abdoh_core.phone.devices import FILE, SHORTCUTS, Phones
 from abdoh_core.phone.http_base import (
     _NAME,  # noqa: F401
@@ -57,7 +58,7 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 UI_WEB_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 SHARED_DIR = SHARED_WEB_DIR
 # the window's scripts, for the phone
-SHARED = ("board.js", "kept_page.js", "back.js")
+SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js")
 _MEDIA = re.compile(r"/media/([0-9a-f]{32})")
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
@@ -326,6 +327,12 @@ class PhoneApp(PhoneHTTPBase):
                 raise PhoneError("That isn't a call.") from None
             self.hub.call_answer(which, str(data.get("outcome") or ""))
             return answer({"ok": True})
+        if route == "/api/wake":  # wake-up calls: {"do", "id", "fields"} (story 344B)
+            data = _json(body[:MAX_JSON])
+            fields = data.get("fields")
+            return answer(self.hub.wake(str(data.get("do") or ""), str(data.get("id") or ""),
+                                        fields if isinstance(fields, dict) else {},
+                                        phone["id"]))  # fmt: skip
         if route == "/api/control":
             data = _json(body[:MAX_JSON])
             self.hub.control(str(data.get("kind") or ""), str(data.get("value") or ""),
@@ -424,7 +431,7 @@ _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", 
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
            "/api/settings", "/api/push", "/api/push/key", "/api/presence", "/api/input",
            "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",
-           "/api/shortcut", "/api/camera", "/api/where", "/api/look"}  # fmt: skip
+           "/api/shortcut", "/api/wake", "/api/camera", "/api/where", "/api/look"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
@@ -475,10 +482,11 @@ class PhoneService:
     def __init__(self, cfg, bus, hear=None, voice=None, modes=None, screen=None,
                  clipboard=None, set_clipboard=None, live=None, settings=None,
                  alarms=None, cancel_alarm=None, remote_allowed=None, lamps=None,
-                 commands=None, server_class=None):  # fmt: skip
+                 commands=None, wakeups=None, server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
         from abdoh_core.phone.push import KEYS_FILE, PushStore
 
+        self._folder = cfg.app_dir
         self.port = cfg.phone_port
         self.phones = Phones(cfg.app_dir / FILE)
         self.push = PushStore(self.phones, cfg.app_dir / KEYS_FILE)
@@ -486,7 +494,8 @@ class PhoneService:
                             uploads_to=lambda: upload_folder(cfg), clipboard=clipboard,
                             set_clipboard=set_clipboard, live=live, push=self.push,
                             alarms=alarms, cancel_alarm=cancel_alarm,
-                            lamps=lamps, commands=commands,
+                            lamps=lamps, commands=commands, order=self._order,
+                            wakeups=wakeups,
                             camera_to=lambda: cfg.app_dir / CAMERA_FOLDER,
                             lines=day_chat.texts(day_chat.load(cfg)),
                             theme=getattr(cfg, "theme", "system"))  # fmt: skip
@@ -495,6 +504,11 @@ class PhoneService:
         self.remote = Remote(live, bus, allowed) if live is not None else None
         self.app = PhoneApp(self.hub, self.phones, settings=settings, remote=self.remote)
         self.server = (server_class or PhoneServer)(self.app, self.port)
+
+    def _order(self, place: str, names: list[str]) -> list[str]:
+        """The modes, commands or lamps as the window has them, new ones last."""
+        saved = LayoutStore.of(self._folder).place(place).get("order", [])
+        return arranged(saved, names, new_last=True)
 
     def start(self) -> None:
         self.server.start()  # first: a taken port leaves nothing half-started
