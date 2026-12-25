@@ -59,7 +59,8 @@ def no_real_key_presses(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_real_claude(monkeypatch):
-    """Tests never start the Claude Code of this computer: it would cost the user's plan."""
+    """Tests never start the Claude Code of this computer: it would cost the user's plan. For the
+    app it's as if it couldn't be started."""
     import subprocess
 
     start = subprocess.Popen.__init__
@@ -67,7 +68,7 @@ def no_real_claude(monkeypatch):
     def guarded(self, args, *more, **options):
         first = args if isinstance(args, (str, bytes, Path)) else next(iter(args), "")
         if Path(str(first)).resolve() in REAL_CLAUDE:
-            raise AssertionError(f"a test started the real Claude: {args}")
+            raise OSError("the real Claude isn't started in tests")
         start(self, args, *more, **options)
 
     monkeypatch.setattr(subprocess.Popen, "__init__", guarded)
