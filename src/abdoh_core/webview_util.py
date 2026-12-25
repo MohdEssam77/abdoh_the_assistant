@@ -11,6 +11,7 @@ import shutil
 import sys
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -177,6 +178,63 @@ def forget_answered(window) -> None:
     for key, callback in list(kept.items()):
         if callback is None:  # one that waits for a promise has a function
             kept.pop(key, None)
+
+
+# ----- the text size: WebView2's own zoom, as in a browser (ABDOH_EPIC_27.md) -----
+
+ZOOMS = (80, 90, 100, 110, 125, 150, 175)  # percent, the steps of Ctrl + and Ctrl -
+ZOOM_SETTLES = 0.5  # seconds after the last turn of the wheel
+
+
+def zoom_step(now: int, by: int) -> int:
+    """The next step up or down from any size (the wheel gives ones between the steps)."""
+    others = [z for z in ZOOMS if (z > now if by > 0 else z < now)]
+    return (others[0] if by > 0 else others[-1]) if others else now
+
+
+def _webview(window):
+    return getattr(getattr(window, "native", None), "webview", None)
+
+
+def set_zoom(window, percent: int) -> None:
+    """How big the page is shown. Nothing happens where the window can't do it."""
+    try:
+        view = _webview(window)
+        if view is None:
+            return
+        from System import Action
+
+        def do() -> None:
+            view.ZoomFactor = percent / 100
+
+        if view.InvokeRequired:
+            view.BeginInvoke(Action(do))
+        else:
+            do()
+    except Exception:
+        log.debug("Couldn't change the window's zoom", exc_info=True)
+
+
+def watch_zoom(window, turned: Callable[[int], None]) -> None:
+    """`turned(percent)`, on a thread of its own, when Ctrl and the wheel changed the zoom and it
+    stayed so for a moment. Call it on the window's thread, before it shows."""
+    view, waiting = _webview(window), []
+    if view is None:
+        return
+
+    def changed(*_) -> None:
+        percent = round(view.ZoomFactor * 100)
+        while waiting:
+            waiting.pop().cancel()
+        timer = threading.Timer(ZOOM_SETTLES, turned, (percent,))
+        timer.daemon = True
+        waiting.append(timer)
+        timer.start()
+
+    try:
+        view.ZoomFactorChanged += changed
+    except Exception:
+        log.debug("Couldn't follow the window's zoom", exc_info=True)
 
 
 def _safe_join(root: Path, parts: list[str]) -> Path | None:
