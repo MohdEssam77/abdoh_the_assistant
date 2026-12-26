@@ -3,7 +3,7 @@ keyboard and the buttons, what's hidden is gone but never lost, and Reset brings
 
 import asyncio
 
-from take_screenshots import SETTLED
+from take_screenshots import SETTLED, find_edge
 
 ROWS = "[...document.querySelectorAll('.arr-row')].map((r) => r.dataset.name)"
 NAV = """[...document.querySelectorAll('.nav button')]
@@ -565,6 +565,57 @@ async def check_pins(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> li
     return found
 
 
+async def check_time(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Choosing a time with the mouse: the panel fits the window, sets the field, and Escape
+    closes only it. With AM and PM, and in a German browser with 24 hours."""
+    found: list[str] = []
+
+    async def one(browser, us: bool, size) -> None:
+        def wrong(what: str, got) -> None:
+            found.append(f"Choosing a time ({12 if us else 24} hours): {what}: {got}")
+
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh", size)
+        await page.click("#wakeup-quick-btn")
+        await page.get_by_role("button", name="Add a wake-up call").click()
+        field, panel = page.locator(".wk input[type=time]"), page.locator(".timepick")
+        await field.click()
+        box = await panel.bounding_box()
+        if box["y"] < 0 or box["y"] + box["height"] > size[1]:
+            wrong("the panel leaves the window", box)
+        on = "[...document.querySelectorAll('.timepick .on')].map((n) => n.textContent)"
+        if (got := await page.evaluate(on)) != (["AM", "7", "00"] if us else ["07", "00"]):
+            wrong("7:00 is marked as", got)
+        hours, minutes = (panel.locator(".timepick-grid").nth(n) for n in (0, 1))
+        if us:
+            await panel.get_by_text("PM", exact=True).click()
+        await hours.get_by_text("9" if us else "21", exact=True).click()
+        await minutes.get_by_text("35", exact=True).click()
+        await panel.get_by_text("+1", exact=True).click()
+        if (got := await field.input_value()) != "21:36":
+            wrong("clicked 21:36", got)
+        await field.fill("00:05")
+        if (got := await page.evaluate(on)) != (["AM", "12", "05"] if us else ["00", "05"]):
+            wrong("typed 00:05, marked as", got)
+        await page.keyboard.press("Escape")
+        if await panel.count() or not await field.is_visible():
+            wrong("Escape", "closes the dialog, or not the panel")
+        await field.click()
+        await panel.get_by_text("Done", exact=True).click()
+        if await panel.count():
+            wrong("Done", "still open")
+        await context.close()
+
+    async with gate:
+        # a time field goes by the browser's own language, not by the page's
+        for lang, size in (("en-US", (1200, 860)), ("de", (760, 540))):
+            own = await browser.browser_type.launch(
+                executable_path=str(find_edge()), args=[f"--lang={lang}"]
+            )
+            await one(own, lang == "en-US", size)
+            await own.close()
+    return found
+
+
 async def check_wakeups(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Wake-up calls (story 344B): the list, the form and the ringing, in the window and on the
     phone; and Home's top row fits the narrowest window."""
@@ -635,4 +686,4 @@ async def check_wakeups(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
 
 
 CHECKS = [check_sidebar, check_cards, check_words, check_controls, check_codoh, check_bar,
-          check_row, check_pins, check_wakeups]  # fmt: skip
+          check_row, check_pins, check_time, check_wakeups]  # fmt: skip
