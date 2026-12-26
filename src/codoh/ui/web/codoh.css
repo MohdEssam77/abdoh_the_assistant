@@ -215,7 +215,7 @@
 .two.one[data-front="main"] .cx-beside, .two.one[data-front="beside"] .page { visibility: hidden; }
 /* the page in the frame: only its chat */
 html.pane .codoh { grid-template-columns: minmax(0, 1fr) !important; }
-html.pane .cx-main { margin: 0; border-radius: 0; }
+html.pane .codoh .cx-main { grid-column: 1; margin: 0; border-radius: 0; }  /* no list before it, also when it's wide */
 html.pane body { background: var(--bg); }
 html.pane :is(.cx-side-toggle, .cx-app-menu-head, .cx-need-you.in-head, #cx-chip-files, #cx-chip-term) { display: none; }
 
