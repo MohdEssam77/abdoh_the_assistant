@@ -57,7 +57,7 @@ from codoh.engine import titles as chat_titles
 from codoh.engine.orchestrator import OrchestratorBrain
 from codoh.engine.prompts import SavedPrompts
 from codoh.engine.spending import Spending
-from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, last_reply, new_id
+from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, folder_key, last_reply, new_id
 
 log = logging.getLogger(__name__)
 
@@ -1323,12 +1323,13 @@ class Codoh:
 
     def state(self) -> dict:
         """Everything the page needs to draw its side: folders, chats, plans."""
-        folders = []
+        folders, defaults = [], self.store.defaults()
         for f in self.store.folders():
             path = Path(f["path"])
             if self._is_themes_folder(path):
                 continue  # theme chats open from Settings → Themes, never as a project
-            folders.append({**f, "exists": path.is_dir()})
+            own = defaults.get(folder_key(f["path"]))
+            folders.append({**f, "exists": path.is_dir(), **({"defaults": own} if own else {})})
         chats = self.store.chats()
         for c in chats:
             if self._is_themes_folder(Path(str(c.get("folder") or ""))):
@@ -1342,7 +1343,10 @@ class Codoh:
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
         return {
-            "can": ["undelete"],  # for a linked computer: what an older Codoh doesn't know
+            "can": [
+                "undelete",
+                "defaults",
+            ],  # for a linked computer: what an older Codoh doesn't know
             "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
@@ -1793,6 +1797,34 @@ class Codoh:
 
     # ----- chats -----
 
+    def project_defaults(self, folder: str, chosen: dict | None) -> dict:
+        """What new chats in a folder start with: {account, model, name, mode, effort, where},
+        each only when it's chosen; {} goes back to the usual ones."""
+        raw = chosen if isinstance(chosen, dict) else {}
+        kept: dict = {}
+        if raw.get("account") in ACCOUNTS:
+            kept["account"], kept["model"] = raw["account"], str(raw.get("model") or "")
+            kept["name"] = str(raw.get("name") or kept["model"])[:80]
+        for key, known in (("mode", MODES), ("effort", ("", *EFFORTS)), ("where", where.CHOICES)):
+            if raw.get(key) in known:  # effort "": the model's own
+                kept[key] = raw[key]
+        self.store.save_defaults(folder, kept)
+        return {"ok": True, "defaults": kept}
+
+    def _default_model(self, own: dict) -> tuple[str, str, str]:
+        """(account, model, "") of a project's defaults, or the usual ones and why."""
+        account, model = own["account"], own.get("model", "")
+        name = own.get("name") or model
+        group = next(g for g in self.models()["accounts"] if g["account"] == account)
+        if not group["ready"]:
+            said = f"{group['name']} isn't ready, so this chat has the usual model."
+            return self.default_account(), "", said
+        # Claude's list is only a guess until Claude Code said it
+        known = self.claude_models if account == "claude" else group["models"]
+        if model and known and not any(model in (m["id"], *(m.get("ids") or ())) for m in known):
+            return account, "", f"{name} isn't there any more, so this chat has the usual model."
+        return account, model, ""
+
     def new_chat(
         self,
         folder: str,
@@ -1818,7 +1850,14 @@ class Codoh:
                 remote_repo=exec_target.remote_repo,
                 worktree=exec_target.worktree,
             )
+        own, note = self.store.defaults().get(folder_key(folder), {}), ""
+        effort = own.get("effort", _cfg_default_effort(self.cfg))
+        if account not in ACCOUNTS and not model and own.get("account"):
+            account, model, note = self._default_model(own)
+            if note:  # the usual model may not have that effort
+                effort = _cfg_default_effort(self.cfg)
         account = account if account in ACCOUNTS else self.default_account()
+        mode = mode if mode in MODES else own.get("mode", _cfg_default_mode(self.cfg))
         now = self._now()
         data = {
             "id": new_id(),
@@ -1828,9 +1867,9 @@ class Codoh:
             "agent": agent_for(account, model),
             "account": account,
             "model": model,
-            "mode": mode if mode in MODES else _cfg_default_mode(self.cfg),
-            "effort": _cfg_default_effort(self.cfg),
-            "where": where.choice(getattr(self.cfg, "run_where", where.DEFAULT)),
+            "mode": mode,
+            "effort": effort,
+            "where": own.get("where") or where.choice(getattr(self.cfg, "run_where", "")),
             "created": now,
             "updated": now,
             "sessions": {},
@@ -1841,7 +1880,8 @@ class Codoh:
             self.store.add_folder(Path(folder))
         with self._lock:
             self._chats[data["id"]] = Chat(data, self._chat_changed)
-        return {"ok": True, "chat": self._chats[data["id"]].summary()}
+        made = {"ok": True, "chat": self._chats[data["id"]].summary()}
+        return {**made, "note": note} if note else made
 
     def _chat(self, chat_id: str) -> Chat | None:
         with self._lock:

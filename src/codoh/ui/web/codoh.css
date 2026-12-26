@@ -696,6 +696,8 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-ctx-dot.free { background: var(--border); }
 .cx-note.cx-compacted span { color: var(--muted); }
 /* The / menu (story 306) */
+.cx-default-warn { margin: 0; color: var(--danger); font-size: 13px; }
+.cx-default-warn:empty { display: none; }
 .cx-run-form .cx-prompt-only { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .cx-prompt-text { min-height: 130px; resize: vertical; line-height: 1.5; }
 .cx-prompts { display: grid; gap: 2px; min-width: min(520px, 80vw); }

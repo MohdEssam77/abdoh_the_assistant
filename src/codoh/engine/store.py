@@ -79,7 +79,7 @@ def _row(chat: dict) -> dict:
     return row
 
 
-def _folder_key(folder: str | Path) -> str:
+def folder_key(folder: str | Path) -> str:
     """One key for a folder however it's written (case and slashes on Windows)."""
     return str(Path(str(folder or ""))).replace("\\", "/").rstrip("/").lower()
 
@@ -118,7 +118,7 @@ class CodohStore:
 
     def runs(self, folder: str | Path) -> list[dict]:
         found = read_saved(self.root / "runs.json", {})
-        kept = found.get(_folder_key(folder)) if isinstance(found, dict) else None
+        kept = found.get(folder_key(folder)) if isinstance(found, dict) else None
         return [r for r in kept or [] if isinstance(r, dict) and r.get("name")]
 
     def save_runs(self, folder: str | Path, runs: list[dict]) -> None:
@@ -126,10 +126,26 @@ class CodohStore:
             found = read_saved(self.root / "runs.json", {})
             found = found if isinstance(found, dict) else {}
             if runs:
-                found[_folder_key(folder)] = runs
+                found[folder_key(folder)] = runs
             else:
-                found.pop(_folder_key(folder), None)
+                found.pop(folder_key(folder), None)
             _write(self.root / "runs.json", found)
+
+    # ----- what a project's new chats start with (ABDOH_EPIC_27.md) -----
+
+    def defaults(self) -> dict[str, dict]:
+        """{folder's key: {account, model, name, mode, effort, where}}, only what was chosen."""
+        found = read_saved(self.root / "defaults.json", {})
+        found = found if isinstance(found, dict) else {}
+        return {k: v for k, v in found.items() if isinstance(v, dict) and v}
+
+    def save_defaults(self, folder: str | Path, chosen: dict) -> None:
+        with self._index_lock:
+            found = self.defaults()
+            found.pop(folder_key(folder), None)
+            if chosen:
+                found[folder_key(folder)] = chosen
+            _write(self.root / "defaults.json", found)
 
     # ----- the cloud -----
 

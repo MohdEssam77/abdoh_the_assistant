@@ -615,6 +615,9 @@ class CodohApi:
     def codoh_run_delete(self, chat_id: str, name: str) -> dict:
         return self._desk.run_delete(str(chat_id), str(name))
 
+    def codoh_project_defaults(self, folder: str, chosen: dict) -> dict:
+        return self._desk.project_defaults(str(folder), chosen)
+
     # ----- your saved prompts (engine/prompts.py) -----
 
     def codoh_prompts(self) -> list[dict]:

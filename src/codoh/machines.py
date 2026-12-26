@@ -60,8 +60,9 @@ CHAT_CALLS = frozenset(
 )
 # ... and about a project's folder.
 FOLDER_CALLS = frozenset(
-    """folder_info forget_folder remove_project new_chat changes diff tree tree_many tree_stamps
-    git_stamp read_document read_image read_file git_op paths find_files""".split()
+    """folder_info forget_folder remove_project project_defaults new_chat changes diff tree
+    tree_many tree_stamps git_stamp read_document read_image read_file git_op paths
+    find_files""".split()
 )
 OTHER_CALLS = frozenset({"models"})
 MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)

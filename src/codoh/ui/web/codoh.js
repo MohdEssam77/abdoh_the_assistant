@@ -1977,6 +1977,7 @@
       e.stopPropagation();
       popover(e.currentTarget, [{ title: short(folder.path), options: [
         { label: "New chat here", icon: "plus", run: () => newChat(folder.path) },
+        there && !knows(folder.path, "defaults") ? null : { label: "New chats here…", icon: "sliders", line: defaultsLine(folder.defaults), run: () => projectDefaults(folder) },
         pinItem("projects", folder.path, "project"),
         { label: "Reorder projects", icon: "arrange", run: arrangeList },
         there ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
@@ -3100,7 +3101,7 @@
       if (latest) openChat(latest.id); else newChat(f.path);
     } }));
     const commands = [
-      { kind: "command", title: "New chat", line: "In this project, with this model", run: () => newChat() },
+      { kind: "command", title: "New chat", line: "In this project", run: () => newChat() },
       { kind: "command", title: "Open a folder…", line: "Start in another project", run: () => openFolder() },
       { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },
       ...(C.chat ? TERM_SIZES.map(([size, name, line]) => ({ kind: "command", title: `Terminal: ${name}`, line, run: () => { if (!C.termOpen) toggleTerminal(); sizeTerminal(size); } })) : []),
@@ -6532,16 +6533,89 @@
     else s.scrollTop = saved.top;
   }
 
+  /* Can the computer a folder is on do this? An older Codoh there may not. */
+  const knows = (path, what) => ((((C.state || {}).machines || []).find((m) => m.id === CM.idOf(path)) || {}).can || []).includes(what);
+
+  /* ---------- what a project's new chats start with (ABDOH_EPIC_27.md) ---------- */
+
+  function defaultsLine(d) {
+    if (!d) return "Pick their model, access, effort and place";
+    const name = (list, id) => (list.find((x) => x[0] === id) || [])[1];
+    return [d.account && (d.name || (groupOf(d.account).name || d.account)), d.mode && name(MODES, d.mode), d.effort !== undefined && (d.effort ? EFFORT_LABEL[d.effort] || d.effort : "Auto effort"), d.where && name(WHERE, d.where)].filter(Boolean).join(" · ");
+  }
+
+  async function projectDefaults(folder) {
+    const models = (await call("codoh_models", false, folder.path)) || C.models || {};
+    const d = folder.defaults || {}, usual = "usual";
+    const pick = (label, options, now) => {
+      const node = el("select", { class: "input", "aria-label": label });
+      const add = (host, [value, text]) => host.append(el("option", { value }, text));
+      add(node, [usual, "As usual"]);
+      for (const o of options) {
+        if (!o.group) { add(node, o); continue; }
+        const g = el("optgroup", { label: o.group });
+        o.options.forEach((x) => add(g, x));
+        node.append(g);
+      }
+      node.set = (value, text) => {
+        const at = value === undefined ? usual : value;
+        if (![...node.options].some((o) => o.value === at)) add(node, [at, `${text || value} (not there now)`]);
+        node.value = at;
+      };
+      node.set(...now);
+      return node;
+    };
+    const plans = (models.accounts || []).filter((g) => g.ready && (g.models || []).length)
+      .map((g) => ({ group: g.name, options: g.models.map((m) => [`${g.account}:${g.account === "claude" && m.id === "default" ? "" : m.id}`, m.name]) }));
+    const modelOf = (x) => [x.account ? `${x.account}:${x.model || ""}` : undefined, x.name || x.model];
+    const model = pick("Model", plans, modelOf(d));
+    const mode = pick("Access", MODES.map(([id, name]) => [id, name]), [d.mode]);
+    const effort = pick("Effort", [["", "Auto"], ...Object.entries(EFFORT_LABEL)], [d.effort]);
+    const where = pick("Where it runs", WHERE.map(([id, name]) => [id, name]), [d.where]);
+    const warn = el("p", { class: "cx-default-warn", role: "status" });
+    const look = () => { warn.textContent = mode.value === "full" ? "Every new chat here then changes files and runs commands without asking." : ""; };
+    mode.addEventListener("change", look);
+    look();
+    const chat = C.chat && C.chat.folder === folder.path ? C.chat : null;
+    const row = (label, node) => el("label", {}, el("span", {}, label), node);
+    const save = async (chosen) => {
+      const r = await call("codoh_project_defaults", folder.path, chosen);
+      if (!r || !r.ok) { toast((r && r.error) || "Couldn't save it.", true); return; }
+      dialog.close();
+      await refreshState();
+      toast(Object.keys(r.defaults).length ? `New chats in ${folder.name}: ${defaultsLine(r.defaults)}.` : `New chats in ${folder.name} start as usual.`);
+    };
+    const chosen = () => {
+      const value = (node) => (node.value === usual ? undefined : node.value);
+      const [account, ...rest] = (value(model) || "").split(":");
+      return { ...(account ? { account, model: rest.join(":"), name: model.selectedOptions[0].textContent.replace(/ \(not there now\)$/, "") } : {}),
+        ...(value(mode) ? { mode: mode.value } : {}), ...(value(effort) !== undefined ? { effort: effort.value } : {}), ...(value(where) ? { where: where.value } : {}) };
+    };
+    const body = el("div", { class: "cx-run-form cx-defaults" },
+      el("p", { class: "cx-use-note" }, `What a new chat in ${folder.name} starts with, also from the phone or by voice. You can change it in each chat. “As usual”: like the open chat, or your settings.`),
+      row("Model", model), row("Access", mode), warn, row("Effort", effort), row("Where it runs", where));
+    const dialog = openModal({ title: "New chats here", body, actions: [
+      chat ? el("button", { class: "btn", type: "button", onclick: () => {
+        model.set(...modelOf({ ...chat, name: modelName(chat) })); mode.set(chat.mode); effort.set(chat.effort || ""); where.set(chat.where || "local"); look();
+      } }, "Same as this chat") : null,
+      folder.defaults ? el("button", { class: "btn", type: "button", onclick: () => save({}) }, "All as usual") : null,
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn primary", type: "button", onclick: () => save(chosen()) }, "Save")].filter(Boolean) });
+  }
+
   async function newChat(folder) {
     if (!folder) {
       const chosen = C.chat ? C.chat.folder : ((C.state && C.state.folders[0]) || {}).path;
       if (!chosen) { openFolder(); return; }
       folder = chosen;
     }
-    const like = C.chat && CM.idOf(folder) === away() ? C.chat : {};  // it goes on with the same model
-    const result = await call("codoh_new_chat", folder, like.account || "", like.model || "", (C.chat || {}).mode || "");
+    // the project's own defaults (the engine knows them), else it goes on like the open chat
+    const own = (((C.state || {}).folders || []).find((f) => f.path === folder) || {}).defaults || {};
+    const like = C.chat && CM.idOf(folder) === away() && !own.account ? C.chat : {};
+    const result = await call("codoh_new_chat", folder, like.account || "", like.model || "", own.mode ? "" : (C.chat || {}).mode || "");
     if (!result) return;
     if (!result.ok) { toast(result.error, true); return; }
+    if (result.note) toast(result.note);
     await refreshState();
     openChat(result.chat.id);
   }

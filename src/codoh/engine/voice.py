@@ -296,7 +296,7 @@ def _folder_verb(codoh, verb: str, parts: list[str], roots, by_phone: bool = Fal
     log.info("Codoh: a new chat in %s by voice", folder)
     if message:
         return _send(codoh, message, chat, by_phone)
-    return Result(chat=chat, show=True)
+    return Result(made.get("note", ""), chat=chat, show=True)
 
 
 def _send(codoh, message: str, chat: str, by_phone: bool = False) -> Result:

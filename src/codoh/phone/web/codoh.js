@@ -606,6 +606,12 @@ window.PhoneCodoh = (() => {
     const h = P.home || { folders: [] };
     const pick = { folder: folder || store.get("lastFolder", "") || ((h.folders || [])[0] || {}).path || "", account: "", model: "", name: "Default model", mode: store.get("mode", "ask"), files: [] };
     if (!(h.folders || []).some((f) => f.path === pick.folder)) pick.folder = ((h.folders || [])[0] || {}).path || "";
+    /* What the project's new chats start with; what you pick here counts more. */
+    const preset = () => {
+      const d = ((h.folders || []).find((f) => f.path === pick.folder) || {}).defaults || {};
+      Object.assign(pick, { account: "", model: "", name: d.account ? d.name || d.model || "Default model" : "Default model", mode: d.mode || store.get("mode", "ask"), own: Boolean(d.mode) });
+    };
+    preset();
     const text = el("textarea", { class: "pc-input pc-prompt", rows: 4, placeholder: "What should Codoh do?", "aria-label": "What should Codoh do?" });
     const chips = el("div", { class: "pc-chips" });
     const files = el("div", { class: "pc-atts" });
@@ -614,11 +620,14 @@ window.PhoneCodoh = (() => {
       const mode = MODES.find((m) => m[0] === pick.mode) || MODES[0];
       chips.replaceChildren(
         el("button", { class: "pc-chip", type: "button", onclick: () => choose("Project", (h.folders || []).map((x) => ({ label: x.name, line: x.on ? `On ${x.on}` : x.path, icon: x.on ? "monitor" : "folder", on: x.path === pick.folder, run: () => {
-          if (placeOf(x.path) !== placeOf(pick.folder)) Object.assign(pick, { account: "", model: "", name: "Default model" });
-          pick.folder = x.path; draw();
+          const had = ((h.folders || []).find((f) => f.path === pick.folder) || {}).defaults;
+          const other = placeOf(x.path) !== placeOf(pick.folder);
+          pick.folder = x.path;
+          if (other || had || x.defaults) preset();
+          draw();
         } }))) }, icon(f && f.on ? "monitor" : "folder"), f ? [f.name, f.on].filter(Boolean).join(" · ") : "Pick a project"),
         el("button", { class: "pc-chip", type: "button", onclick: async () => modelSheet(await loadModels(pick.folder), pick, (m) => { Object.assign(pick, m); draw(); }) }, icon("sparkle"), pick.name),
-        el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; draw(); } }))) }, mode[1]));
+        el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; pick.own = false; draw(); } }))) }, mode[1]));
       files.replaceChildren(...pick.files.map((x, n) => el("span", { class: "pc-att" }, icon("file"), x.name,
         el("button", { type: "button", "aria-label": `Remove ${x.name}`, onclick: () => { pick.files.splice(n, 1); draw(); } }, icon("x")))));
     };
@@ -632,11 +641,13 @@ window.PhoneCodoh = (() => {
           if (!pick.folder) return toast("Pick a project first.");
           const button = e.currentTarget;  // gone from the event once we've waited
           button.disabled = true;
-          store.set("lastFolder", pick.folder); store.set("mode", pick.mode);
+          store.set("lastFolder", pick.folder);
+          if (!pick.own) store.set("mode", pick.mode);  // your pick, not the project's
           await mic.said();  // still dictating: with those words
           const said = text.value.trim();
           const made = await tryCall("POST", "/api/codoh/new", { folder: pick.folder, account: pick.account, model: pick.model, mode: pick.mode, text: pick.files.length ? "" : said });
           if (!made || !made.chat) { button.disabled = false; return; }
+          if (made.note) toast(made.note);
           const files = [];
           for (const f of pick.files) { const a = await tryCall("POST", "/api/codoh/attach", { id: made.chat, ...f }); if (a && a.ok) files.push(a.attachment); }
           const sent = pick.files.length ? await tryCall("POST", "/api/codoh/send", { id: made.chat, text: said, attachments: files }) : made;

@@ -899,7 +899,54 @@ async def check_prompts(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
     return found
 
 
+async def check_defaults(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What a project's new chats start with: chosen, taken from the chat, worn, and as usual."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Project defaults: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        project = page.locator(".cx-project", has_text="weather-app").first
+
+        async def dialog():
+            await project.hover()
+            await project.locator(".cx-project-head").get_by_role("button", name="More").click()
+            await page.locator(".cx-menu-item", has_text="New chats here").click()
+            await page.locator(".cx-defaults").wait_for()
+
+        await dialog()
+        pick = page.locator(".modal")
+        await pick.get_by_label("Model").select_option(label="GPT-6.2 mini")
+        await pick.get_by_label("Access").select_option(label="Full access")
+        if "without asking" not in await pick.locator(".cx-default-warn").inner_text():
+            wrong("Full access has no warning")
+        await pick.get_by_role("button", name="Save").click()
+        await page.locator(".toast", has_text="GPT-6.2 mini · Full access").wait_for()
+        before = await page.evaluate("document.querySelector('#cx-input').dataset.chat")
+        await page.locator(".cx-new").click()
+        await page.wait_for_function(
+            "(b) => document.querySelector('#cx-input').dataset.chat !== b", arg=before
+        )
+        pills = [await page.locator(p).inner_text() for p in ("#cx-model-pill", "#cx-mode-pill")]
+        if "GPT-6.2 mini" not in pills[0] or "Full" not in pills[1]:
+            wrong(f"a new chat has {pills}")
+        await dialog()
+        if await pick.get_by_label("Access").input_value() != "full":
+            wrong("the dialog doesn't show what's chosen")
+        await pick.get_by_label("Effort").select_option(label="Low")
+        await pick.get_by_role("button", name="Same as this chat").click()
+        if await pick.get_by_label("Effort").input_value() != "":
+            wrong("“Same as this chat” doesn't take the chat's effort")
+        await pick.get_by_role("button", name="All as usual").click()
+        await page.locator(".toast", has_text="start as usual").wait_for()
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_defaults,
     check_prompts,
     check_lists,
     check_own_keys,

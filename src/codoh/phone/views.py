@@ -158,6 +158,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                     1 for c in state.get("chats") or [] if c.get("folder") == f.get("path")
                 ),
                 **({"on": names.get(f["machine"], "")} if f.get("machine") else {}),
+                **({"defaults": f["defaults"]} if f.get("defaults") else {}),
             }
             for f in state.get("folders") or []
             if f.get("exists", True)
@@ -292,7 +293,7 @@ def new_chat(
         sent = codoh.send(chat_id, text, by_phone=True)
         if not sent.get("ok"):
             return {**sent, "chat": chat_id}
-    return {"ok": True, "chat": chat_id}
+    return {"ok": True, "chat": chat_id, "note": made.get("note", "")}
 
 
 # ----- route helpers (server.py dispatches /api/codoh/* here) -----

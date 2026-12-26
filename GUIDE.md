@@ -739,6 +739,11 @@ effort picks the nearest one and tells you.
 **Context**, **Compact now**, **Skills**, **Commands** (the `/` menu) and **Start afresh** (`/clear`).
 The chat's ⋯ (top right) is about the chat; the ⋯ by Codoh's name about the app.
 
+**New chats here…** (a project's ⋯): what a new chat in it starts with: model, access, effort and where it
+runs. It counts everywhere, also on the phone, by voice and from Abdoh. **Same as this chat** takes over
+the open chat's. Without it, a new chat goes on like the open one. A model that isn't there any more is
+replaced by the usual one, and Codoh says so. They stay on this PC, out of the backup.
+
 **Saved prompts:** a text you use often. Save one with the bookmark on one of your messages, or in the
 box's ⋯ (**Save as a prompt**, or **Your prompts** to change and delete them). They come first in the
 `/` menu, as "Yours", and in Ctrl+K; picking one puts its text in the box, not sent yet. `{words in

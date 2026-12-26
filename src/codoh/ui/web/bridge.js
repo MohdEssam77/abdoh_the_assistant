@@ -643,9 +643,17 @@ function demoRoute(chat, text, route) {
       codoh.folders = codoh.folders.filter((f) => f.path !== path);
       return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length, undo: undoable(() => { codoh.folders = folders; for (const c of gone) codoh.chats[c.id] = c; }) };
     },
+    codoh_project_defaults: async (path, chosen) => {
+      const folder = codoh.folders.find((f) => f.path === path);
+      if (Object.keys(chosen).length) folder.defaults = chosen; else delete folder.defaults;
+      return { ok: true, defaults: chosen };
+    },
     codoh_new_chat: async (folder, account, model, mode) => {
       const id = `demo-${Date.now()}`;
-      codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
+      const own = (codoh.folders.find((f) => f.path === folder) || {}).defaults || {};
+      if (!account && own.account) { account = own.account; model = own.model; }
+      mode = mode || own.mode;
+      codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: own.effort || "", where: own.where || "local", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
       return { ok: true, chat: summaryOf(codoh.chats[id]) };
     },
     codoh_chat: async (id, since, wait, seen) => {
