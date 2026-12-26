@@ -5,8 +5,10 @@ Where the numbers come from:
 - Claude Code and Codex write every reply's tokens in their own logs on this computer
   (`~/.claude/projects`, `~/.codex/sessions`). They cover all use of the plan, in Codoh or not, and
   the time before this page existed. Only the numbers, model, time and folder are read.
-- Antigravity and OpenCode say a reply's tokens as it ends: Codoh writes them in its own small log
-  (`spending/replies.jsonl`), read the same way.
+- Antigravity keeps each answer's tokens in its own databases (`~/.gemini`, agy_log.py), read the
+  same way.
+- Antigravity and OpenCode also say a reply's tokens as it ends: Codoh writes them in its own small
+  log (`spending/replies.jsonl`). Antigravity's count only on days its databases say nothing about.
 
 The logs can be a gigabyte. They're read in the background and only while the page is used; what
 was read is summed up per hour in `spending/index.json`, so the next time only new lines are read.
@@ -19,6 +21,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -26,16 +29,18 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from abdoh_core.files import read_saved, write_atomic
+from codoh.engine import agy_log
 from codoh.engine.prices import Prices, cost
 
 log = logging.getLogger(__name__)
 
-VERSION = 2
+VERSION = 3
 KEEP_HOURS = 366 * 24
 DAY_BARS = 62  # days you pick: a bar per day up to here, then per week
 LOOK_SECONDS = 20.0  # the page is open: how often the logs are looked at again
 SIZES = (0, 100_000, 200_000, 272_000)  # a long prompt can cost more: from these on
 ACCOUNTS = ("claude", "chatgpt", "gemini", "openrouter")
+SAID = "gemini-said"  # Antigravity's replies as Codoh wrote them down: its databases go first
 INPUT, CACHED, WRITTEN, WRITTEN_HOUR, OUTPUT, SEARCHES, REPLIES, USD = range(8)
 
 
@@ -170,7 +175,7 @@ class Spending:
             for path, kind in self._logs():
                 try:
                     changed |= self._read_file(path, kind)
-                except OSError:
+                except (OSError, sqlite3.Error):
                     log.debug("Codoh: couldn't read %s", path, exc_info=True)
             self.ready = True
             if changed:
@@ -196,9 +201,27 @@ class Spending:
         for place, kind in places:
             if place.is_dir():
                 found += [(p, kind) for p in place.rglob("*.jsonl")]
+        for name in agy_log.PLACES:
+            place = Path(home or Path.home()) / ".gemini" / name / "conversations"
+            if place.is_dir():
+                found += [(p, "gemini") for p in place.glob("*.db")]
         return found
 
+    def _read_agy(self, path: Path) -> bool:
+        """One conversation of Antigravity, when something was written in it."""
+        now, known = agy_log.stamp(path), self._files.get(str(path))
+        if known is not None and known.get("stamp") == now:
+            return False
+        for one in agy_log.read(path):
+            self._count(_short("agy", one["id"]), one["at"] // 3600, "gemini", one["model"],
+                        one["folder"], [one["input"], one["cached"], one["written"], 0,
+                                        one["output"], 0])  # fmt: skip
+        self._files[str(path)] = {"stamp": now}
+        return True
+
     def _read_file(self, path: Path, kind: str) -> bool:
+        if kind == "gemini":
+            return self._read_agy(path)
         info = path.stat()
         key = str(path)
         known = self._files.get(key)
@@ -281,12 +304,14 @@ class Spending:
     def _own(self, line: bytes, known: dict, kind: str) -> None:
         e = json.loads(line)
         counts = [_int(e.get(k)) for k in ("input", "cached", "written")]
-        self._count(_short("own", e["id"]), int(float(e["at"]) // 3600), str(e.get("account")),
+        account = str(e.get("account"))
+        account = SAID if account == "gemini" else account
+        self._count(_short("own", e["id"]), int(float(e["at"]) // 3600), account,
                     str(e.get("model") or ""), str(e.get("folder") or ""),
                     [*counts, 0, _int(e.get("output")), 0], e.get("usd"))  # fmt: skip
 
     def _count(self, name, hour, account, model, folder, counts, usd=None) -> None:
-        if account not in ACCOUNTS or not hour or not sum(counts):
+        if account not in (*ACCOUNTS, SAID) or not hour or not sum(counts):
             return
         if hour < self._now() // 3600 - KEEP_HOURS:
             return
@@ -311,11 +336,15 @@ class Spending:
             return
         self._loaded = True
         kept = read_saved(self.index, {})
-        if not isinstance(kept, dict) or kept.get("version") != VERSION:
+        if not isinstance(kept, dict) or kept.get("version") not in (2, VERSION):
             return
         try:
             rows = {tuple(r[:6]): list(r[6:14]) for r in kept["rows"] if len(r) == 14}
             files, seen = dict(kept["files"]), dict(kept["seen"])
+            if kept["version"] == 2:  # Gemini was only what Codoh wrote down. (Not read anew:
+                # it may know more than the logs that are still there.)
+                rows = {(k[0], SAID if k[1] == "gemini" else k[1], *k[2:]): v
+                        for k, v in rows.items()}  # fmt: skip
         except (KeyError, TypeError, ValueError):
             return  # broken: everything is read anew
         with self._lock:
@@ -374,13 +403,19 @@ class Spending:
         known: dict[str, dict | None] = {}
         named: dict[str, str] = {}
         priced = []
+        for (at, *_), _v in rows:
+            if at not in day_of:
+                day_of[at] = datetime.fromtimestamp(at * 3600).date()
+        logged = {day_of[k[0]] for k, _v in rows if k[1] == "gemini"}
         for (at, account, model, folder, size, paid), v in rows:
+            if account == SAID:
+                if day_of[at] in logged:
+                    continue  # the same replies
+                account = "gemini"
             if model not in known:
                 known[model] = self.prices.of(model)
             price = known[model]
             usd = v[USD] if paid else cost(price, SIZES[size], v) if price else None
-            if at not in day_of:
-                day_of[at] = datetime.fromtimestamp(at * 3600).date()
             if folder not in named:
                 named[folder] = name_of(folder) if folder else ""
             priced.append((at, account, model, named[folder], usd, v))

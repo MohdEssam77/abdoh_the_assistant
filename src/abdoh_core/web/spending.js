@@ -263,12 +263,12 @@ window.CodohSpending = (() => {
           bar.style.width = `${Math.min(100, (size(p) / most) * 100)}%`;
           return el("div", { class: "sp-where" }, el("span", { title: p.name || null }, p.name || "No project"), el("div", { class: "sp-track" }, bar), el("b", {}, usd ? money(p.usd) : `${count(p.tokens)} tokens`));
         })));
-        const missing = ["claude", "chatgpt", "gemini", "openrouter"].filter((a) => data.connected.includes(a) && ["gemini", "openrouter"].includes(a) && !data.month.plans.some((p) => p.account === a));
+        const missing = data.connected.includes("openrouter") && !data.month.plans.some((p) => p.account === "openrouter");
         children.push(el("p", { class: "sp-note" }, [
           usd ? (plans.length ? "You don't pay this for a plan: its price is fixed. It's what the same tokens would cost with an API key, at today's prices on OpenRouter's list." : "") : "Codoh couldn't get the models' prices (no internet?), so it shows the tokens only.",
-          "Claude and ChatGPT include what you do outside Codoh on this computer. Tasks in the cloud aren't counted.",
+          "Claude, ChatGPT and Gemini include what you do outside Codoh on this computer. Tasks in the cloud aren't counted.",
           span === "custom" && data.since && days[0] < data.since ? `The logs on this computer begin on ${dayOf(data.since).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}.` : "",
-          missing.length ? `${missing.map((a) => data.names[a]).join(" and ")} ${missing.length > 1 ? "are" : "is"} counted from the first reply in Codoh on.` : "",
+          missing ? `${data.names.openrouter} is counted from the first reply in Codoh on.` : "",
         ].filter(Boolean).join(" ")));
       }
       body.replaceChildren(...children.filter(Boolean));
