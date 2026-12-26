@@ -1239,7 +1239,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - Chats are kept in `codoh/` in Codoh's data folder (`%APPDATA%\Codoh`, or `~/.codoh` from source;
   the first start copies those from Abdoh's) (rename and delete them in the list); Claude
   Code and Codex also keep their sessions as usual, so a chat continues after a restart. A chat's
-  agent closes after 15 quiet minutes and starts again with the next message.
+  agent closes after 15 quiet minutes and starts again with the next message. While a command it left
+  in the background still runs, it stays; when that ends, Claude goes on by itself and the chat shows
+  it working.
 - Checked with real Claude Code: a bug fixed in a temporary repository through the page, with the
   approval card and the Changes panel. Codex isn't tried live yet (see Known issues).
 

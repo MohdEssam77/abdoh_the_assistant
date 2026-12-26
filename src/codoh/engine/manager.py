@@ -5502,6 +5502,12 @@ class Codoh:
             if kind == "note":  # the agent tells the chat something (a new session, ...)
                 chat.add("note", text=str(event.get("text") or ""))
                 return
+            if kind == "working":  # by itself: what it left in the background ended
+                if not chat.running and not chat.section:
+                    chat.running, chat.status, chat.started = True, "Working", self._now()
+                    chat.writing = None
+                    chat.bump()
+                return
             if kind == "cloud":
                 self._cloud_changed(chat, dict(event.get("task") or {}))
                 return
@@ -6024,6 +6030,8 @@ class Codoh:
                 agent = chat.proc
                 if agent is None or chat.running:
                     continue
+                if hasattr(agent, "in_use") and agent.in_use():
+                    continue  # what it started in the background still runs
                 if now - getattr(agent, "last_used", now) > IDLE_SECONDS and agent.alive():
                     log.info("Codoh: closing a chat's %s after a quiet while", agent.agent)
                     agent.close()

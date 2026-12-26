@@ -410,3 +410,72 @@ def test_a_subagents_steps_say_whose_they_are_and_its_words_stay_its_own(tmp_pat
     done = wait_for(events, "done")
     assert done["uuid"] != "sub-1"  # Edit from here: the main agent's messages only
     chat.close()
+
+
+# ----- turns nobody asked for: Claude Code's own notices (checked with 2.1.358) -----
+
+NOTICE = {"kind": "task-notification"}
+SAYS = {"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Hm"}]}}
+
+
+def interrupts(proc):
+    return [w for w in proc.written if (w.get("request") or {}).get("subtype") == "interrupt"]
+
+
+def test_a_leftover_notice_isnt_the_end_of_your_message(tmp_path):
+    """After a restart, "that command didn't finish" ends a turn of its own first. It counted as
+    the reply's end: the chat looked done, and was closed 15 minutes later while it worked."""
+    chat, events, popen = make(tmp_path, session_id="s1")
+    chat.send("go on")
+    proc = popen.procs[0]
+    chat.last_used = 0.0
+    proc.say({"type": "system", "subtype": "init", "session_id": "s1"})
+    proc.say({"type": "result", "subtype": "success", "num_turns": 0, "origin": NOTICE})
+    proc.say({"type": "system", "subtype": "status", "status": "compacting"})
+    wait_for(events, "status")
+    assert chat.busy and chat.in_use() and chat.last_used > 0
+    assert not [e for e in events if e["type"] in ("done", "working")]
+    proc.say({"type": "result", "subtype": "success", "result": "Done"})
+    assert wait_for(events, "done")["ok"] and not chat.busy
+    chat.close()
+
+
+def test_stop_during_a_notice_stops_your_message_too(tmp_path):
+    chat, events, popen = make(tmp_path)
+    chat.send("go on")
+    proc = popen.procs[0]
+    chat.interrupt()
+    assert len(interrupts(proc)) == 1
+    proc.say({"type": "result", "subtype": "error_during_execution", "is_error": True,
+              "origin": NOTICE})  # fmt: skip
+    proc.say({"type": "system", "subtype": "init", "session_id": "s1"})  # now yours begins
+    wait_for(events, "session")
+    deadline = time.monotonic() + 3
+    while len(interrupts(proc)) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(interrupts(proc)) == 2 and chat.busy
+    proc.say({"type": "result", "subtype": "error_during_execution", "is_error": True})
+    done = wait_for(events, "done")
+    assert done["stopped"] and done["error"] is None and not chat.busy
+    chat.close()
+
+
+def test_what_it_left_in_the_background_keeps_it_and_it_works_on_by_itself(tmp_path):
+    chat, events, popen = make(tmp_path)
+    chat.send("start the build")
+    proc = popen.procs[0]
+    tasks = {"type": "system", "subtype": "background_tasks_changed"}
+    proc.say({**tasks, "tasks": [{"task_id": "b1"}]})
+    proc.say({"type": "result", "subtype": "success", "result": "Started"})
+    wait_for(events, "done")
+    assert not chat.busy and chat.in_use()
+    proc.say({**tasks, "tasks": []})
+    proc.say(SAYS)  # the build ended: it goes on
+    wait_for(events, "working")
+    assert chat.busy and chat.in_use()
+    chat.interrupt()
+    assert interrupts(proc)
+    proc.say({"type": "result", "subtype": "success", "result": "Built", "origin": NOTICE})
+    wait_for(events, "done", 2)
+    assert not chat.in_use()
+    chat.close()

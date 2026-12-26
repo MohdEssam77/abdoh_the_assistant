@@ -14,6 +14,7 @@ Events for the manager (`on_event(dict)`):
   tool {id, name, input, parent}: `parent` is the Task (Agent) tool whose subagent used it;
   tool_result {id, ok, output, result}; approval {id, tool, input, description, suggestions};
   withdrawn {id}: it doesn't wait for that approval any more;
+  working {}: it works on by itself (a command it left in the background ended);
   done {ok, error, limit, resets_at, stopped, cost, seconds}
 """
 
@@ -137,6 +138,8 @@ class ClaudeChat:
         self._lock = threading.Lock()
         self._numbers = 0
         self.busy = False  # a reply is running
+        self._asked = False  # ... or waits to run: the user's message (else: works by itself)
+        self._tasks = 0  # commands and subagents it left running in the background
         self._stopping = False  # Stop was pressed during this reply
         self._streamed: set[str] = set()  # messages whose text came as deltas
         self._started_at = 0.0
@@ -189,7 +192,12 @@ class ClaudeChat:
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
+    def in_use(self) -> bool:
+        """It works, or something it started in the background does: not to be closed."""
+        return self.alive() and (self.busy or self._tasks > 0)
+
     def _start(self) -> None:
+        self._tasks = 0
         self._stderr = tempfile.TemporaryFile()
         try:
             self._proc = self._popen(
@@ -243,7 +251,7 @@ class ClaudeChat:
         with self._lock:
             if not self.alive():
                 self._start()
-            self.busy = True
+            self.busy = self._asked = True
             self._stopping = False
             self._started_at = time.monotonic()
             self.last_used = time.monotonic()
@@ -272,7 +280,7 @@ class ClaudeChat:
             try:
                 self._write(message)
             except (OSError, ValueError) as e:
-                self.busy = False
+                self.busy = self._asked = False
                 raise RuntimeError(DIED) from e
 
     def steer(self, text: str) -> bool:
@@ -287,6 +295,10 @@ class ClaudeChat:
             if not self.busy or not self.alive():
                 return
             self._stopping = True
+        self._interrupt()
+
+    def _interrupt(self) -> None:
+        with self._lock:
             try:
                 self._control({"subtype": "interrupt"})
             except (OSError, ValueError):
@@ -342,7 +354,7 @@ class ClaudeChat:
     def close(self) -> None:
         with self._lock:
             proc, self._proc = self._proc, None
-            self.busy = False
+            self.busy = self._asked = False
         if proc is None:
             return
         try:
@@ -369,6 +381,7 @@ class ClaudeChat:
     def _read(self, proc) -> None:
         try:
             for line in proc.stdout:
+                self.last_used = time.monotonic()  # it says something: it isn't idle
                 line = line.strip()
                 if not line.startswith("{"):
                     continue
@@ -380,7 +393,7 @@ class ClaudeChat:
         except (OSError, ValueError):
             pass
         if self.busy and self._proc is proc:  # it ended in the middle of a reply
-            self.busy = False
+            self.busy = self._asked = False
             detail = self._error_text(proc)
             stopped = self._stopping
             if detail:
@@ -452,12 +465,18 @@ class ClaudeChat:
             if sid and sid != self.session_id:
                 self.session_id = sid
                 self._emit({"type": "session", "id": sid})
+            if self._asked and self._stopping:  # Stop ended a notice's turn: this one's meant
+                self._interrupt()
+        elif kind == "system" and event.get("subtype") == "background_tasks_changed":
+            self._tasks = len(event.get("tasks") or [])
         elif kind == "stream_event":
             if not event.get("parent_tool_use_id"):  # a subagent's words aren't the reply
+                self._by_itself()
                 self._stream_event(event.get("event") or {})
         elif kind == "assistant":
             parent = str(event.get("parent_tool_use_id") or "")  # a subagent's (Task)
             if not parent:
+                self._by_itself()
                 self._last_uuid = str(event.get("uuid") or self._last_uuid)
             self._assistant(event.get("message") or {}, parent)
         elif kind == "user":
@@ -546,9 +565,23 @@ class ClaudeChat:
                     }
                 )
 
+    def _by_itself(self) -> None:
+        """It writes though nobody asked: a command it left in the background ended, and it
+        goes on. That's a reply like any other (Stop works, and it isn't closed meanwhile)."""
+        with self._lock:
+            if self.busy or not self.alive():
+                return
+            self.busy, self._stopping = True, False
+            self._started_at = time.monotonic()
+        self._emit({"type": "working"})
+
     def _result(self, event: dict) -> None:
-        self.busy = False
-        self.last_used = time.monotonic()
+        # Claude Code also ends a turn for its own notices ("that command didn't finish before
+        # the session ended"), before the user's message has even begun: that's not its end.
+        by = str((event.get("origin") or {}).get("kind") or "human")
+        if by != "human" and (self._asked or (not self.busy and not event.get("is_error"))):
+            return
+        self.busy = self._asked = False
         stopped, self._stopping = self._stopping, False
         limit, self._limit = self._limit, None
         seconds = time.monotonic() - self._started_at if self._started_at else 0.0
