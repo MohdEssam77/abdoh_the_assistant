@@ -778,11 +778,11 @@ plan, model and project.
 - For a Claude, ChatGPT or Gemini plan it's what the same tokens would cost with an API key: you
   don't pay it. Open a plan and type what it costs you a month to see how many times over you use it.
   For OpenRouter it's money you paid, with OpenRouter's own count of your key next to it.
-- Claude Code and Codex write each reply's tokens in their own logs on this computer
-  (`~/.claude/projects`, `~/.codex/sessions`), so the last weeks are there from the start, with
+- Claude Code, Codex and Antigravity write each reply's tokens in their own logs on this computer
+  (`~/.claude/projects`, `~/.codex/sessions`, `~/.gemini`), so the last weeks are there from the start, with
   what you did outside Codoh. Codoh reads only the numbers, model, time and folder, and only while the
-  page is open. Gemini and OpenCode are counted from the first reply in this version on. Tasks in the
-  cloud and Codoh's own small helpers on Gemini (chat names, tidied dictation) aren't counted.
+  page is open. OpenCode is counted from its first reply in Codoh on. Tasks in the cloud aren't
+  counted.
 - The prices are today's, from OpenRouter's public list, asked at most once a day. Everything stays
   in `spending/` in Codoh's data folder.
 
