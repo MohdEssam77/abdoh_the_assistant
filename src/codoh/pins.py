@@ -1,7 +1,8 @@
 """Projects and chats in your order (ABDOH_EPIC_26.md, story 343): pinned ones on top, and the
 projects latest first or as you arranged them. Kept in layout.json (abdoh_core/layout.py):
 
-    "projects": {"zones": {"pinned": [folder, ...], "rest": [folder, ...]}}   (rest: your order)
+    "projects": {"zones": {"pinned": [folder, ...], "rest": [folder, ...]},   (rest: your order)
+                 "hidden": [folder, ...]}   (out of the list, with their chats)
     "chats": {"zones": {"pinned": [id, ...]}}
 
 The window sorts its list itself (codoh.js); the phone gets its list sorted from here.
@@ -30,12 +31,26 @@ def pin(layout: LayoutStore, place: str, name: str, on: bool = True) -> bool:
     return True
 
 
+def hide(layout: LayoutStore, folder: str, on: bool = True) -> bool:
+    """A project out of the list, or back in it. False: it was so already."""
+    place = layout.place("projects")
+    now = place.get("hidden", [])
+    if not folder or (folder in now) == on:
+        return False
+    away = [*now, folder] if on else [n for n in now if n != folder]
+    layout.save("projects", {**place, "hidden": away})
+    return True
+
+
 def arrange(layout: LayoutStore, home: dict) -> dict:
     """The phone's home (phone/views.py `chats`) in your order, with what's pinned marked."""
     folders = {f["path"]: f for f in home["folders"]}
     zones = in_zones(layout.place("projects").get("zones"), {"pinned": [], "rest": list(folders)})
     for path in zones["pinned"]:
         folders[path]["pinned"] = True
+    for path in layout.place("projects").get("hidden", []):
+        if path in folders:
+            folders[path]["hidden"] = True
     home["folders"] = [folders[p] for p in (*zones["pinned"], *zones["rest"])]
     order = {chat: i for i, chat in enumerate(pinned(layout, "chats"))}
     for chat in home["chats"]:

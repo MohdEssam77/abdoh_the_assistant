@@ -54,6 +54,7 @@
     bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
     grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+    unseen: '<path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a14 14 0 0 1-2.7 3.5M6.5 7.6A14.5 14.5 0 0 0 2.5 12c1 2 4.5 6 9.5 6 1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
     box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     warn: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
@@ -1958,12 +1959,14 @@
     for (const g of all) g.chats.sort((a, b) => rank(a) - rank(b));  // the pinned ones first, the rest stay latest first
     const by = new Map(all.map((g) => [g.folder.path, g]));
     const zones = projectZones(all.map((g) => g.folder));
-    const groups = [...zones.pinned, ...zones.rest].map((path) => by.get(path)).filter((g) => g.chats.length || !filter);
+    const away = new Set(filter ? [] : unseen()), out = all.filter((g) => away.has(g.folder.path)).length;  // a search shows the hidden ones too
+    const groups = [...zones.pinned, ...zones.rest].map((path) => by.get(path)).filter((g) => (g.chats.length || !filter) && !away.has(g.folder.path));
     C.unsent = drafts.chats();
     const stored = filter ? 0 : archivedIn();
     const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), isShut(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id), Boolean(c.muted)])]);
-    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter, stored]) }, groups.length ? groups.map(projectGroup)
-      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : "Open a folder to start your first chat."),
+    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter, stored, out]) }, groups.length ? groups.map(projectGroup)
+      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : out ? "Every project is hidden." : "Open a folder to start your first chat."),
+    out ? el("button", { class: "cx-archived", type: "button", onclick: openHidden }, icon("unseen", "small"), `Hidden projects (${out})`) : null,
     stored ? el("button", { class: "cx-archived", type: "button", onclick: openArchive }, icon("box", "small"), `Archived (${stored})`) : null);
   }
 
@@ -1992,6 +1995,30 @@
     return marks.includes("done") ? el("small", { class: "cx-chat-done", title: "A chat finished since you last looked" }, "Done") : null;
   }
 
+  /* ---------- hidden projects: out of the list, with their chats; the phone hides them too ---------- */
+
+  const unseen = () => Arrange.value("projects").hidden || [];
+
+  function hideProject(folder, on = true) {
+    const rest = unseen().filter((path) => path !== folder.path);
+    Arrange.set("projects", { hidden: on ? [...rest, folder.path] : rest });
+    drawList();
+    if (on) undoToast(`${folder.name} is hidden. Search still finds its chats.`, () => hideProject(folder, false));
+  }
+
+  function openHidden() {
+    const list = el("div", { class: "cx-archive" });
+    const dialog = openModal({ title: "Hidden projects", body: el("div", {}, el("p", { class: "cx-use-note" }, "Nothing in them changed, and chats that work there go on. A new chat in one brings it back."), list) });
+    const draw = () => {
+      const { folders = [], chats = [] } = C.state || {}, away = unseen(), here = folders.filter((f) => away.includes(f.path));
+      if (!here.length) { dialog.close(); return; }
+      list.replaceChildren(...here.map((f) => el("div", { class: "cx-archive-row" },
+        el("div", { class: "cx-archive-open" }, icon("folder"), el("b", {}, f.name), el("small", { title: CM.plain(f.path) }, plural(chats.filter((c) => projectOf(c) === f.path).length, "chat"))),
+        el("button", { class: "btn small", type: "button", "aria-label": `Show ${f.name} again`, onclick: () => { hideProject(f, false); draw(); } }, "Show again"))));
+    };
+    draw();
+  }
+
   /* ---------- pinned projects and chats, and your order (story 343; codoh/pins.py for the phone) ---------- */
 
   const pins = (place) => (Arrange.value(place).zones || {}).pinned || [];
@@ -2014,7 +2041,7 @@
   /* The list, turned into rows to arrange. */
   function arrangeList() {
     const state = C.state || {};
-    const folders = state.folders || [], chats = (state.chats || []).filter((c) => c.kind !== "theme");
+    const folders = (state.folders || []).filter((f) => !unseen().includes(f.path)), chats = (state.chats || []).filter((c) => c.kind !== "theme");
     const latest = folders.map((f) => f.path), held = pins("chats").filter((id) => chats.some((c) => c.id === id));
     const mine = () => Boolean((Arrange.value("projects").zones || {}).rest);
     const more = (change) => {
@@ -2098,6 +2125,8 @@
         there ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
         there ? null : { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
         there && !knows(folder.path, "archive") ? null : { label: "Archive older chats…", icon: "box", run: () => archiveOlder(folder) },
+        unseen().includes(folder.path) ? { label: "Show in the list again", icon: "folder", run: () => hideProject(folder, false) }
+          : { label: "Hide project", icon: "unseen", line: "Out of the list, with its chats", run: () => hideProject(folder) },
         { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
       ] }], "down");
     };
@@ -2152,7 +2181,7 @@
 
   const archiveItem = (chat) => (isThemeChat(chat) || chat.moved || (CM.idOf(chat.id) && !knows(chat.id, "archive")) ? null
     : chat.archived ? { label: "Bring back from the archive", icon: "box", run: () => archiveChat(chat, false) }
-      : { label: "Archive", line: "Out of the list; search still finds it", icon: "box", run: () => archiveChat(chat) });
+      : { label: "Archive", line: "Hides it from the list; search still finds it", icon: "box", run: () => archiveChat(chat) });
 
   async function archiveChat(chat, on = true) {
     const result = await call("codoh_archive", chat.id, on);
@@ -6987,6 +7016,8 @@
     if (!result) return;
     if (!result.ok) { toast(result.error, true); return; }
     if (result.note) toast(result.note);
+    if (unseen().includes(folder)) hideProject({ path: folder }, false);
+    if (shut().has(folder)) fold([folder], false);
     await refreshState();
     openChat(result.chat.id);
   }

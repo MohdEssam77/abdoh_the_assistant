@@ -1079,7 +1079,11 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - **Projects are cards**: click one to fold it, and again to unfold it. Folded, it shows how many
   chats it has, and whether one needs you, works or is done. **Fold all projects** is in a
   project's menu (⋯, or a right-click). The phone folds them the same way.
-- **Archive**: **Archive** in a chat's menu takes it out of the list (with Undo), so the list stays
+- **Hide a project**: **Hide project** in its menu takes it out of the list with its chats, on the
+  computer and the phone, with Undo. Nothing in it changes and its chats go on working; one that
+  needs you still counts in "2 need you", and search still finds them. **Hidden projects (2)** at the
+  end of the list shows them again; so does a new chat there, or opening the folder.
+- **Hide a chat**: that's **Archive**: in a chat's menu it takes it out of the list (with Undo), so the list stays
   short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
   a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones
   not used for a month; it says how many first. A chat that works, waits for you or still has a

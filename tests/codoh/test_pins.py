@@ -5,6 +5,7 @@ import pytest
 from abdoh_core.layout import LayoutStore
 from codoh import pins
 from codoh.phone import views
+from tests.codoh._helpers import codoh_world  # noqa: F401
 
 
 def state(tmp_path, chats=40):
@@ -33,6 +34,32 @@ class Codoh:
 
     def glance(self, chat_id):
         return None
+
+
+def test_a_hidden_project_is_marked_and_keeps_its_pin(tmp_path):
+    codoh = Codoh(tmp_path)
+    old, layout = str(tmp_path / "old"), codoh.layout
+    pins.pin(layout, "projects", old)
+    done = views.post(codoh, "/api/codoh/hide", {"folder": old, "on": True}, False)
+    assert done["ok"] and not pins.hide(layout, old)
+    first, *rest = views.home(codoh)["folders"]
+    assert first["path"] == old and first["hidden"] and first["pinned"]
+    assert not any(f.get("hidden") for f in rest)
+    pins.pin(layout, "projects", str(tmp_path / "new"))  # the one doesn't undo the other
+    assert layout.place("projects")["hidden"] == [old]
+    with pytest.raises(LookupError):
+        views.post(codoh, "/api/codoh/hide", {"folder": str(tmp_path), "on": True}, False)
+    assert pins.hide(layout, old, False) and not pins.hide(layout, old, False)
+    assert "hidden" not in layout.place("projects")
+
+
+def test_opened_again_or_with_a_new_chat_its_back(world):  # noqa: F811
+    codoh, folder = world.codoh, str(world.project)
+    codoh.open_folder(folder)
+    pins.hide(codoh.layout, folder)
+    assert codoh.open_folder(folder)["ok"] and not codoh.layout.place("projects")
+    pins.hide(codoh.layout, folder)
+    assert views.new_chat(codoh, folder, "")["ok"] and not codoh.layout.place("projects")
 
 
 def test_the_phones_home_is_in_your_order(tmp_path):

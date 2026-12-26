@@ -1401,7 +1401,7 @@ async def check_copy_phone(browser, gate: asyncio.Semaphore, at: dict[str, str])
 
 
 async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
-    """Projects fold, and stay so."""
+    """Projects fold and stay so; one is hidden, searched, and shown again; the phone."""
     found: list[str] = []
 
     def wrong(what: str) -> None:
@@ -1431,6 +1431,33 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await rows.first.wait_for(state="detached")
         await fold.click()
         await rows.first.wait_for()
+
+        await fold.click(button="right")
+        await page.get_by_role("menuitem", name="Hide project").click()
+        await project.wait_for(state="detached")
+        await page.locator(".toast", has_text="is hidden").get_by_role("button").click()
+        await fold.click(button="right")
+        await page.get_by_role("menuitem", name="Hide project").click()
+        await page.get_by_label("Search chats").fill("dark")
+        await rows.first.wait_for()
+        await page.get_by_label("Search chats").fill("")
+        await page.get_by_role("button", name="Hidden projects (1)").click()
+        await page.get_by_role("button", name="Show weather-app again").click()
+        await rows.first.wait_for()
+        if await page.locator(".modal").count():
+            wrong("the empty list of hidden ones stays open")
+        await context.close()
+
+        context, page = await fresh(
+            browser, f"{at['codoh_phone']}?demo", found, "Phone", (390, 844)
+        )
+        project = page.locator(".pc-project").first
+        name = await project.locator("b").inner_text()
+        await project.click(button="right")  # as holding it
+        await page.locator(".pc-choice", has_text="Hide project").click()
+        await page.get_by_role("button", name="Hidden projects (1)").click()
+        await page.locator(".pc-choice", has_text=name).click()
+        await page.locator(".pc-project", has_text=name).wait_for()
         await context.close()
     return found
 

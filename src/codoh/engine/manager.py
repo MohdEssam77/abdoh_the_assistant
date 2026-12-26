@@ -34,7 +34,7 @@ from abdoh_core.layout import LayoutStore
 from abdoh_core.proc import child_env
 from abdoh_core.text import whole
 from abdoh_core.undo import FileBefore, Undos
-from codoh import shortcuts
+from codoh import pins, shortcuts
 from codoh.config import AI_ORDER, CodohConfig, ai_order, save_config
 from codoh.engine import (
     DEFAULT_MODE,
@@ -1437,6 +1437,7 @@ class Codoh:
         if not str(path or "").strip() or not folder.is_dir():
             return {"ok": False, "error": "That folder doesn't exist."}
         entry = self.store.add_folder(folder.resolve())
+        pins.hide(self.layout, entry["path"], False)  # opened: it's wanted again
         return {"ok": True, "folder": entry, "git": self._folder_git(folder)}
 
     def latest_or_new(self, path: str) -> dict:
@@ -1995,6 +1996,7 @@ class Codoh:
         self.store.save(data)
         if exec_target.kind == LOCAL and Path(folder).is_dir():
             self.store.add_folder(Path(folder))
+            pins.hide(self.layout, str(folder), False)  # a new chat in it is seen
         with self._lock:
             self._chats[data["id"]] = Chat(data, self._chat_changed)
         made = {"ok": True, "chat": self._chats[data["id"]].summary()}
