@@ -2839,25 +2839,25 @@ class Daemon:
             windows=WindowsNews(self.cfg.app_dir, lambda app: starts.opened(app),
                                 lambda: starts.changed(SCREEN), in_control),
             mode=lambda: getattr(self.modes, "current", None),
-            end=lambda start: self.bus.request("start_over", start.id),
+            end=lambda start: self.bus.request("start_ended", start.id),
         )  # fmt: skip
         return starts
 
-    def _use_starts(self, later: bool = False) -> None:
+    def use_starts(self, later: bool = False) -> None:
         """Listen for what they wait for; without a file there's nothing to listen for.
         `later`: on a thread of its own, Abdoh is starting."""
         if not (self.cfg.app_dir / "starts.json").exists():
             return
         if later:
-            threading.Thread(target=self._use_starts, name="abdoh-starts", daemon=True).start()
+            threading.Thread(target=self.use_starts, name="abdoh-starts", daemon=True).start()
             return
         try:
             self.starts.use()
         except Exception:
             log.exception("Couldn't listen for what starts by itself")
 
-    def _start_over(self, start_id: str) -> None:
-        """The app a mode was on for closed: back to normal."""
+    def _start_over(self, start_id: str, ended: bool = False) -> None:
+        """Back to normal: the app a mode was on for closed (`ended`), or you didn't want it now."""
         start = self.starts.store.get(start_id)
         on = getattr(self.modes, "current", None) or ""
         if start is None or on.casefold() != start.name.casefold():
@@ -2867,8 +2867,8 @@ class Daemon:
         except Exception:
             log.exception("Couldn't switch the mode off")
             return
-        app = start.when.get("app", "its app")
-        self.bus.emit("history", f"Abdoh: {start.what} is off again: {app} closed.")
+        why = f"{start.when['app']} closed" if ended else "as you wanted"
+        self.bus.emit("history", f"Abdoh: {start.what} is off again: {why}.")
 
     def _can_start(self, kind: str, name: str) -> bool:
         """It's there, and it doesn't need your words."""
@@ -2880,6 +2880,14 @@ class Daemon:
         registry.refresh()
         command = next((c for c in registry.commands if c.name.casefold() == name.casefold()), None)
         return command is not None and not why_not(command)
+
+    def _tell_started(self, start, note: str) -> None:
+        """The small note, with "Not today" and "Turn off" (in the window), or from the tray when
+        the window is closed. In quiet hours only the conversation shows it."""
+        from abdoh_core.quiet import in_quiet_hours
+
+        quiet = self.cfg.quiet_hours_on and in_quiet_hours(datetime.now(), self.cfg.quiet_hours)
+        self.bus.emit("started", {"id": start.id, "text": note, "quiet": quiet})
 
     def _start_by_itself(self, start_id: str) -> None:
         """One whose time it is: after what Abdoh does now, like everything asked of it."""
@@ -2893,6 +2901,7 @@ class Daemon:
         if start.kind != MODE:
             command = next(c.name for c in self.router.registry.commands
                            if c.name.casefold() == start.name.casefold())  # fmt: skip
+            self._tell_started(start, note)
             self.handle_text(command, command=command, itself=note)
             return
         mode = self.modes.find(start.name)
@@ -2909,6 +2918,7 @@ class Daemon:
         own_words = not str(reply).startswith(usual)
         more = "" if own_words else str(reply).removeprefix(usual).strip()
         self.bus.emit("history", f"Abdoh: {note} {more}".strip())
+        self._tell_started(start, note)
         if own_words:
             self.say_later(str(reply))
 
@@ -4764,8 +4774,8 @@ class Daemon:
             self._switch_mode(str(value or ""))
         elif kind == "start":  # a command or a mode whose time it is: the start's id
             self._start_by_itself(str(value or ""))
-        elif kind == "start_over":  # ... until its app closed
-            self._start_over(str(value or ""))
+        elif kind in ("start_over", "start_ended"):  # not now, or its app closed
+            self._start_over(str(value or ""), ended=kind == "start_ended")
         elif kind == "role":  # the window: a role's name, or "" to stop acting
             self._switch_role(str(value or ""))
         elif kind == "window_open":  # the window was shown, or hidden (or minimized)
@@ -5001,7 +5011,7 @@ class Daemon:
                 daemon=True,
             ).start()
         self._status_idle()
-        self._use_starts(later=True)
+        self.use_starts(later=True)
         if self.device_watch is not None:
             self.device_watch.start(self.stop_event)
         threading.Thread(target=self._housekeeping, name="abdoh-housekeeping", daemon=True).start()

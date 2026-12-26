@@ -13,7 +13,7 @@
     Object.assign(state, {
       modes: result.modes || [], templates: result.templates || [], displays: result.displays || [],
       outputs: result.outputs || [], icons: result.icons || [], roles: result.roles || [],
-      error: result.ok ? null : result.error,
+      error: result.ok ? null : result.error, starts: result.starts || [],
     });
     if (result.current !== undefined) setMode(result.current);
     render();
@@ -47,6 +47,7 @@
     if (s.follow_up !== undefined) chips.push(s.follow_up ? "Keeps listening" : "No follow-up");
     if (s.role) chips.push(`Acts as ${s.role}`);
     if ((mode.schedule || []).length) chips.push(`At ${mode.schedule[0]}`);
+    for (const s of startsOf(state.starts, mode.name)) chips.push(`By itself ${s.text}`);
     const n = (mode.actions || []).length;
     if (n) chips.push(`${n} action${n > 1 ? "s" : ""}`);
     return chips;
@@ -245,12 +246,13 @@
     const actions = actionRows(start.actions || [], true);
     const exits = actionRows(start.exit_actions || [], true);
     const keys = keysField("mode", editing, (draft || {}).keys);
+    const starts = startsField("mode", editing, state.starts, (draft || {}).starts);
     const error = el("p", { class: "error-text", hidden: true });
     const setRow = (label, control) => el("div", { class: "set-row" }, el("b", {}, label), el("div", { class: "set-control" }, control));
 
     const body = el("div", {},
       describeBox({ kind: "mode", placeholder: "Say it in your words: only the TV, lights warm and low, and start Netflix", now: () => read(), ...draft,
-        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left, keys: keys.now() }); } }),
+        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left, keys: keys.now(), starts: starts.now() }); } }),
       el("div", { class: "field" }, el("label", {}, "Name"), name),
       el("div", { class: "field" }, el("label", {}, "Icon"), icons),
       el("div", { class: "field" }, el("label", {}, "Say"), phrases.box,
@@ -271,8 +273,8 @@
           setRow("Act as", role)),
         el("small", {}, "All of these go back to how they were when you say “back to normal”.")),
       el("div", { class: "field" }, el("label", {}, "Then Abdoh will"), actions.box),
-      el("div", { class: "field" }, el("label", {}, "Switch it on by itself"), when.node,
-        el("small", {}, "Abdoh switches this mode on at that time (while it's running).")),
+      el("div", { class: "field" }, el("label", {}, "Starts by itself"), when.node, starts.box,
+        el("small", {}, "At that time, or when one of these happens, while Abdoh is running.")),
       el("div", { class: "field" }, el("label", {}, "When the mode ends"), exits.box),
       el("div", { class: "field" }, el("label", {}, "Keys"), keys.box,
         el("small", {}, "Press them in any app to switch it on, and again to switch it off.")),
@@ -303,6 +305,7 @@
       if (!result.ok) { error.textContent = result.error; error.hidden = false; return; }
       dialog.close();
       await keys.keep(result.mode.name);
+      await starts.keep(result.mode.name);
       await load();
       if (andTry) tryMode(result.mode);
       else toast(`Saved. Now say: “${result.mode.name.toLowerCase()} mode”`);

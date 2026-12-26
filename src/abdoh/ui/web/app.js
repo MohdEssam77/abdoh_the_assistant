@@ -205,6 +205,26 @@ function undoToast(text, id, after) {
   setTimeout(() => node.remove(), 9000);
 }
 
+/* Something started by itself: what and why, with a way to stop it. It stays until you've had
+   the window in front for a while. */
+function startedNote({ id, text }) {
+  const node = el("div", { class: "toast with-action", role: "status" }, el("span", {}, text));
+  const button = (label, title, forGood) => el("button", { class: "btn small", type: "button", title, onclick: async () => {
+    node.remove();
+    const result = await call("start_stop", id, forGood);
+    if (result) toast(result.ok ? (forGood ? "It won't start by itself any more." : "Not again today.") : result.error, !result.ok);
+  } }, label);
+  node.append(button("Not today", "Stop it, and not again today", false), button("Turn off", "It doesn't start by itself any more", true));
+  $("#toasts").append(node);
+  const leave = () => {
+    if (document.hidden) return;
+    document.removeEventListener("visibilitychange", leave);
+    setTimeout(() => node.remove(), 20000);
+  };
+  document.addEventListener("visibilitychange", leave);
+  leave();
+}
+
 async function call(name, ...args) {
   /* Call AppApi; on failure show a toast and return null. */
   try {
@@ -1683,6 +1703,7 @@ const HANDLERS = {
   page: showPage,
   layout: layoutChanged,
   shortcuts: shortcutsChanged,
+  started: startedNote,
   update: setUpdate,  // installing an update: how it's going
   remote_control: setRemote,  // the phone uses the mouse and keyboard (story 160)
   ai_control: setAiControl,  // the AI uses the mouse and keyboard (epic 21)
@@ -1727,6 +1748,21 @@ function keysField(kind, name, waiting) {
     },
   };
 }
+
+/* When it starts by itself, in the editors (web/starts.js): kept with Save, like the keys. `starts`:
+   all of this kind; `waiting`: changed ones of an editor that opens again. */
+function startsField(kind, name, starts, waiting, blocked) {
+  const box = el("div");
+  let made = null;
+  need("starts.js").then(() => {
+    const has = (starts || []).filter((s) => name && s.name.toLowerCase() === name.toLowerCase());
+    made = Starts.field({ kind, starts: waiting || has, blocked });
+    box.append(made.box);
+  });
+  return { box, now: () => (made ? made.now() : waiting), keep: async (saved) => { if (made) await made.keep(saved); } };
+}
+/* "when Spotify opens" on its card: only what's switched on. */
+const startsOf = (starts, name) => (starts || []).filter((s) => s.on && s.name.toLowerCase() === name.toLowerCase());
 
 /* While the phone uses this computer's mouse and keyboard: a banner with Stop, so someone at
    the computer knows. */

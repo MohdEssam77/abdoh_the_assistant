@@ -155,6 +155,14 @@ const Bridge = (() => {
         ? { goal: "shopping for headphones on Amazon", suggest: true }
         : { goal: "filling in the tax form; tell them when a field is wrong", suggest: false });
     }, 250);
+    /* What starts by itself (abdoh/starts.py); ?started: one just did. */
+    const startText = (w) => (w.kind === "time" ? `${{ daily: "every day", weekdays: "on weekdays", weekends: "on weekends" }[w.at.split(" ")[0]]} at ${w.at.split(" ")[1]}`
+      : w.kind === "app" ? `when ${w.app} opens${w.until_closed ? ", until it closes" : ""}` : `when ${w.name || "another screen"} is ${w.gone ? "disconnected" : "connected"}`);
+    let starts = params.has("empty") ? [] : [
+      { id: "s1", kind: "mode", name: "Work", on: true, when: { kind: "app", app: "Visual Studio Code", until_closed: true } },
+      { id: "s2", kind: "command", name: "Good morning", on: true, when: { kind: "time", at: "weekdays 07:30" } },
+      { id: "s3", kind: "mode", name: "Movie", on: false, when: { kind: "screen", id: "tv", name: "TV" } },
+    ].map((s) => ({ ...s, text: startText(s.when) }));
     let commands = [
       { name: "Good morning", triggers: ["good morning"], actions: [
         { type: "say", value: "Good morning! Here's your playlist." },
@@ -491,7 +499,16 @@ const Bridge = (() => {
       hide: async () => {},
       quit: async () => {},
       open_link: async () => true,
-      commands: async () => ({ ok: true, commands, templates }),
+      commands: async () => ({ ok: true, commands, templates, starts: starts.filter((s) => s.kind === "command") }),
+      start_choices: async () => ({ apps: ["Excel", "Slack", "Spotify", "Visual Studio Code"], screens: [{ id: "tv", name: "TV" }], sounds: [{ id: "wh", name: "Headphones (WH-1000XM4)" }] }),
+      start_check: async (kind, when) => ({ ok: true, start: { id: "", when, on: true, text: startText(when) } }),
+      save_starts: async (kind, name, list) => {
+        starts = starts.filter((s) => s.kind !== kind || s.name !== name)
+          .concat(list.map((s, i) => ({ ...s, id: s.id || `new${i}`, kind, name, text: startText(s.when) })));
+        return { ok: true };
+      },
+      start_try: async (id) => { const s = starts.find((x) => x.id === id); push("started", { id, text: `${s.name}${s.kind === "mode" ? " mode" : ""} started by itself: ${s.when.app} opened.` }); return { ok: true }; },
+      start_stop: async (id, forGood) => { if (forGood) starts = starts.map((s) => (s.id === id ? { ...s, on: false } : s)); push("modes"); return { ok: true }; },
       everything: async () => ({ commands: commands.map((c) => ({ name: c.name, trigger: c.triggers[0] })), modes: modes.map((m) => m.name), mode: currentMode,
         roles: roles.map((r) => r.name), role: currentRole || "", lamps: ["Desk lamp", "Shelf"], settings: [
           { label: "Speed", section: "Voice", help: "How fast Abdoh talks.", page: "settings" }, { label: "Quiet hours", section: "General", help: "Routine news waits until they're over.", page: "settings" },
@@ -517,7 +534,7 @@ const Bridge = (() => {
         return { ok: true, undo: undoable(() => { commands = before; }) };
       },
       open_commands_file: async () => {},
-      modes: async () => ({ ok: true, modes, templates: modeTemplates, current: currentMode, displays, outputs: ["Speakers", "C34H89x"], icons: MODE_ICONS, roles: roles.map((r) => r.name) }),
+      modes: async () => ({ ok: true, modes, templates: modeTemplates, current: currentMode, displays, outputs: ["Speakers", "C34H89x"], icons: MODE_ICONS, roles: roles.map((r) => r.name), starts: starts.filter((s) => s.kind === "mode") }),
       roles: async () => ({ ok: true, roles, suggestions: roleSuggestions, current: roles.find((r) => r.name === currentRole) || null }),
       save_role: async (role, oldName) => {
         if (!role.name.trim()) return { ok: false, error: "Give the role a name." };

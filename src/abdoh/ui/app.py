@@ -252,6 +252,8 @@ class WebWindow:
                 self.tray.show_voice(bool(value))
             elif kind == "mode" and self.tray:
                 self.tray.show_mode(str(value or ""))
+            elif kind == "started" and self.tray and not self._open and not value.get("quiet"):
+                self.tray.notify(value["text"])
             elif kind == "remote_control" and self.tray and value and value.get("on"):
                 self.tray.notify(REMOTE_NOTICE.format(phone=value.get("phone") or "Your phone"))
         except Exception:  # the page must still get the event

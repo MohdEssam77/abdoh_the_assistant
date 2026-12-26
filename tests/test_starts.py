@@ -490,10 +490,57 @@ def test_the_daemon_ends_it_and_hears_new_headphones(daemon):
     daemon.handle_request("start_over", one.id)
     assert shown(daemon) == []  # it wasn't on
     daemon.modes.current = "Work"
-    daemon.handle_request("start_over", one.id)
+    daemon.handle_request("start_ended", one.id)
     assert daemon.modes.current is None
     assert shown(daemon) == ["Abdoh: Work mode is off again: Visual Studio Code closed."]
     heard = []
     daemon.starts.changed = heard.append
     daemon.devices_changed(None, None)
     assert heard == ["sound"]
+
+
+# ----- from the window -----
+
+
+def test_the_editors_and_the_notes_buttons(daemon):
+    from abdoh.config import Config
+    from abdoh.ui.api import AppApi, UiState
+
+    bus = daemon.bus
+    api = AppApi(bus, UiState(), Config(app_dir=daemon.cfg.app_dir))
+    used = []
+    api._attach(SimpleNamespace(use_starts=lambda later: used.append(later)))
+    assert api.start_check("command", {"kind": "app", "app": "Slack"})["start"]["text"] == (
+        "when Slack opens")  # fmt: skip
+    assert "isn't like" in api.start_check("command", {"kind": "time", "at": "soon"})["error"]
+    assert api.save_starts("command", "Good morning", [{"when": MORNING}])["ok"] and used == [True]
+    assert not api.save_starts("command", "Good morning", [{"when": {"kind": "app"}}])["ok"]
+    [one] = api.commands()["starts"]
+    assert (one["name"], one["text"], one["on"]) == ("Good morning", "on weekdays at 07:30", True)
+    assert api.start_try(one["id"])["ok"] and tuple(bus.next_request(0)) == ("start", one["id"])
+    assert api.start_stop(one["id"])["ok"]
+    assert daemon.starts.store.get(one["id"]).skip == datetime.now().strftime("%Y-%m-%d")
+    assert tuple(bus.next_request(0)) == ("start_over", one["id"])
+    api.start_stop(one["id"], True)
+    assert daemon.starts.store.get(one["id"]).on is False
+    assert not api.start_stop("gone")["ok"] and not api.start_try("gone")["ok"]
+
+
+def test_a_note_says_it_and_the_tray_when_the_window_is_closed(daemon):
+    from abdoh.ui.app import WebWindow
+
+    [one] = daemon.starts.store.set(MODE, "Work", [{"when": CODE}])
+    daemon.handle_request("start", one.id)
+    [told] = [v for k, v in daemon.bus.pending_events() if k == "started"]
+    assert told == {"id": one.id, "quiet": False,
+                    "text": "Work mode started by itself: Visual Studio Code opened."}  # fmt: skip
+    said, fed = [], []
+    window = SimpleNamespace(
+        tray=SimpleNamespace(notify=said.append), _open=False,
+        quick=SimpleNamespace(feed=lambda *a: None),
+        state=SimpleNamespace(feed=lambda *a: fed.append(a)),
+    )  # fmt: skip
+    WebWindow.route(window, "started", told)
+    window._open = True
+    WebWindow.route(window, "started", told)
+    assert said == [told["text"]] and len(fed) == 2

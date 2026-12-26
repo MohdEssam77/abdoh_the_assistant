@@ -455,6 +455,7 @@ class AppApi:
             book = self._shortcuts()
             book.store.rename(kind + old, kind + new)
             book.refresh()
+            self._starts_changed()
 
     def events(self, wait: float = 0) -> list:
         """What happened since the last call, as [kind, value] pairs. When nothing did, it
@@ -680,8 +681,13 @@ class AppApi:
             items = self._store().load()
         except CommandsFileError as e:
             return {"ok": False, "error": str(e), "commands": [], "templates": TEMPLATES}
-        return {"ok": True, "commands": items, "templates": TEMPLATES,
-                "left_out": self._store().left_out()}  # fmt: skip
+        return {
+            "ok": True,
+            "commands": items,
+            "templates": TEMPLATES,
+            "starts": self._starts("command"),
+            "left_out": self._store().left_out(),
+        }
 
     def save_command(self, command, old_name=None) -> dict:
         """Add a command, or change the one called old_name."""
@@ -705,6 +711,87 @@ class AppApi:
     def _commands_back(self) -> None:
         self._keys_of("list.commands")
         self._bus.request("commands_changed")
+
+    # ----- what starts by itself (abdoh/starts.py) -----
+
+    def _start_store(self):
+        from abdoh.starts import StartStore
+
+        return StartStore.of(self._cfg.app_dir)
+
+    def _starts(self, kind: str) -> list[dict]:
+        return [s.view() for s in self._start_store().all() if s.kind == kind]
+
+    def _starts_changed(self) -> None:
+        """What Windows is asked for follows (on a thread: a first look at the speakers takes a
+        moment)."""
+        use = getattr(self._daemon, "use_starts", None)
+        if use is not None:
+            use(later=True)
+
+    def start_choices(self) -> dict:
+        """The apps, screens and speakers a start can wait for."""
+        from abdoh.starts_windows import WindowsNews
+
+        apps = getattr(
+            getattr(getattr(self._daemon, "router", None), "computer", None), "apps", None
+        )
+        if apps is not None and not apps.names():
+            apps.load()
+        news = WindowsNews(self._cfg.app_dir, lambda app: None, lambda: None)
+        found = {"apps": sorted(set(apps.names()), key=str.casefold) if apps is not None else []}
+        for what, read in (("screens", news.screens), ("sounds", news.sounds)):
+            try:
+                found[what] = [{"id": i, "name": n} for i, n in read().items()]
+            except Exception:
+                log.exception("Couldn't list the %s", what)
+                found[what] = []
+        return found
+
+    def start_check(self, kind, when) -> dict:
+        """One that's being added in the editor: how it's written, or why it can't be."""
+        from abdoh.starts import MODE, StartError, checked, in_words
+
+        try:
+            when = checked("mode" if kind == MODE else "command", when)
+        except StartError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "start": {"id": "", "when": when, "on": True, "text": in_words(when)}}
+
+    def save_starts(self, kind, name, starts) -> dict:
+        """When a command or a mode starts by itself, from now on."""
+        from abdoh.starts import MODE, StartError
+
+        try:
+            self._start_store().set("mode" if kind == MODE else "command", str(name), starts)
+        except StartError as e:
+            return {"ok": False, "error": str(e)}
+        self._starts_changed()
+        return {"ok": True}
+
+    def start_try(self, start_id) -> dict:
+        """Try it: as if its moment came now."""
+        start = self._start_store().get(str(start_id))
+        if start is None:
+            return {"ok": False, "error": "Save it first."}
+        if start.kind == "mode" and self._state.snapshot_mode() == start.name:
+            return {"ok": False, "error": f"{start.what} is on already."}
+        self._bus.request("start", start.id)
+        return {"ok": True}
+
+    def start_stop(self, start_id, for_good=False) -> dict:
+        """The note's buttons: not today, or never again. A mode it switched on goes off."""
+        from datetime import datetime
+
+        start = self._start_store().get(str(start_id))
+        if start is None:
+            return {"ok": False, "error": "It's gone already."}
+        change = {"on": False} if for_good else {"skip": datetime.now().strftime("%Y-%m-%d")}
+        self._start_store().change(start.id, **change)
+        self._starts_changed()
+        self._bus.request("start_over", start.id)
+        self._bus.emit(f"{start.kind}s", None)
+        return {"ok": True}
 
     # ----- undo after deleting (ABDOH_EPIC_27.md) -----
 
@@ -1013,6 +1100,7 @@ class AppApi:
             "outputs": self._output_names(),
             "icons": list(ICONS),
             "roles": self._role_names(),
+            "starts": self._starts("mode"),
         }
         try:
             result["modes"] = self._modes_store().forms()

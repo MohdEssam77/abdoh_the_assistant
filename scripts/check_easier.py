@@ -1530,7 +1530,46 @@ async def check_spread(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return found
 
 
+async def check_starts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What starts by itself: added in both editors, on the card, stopped from the note."""
+    found: list[str] = []
+    async with gate:
+        for kind, rows in (("mode", "#mode-list"), ("command", "#cmd-list")):
+            url = f"{at['abdoh']}?demo&page={kind}s"
+            context, page = await fresh(browser, url, found, "Abdoh")
+            cards = page.locator(f"{rows} .cmd")
+            name = "Work" if kind == "mode" else "Good morning"
+            card = cards.filter(has=page.get_by_text(name, exact=True))
+            await card.locator(".cmd-name").click()
+            box = page.locator(".modal .starts")
+            await box.get_by_role("button", name="Add").click()
+            await box.get_by_label("When", exact=True).select_option("app")
+            await box.get_by_label("Which app").fill("Spotify")
+            await page.keyboard.press("Enter")
+            await box.locator(".starts-row", has_text="When Spotify opens").wait_for()
+            await box.locator(".starts-row").first.get_by_role("button", name="Remove").click()
+            await page.locator(".modal .btn", has_text="Save").last.click()
+            await card.get_by_text("By itself when Spotify opens").wait_for()
+            if await card.get_by_text("By itself").count() != 1:
+                found.append(f"Starts of a {kind}: the removed one is still there")
+            await card.locator(".cmd-name").click()
+            await box.get_by_role("button", name="Try it").click()
+            note = page.locator(".toast", has_text="started by itself")
+            await note.get_by_role("button", name="Turn off").click()
+            await page.locator(".toast", has_text="It won't start by itself any more").wait_for()
+            if await note.count():
+                found.append(f"Starts of a {kind}: the note stays")
+            if kind == "command":
+                await page.locator(".modal .btn", has_text="Cancel").last.click()
+                await cards.filter(has_text="YouTube search").locator(".cmd-name").click()
+                await box.get_by_role("button", name="Add").click()
+                await box.get_by_text("It needs your words ({query})").wait_for()
+            await context.close()
+    return found
+
+
 CHECKS = [
+    check_starts,
     check_chats_know,
     check_spread,
     check_projects,

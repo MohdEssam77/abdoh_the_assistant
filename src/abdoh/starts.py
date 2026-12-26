@@ -57,6 +57,11 @@ class Start:
     def what(self) -> str:
         return f"{self.name} mode" if self.kind == MODE else self.name
 
+    def view(self) -> dict:
+        """For the pages."""
+        return {"id": self.id, "kind": self.kind, "name": self.name, "when": self.when,
+                "on": self.on, "text": in_words(self.when)}  # fmt: skip
+
 
 def checked(kind: str, when) -> dict:
     """What a start waits for, tidied up. Raises StartError."""
