@@ -1471,7 +1471,29 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
+async def check_chats_know(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Chats that know about each other: off at first, and who writes the summaries."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo", found, "Codoh")
+        await page.evaluate("openSettings('ai')")
+        card = page.locator("#set-chats-know")
+        who = card.get_by_label("Summary model")
+        await card.wait_for()
+        if await who.is_visible():
+            found.append("Chats know: the model is asked for while it's off")
+        await card.locator("input[type=checkbox]").click(force=True)
+        await who.click()
+        await page.locator(".cx-menu:visible button", has_text="Opus").first.click()
+        await card.get_by_label("Summary model").filter(has_text="Opus").wait_for()
+        if not await page.evaluate("call('get_settings').then((s) => s.summary_model)"):
+            found.append("Chats know: the picked model isn't saved")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_chats_know,
     check_projects,
     check_copies,
     check_copy_phone,

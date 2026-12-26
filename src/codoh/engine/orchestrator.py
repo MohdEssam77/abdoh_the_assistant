@@ -79,6 +79,14 @@ class OrchestratorBrain:
             or ""
         )
 
+    def summarize(self, prompt: str, seconds: float = DEFAULT_ASK_SECONDS) -> str:
+        """A chat's small summary (codoh/engine/digests.py): the model picked for that, else
+        what every short helper prompt runs on."""
+        account = normalize_account(getattr(self.cfg, "summary_account", ""))
+        model = str(getattr(self.cfg, "summary_model", "") or "").strip()
+        chosen = (account, model) if account else self.quick()
+        return str(self._ask_fn(self.cfg, prompt, seconds=seconds, preferred=chosen) or "")
+
     def plan_with_ai(self, prompt: str, seconds: float = DEFAULT_PLAN_SECONDS) -> str:
         """Plan multi-agent steps for ``codoh.engine.steps`` using the orchestrator model."""
         return str(

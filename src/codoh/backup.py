@@ -17,6 +17,7 @@ from codoh.self_layout import PLACES
 
 SETTINGS = (
     "theme", "ai_order", "fallback", "orchestrator_account", "orchestrator_model",
+    "chat_summaries", "summary_account", "summary_model",
     "default_effort", "go_on_after_limit", "command_limit_minutes", "update_agents",
     "plan_prices", "voice_notify", "quiet_on", "quiet_hours", "listen_after_notice",
     "media_while_talking", "run_where", "call_barge_in", "call_agent", "tidy_dictation",
