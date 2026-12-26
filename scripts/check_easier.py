@@ -1469,6 +1469,32 @@ async def check_beside(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return found
 
 
+async def check_names(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Every switch, field and list in both apps' settings has a name for a screen reader."""
+    found: list[str] = []
+    nameless = """() => [...document.querySelectorAll(
+        ".st-content :is(input, select, textarea), #settings-content :is(input, select, textarea)")]
+      .filter((n) => n.type !== "hidden" && !(n.labels.length || n.title || n.placeholder
+        || (n.getAttribute("aria-label") && n.getAttribute("aria-label") !== "On or off")))
+      .map((n) => n.closest(".row, .card")?.innerText.slice(0, 40))"""
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        for tab in ("ai", "voice", "phone", "computers", "themes", "general", "abdoh"):
+            await page.evaluate(f"openCodohSettings('{tab}')")
+            await page.locator(".st-content .card, .st-content .row").first.wait_for()
+            for row in await page.evaluate(nameless):
+                found.append(f"Codoh's settings, {tab}: no name in {row!r}")
+        await context.close()
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
+        await page.evaluate("showPage('settings')")
+        await page.locator("#settings-content .card").first.wait_for()
+        for row in await page.evaluate(nameless):
+            found.append(f"Abdoh's settings: no name in {row!r}")
+        await context.close()
+    return found
+
+
 async def check_copies(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A chat in its own copy: started, offered, brought into the project and taken out again,
     sorted out, thrown away; the list in the settings."""
@@ -1741,6 +1767,7 @@ CHECKS = [
     check_later,
     check_needs_you,
     check_one_chat,
+    check_names,
     check_beside,
     check_archive,
     check_search_places,

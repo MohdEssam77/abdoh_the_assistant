@@ -816,6 +816,7 @@ function lampsSetting(value) {
 
 /* A settings row: title, help text, and a control on the right. */
 function row(title, help, control) {
+  if (control && control.className === "switch" && control.getAttribute("aria-label") === "On or off") control.setAttribute("aria-label", title);
   return el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, title), help ? el("small", {}, help) : null), control);
 }
 

@@ -54,6 +54,14 @@
     return el("span", { class: "tag info" }, text);
   }
 
+  /* A switch or a list in a row is called what the row says, for screen readers. */
+  function nameControls(root) {
+    for (const control of root.querySelectorAll(".row input, .row select")) {
+      const said = control.closest(".row").querySelector("b");
+      if (said && !control.labels.length && !control.title && !control.placeholder && !control.hasAttribute("aria-label")) control.setAttribute("aria-label", said.textContent);
+    }
+  }
+
   function switchControl(checked, onChange, disabled = false) {
     const input = el("input", { type: "checkbox", class: "switch", disabled });
     input.checked = Boolean(checked);
@@ -1244,7 +1252,10 @@
   };
 
   function renderTab() {
-    if (state.content) state.content.replaceChildren(DRAW[state.tab]());
+    if (state.content) {
+      state.content.replaceChildren(DRAW[state.tab]());
+      nameControls(state.content);
+    }
   }
 
   /* ---------- the search (ABDOH_EPIC_27.md) ---------- */
