@@ -695,6 +695,9 @@ class CodohApi:
     def codoh_archive(self, chat_id: str, on: bool = True) -> dict:
         return self._desk.archive(str(chat_id), bool(on))
 
+    def codoh_mute(self, chat_id: str, on: bool = True) -> dict:
+        return self._desk.mute(str(chat_id), bool(on))
+
     def codoh_archive_older(self, folder: str, days: int = 30, do: bool = False) -> dict:
         """A project's older chats: how many, and with `do` they go into the archive."""
         return self._desk.archive_older(str(folder), int(days or 30), bool(do))

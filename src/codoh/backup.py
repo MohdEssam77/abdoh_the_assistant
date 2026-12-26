@@ -18,8 +18,9 @@ from codoh.self_layout import PLACES
 SETTINGS = (
     "theme", "ai_order", "fallback", "orchestrator_account", "orchestrator_model",
     "default_effort", "go_on_after_limit", "command_limit_minutes", "update_agents",
-    "plan_prices", "voice_notify", "listen_after_notice", "media_while_talking", "run_where",
-    "call_barge_in", "call_agent", "tidy_dictation", "tts_engine", "piper_voice_en",
+    "plan_prices", "voice_notify", "quiet_on", "quiet_hours", "listen_after_notice",
+    "media_while_talking", "run_where", "call_barge_in", "call_agent", "tidy_dictation",
+    "tts_engine", "piper_voice_en",
     "piper_voice_de", "piper_voice_ar", "tts_rate", "tts_voice", "languages", "speech_engine",
     "arabic_speech", "whisper_model", "speech_model", "use_gpu", "check_updates",
 )  # fmt: skip

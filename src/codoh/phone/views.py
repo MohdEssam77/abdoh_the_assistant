@@ -143,6 +143,8 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "unread": bool(c.get("unread")),
                 "goes_on_at": c.get("goes_on_at") or 0,
                 "later_at": c.get("later_at") or 0,
+                "muted": bool(c.get("muted")),
+                "mute": not c.get("machine") or "mute" in can.get(c["machine"], []),
                 "title_by": c.get("title_by", ""),
                 "undo": not c.get("machine") or "undelete" in can.get(c["machine"], []),
                 "archive": not c.get("machine") or "archive" in can.get(c["machine"], []),
@@ -207,7 +209,7 @@ def pulse(home_data: dict) -> str:
     """Fingerprint of home state changes for long-poll invalidation."""
     parts = [
         f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['unread']}:{c['goes_on_at']}"
-        f":{c['later_at']}"
+        f":{c['later_at']}:{c['muted']}"
         f":{c['title']}:{c.get('offline')}:{c.get('pinned')}"
         for c in home_data.get("chats") or []
     ]
@@ -488,6 +490,8 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         files = [a for a in d("attachments") or [] if isinstance(a, dict)]
         return codoh.send_later(chat_id, str(d("text") or ""), _float(d("at")), files,
                                 by_phone=True)  # fmt: skip
+    if route == "/api/codoh/mute":
+        return codoh.mute(chat_id, d("on") is not False)
     if route == "/api/codoh/archive":
         return codoh.archive(chat_id, d("on") is not False)
     if route == "/api/codoh/prompt":  # save one, or delete it (its id)

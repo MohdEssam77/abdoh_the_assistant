@@ -14,6 +14,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from abdoh_core import quiet
+
 ON = re.compile(r"\b(on|yes|true|enable|enabled|start|always)\b")
 OFF = re.compile(r"\b(off|no|not|never|false|disable|disabled|stop|don'?t|none|without)\b")
 SLOWEST, FASTEST = 80, 350  # the voice's words per minute
@@ -100,6 +102,38 @@ def _minutes(said: str, now) -> int | None:
     return min(240, minutes)
 
 
+_TIME = re.compile(r"\b(midnight|noon|\d{1,2}(?:[:.]\d\d)?(?:\s*[ap]\.?m\b)?)")
+
+
+def quiet_times(said: str) -> str | None:
+    """ "on", "off", or the times: "22:00 to 07:00", "10 pm to 7 am", "from 10 to 7" (nights)."""
+    found = _TIME.findall(said)
+    if len(found) != 2:
+        return "off" if OFF.search(said) else "on" if ON.search(said) else None
+    times = []
+    for first, words in zip((True, False), found, strict=True):
+        if words in ("midnight", "noon"):
+            times.append("00:00" if words == "midnight" else "12:00")
+            continue
+        hour, minute = (int(x) for x in (*re.findall(r"\d+", words), "0")[:2])
+        half = re.search(r"([ap])\.?m", words)
+        if half and 1 <= hour <= 12:
+            hour = hour % 12 + (12 if half[1] == "p" else 0)
+        elif first and words.isdigit() and 6 <= hour < 12:
+            hour += 12  # a night: "from 10 to 7"
+        elif first and words == "12":
+            hour = 0
+        times.append(f"{hour}:{minute:02d}")
+    try:
+        return quiet.quiet_range("-".join(times))
+    except ValueError:
+        return None
+
+
+def _quiet_said(value) -> str:
+    return str(value).replace("-", " to ")
+
+
 @dataclass(frozen=True)
 class Setting:
     key: str  # its name in CodohConfig ("autostart": Windows keeps that one)
@@ -122,6 +156,9 @@ SETTINGS = (
     Setting("command_limit_minutes", "longest command", "minutes, or no limit", _minutes,
             lambda v: f"{v} minutes" if v else "no limit"),
     Setting("voice_notify", "spoken notices", SWITCH, _switch),
+    Setting("quiet_hours", "quiet times",
+            "on, off, or from when to when, like 22:00 to 07:00: nothing is said then",
+            lambda said, now: quiet_times(said), _quiet_said),
     Setting("listen_after_notice", "hear my answer",
             "after every notice, when it asks something, or off", _listen,
             lambda v: LISTEN_SAID.get(v, str(v))),
@@ -177,6 +214,10 @@ def words(cfg) -> str:
             names = themes_of(cfg)
             now = next((n for n, i in names.items() if i == cfg.theme), cfg.theme)
             can = ", ".join(names)
+        elif s.key == "quiet_hours":
+            now, can = "off", s.values
+            if getattr(cfg, "quiet_on", False):
+                now = _quiet_said(cfg.quiet_hours)
         else:
             now, can = s.said(value_of(cfg, s)), s.values
         lines.append(f"{s.name}{f': {now} now' if now else ''} ({can})")
@@ -203,7 +244,11 @@ def change(cfg, save: Callable[[dict], dict], name: str, wish: str) -> tuple[str
         can, shown = setting.values, "" if value is None else setting.said(value)
     if value is None:
         return f"I can set {setting.name} to {can}.", ""
-    done = save({setting.key: value}) or {}
+    patch = {setting.key: value}
+    if setting.key == "quiet_hours":  # the switch, or the times (which switch it on)
+        patch = {"quiet_on": value != "off"} | ({} if value in ("on", "off") else patch)
+        shown = value if value == "off" else _quiet_said(patch.get("quiet_hours", cfg.quiet_hours))
+    done = save(patch) or {}
     if not done.get("ok", True):
         return str(done.get("error") or "Codoh couldn't save that."), ""
     return "", f"{setting.name.capitalize()}: {shown}."

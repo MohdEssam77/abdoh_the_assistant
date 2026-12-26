@@ -475,7 +475,8 @@ ACTION codoh: chat | <a chat's name> (opens that chat in Codoh) or rename | <a n
 the open one>
 ACTION codoh: setting | <which> | <its new value> (Codoh's own settings, not Abdoh's: theme, mode \
 of new chats, effort of new chats, where new chats run, steps without asking first, go on when a \
-limit resets, longest command, spoken notices, hear my answer (after every notice, when it asks \
+limit resets, longest command, spoken notices, quiet times (on, off, or \
+like 22:00 to 07:00), hear my answer (after every notice, when it asks \
 something, or off), voice, voice speed, talking over it on a call, the chat's own agent answers \
 calls, tidy dictation, keep the agents up to date, look for updates, phone app, start with Windows)
 ACTION codoh: cloud | new | <folder> | <what Codoh should do> (a new chat that works in the cloud)
@@ -492,6 +493,7 @@ ACTION codoh: shortcut | <what it does, like terminal, side panel or search ever
 <ctrl+j, usual or none> (Codoh's keyboard shortcuts)
 ACTION codoh: pin | this (or a chat's name, or project | <its name>), or unpin: on top of Codoh's \
 list
+ACTION codoh: mute | this (or a chat's name), or unmute: Codoh says nothing about that chat any more
 ACTION codoh: customize | <what else to change in how Codoh looks: rename something, add a button \
 or menu item for something Codoh already does> (their AI makes it in a chat, in \
 Codoh's Settings, Customize, where each change can be switched off; it can't change how Codoh \

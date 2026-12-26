@@ -38,7 +38,7 @@ IN_CLOUD = "It's working in the cloud. Bring its work back first, then move it."
 # The rest of a chat belongs to the computer it ran on (checkpoints are refs in that repository).
 KEEP = ("title", "title_by", "agent", "account", "model", "mode", "effort", "where", "created",
         "items", "run", "queue", "fresh_at", "asks_taught", "goes_on", "goes_on_at", "context",
-        "handoff", "later", "later_at", "mode_back")  # fmt: skip
+        "handoff", "later", "later_at", "mode_back", "muted")  # fmt: skip
 STEPS = ("look", "hold", "known", "pack", "job", "unpack", "finish", "release")
 _SESSION = re.compile(r"[0-9a-fA-F-]{8,64}")
 MOVED_NOTE = (

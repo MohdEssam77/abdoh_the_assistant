@@ -169,7 +169,7 @@ class SendLater:
         result = self.m.send(chat_id, entry["text"], by_phone=entry["by_phone"],
                              attachments=entry.get("attachments"),
                              target=entry.get("target") or "",
-                             once=bool(entry.get("auto")))  # fmt: skip
+                             once=bool(entry.get("auto")), by_itself=True)  # fmt: skip
         if not result.get("ok") and len(chat.items) == before:
             self._back(chat_id, {**entry, "missed": True, "why": str(result.get("error") or "")})
         return result
