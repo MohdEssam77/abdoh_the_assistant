@@ -1559,7 +1559,8 @@ the top of Home, or on the phone in Controls → **Wake-up calls**.
   hotkey, Stop, or answering the call on the phone and talking. Answered in one place, it stops in all.
 - **It listens until you answer**, also between two calls and while listening is paused, without "Hey
   Abdoh". A mumble right after a call makes it ask "Are you up?", once. The television or talk in the
-  room does nothing: it's turned into words on this computer and let go. While your wake-up music
+  room does nothing: it's turned into words on this computer and let go, never by Munsit's cloud (so
+  Arabic with Munsit is only heard right after a call spoke, or with "Hey Abdoh"). While your wake-up music
   plays you may have to say it louder, or wait until the music makes room.
 - **Once you're up** it does what you chose: "play some music", "the weather and my day", "work mode",
   "just talk", anything you could ask for, several with "and then". The first time it asks; the answer

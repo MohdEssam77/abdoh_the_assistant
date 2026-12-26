@@ -81,6 +81,7 @@ def listen_for_request(
     on_missed: Callable[[bytes], None] = lambda audio: None,
     fast_speech: Callable[[], bool] = lambda: False,
     on_speech_end: Callable[[], None] = lambda: None,
+    only_here: Callable[[], bool] = lambda: False,
 ) -> str | None:
     """Wait for the wake word and return the request that was said, or None if stopped.
 
@@ -100,6 +101,7 @@ def listen_for_request(
     sound (you, too quietly or too late?), `on_missed(audio)` gets those seconds.
     While Abdoh keeps listening, every block goes to `hear`; when it returns True (you started
     talking), `on_speech()` is called and what you say is the request, no wake word needed.
+    With `only_here()` true then, what was said never leaves this computer (Munsit).
     """
     if answer:
         return _push_to_talk(mic, engine, transcriber, cfg, vad, on_listen, answer_wait, on_nothing)
@@ -116,6 +118,7 @@ def listen_for_request(
             vad,
             fast=bool(fast_speech()),
             on_speech_end=on_speech_end,
+            here=bool(only_here()),
         )
     if trigger == "voice":
         text = on_voice(mic)
@@ -196,6 +199,7 @@ def _after_speech(
     *,
     fast: bool = False,
     on_speech_end: Callable[[], None] = lambda: None,
+    here: bool = False,
 ) -> str:
     """You started talking while Abdoh keeps listening: what you said, from a moment before it
     was noticed. Lessons allow a longer pause to think; Control Mode (`fast=True`) dispatches
@@ -225,7 +229,7 @@ def _after_speech(
             on_speech_end()
         except Exception:
             log.debug("on_speech_end hook failed", exc_info=True)
-    text = _transcribe(transcriber, audio)
+    text = _transcribe(transcriber, audio, here)
     mic.clear()
     if not fast:
         engine.reset()
@@ -234,18 +238,22 @@ def _after_speech(
     return text
 
 
-def _transcribe(transcriber, audio: bytes) -> str:
+def _transcribe(transcriber, audio: bytes, here: bool = False) -> str:
     """Transcribe a recording (if there is one), logging how long each part took."""
     if not audio:
         return ""
     started = time.perf_counter()
-    text = transcriber.transcribe(audio)
+    cloud = getattr(transcriber, "arabic", None) is not None  # Munsit: the network takes time
+    text = (
+        transcriber.transcribe(audio, here=True)
+        if cloud and here
+        else transcriber.transcribe(audio)
+    )
     spent = time.perf_counter() - started
     log.info(
         "Timing: you spoke for %.1fs, understood in %.2fs", len(audio) / BYTES_PER_SECOND, spent
     )
     seconds = len(audio) / BYTES_PER_SECOND
-    cloud = getattr(transcriber, "arabic", None) is not None  # Munsit: the network takes time
     if spent > SLOW_TRANSCRIPTION_SECONDS + SLOW_PER_SECOND * seconds and not cloud:
         log.warning(
             "Slow transcription (%.2fs for %.1fs of speech): the speech model may have been "

@@ -1,6 +1,7 @@
 """Munsit (CNTXT AI's cloud) hears Arabic beside the speech model on this computer."""
 
 import threading
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -178,6 +179,17 @@ def app(tmp_path, **settings) -> Config:
     for name in PARAKEET_FILES:
         (folder / name).write_bytes(b"data")
     return Config(app_dir=tmp_path, **settings)
+
+
+def test_talk_in_the_room_never_goes_to_munsit(tmp_path):
+    """Listened to for a wake-up call's answer: it may be anybody's."""
+    asked = []
+    cloud = SimpleNamespace(start=asked.append, result=lambda f: "")
+    transcriber = parakeet(tmp_path, cloud)
+    transcriber.transcribe(b"\1\0" * 16000, here=True)
+    assert not asked
+    transcriber.transcribe(b"\1\0" * 16000)
+    assert len(asked) == 1
 
 
 def test_with_munsit_english_keeps_parakeet_and_arabic_goes_to_the_cloud(tmp_path):

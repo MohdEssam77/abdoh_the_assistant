@@ -5780,6 +5780,7 @@ class Daemon:
                 on_speech=self._on_speech,
                 fast_speech=lambda: self._control_mode_on() or self._for_call,
                 on_speech_end=self._on_control_speech_end,
+                only_here=lambda: self._for_call,
             )
         except MicrophoneError:
             raise

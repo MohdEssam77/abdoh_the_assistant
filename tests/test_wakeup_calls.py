@@ -356,6 +356,22 @@ def test_it_listens_until_youre_up(world):
     assert not world.daemon.keeps_listening()
 
 
+def test_what_the_room_says_stays_on_this_computer(world, monkeypatch):
+    """With Munsit (Arabic in the cloud) on: only the moments after a call spoke may use it."""
+    how, hear = [], FakeTranscriber.transcribe
+    monkeypatch.setattr(FakeTranscriber, "arabic", "Munsit", raising=False)
+
+    def transcribe(self, audio, here=False):
+        how.append(here)
+        return hear(self, audio)
+
+    monkeypatch.setattr(FakeTranscriber, "transcribe", transcribe)
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    room(world, "talk at breakfast")
+    assert how == [True]
+
+
 def test_it_listens_while_paused_and_after_a_snooze_no_more(world):
     world.daemon.paused = True  # "stop listening", last night
     world.store.add(at=SEVEN)

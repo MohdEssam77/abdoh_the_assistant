@@ -759,8 +759,9 @@ class Transcriber:
     def _warm(self, model, samples: np.ndarray) -> None:
         self._recognize(model, samples)
 
-    def transcribe(self, audio: bytes) -> str:
-        """Transcribe 16 kHz mono int16 audio to text."""
+    def transcribe(self, audio: bytes, here: bool = False) -> str:
+        """Transcribe 16 kHz mono int16 audio to text. `here`: only with the model on this
+        computer, never Munsit's cloud (talk in the room that isn't for Abdoh)."""
         if not audio:
             return ""
         samples = level(to_float(audio))
@@ -768,7 +769,7 @@ class Transcriber:
             if self._model is None:
                 self._model = self._load()
             text = self._recognize(self._model, samples).strip()
-        arabic = self.arabic
+        arabic = None if here else self.arabic
         if arabic is not None and not clearly_non_arabic(text):
             asked = arabic.start(audio)
             if asked is not None:
