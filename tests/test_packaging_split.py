@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import re
 from pathlib import Path
@@ -199,3 +200,60 @@ def test_release_workflow_builds_checks_and_publishes_both_installers():
     files = publish["with"]["files"].split()
     assert "dist/Abdoh-Setup.exe" in files
     assert "dist/Codoh-Setup.exe" in files
+
+
+# ----- the installed apps have every module -----
+
+
+def _modules() -> dict[str, Path]:
+    found = {}
+    for path in (ROOT / "src").rglob("*.py"):
+        parts = path.relative_to(ROOT / "src").with_suffix("").parts
+        found[".".join(parts[:-1] if parts[-1] == "__init__" else parts)] = path
+    return found
+
+
+def _reached(script: str, modules: dict[str, Path]) -> set[str]:
+    """What PyInstaller finds from a start script: the imports written out in the code, also
+    those inside functions. One made from a string (import_module(f"...")) isn't among them."""
+    seen: set[str] = set()
+    todo = [("", ROOT / "scripts" / script)]
+    while todo:
+        name, path = todo.pop()
+        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    above = package.split(".")[: len(package.split(".")) - node.level + 1]
+                    base = ".".join([*above, *([base] if base else [])])
+                names = [base, *(f"{base}.{a.name}" for a in node.names)]
+            else:
+                continue
+            for wanted in names:
+                parts = wanted.split(".")
+                for n in range(1, len(parts) + 1):  # the packages above it are loaded too
+                    module = ".".join(parts[:n])
+                    if module in modules and module not in seen:
+                        seen.add(module)
+                        todo.append((module, modules[module]))
+    return seen
+
+
+@pytest.mark.parametrize("app", ["abdoh", "codoh"])
+def test_the_installed_app_has_every_module(app):
+    """v0.25.0 came without whatsapp_web and telegram_web: they were imported by a name made
+    from a string, so Link only said "Something went wrong"."""
+    modules = _modules()
+    reached = _reached(f"{app}_app.py", modules)
+    own = {
+        name
+        for name, path in modules.items()
+        if name.split(".")[0] == app
+        and not name.endswith("__main__")
+        and "Compatibility shim" not in path.read_text(encoding="utf-8")  # moved: only tests use it
+    }
+    assert len(reached) > 50
+    assert own - reached == set()
