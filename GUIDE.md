@@ -1605,7 +1605,7 @@ teacher, Math teacher, Programming teacher). Each role has:
 - **Instructions**: how Abdoh acts ("You are my German teacher. I'm a beginner. Speak German
   slowly and simply…"). Claude follows them in everything it says while the role is on, and can
   still look at your screen ("act as my math teacher… look at this problem").
-- **Voice**: slower, normal or faster than your usual speed. German sentences get the German voice.
+- **Voice**: slower, normal or faster than your usual speed. German sentences get the German voice, a longer English text the English one, whichever you spoke last.
 - **Answers**: short as usual, longer (up to 5 sentences) or long (up to 10), for explanations.
 - **Board**: the role can show what's better seen than heard (code, worked math steps, tables,
   word lists) on the **board** at the top of the Act as page, and Abdoh's window comes up when

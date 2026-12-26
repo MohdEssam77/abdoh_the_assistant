@@ -12,7 +12,7 @@ import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 
-from abdoh_core.audio.stt import GERMAN_WORDS, looks_german
+from abdoh_core.audio.stt import GERMAN_WORDS, looks_english, looks_german
 
 log = logging.getLogger(__name__)
 
@@ -188,13 +188,14 @@ def voice_language(attribute: str) -> str:
 def text_language(text: str, hint: str = "") -> str:
     """The language to read `text` in: its writing system decides when it can (Arabic letters
     are never read by an English voice). For Latin letters, `hint` (the language you spoke)
-    unless that's English (or unknown) and the sentence itself is German. Otherwise English."""
+    unless the text is surely English, or `hint` is English (or unknown) and the text is German.
+    Otherwise English."""
     letters = [ord(c) for c in text if c.isalpha()]
     if letters:
         for first, last, languages in _SCRIPTS:
             if sum(first <= c <= last for c in letters) >= max(1, len(letters) * 0.3):
                 return hint if hint in languages else languages[0]
-    if hint in LATIN and hint != "en":
+    if hint in LATIN and hint != "en" and not looks_english(text):
         return hint
     return "de" if looks_german(text) else "en"
 
