@@ -17,6 +17,8 @@ const PAGE = [
   "mentions.js",
   "replies.js",
   "prompts.js",
+  "chatsearch.js",
+  "find.js",
   "graph.js",
   "logos.js",
   "themes.js",

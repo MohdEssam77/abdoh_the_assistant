@@ -360,7 +360,9 @@ window.PhoneCodoh = (() => {
       back: () => { drawHome(); homeLoop(); },
       gone: () => { P.homeGen++; },
     };
-    search.addEventListener("input", () => drawHome());
+    P.look = window.CodohChatSearch.make({ show: drawFound, machines: () => machines().filter((m) => m.online && m.search).map((m) => m.id),
+      ask: (typed, before, machine) => call("GET", `/api/codoh/search?${q({ q: typed, before: before || "", machine })}`) });
+    search.addEventListener("input", () => { P.look.type(search.value); drawHome(); });
     pullToRefresh(list, async () => { P.pulse = ""; await loadHome(); });
     view.search = search;
     return view;
@@ -417,7 +419,8 @@ window.PhoneCodoh = (() => {
       for (const c of working) nodes.push(chatRow(c, live.get(c.id)));
     }
     const folders = h.folders || [];
-    nodes.push(el("h4", { class: "pc-section" }, "Projects"));
+    if (words.length && !chats.length) nodes.push(empty("No titles match."));
+    else nodes.push(el("h4", { class: "pc-section" }, "Projects"));
     if (!folders.length) nodes.push(empty("Open a project in Codoh on your computer first; then its chats show here."));
     const shut = store.get("shut", {});
     for (const f of folders) {
@@ -436,8 +439,23 @@ window.PhoneCodoh = (() => {
         nodes.push(el("button", { class: "pc-new-in", type: "button", onclick: () => newChatSheet(f.path) }, icon("plus"), `New chat in ${f.name}`));
       }
     }
-    list.replaceChildren(...nodes);
+    list.replaceChildren(...nodes, el("div", { id: "pc-found" }));
+    drawFound();
     for (const f of folders) folderGit(f.path);
+  }
+
+  /* What was searched for, in the messages of every chat (ABDOH_EPIC_27.md). */
+  function drawFound() {
+    const box = document.getElementById("pc-found"), look = P.look;
+    if (!box || !look) return;
+    box.replaceChildren(...(!look.on() ? [] : [
+      el("h4", { class: "pc-section" }, look.busy ? "In the messages…" : "In the messages"),
+      ...look.chats.map((c) => el("div", { class: "pc-found" },
+        el("div", { class: "pc-found-title" }, el("b", {}, c.title || "New chat"), c.archived ? el("small", {}, "Archived") : null, el("small", {}, short(c.folder))),
+        ...c.hits.map((hit) => el("button", { class: "pc-found-hit", type: "button", onclick: () => openChat(c.chat, hit.item) }, hit.kind === "user" ? el("b", {}, "You: ") : null, ...Find.mark(hit.text, look.typed))))),
+      !look.busy && !look.chats.length ? el("p", { class: "pc-empty small" }, "Nothing in the messages.") : null,
+      !look.busy && look.older() ? el("button", { class: "pc-b", type: "button", onclick: () => { look.more(); drawFound(); } }, "Search older ones") : null,
+    ].filter(Boolean)));
   }
 
   const gitCache = new Map();

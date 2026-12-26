@@ -222,6 +222,17 @@ export function useTheme() {
       const text = String(body.text || "");
       return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };
     }
+    if (p === "/api/codoh/search") {
+      const words = arg("q").toLowerCase().split(/\s+/).filter(Boolean), found = [];
+      if (!arg("machine")) {
+        for (const c of CHATS.filter((x) => !x.on)) {
+          const items = (chats.get(c.id) || chatOf(c.id)).items;
+          const hits = items.filter((i) => ["user", "assistant"].includes(i.kind) && words.every((w) => String(i.text).toLowerCase().includes(w))).slice(0, 3).map((i) => ({ item: i.id, kind: i.kind, text: i.text.slice(0, 170) }));
+          if (hits.length) found.push({ chat: c.id, title: c.title, folder: c.folder, agent: c.agent, updated: c.updated, hits });
+        }
+      }
+      return { ok: true, chats: found, older: 0 };
+    }
     if (p === "/api/codoh/prompts") return { ok: true, prompts: prompts.map((x) => ({ ...x })) };
     if (p === "/api/codoh/prompt") {
       if (body.delete) { prompts = prompts.filter((x) => x.id !== body.delete); return { ok: true, prompts, undo: "" }; }

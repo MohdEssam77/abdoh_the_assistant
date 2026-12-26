@@ -945,7 +945,62 @@ async def check_defaults(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
+async def check_search(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Words inside every chat: in the list, in Ctrl+K, from one to its message; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Search in chats: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-2", found, "Codoh")
+        box = page.get_by_label("Search chats")
+        await box.fill("no")
+        await page.wait_for_timeout(300)
+        if await page.locator(".cx-found-head").count():
+            wrong("two letters are searched for already")
+        await box.fill("temperature spread")
+        hit = page.locator(".cx-found-hit").first
+        await hit.wait_for()
+        if "No titles match." not in await page.locator(".cx-projects").inner_text():
+            wrong("no word about the titles")
+        await hit.click()
+        bar = page.locator(".cx-find-input")
+        await bar.wait_for()
+        if await bar.input_value() != "temperature spread":
+            wrong(f"Ctrl+F's bar has {await bar.input_value()!r}")
+        marks = "[...(CSS.highlights.get('cx-find-now') || [])].map(String).join()"
+        if (await page.evaluate(marks)).lower() not in ("spread", "temperature"):
+            wrong(f"what's marked in the message is {await page.evaluate(marks)!r}")
+        if await page.get_by_label("Search chats").input_value() != "temperature spread":
+            wrong("the search is gone after opening a message")
+        await box.press("Escape")
+        await hit.wait_for(state="detached")
+        await box.fill("nothing like this anywhere")
+        await page.get_by_text("Nothing in the messages.").wait_for()
+        await box.fill("")
+        await page.keyboard.press("Control+k")
+        await page.locator(".cx-palette-box").fill("hourly data")
+        message = page.get_by_text("Message", exact=True)
+        row = page.locator("[role=option]", has=message).first
+        await row.wait_for()
+        await row.click()
+        words = "document.querySelector('.cx-find-input')?.value === 'hourly data'"
+        await page.wait_for_function(words)  # Ctrl+K's message opens with its words
+        await context.close()
+
+        context, page = await fresh(
+            browser, f"{at['codoh_phone']}?demo", found, "Phone", (390, 844)
+        )
+        await page.get_by_label("Search chats").fill("regression test")
+        await page.locator(".pc-found-hit").first.click()
+        await page.locator("#pc-input").wait_for()
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_search,
     check_defaults,
     check_prompts,
     check_lists,

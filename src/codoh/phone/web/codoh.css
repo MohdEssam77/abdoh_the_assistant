@@ -670,6 +670,13 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-place > span:not(.pc-i) { flex: 1; min-width: 0; }
 .pc-place .pc-i { flex: none; width: 18px; height: 18px; color: var(--accent-text); }
 .pc-move p { margin: 0 0 10px; line-height: 1.45; }
+.pc-found { margin: 0 0 12px; }
+.pc-found-title { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; }
+.pc-found-title b { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-found-title small { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.pc-found-title small:last-child { margin-left: auto; }
+.pc-found-hit { display: block; width: 100%; padding: 10px 12px; margin: 0 0 6px; border: 0; border-radius: 12px; background: var(--field); color: var(--text); font: inherit; font-size: 14px; line-height: 1.4; text-align: left; overflow-wrap: anywhere; }
+.pc-found-hit mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 3px; }
 .pc-fill { display: grid; gap: 12px; }
 .pc-fill label:not(.pc-tick) { display: grid; gap: 5px; }
 .pc-fill label > span:first-child { font-size: 13.5px; color: var(--muted); }
