@@ -191,7 +191,7 @@ export function useTheme() {
       if (!c) return { ok: false, error: "That chat is gone." };
       const d = chatOf(c.id);
       const since = Number(arg("since") || 0);
-      return { ok: true, chat: c, rev: d.rev, running: d.running, status: d.status, seconds: (Date.now() - d.started) / 1000, queue_items: d.queue, paused: d.paused, items: d.items.filter((i) => i.rev > since) };
+      return { ok: true, chat: c, rev: d.rev, running: d.running, status: d.status, seconds: (Date.now() - d.started) / 1000, queue_items: d.queue, paused: d.paused, later: d.later || [], items: d.items.filter((i) => i.rev > since) };
     }
     if (p === "/api/codoh/pin") {
       const it = body.id ? CHATS.find((c) => c.id === body.id) : null;
@@ -311,6 +311,20 @@ export function useTheme() {
       const row = CHATS.find((c) => c.id === body.id);
       if (row) row.waiting = false;
       return { ok: true };
+    }
+    if (p === "/api/codoh/later") {
+      if (method === "GET") return { ok: true, reset: 0 };
+      const d = chatOf(body.id), row = CHATS.find((c) => c.id === body.id);
+      let undo = "";
+      if (!body.entry) d.later = [...(d.later || []), { id: `l${Date.now()}`, at: body.at, text: body.text, files: body.attachments.length, sleeps: true }];
+      else if (body.op === "now" || body.op === "drop") {
+        const m = d.later.find((x) => x.id === body.entry);
+        d.later = d.later.filter((x) => x !== m);
+        if (body.op === "drop") undo = "demo"; else change(body.id, { id: `u${d.rev + 1}`, kind: "user", text: m.text });
+      } else d.later = d.later.map((x) => (x.id === body.entry ? { ...x, [body.op]: body.value } : x));
+      row.later_at = Math.min(...d.later.map((x) => x.at), 1e12) % 1e12;
+      pulse += 1;
+      return { ok: true, undo };
     }
     if (p === "/api/codoh/send") {
       const d = chatOf(body.id);

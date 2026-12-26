@@ -1087,6 +1087,81 @@ async def check_search_places(browser, gate: asyncio.Semaphore, at: dict[str, st
     return found
 
 
+async def check_later(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A message for later: chosen on the send button, changed, dropped, missed; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Send later: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-1&late"
+        context, page = await fresh(browser, address, found, "Codoh")
+        box, send = page.locator("#cx-input"), page.locator("#cx-send")
+        await box.fill("Then run the long tests")
+        await send.click(button="right")
+        await page.get_by_role("menuitem", name="Tonight at 2 AM").click()
+        waits = page.locator(".cx-later-item", has_text="Goes")
+        await waits.wait_for()
+        if "2 AM" not in await waits.inner_text() or await box.input_value():
+            wrong(f"after choosing: {await waits.inner_text()!r}, {await box.input_value()!r}")
+        await page.locator(
+            ".cx-chat-row.active .cx-goes-on, .cx-chat-row .cx-goes-on"
+        ).first.wait_for()
+        await waits.get_by_text("Wake it up for this").click()
+        await page.wait_for_function(
+            "document.querySelectorAll('.cx-later-tick input')[0].checked === true"
+        )
+
+        await waits.get_by_role("button", name="Change").click()
+        form = page.locator(".modal")
+        await form.get_by_label("The message").fill("Run every test")
+        await form.get_by_label("When").fill("2031-03-04T09:30")
+        await form.get_by_role("button", name="Save").click()
+        await page.locator(".cx-later-item", has_text="Goes on Mar 4 at 9:30 AM").wait_for()
+        if "Run every test" not in await waits.inner_text():
+            wrong(f"the words weren't changed: {await waits.inner_text()!r}")
+        await waits.get_by_role("button", name="Don't send it").click()
+        await waits.wait_for(state="detached")
+        await page.locator(".toast", has_text="won't be sent").get_by_role("button").click()
+        await waits.wait_for()
+
+        missed = page.locator(".cx-later-item.missed")
+        if "Send it now?" not in await missed.inner_text():
+            wrong("one that was missed doesn't ask")
+        await missed.get_by_role("button", name="Send now").click()
+        await missed.wait_for(state="detached")
+
+        # Holding the button is the same as a right-click, and doesn't send.
+        await box.fill("One more")
+        await send.hover()
+        await page.mouse.down()
+        await page.get_by_role("menuitem", name="In an hour").wait_for()
+        await page.mouse.up()
+        if await box.input_value() != "One more":
+            wrong("holding the send button sent it")
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.locator("#pc-input").fill("Then the long tests")
+        await page.locator("#pc-send").hover()
+        await page.mouse.down()
+        choice = page.locator(".pc-choice", has_text="Tonight at 2 AM")
+        await choice.wait_for()
+        await page.mouse.up()
+        await choice.click()
+        waits = page.locator(".pc-later")
+        await waits.wait_for()
+        if "Goes" not in await waits.inner_text() or await page.locator("#pc-input").input_value():
+            wrong(f"on the phone: {await waits.inner_text()!r}")
+        await waits.get_by_role("button", name="Options").click()
+        await page.locator(".pc-choice", has_text="Don't send it").click()
+        await waits.wait_for(state="detached")
+        await context.close()
+    return found
+
+
 async def check_archive(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A chat into the archive and back: by Undo, from the list, with a message; the phone."""
     found: list[str] = []
@@ -1175,6 +1250,7 @@ async def check_needs_you(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
 
 
 CHECKS = [
+    check_later,
     check_needs_you,
     check_archive,
     check_search_places,

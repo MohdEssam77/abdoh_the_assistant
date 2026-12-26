@@ -44,8 +44,8 @@ PORT_TAKEN = (
 )
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-SHARED = ("markdown.js", "mentions.js", "replies.js", "prompts.js", "chatsearch.js", "find.js",
-          "graph.js", "logos.js", "themes.js", "spending.js", "kept_page.js", "back.js",
+SHARED = ("markdown.js", "mentions.js", "replies.js", "prompts.js", "chatsearch.js", "later.js",
+          "find.js", "graph.js", "logos.js", "themes.js", "spending.js", "kept_page.js", "back.js",
           "arrange.js")  # fmt: skip
 
 NOT_PAIRED = "This phone isn't paired with Codoh. Scan the code in Settings → Phone App again."

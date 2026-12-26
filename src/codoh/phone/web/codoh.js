@@ -482,7 +482,7 @@ window.PhoneCodoh = (() => {
     const state = c.waiting ? "needs" : c.running ? "running" : c.unread ? "done" : "";
     const unsent = !state && !goesOnAt(c) && P.unsent.has(c.id);
     const line = c.moved ? `Moved to ${c.moved}` : c.offline ? `${c.on} can't be reached` : live && live.status ? [`${c.on ? `${c.on} · ` : ""}${live.status} · `, ticking(live.began)]
-      : goesOnAt(c) ? `Goes on ${goesOnAt(c)}, when the limit resets` : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
+      : goesOnAt(c) ? `Goes on ${goesOnAt(c)}, when the limit resets` : c.later_at && !state ? `A message goes ${CodohLater.said(c.later_at)}` : `${agentName(c.agent)}${c.model ? ` · ${modelName(c)}` : ""}`;
     const row = el("div", { class: "pc-swipe" },
       el("div", { class: "pc-swipe-actions" },
         el("button", { class: "pc-sw rename", type: "button", onclick: () => renameChat(c) }, "Rename"),
@@ -491,7 +491,7 @@ window.PhoneCodoh = (() => {
         onclick: () => (c.offline ? toast(`${c.on} can't be reached. Is it on, with Codoh open?`) : openChat(c.id)) },
         logo({ agent: c.agent, account: c.account, model: c.model }),
         el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.pinned ? icon("pin", "pc-pinned") : null, c.title),
-          el("small", { class: goesOnAt(c) ? "pc-goes-on" : null }, line)),
+          el("small", { class: goesOnAt(c) || (c.later_at && !state) ? "pc-goes-on" : null }, line)),
         el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null,
           el("small", { class: state === "done" ? "pc-chat-done" : unsent ? "pc-chat-draft" : null }, state === "done" ? "Done" : unsent ? "Draft" : ago(c.updated)))));
     swipeRow(row);
@@ -1385,6 +1385,7 @@ window.PhoneCodoh = (() => {
       P.mark = data.mark || "";
       P.queue = data.queue_items || (data.queued || []).map((t) => ({ id: "", text: t }));
       P.paused = Boolean(data.paused);
+      drawLater(data.later || []);
     }
     let added = 0;
     for (const item of data.items || []) {
@@ -1848,6 +1849,7 @@ window.PhoneCodoh = (() => {
     const footer = el("footer", { class: "pc-composer" },
       el("button", { class: "pc-reply-sel", id: "pc-reply-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("quote"), "Reply"),
       el("div", { class: "pc-place", id: "pc-place", role: "status", hidden: true }),
+      el("div", { class: "pc-queue", id: "pc-later", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-queue", hidden: true }),
       el("div", { class: "pc-mentions", id: "pc-mentions", hidden: true }),
       el("div", { class: "pc-routes", id: "pc-routes", hidden: true }),
@@ -1867,6 +1869,7 @@ window.PhoneCodoh = (() => {
             if (document.getElementById("pc-send").matches(".stop, .stop-there")) stop(); else sendTyped();
           } }, icon("send")))));
     P.mic.dataset.part = "mic";
+    holdFor(footer.querySelector("#pc-send"), laterSheet);
     arrangeRow(footer);
     return footer;
   }
@@ -2094,6 +2097,80 @@ window.PhoneCodoh = (() => {
   function queueWords(text) {
     const { quotes, words } = RP.brief(text);
     return el("span", {}, quotes ? el("i", { class: "pc-queue-quotes" }, icon("quote"), quotes > 1 ? String(quotes) : null) : null, words || text);
+  }
+
+  /* ---------- messages for later (ABDOH_EPIC_27.md) ---------- */
+
+  /* Holding a button: `run`, and no tap then. */
+  function holdFor(button, run) {
+    let timer = 0, held = false;
+    const off = () => clearTimeout(timer);
+    button.addEventListener("pointerdown", () => { held = false; off(); timer = setTimeout(() => { held = true; run(); }, 500); });
+    for (const over of ["pointerup", "pointerleave", "pointercancel"]) button.addEventListener(over, off);
+    button.addEventListener("click", (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    button.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  async function laterSheet() {
+    const chatId = P.chatId;
+    if (!P.reply || (!typedWords() && !P.attachments.length)) return;
+    const got = await tryCall("GET", `/api/codoh/later?${q({ id: chatId })}`);
+    if (!got || !got.ok || P.chatId !== chatId) return;
+    choose("Send later", [
+      ...CodohLater.times(got.reset || 0).map((t) => ({ label: t.label, line: t.line, icon: "clock", run: () => sendAt(t.at) })),
+      { label: "Pick a time…", icon: "file", run: async () => { const at = await askTime(Date.now() / 1000 + 3600); if (at) sendAt(at); } },
+    ]);
+  }
+
+  function askTime(at) {
+    return new Promise((done) => {
+      const time = el("input", { class: "pc-input", type: "datetime-local", value: CodohLater.field(at), min: CodohLater.field(Date.now() / 1000), "aria-label": "When" });
+      const s = sheet("Send it at", time, { gone: () => done(0), actions: [
+        el("button", { class: "pc-b", type: "button", onclick: () => s.shut() }, "Cancel"),
+        el("button", { class: "pc-b primary", type: "button", onclick: () => { done(CodohLater.read(time.value)); s.shut(); } }, "OK"),
+      ] });
+    });
+  }
+
+  async function sendAt(at) {
+    const chatId = P.chatId, text = P.reply.message().trim(), files = [...P.attachments];
+    if (!text && !files.length) return;
+    P.reply.clear();
+    P.attachments = [];
+    composerState();
+    keepDraft();
+    const r = await tryCall("POST", "/api/codoh/later", { id: chatId, text, at, attachments: files });
+    if (r && r.ok) { toast(`It goes ${CodohLater.said(at)}`); return; }
+    if (P.chatId !== chatId) { drafts.back(chatId, text, files); return; }
+    P.attachments = [...files, ...P.attachments].slice(0, RP.FILES);
+    P.reply.set(RP.before(text, P.reply.message()), false);
+    composerState();
+  }
+
+  function drawLater(list) {
+    const strip = document.getElementById("pc-later"), key = JSON.stringify(list);
+    if (!strip || strip.dataset.key === key) return;
+    strip.dataset.key = key;
+    strip.hidden = !list.length;
+    const id = P.chatId;
+    const act = async (m, op, value = null) => {
+      const r = await tryCall("POST", "/api/codoh/later", { id, entry: m.id, op, value });
+      if (r && r.ok && r.undo) backBar("It won't be sent", r.undo);
+    };
+    strip.replaceChildren(...list.map((m) => {
+      const words = queueWords(m.text || plural(m.files, "file"));
+      return el("div", { class: `pc-queued pc-later${m.missed ? " missed" : ""}` },
+        icon("clock"), el("span", {}, el("b", {}, m.why ? "It couldn't go." : m.missed ? CodohLater.wasFor(m.at) : `Goes ${CodohLater.said(m.at)}`), words, m.why ? el("small", {}, m.why) : null),
+        m.missed ? el("button", { class: "pc-b small primary", type: "button", onclick: () => act(m, "now") }, "Send now") : null,
+        el("button", { class: "pc-btn", type: "button", "aria-label": "Options", onclick: () => choose(m.missed ? "This one waits for you" : `Goes ${CodohLater.said(m.at)}`, [
+          m.missed ? null : { label: "Send now", icon: "up", run: () => act(m, "now") },
+          { label: "Another time", icon: "clock", run: async () => { const next = await askTime(Math.max(m.at, Date.now() / 1000 + (m.missed ? 3600 : 0))); if (next) act(m, "at", next); } },
+          { label: "Edit", icon: "file", run: async () => { const t = await ask("Edit the message", m.text, "", true); if (t && t !== m.text) act(m, "text", t); } },
+          !m.missed && (m.sleeps || m.wake) ? { label: "Wake the computer up for this", line: "It may sleep by then", icon: "sparkle", on: Boolean(m.wake), run: () => act(m, "wake", !m.wake) } : null,
+          !m.missed && P.chat && P.chat.mode === "ask" ? { label: "Let it change files by itself", line: "For this message; otherwise it may wait for your OK", icon: "check", on: Boolean(m.auto), run: () => act(m, "auto", !m.auto) } : null,
+          { label: "Don't send it", icon: "trash", danger: true, run: () => act(m, "drop") },
+        ].filter(Boolean)) }, icon("dots")));
+    }));
   }
 
   function drawQueue() {

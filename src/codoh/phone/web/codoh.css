@@ -487,6 +487,11 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-queued { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 14px; border-radius: 16px; background: var(--panel); font-size: 14px; }
 .pc-queued > small { color: var(--accent-text); font-weight: 700; min-width: 22px; }
 .pc-queued > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-later > .pc-i { flex: none; width: 17px; height: 17px; color: var(--muted); }
+.pc-later > span { display: grid; white-space: normal; padding: 3px 0; }
+.pc-later > span b { font-size: 13px; }
+.pc-later > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.pc-later.missed { background: var(--accent-soft); }
 .pc-mentions { display: flex; flex-direction: column; max-height: 36vh; overflow-y: auto; border-radius: 20px; background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--shadow); }
 .pc-mention { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; }
 .pc-mention span { font-weight: 600; font-size: 14.5px; }

@@ -1058,6 +1058,12 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - **The next chat that needs you**: **Ctrl+J** goes to the next chat that waits for you, then to the
   ones that finished since you looked. While others wait, "2 need you" is over the list (and in the
   top bar when the list is hidden); a click does the same. **Ctrl+N** starts a chat in this project.
+- **Send later**: hold or right-click the send button: in an hour, tonight, tomorrow morning, when
+  the limit resets, or a time you pick. **Goes at 2 AM** waits over the box, where you can send it
+  now, change it or drop it, and the chats list shows the time. If the computer sleeps by then, tick
+  **Wake it up for this**; if the chat asks before it changes files, let it go ahead for this message
+  only. A message whose time passed while Codoh was closed isn't sent by itself after an hour: it
+  asks. On the phone, hold the send button.
 - **Archive**: **Archive** in a chat's menu takes it out of the list (with Undo), so the list stays
   short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
   a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones

@@ -595,6 +595,7 @@ async function start() {
       ["replies.js", "CodohReplies"],
       ["prompts.js", "CodohPrompts"],
       ["chatsearch.js", "CodohChatSearch"],
+      ["later.js", "CodohLater"],
       ["graph.js", "GitGraph"],
       ["logos.js", "Logos"],
       ["themes.js", "CodohThemes"],
