@@ -607,8 +607,7 @@ async def check_describe(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             await box.press("Enter")
             await page.locator(".describe-note.bad", has_text="step by step").wait_for()
             await box.fill("something")
-            await go.click()
-            await go.click()  # Cancel
+            await go.evaluate("(b) => { b.click(); b.click(); }")  # and at once: Cancel
             await page.wait_for_timeout(700)
             if await page.locator("[aria-label=Name]").input_value():
                 found.append(f"Describe a {kind}: Cancel doesn't stop it")
@@ -1318,7 +1317,92 @@ async def check_needs_you(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return found
 
 
+async def check_copies(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A chat in its own copy: started, offered, brought into the project and taken out again,
+    sorted out, thrown away; the list in the settings."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Own copy: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-copy"
+        context, page = await fresh(browser, f"{address}&copy=ready", found, "Codoh")
+        card = page.locator(".cx-copy:visible")
+        await card.get_by_role("button", name="Bring into my project").click()
+        toast = page.locator(".toast", has_text="6 files are in your project now")
+        await card.get_by_text("in your project now").wait_for()
+        await toast.get_by_role("button", name="Undo").click()
+        await card.get_by_text("is ready").wait_for()
+        if await card.count() != 1:
+            wrong(f"{await card.count()} cards after Undo")
+        await card.get_by_role("button", name="Throw away").click()
+        asked = page.locator(".modal", has_text="6 files changed")
+        await asked.get_by_role("button", name="Throw away").click()
+        await card.wait_for(state="detached")
+        await page.get_by_text("Its own copy is gone.").wait_for()
+
+        await page.goto(f"{address}&copy=meets")
+        await page.locator(".cx-copy", has_text="You changed the same places").wait_for()
+        await card.get_by_role("button", name="Let the chat sort it out").click()
+        await page.locator("#cx-thread", has_text="Please sort these out").wait_for()
+
+        await page.goto(f"{address}&copy=files")
+        bar = page.locator("#cx-copy")
+        await bar.get_by_role("button", name="Copy them too").click()
+        await bar.get_by_text("Packages aren't installed").wait_for()
+        await bar.get_by_role("button", name="Not needed").click()
+        await bar.wait_for(state="hidden")
+
+        await page.evaluate("openSettings('general')")
+        copies = page.locator("#set-copies")
+        await copies.get_by_text("48 MB").wait_for()
+        await copies.get_by_role("button", name="copy of “Dark mode”").click()
+        await (
+            page.locator(".modal", has_text="can't be undone")
+            .get_by_role("button", name="Throw away")
+            .click()
+        )
+        await copies.get_by_text("48 MB").wait_for(state="detached")
+        await copies.get_by_text("312 MB").wait_for()
+        await context.close()
+    return found
+
+
+async def check_copy_phone(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The same on the phone: the card, the menu, a new chat, and going on in a copy."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Own copy on the phone: {what}")
+
+    async with gate:
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, f"{address}&copy", found, "Phone", (390, 844))
+        await page.get_by_role("button", name="Copy them too").click()
+        await page.locator("#pc-copy").wait_for(state="hidden")
+        card = page.locator(".pc-cloud", has_text="file")
+        await card.get_by_role("button", name="Bring into my project").click()
+        await card.get_by_role("button", name="Undo").click()
+        await card.get_by_role("button", name="Throw away").click()
+        await page.locator(".pc-choice", has_text="Throw it away").click()
+        await card.wait_for(state="detached")
+
+        await page.goto(address)
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Go on in its own copy").click()
+        await page.locator("#pc-chat-title", has_text="(fork)").wait_for()
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Bring its work").click()
+        if not await page.locator(".pc-choice", has_text="Bring into my project").count():
+            wrong("its menu can't bring the work in")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_copies,
+    check_copy_phone,
     check_save,
     check_mute,
     check_later,

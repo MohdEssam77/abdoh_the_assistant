@@ -10,6 +10,8 @@
 
   const idOf = (value) => (MARK.exec(String(value || "")) || ["", ""])[1];
   const plain = (value) => String(value || "").replace(MARK, "");
+  /* The project a chat belongs to; its `folder` is where it works: the same, or its own copy. */
+  const projectOf = (chat) => (chat && (chat.project || chat.folder)) || "";
   const one = (id) => M.machines.find((m) => m.id === id);
   const nameOf = (id) => (id ? (one(id) || {}).name || "Your other computer" : "this computer");
 
@@ -233,7 +235,7 @@
   }
 
   window.CodohMachines = {
-    known, idOf, plain, nameOf, can, words, jobOf, ask, places, settings, follow,
+    known, idOf, plain, projectOf, nameOf, can, words, jobOf, ask, places, settings, follow,
     name: () => M.me,
     any: () => M.machines.length > 0,
     offline: (id) => Boolean(id) && !(one(id) || {}).online,

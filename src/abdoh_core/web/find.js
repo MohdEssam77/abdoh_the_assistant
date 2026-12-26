@@ -129,11 +129,12 @@ const Find = (() => {
   }
 
   /* What a settings page has: every name on it, with its card and what's said about it.
-     `words`: other names people use ({"Microphone": "mic headset"}). */
+     `words`: other names people use ({"Microphone": "mic headset"}). Lists of what's yours, not
+     settings (data-yours), aren't in it. */
   const named = (n) => [...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join("").trim() || n.textContent.trim();
   function rows(root, words = {}) {
     const seen = new Map();
-    return [...root.querySelectorAll("h2, h3, b, .field > label, .row > label")].map((node) => {
+    return [...root.querySelectorAll("h2, h3, b, .field > label, .row > label")].filter((node) => !node.closest("[data-yours]")).map((node) => {
       const title = named(node), box = node.closest(".card"), head = box && box.querySelector("h2, h3");
       const about = node.parentElement.querySelector(":scope > small") || (node === head && box.querySelector("small, .lead"));
       const line = [head && node !== head ? named(head) : "", about ? about.textContent.trim() : ""].filter(Boolean).join(" · ");

@@ -174,6 +174,7 @@
   const CM = window.CodohMachines;
   const away = () => (C.chat ? CM.idOf(C.chat.id) : "");  // the open chat's computer, "" for this one
   const chatFolder = () => CM.plain((C.chat || {}).folder);
+  const projectOf = CM.projectOf;  // where it belongs; `folder` is where it works
   const short = (path) => CM.plain(path).replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -890,6 +891,12 @@
             named ? el("div", { class: "cx-ai-by" }, el("b", {}, by.model ? modelName(by) : agentName(by.agent)),
               el("small", {}, paidBy(by, !by.model))) : null,
             el("div", { class: "cx-ai-body" }, markdown(item.text))));
+      }
+      case "copy": {  // what's new in the chat's own copy (copy.js)
+        if (item.state === "old") return el("div", { class: "cx-msg-hidden", hidden: true });
+        const node = el("div", { class: "cx-copy" }), id = C.chatId;
+        withCopies(() => { if (C.chatId === id) OwnCopy.card(node, item, id, C.chat.title, (C.copy || {}).open); });
+        return node;
       }
       case "changes":  // what a reply changed (story 309)
         return el("div", { class: "cx-reply-changes" }, el("button", { class: "cx-reply-changes-btn", type: "button", title: "What this reply changed",
@@ -1941,8 +1948,9 @@
     for (const chat of state.chats) {
       if (chat.kind === "theme") continue;  // a theme's chat opens from Settings → Themes
       if (filter && !String(chat.title).toLowerCase().includes(filter)) continue;
-      if (!byFolder.has(chat.folder)) byFolder.set(chat.folder, { folder: { path: chat.folder, name: chat.folder.split(/[\\/]/).pop(), exists: true }, chats: [] });
-      byFolder.get(chat.folder).chats.push(chat);
+      const home = projectOf(chat);
+      if (!byFolder.has(home)) byFolder.set(home, { folder: { path: home, name: home.split(/[\\/]/).pop(), exists: true }, chats: [] });
+      byFolder.get(home).chats.push(chat);
     }
     const all = [...byFolder.values()];
     const pinned = pins("chats");
@@ -2220,7 +2228,7 @@
   /* A project goes from Codoh with its chats (story 233): it says how many, and that the
      files stay. */
   function removeProject(folder) {
-    const chats = ((C.state || {}).chats || []).filter((c) => c.folder === folder.path);
+    const chats = ((C.state || {}).chats || []).filter((c) => projectOf(c) === folder.path);
     const running = chats.filter((c) => c.running).length, all = chats.length + archivedIn(folder.path);
     const lines = [];
     if (all) lines.push(el("p", {}, `Its ${plural(all, "chat")}${all > chats.length ? ` (${all - chats.length} archived)` : ""} ${all === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
@@ -2234,7 +2242,7 @@
           const result = await call("codoh_remove_project", folder.path);
           dialog.close();
           if (!result || !result.ok) { toast((result && result.error) || "Couldn't remove it.", true); return; }
-          if (C.chat && C.chat.folder === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+          if (C.chat && projectOf(C.chat) === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
           await refreshState();
           render();
           const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
@@ -2279,7 +2287,7 @@
         el("div", { class: "cx-recent-grid" }, state.folders.slice(0, 6).map((f) => el("button", {
           class: "cx-recent-card", type: "button", disabled: f.exists === false || CM.offline(CM.idOf(f.path)), onclick: () => newChat(f.path),
         }, icon(CM.idOf(f.path) ? "monitor" : "folder"), el("b", {}, f.name), el("small", {}, CM.idOf(f.path) ? `On ${CM.nameOf(CM.idOf(f.path))}` : short(f.path)),
-        el("span", { class: "cx-recent-count" }, plural((state.chats || []).filter((c) => c.folder === f.path).length, "chat")))))) : null,
+        el("span", { class: "cx-recent-count" }, plural((state.chats || []).filter((c) => projectOf(c) === f.path).length, "chat")))))) : null,
       el("div", { class: "cx-plans" }, order.map(plan)),
       state.limited_until ? el("p", { class: "cx-hero-note" }, `Claude's limit is used up ${state.limited_text || "for now"}: ${meanwhile}.`) : null);
   }
@@ -2320,6 +2328,43 @@
       changes: git ? { label: git.changed ? `${git.changed} changed` : "No changes", icon: "diff", run: () => toggleInspector("changes") } : null,
     };
     return Arrange.list("head", CL.HEAD.map(([n]) => n), undefined, { all: true }).filter((n) => away.has(n)).map((n) => lines[n]);
+  }
+
+  /* The page's part for copies (copy.js), loaded with the first chat that has one. At once when it's
+     there already. */
+  let copiesReady = false;
+  function withCopies(run) {
+    if (copiesReady) { run(); return; }
+    Promise.all([need("owncopy.js"), need("copy.js")]).then(() => {
+      if (!copiesReady) {
+        copiesReady = true;
+        OwnCopy.ready({ icon, undoToast, confirmBox, plusMinus, terminal: (id) => showRun(id),
+          changed: (id) => { if (C.chatId === id) poll(true); refreshState(); },
+          show: (it) => replyChanges({ files: it.files, checkpoint: it.view, title: `New in its copy: ${filesText(it.files)}` }) });
+      }
+      run();
+    });
+  }
+
+  /* The bar over the box: the copy is being made, or what it doesn't have. The chat may work in
+     another folder now. */
+  function copyBar(copy, folder) {
+    const before = JSON.stringify(C.copy || null);
+    C.copy = copy || null;
+    if (folder && C.chat.folder !== folder) {
+      C.treeCache.clear();
+      C.preview = null;
+      const head = $(".cx-head");
+      if (head) head.replaceWith(chatView()[0]);
+      folderGit(C.chat.folder);
+      if (C.changesOpen) refreshInspector();
+    }
+    const bar = $("#cx-copy"), id = C.chatId;
+    if (!bar || (before === JSON.stringify(C.copy) && bar.dataset.chat === id)) return;
+    bar.dataset.chat = id;
+    if (C.copy) withCopies(() => { if (C.chatId === id) OwnCopy.bar(bar, C.copy, id); });
+    else { bar.hidden = true; bar.replaceChildren(); }
+    if (before !== JSON.stringify(C.copy)) fillPills();
   }
 
   function drawGitChips(git) {
@@ -2367,7 +2412,7 @@
     const jump = el("button", { class: "cx-jump", id: "cx-jump", type: "button", hidden: true, title: "Go to the latest",
       "aria-label": "Scroll to the latest message", onclick: jumpToLatest }, icon("down"));
     return [head, scroll, el("div", { class: "cx-jump-row" }, jump), el("div", { class: "cx-term-dock", id: "cx-term-dock" }),
-      el("div", { class: "cx-later", id: "cx-later", hidden: true }), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), el("div", { class: "cx-place", id: "cx-place", hidden: true }), composer()];
+      el("div", { class: "cx-later", id: "cx-later", hidden: true }), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), el("div", { class: "cx-place", id: "cx-copy", hidden: true }), el("div", { class: "cx-place", id: "cx-place", hidden: true }), composer()];
   }
 
   /* Scrolled up: an arrow over the message box takes you to the latest; it shows a dot when
@@ -2805,7 +2850,7 @@
   /* ---------- the box's pills: drawn from the chat, and fitted to one row (story 291) ---------- */
 
   const MODE_SHORT = { ask: "Ask", auto_edit: "Edit", plan: "Plan", full: "Full" };
-  const WHERE_SHORT = { local: "Here", cloud: "Cloud", auto: "Auto" };
+  const WHERE_SHORT = { local: "Here", cloud: "Cloud", auto: "Auto", copy: "Copy" };
   const label = (full, short) => el("span", { class: "cx-pill-label" },
     el("span", { class: "full" }, full), short ? el("span", { class: "short" }, short) : null);
 
@@ -3243,7 +3288,7 @@
     const chats = (st.chats || []).map((c) => ({ kind: "chat", title: c.title || "New chat", line: [CM.idOf(c.id) && CM.nameOf(CM.idOf(c.id)), plain(c.last) || folderName(c.folder)].filter(Boolean).join(" · "), also: plain(c.last),
       when: c.updated || 0, run: () => openChat(c.id) }));
     const projects = (st.folders || []).map((f) => ({ kind: "project", title: f.name || folderName(f.path), line: CM.idOf(f.path) ? `${CM.nameOf(CM.idOf(f.path))}: ${CM.plain(f.path)}` : f.path, run: () => {
-      const latest = (st.chats || []).filter((c) => c.folder === f.path).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+      const latest = (st.chats || []).filter((c) => projectOf(c) === f.path).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
       if (latest) openChat(latest.id); else newChat(f.path);
     } }));
     const commands = [
@@ -3434,7 +3479,7 @@
   /* ---------- your saved prompts (ABDOH_EPIC_27.md) ---------- */
 
   const PR = window.CodohPrompts;
-  const promptsHere = () => PR.forFolder(C.prompts || [], C.chat && C.chat.folder);
+  const promptsHere = () => PR.forFolder(C.prompts || [], C.chat && projectOf(C.chat));
 
   /* The ones for this chat's project. Asked for each time the / menu opens: the phone may have
      saved one meanwhile. */
@@ -3471,7 +3516,7 @@
   }
 
   function promptForm(prompt, saved = () => {}) {
-    const here = C.chat && C.chat.folder, other = prompt.project && !PR.forFolder([prompt], here).length;
+    const here = C.chat && projectOf(C.chat), other = prompt.project && !PR.forFolder([prompt], here).length;
     const project = other ? prompt.project : here;
     const name = el("input", { type: "text", class: "cx-input-line", maxlength: "60", placeholder: "Review my changes", value: prompt.name || "" });
     const text = el("textarea", { class: "cx-input-line cx-prompt-text", rows: "7", placeholder: "Review {what} and look for bugs. Don't change anything yet." });
@@ -3657,7 +3702,7 @@
     const folder = C.chat && C.chat.folder;
     const list = el("div", { class: "cx-hist-files" }, el("p", { class: "cx-use-note" }, "Looking…"));
     const slot = el("div", { class: "cx-reply-diff" });
-    openModal({ title: item.files ? `This reply changed ${filesText(item.files)}` : "Maybe changed by this reply", body: el("div", { class: "cx-reply-view" }, list, slot), wide: true });
+    openModal({ title: item.title || (item.files ? `This reply changed ${filesText(item.files)}` : "Maybe changed by this reply"), body: el("div", { class: "cx-reply-view" }, list, slot), wide: true });
     const [r, whole] = await Promise.all([item.checkpoint, item.whole].map((ref) => ref && call("codoh_git", folder, "", "show", { ref })));
     if (!r || !r.ok) { list.replaceChildren(el("p", { class: "cx-use-note" }, (r && r.error) || "That checkpoint is gone.")); return; }
     const open = async (f, row) => {
@@ -4182,7 +4227,8 @@
     ["cloud", "In the cloud", "Goes on while your computer is off, on a copy of your work in a temporary GitHub branch", "cloud"],
     ["auto", "Let Codoh choose", "Long jobs go to the cloud like that, quick ones stay here", "sparkle"],
   ];
-  const whereOf = (chat) => WHERE.find((w) => w[0] === (chat.where || "local")) || WHERE[0];
+  const IN_COPY = ["copy", "In its own copy", "Its changes come into your project when you say so", "copy"];
+  const whereOf = (chat) => (C.copy && C.chat === chat ? IN_COPY : null) || WHERE.find((w) => w[0] === (chat.where || "local")) || WHERE[0];
 
   async function cloudSetup(agent) {
     const r = await call("codoh_cloud_setup", agent, C.chatId);
@@ -4201,16 +4247,71 @@
   async function whereSection() {
     const info = (await call("codoh_where", C.chatId)) || {};
     const on = away() ? CM.nameOf(away()) : "";
+    const mine = Boolean(C.copy), id = C.chatId;
     const options = WHERE.map(([value, label, line, ic]) => ({
-      label: on && value === "local" ? `On ${on}` : label, icon: ic, selected: (C.chat.where || "local") === value,
-      line: value === "cloud" && info.why_not ? info.why_not : on ? line.replace("Runs here, in your folder", "Runs there, in the folder there").replace("your computer is", `${on} is`).replace("stay here", `stay on ${on}`) : line,
-      disabled: value === "cloud" && !!info.why_not,
-      run: () => configure({ where: value }),
+      label: on && value === "local" ? `On ${on}` : label, icon: ic, selected: !mine && (C.chat.where || "local") === value,
+      line: mine && value === "local" ? "Throws the copy away; the chat goes on in your project"
+        : value !== "local" && info.why_not && (value === "cloud" || mine) ? info.why_not : on ? line.replace("Runs here, in your folder", "Runs there, in the folder there").replace("your computer is", `${on} is`).replace("stay here", `stay on ${on}`) : line,
+      disabled: (value === "cloud" && !!info.why_not) || (value === "auto" && mine),
+      run: () => (mine ? withCopies(() => OwnCopy.act(id, C.copy.state === "failed" ? "here" : "throw")) : configure({ where: value })),
     }));
+    if (!isThemeChat(C.chat)) options.splice(1, 0, copyOption(info, id));
     if (info.setup) options.push({ label: "Set up the cloud", icon: "external", line: info.setup, run: () => cloudSetup(info.agent) });
     const sections = [{ title: "Where it runs", options }];
+    if (mine && C.copy.state === "ready") {
+      const act = (action) => () => withCopies(() => OwnCopy.act(id, action));
+      sections.push({ title: "Its copy", options: [
+        { label: "Bring into my project", icon: "check", line: "What's new in it, not committed. You can undo it.", disabled: C.running, run: act("bring") },
+        { label: "Look at the changes", icon: "diff", run: act("look") },
+      ] });
+    }
     if (!isThemeChat(C.chat)) sections.push(CM.places(C.chat, (C.state || {}).folders || [], !C.items.size, startThere));
     return sections;
+  }
+
+  /* "Here, in its own copy": for a chat that has begun it's a fork, since an agent's session belongs
+     to its folder. */
+  function copyOption(info, id) {
+    const old = away() && !knows(id, "copy") ? `Update Codoh on ${CM.nameOf(away())} for this.` : "";
+    const cant = C.copy ? "" : old || info.copy_why_not || "";
+    if (C.copy || !C.items.size) {
+      return { label: "Here, in its own copy", icon: "copy", selected: Boolean(C.copy), disabled: Boolean(cant),
+        line: cant || "Other chats won't notice. Its changes come into your project when you say so.",
+        run: () => { if (!C.copy) withCopies(() => OwnCopy.start(id)); } };
+    }
+    return { label: "Go on in its own copy", icon: "copy", disabled: Boolean(cant), line: cant || "A fork of this chat works there; this one stays as it is.", run: forkToCopy };
+  }
+
+  /* What you typed goes along. */
+  async function forkToCopy() {
+    const typed = typedMessage(), files = [...C.attachments];
+    const res = await call("codoh_copy_fork", C.chatId, "");
+    if (!res || !res.ok) { toast((res && res.error) || "Couldn't fork the chat.", true); return; }
+    if (typed && !files.length && C.reply) { C.reply.clear(); keepDraft(); }
+    await refreshState();
+    await openChat(res.chat.id);
+    if (typed && !files.length && C.reply) C.reply.set(typed);
+  }
+
+  /* Another chat works in this project just now: this one could have its own copy. Offered once. */
+  const OFFERED = "abdoh.codoh.copyOffered";
+  const offered = () => { try { return JSON.parse(store(OFFERED) || "[]"); } catch (e) { return []; } };
+  function neighbour() {
+    const chat = C.chat;
+    if (!chat || C.copy || C.running || chat.where === "cloud" || isThemeChat(chat) || (away() && !knows(chat.id, "copy"))) return null;
+    const other = ((C.state || {}).chats || []).find((c) => c.running && c.id !== chat.id && c.folder === chat.folder && !(c.cloud_running));
+    return other && !offered().includes(chat.id) ? other : null;
+  }
+
+  async function copyHint(bar, other, still) {
+    const id = C.chatId, info = await call("codoh_where", id);
+    if (!still() || !info || info.copy_why_not || !bar.isConnected) return false;
+    store(OFFERED, JSON.stringify([...offered(), id].slice(-200)));
+    bar.replaceChildren(icon("copy"), el("span", {}, `“${other.title}” is working in this project too. Give this chat its own copy?`),
+      el("button", { class: "btn small", type: "button", onclick: () => { bar.hidden = true; if (C.items.size) forkToCopy(); else withCopies(() => OwnCopy.start(id)); } }, "Its own copy"),
+      el("button", { class: "cx-icon-btn", type: "button", title: "Not now", "aria-label": "Not now", onclick: () => { bar.hidden = true; } }, icon("x", "small")));
+    bar.hidden = false;
+    return true;
   }
 
   /* A chat with nothing in it yet: another one, in a project that's on the other computer already. */
@@ -4293,8 +4394,11 @@
     hintFor = asked;
     clearTimeout(hintTimer);
     bar.hidden = true;
-    if (text.trim().length < 12 || C.running || (C.chat && (C.chat.where || "local") !== "local")) return;
+    const other = text.trim().length > 2 && neighbour(), cloudy = !(text.trim().length < 12 || C.running || C.copy || (C.chat && (C.chat.where || "local") !== "local"));
+    if (!other && !cloudy) return;
     hintTimer = setTimeout(async () => {
+      if (other && await copyHint(bar, other, () => asked === hintFor)) return;
+      if (!cloudy || asked !== hintFor) return;
       const hint = await call("codoh_where_hint", C.chatId, text);
       if (asked !== hintFor || !hint || !hint.reason || !bar.isConnected) return;
       bar.replaceChildren(icon("cloud"), el("span", {}, hint.reason),
@@ -6808,7 +6912,7 @@
     const look = () => { warn.textContent = mode.value === "full" ? "Every new chat here then changes files and runs commands without asking." : ""; };
     mode.addEventListener("change", look);
     look();
-    const chat = C.chat && C.chat.folder === folder.path ? C.chat : null;
+    const chat = C.chat && projectOf(C.chat) === folder.path ? C.chat : null;
     const row = (label, node) => el("label", {}, el("span", {}, label), node);
     const save = async (chosen) => {
       const r = await call("codoh_project_defaults", folder.path, chosen);
@@ -6837,7 +6941,7 @@
 
   async function newChat(folder) {
     if (!folder) {
-      const chosen = C.chat ? C.chat.folder : ((C.state && C.state.folders[0]) || {}).path;
+      const chosen = C.chat ? projectOf(C.chat) : ((C.state && C.state.folders[0]) || {}).path;
       if (!chosen) { openFolder(); return; }
       folder = chosen;
     }
@@ -6880,6 +6984,7 @@
     C.nodes = new Map();
     C.queueTarget = null;
     C.sideOpen = false;
+    C.copy = null;
     const result = await call("codoh_chat", id, 0);
     if (C.opening !== opening) return;  // another chat was clicked while this one loaded
     C.opening = null;
@@ -7045,6 +7150,7 @@
     C.rev = result.rev;
     C.mark = result.mark || "";
     if ("context" in result) { C.context = result.context || null; drawContext(); }
+    const workedIn = C.chat && C.chat.folder;
     if (result.chat) {
       const renamed = C.chat && result.chat.title !== C.chat.title;
       const modeChanged = C.chat && result.chat.mode !== C.chat.mode;
@@ -7054,6 +7160,7 @@
       if (renamed) { showName(C.chat.title); refreshState(); }
       if (modeChanged || effortChanged || (modelChanged && !C.queueTarget)) fillPills();  // by voice or the phone
     }
+    copyBar(result.copy, workedIn);
     const paneState = new Map();
     for (const pane of thread.querySelectorAll(".cx-stage-board .cx-step")) {
       paneState.set(pane, {

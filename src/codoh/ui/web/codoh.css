@@ -1798,6 +1798,18 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-cloud-hint[hidden] { display: none; }
 .cx-cloud-hint > span:not(.cx-ico) { flex: 1; min-width: 0; }
 @media (max-width: 720px) { .cx-cloud { margin-left: 0; } }
+/* What's new in a chat's own copy (copy.js) */
+.cx-copy { margin-left: 40px; padding: 14px 16px; border: 1px solid transparent; border-radius: 18px; background: var(--panel); font-size: 13px; }
+.cx-copy.ready { border-color: var(--accent); }
+.cx-copy.needs { border-color: var(--warn); }
+.cx-copy-head { display: flex; align-items: center; gap: 8px; }
+.cx-copy-head b { min-width: 0; overflow-wrap: anywhere; }
+.cx-copy-head .cx-ico { flex: none; color: var(--accent-text); }
+.cx-copy.needs .cx-copy-head .cx-ico { color: var(--warn); }
+.cx-copy p { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.cx-copy-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.cx-place.bad > .cx-ico { color: var(--warn); }
+@media (max-width: 720px) { .cx-copy { margin-left: 0; } }
 @media (prefers-reduced-motion: reduce) { .cx-cloud.running .cx-cloud-head .cx-ico { animation: none; } }
 
 /* ----- how much of each plan is used: the ⋯ menu's Usage (story 293) ----- */

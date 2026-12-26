@@ -38,7 +38,7 @@ from abdoh_core.pty import COLUMNS, TerminalError, run_in_terminal
 from abdoh_core.screen import Screen
 from codoh.engine import agy_screen as agy
 from codoh.engine import gitops, questions
-from codoh.engine.gitops import GitFailed
+from codoh.engine.gitops import LAUNCH_FOLDER, GitFailed
 
 log = logging.getLogger(__name__)
 
@@ -61,11 +61,6 @@ FLAGS = {  # how a program says in its help that it can do this
     "codex": (["exec", "--help"], "--cloud"),
     "antigravity": (["--help"], "--remote-agent"),
 }
-# Never in the copy, also when .gitignore forgot them. One that git has stays as it was committed.
-SECRETS = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
-           "credentials.json", "secrets.json", ".npmrc", ".pypirc", ".netrc")  # fmt: skip
-
-LAUNCH_FOLDER = ".codoh-cloud-"
 POLL_SECONDS = 15.0
 SETTLE_SECONDS = 45.0  # nothing more for this long: it's over
 UNSAID_SECONDS = 600.0  # work without the closing answer: over when nothing follows this long
@@ -222,28 +217,12 @@ def repo(folder: Path) -> dict:
     return {"root": root, "origin": origin, "web": web_url(origin)}
 
 
-def _git(root: Path, *args: str, index: Path | None = None, seconds: float = 120.0) -> str:
-    """gitops' git, with an index of its own when asked. CloudError when it fails."""
-    if index is None:
-        try:
-            return gitops._out(root, *args, seconds=seconds)
-        except GitFailed as e:
-            raise CloudError(str(e)) from e
-    exe = shutil.which("git")
-    if exe is None:
-        raise CloudError("git isn't installed.")
-    env = {**gitops._env(), "GIT_INDEX_FILE": str(index)}
+def _git(root: Path, *args: str, seconds: float = 120.0) -> str:
+    """gitops' git; CloudError when it fails."""
     try:
-        done = subprocess.run(
-            [exe, "-C", str(root), *args], capture_output=True, env=env, timeout=seconds,
-            creationflags=NO_WINDOW,
-        )  # fmt: skip
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise CloudError(f"git {args[0]} didn't finish: {e}") from e
-    if done.returncode != 0:
-        words = (done.stderr or done.stdout).decode("utf-8", "replace").strip()
-        raise CloudError(words or f"git {args[0]} failed.")
-    return done.stdout.decode("utf-8", "replace")
+        return gitops._out(root, *args, seconds=seconds)
+    except GitFailed as e:
+        raise CloudError(str(e)) from e
 
 
 def snapshot(folder: Path, branch: str, title: str) -> dict:
@@ -252,20 +231,11 @@ def snapshot(folder: Path, branch: str, title: str) -> dict:
     {root, origin, web, base}."""
     info = repo(folder)
     root = info["root"]
-    git_dir = Path(_git(root, "rev-parse", "--absolute-git-dir").strip())
-    index = git_dir / f"codoh-{uuid.uuid4().hex[:8]}.index"
-    secret = [f":(top,glob,icase)**/{name}" for name in SECRETS]
-    try:
-        _git(root, "read-tree", "HEAD", index=index)
-        others = f":(top,exclude,glob){LAUNCH_FOLDER}*"  # another chat's, starting right now
-        _git(root, "add", "--all", "--", ":/", others, index=index, seconds=300)
-        _git(root, "reset", "-q", "HEAD", "--", *secret, index=index)
-        tree = _git(root, "write-tree", index=index).strip()
-    finally:
-        index.unlink(missing_ok=True)
-        Path(f"{index}.lock").unlink(missing_ok=True)
     message = f"Codoh: {' '.join(title.split())[:60] or 'work in progress'}"
-    base = _git(root, "commit-tree", tree, "-p", "HEAD", "-m", message).strip()
+    try:
+        base = gitops.commit_as_is(root, message)
+    except GitFailed as e:
+        raise CloudError(str(e)) from e
     _git(root, "push", "-q", "origin", f"{base}:refs/heads/{branch}", seconds=600)
     return {**info, "base": base}
 
@@ -313,21 +283,16 @@ def bring_back(task: dict) -> dict:
     if head == since:
         raise CloudError("Nothing new was pushed from the cloud yet.")
     fetch(root, branch)
-    with tempfile.TemporaryDirectory(prefix="codoh-") as temp:
-        patch = Path(temp) / "cloud.patch"
-        _git(root, "diff", "--binary", "--no-color", "--no-ext-diff", f"--output={patch}", since,
-             head)  # fmt: skip
-        if patch.stat().st_size:
-            try:
-                _git(root, "apply", "--check", str(patch))
-            except CloudError as e:
-                log.info("Codoh: the cloud's changes don't fit: %s", e)
-                raise CloudError(
-                    "You changed the same places in your folder meanwhile, so nothing was put in. "
-                    f"Commit your changes, then merge the branch {branch}."
-                ) from e
-            _git(root, "apply", "--whitespace=nowarn", str(patch))
-    return {"brought": head, "stat": _git(root, "diff", "--shortstat", since, head).strip()}
+    try:
+        stat = gitops.put_in(root, since, head)
+    except GitFailed as e:
+        if e.code != "meets":
+            raise CloudError(str(e)) from e
+        raise CloudError(
+            "You changed the same places in your folder meanwhile, so nothing was put in. "
+            f"Commit your changes, then merge the branch {branch}."
+        ) from e
+    return {"brought": head, "stat": stat}
 
 
 # ----- can it? -----

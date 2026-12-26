@@ -24,8 +24,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from codoh.engine import gitops
-from codoh.engine.cloud import LAUNCH_FOLDER, SECRETS
-from codoh.engine.gitops import GitFailed
+from codoh.engine.gitops import LAUNCH_FOLDER, SECRETS, GitFailed
 
 log = logging.getLogger(__name__)
 

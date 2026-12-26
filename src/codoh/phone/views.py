@@ -12,6 +12,7 @@ from pathlib import Path
 
 from codoh import pins
 from codoh.engine.manager import lean
+from codoh.engine.store import project_of
 from codoh.machines import unmark
 
 OUTPUT = 4000  # the end of a command's output
@@ -50,6 +51,7 @@ KEEP = {
     "error": ("text",),
     "done": ("seconds", "steps"),
     "cloud": ("agent", "state", "url", "web", "branch", "commits", "stat", "needs", "quiet"),
+    "copy": ("state", "files", "added", "removed", "view", "meets", "over"),
     "wait": ("text", "then", "on", "state", "clock"),
     "steps": ("run",),
     "step": (
@@ -132,6 +134,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "id": c.get("id"),
                 "title": c.get("title") or "New chat",
                 "folder": c.get("folder", ""),
+                **({"project": c["project"]} if c.get("project") else {}),
                 "where": Path(str(c.get("folder", ""))).name,
                 "agent": c.get("agent", ""),
                 "account": c.get("account", ""),
@@ -145,6 +148,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "later_at": c.get("later_at") or 0,
                 "muted": bool(c.get("muted")),
                 "export": not c.get("machine") or "export" in can.get(c["machine"], []),
+                "copies": not c.get("machine") or "copy" in can.get(c["machine"], []),
                 "mute": not c.get("machine") or "mute" in can.get(c["machine"], []),
                 "title_by": c.get("title_by", ""),
                 "undo": not c.get("machine") or "undelete" in can.get(c["machine"], []),
@@ -159,9 +163,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
             {
                 "path": f.get("path", ""),
                 "name": Path(str(f.get("path", ""))).name,
-                "chats": sum(
-                    1 for c in state.get("chats") or [] if c.get("folder") == f.get("path")
-                ),
+                "chats": sum(1 for c in state.get("chats") or [] if project_of(c) == f.get("path")),
                 **({"on": names.get(f["machine"], "")} if f.get("machine") else {}),
                 **({"defaults": f["defaults"]} if f.get("defaults") else {}),
                 **({"archived": stored[f["path"]]} if stored.get(f.get("path")) else {}),
@@ -249,11 +251,15 @@ def chat(
 
 def known_folder(codoh, folder: str) -> str:
     """Verify ``folder`` is one of Codoh's registered folders; raises LookupError otherwise."""
+    state = codoh.state()
+    # a project's, or where one of its chats works in its own copy
+    paths = [f.get("path", "") for f in state.get("folders") or []]
+    paths += [c.get("folder") or "" for c in state.get("chats") or [] if c.get("project")]
     if unmark(folder)[0]:  # on another computer, which looks again itself
-        if any(f.get("path") == folder for f in codoh.state().get("folders") or []):
+        if folder in paths:
             return folder
         raise LookupError(NO_FOLDER)
-    known = {str(Path(f.get("path", ""))) for f in codoh.state().get("folders") or []}
+    known = {str(Path(p)) for p in paths if p}
     path = str(Path(str(folder or "")))
     if not folder or path not in known or not Path(path).is_dir():
         raise LookupError(NO_FOLDER)
@@ -290,8 +296,10 @@ def new_chat(
     account: str = "",
     model: str = "",
     mode: str = "",
+    own_copy: bool = False,
 ) -> dict:
-    """Create a new chat in a known Codoh folder and optionally send the opening prompt."""
+    """Create a new chat in a known Codoh folder and optionally send the opening prompt. With
+    `own_copy` it works in its own copy of the project."""
     try:
         known_folder(codoh, folder)
     except LookupError as e:
@@ -300,6 +308,11 @@ def new_chat(
     if not made.get("ok"):
         return made
     chat_id = made["chat"]["id"]
+    if own_copy:
+        copied = codoh.copy_start(chat_id)
+        if not copied.get("ok"):
+            codoh.delete(chat_id)
+            return copied
     if text.strip():
         sent = codoh.send(chat_id, text, by_phone=True)
         if not sent.get("ok"):
@@ -491,6 +504,15 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         files = [a for a in d("attachments") or [] if isinstance(a, dict)]
         return codoh.send_later(chat_id, str(d("text") or ""), _float(d("at")), files,
                                 by_phone=True)  # fmt: skip
+    if route == "/api/codoh/copy":  # a chat's own copy: made, or one of its buttons
+        action = str(d("action") or "")
+        if action == "install" and not terminal_allowed:  # it runs in the chat's terminal
+            raise PermissionError(NO_TERMINAL)
+        if action == "start":
+            return codoh.copy_start(chat_id)
+        if action == "fork":
+            return codoh.copy_fork(chat_id, str(d("item") or ""))
+        return codoh.copy_do(chat_id, action, d("value"))
     if route == "/api/codoh/mute":
         return codoh.mute(chat_id, d("on") is not False)
     if route == "/api/codoh/archive":

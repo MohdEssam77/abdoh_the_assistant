@@ -27,7 +27,7 @@ TRASH_DAYS = 14
 # What the chats list needs of each chat (the rest stays in its own file).
 SUMMARY = ("id", "title", "title_by", "folder", "agent", "account", "model", "mode", "effort",
            "where", "cloud_running", "created", "updated", "theme", "goes_on_at",
-           "unread", "moved", "archived", "later_at", "muted")  # fmt: skip
+           "unread", "moved", "archived", "later_at", "muted", "project")  # fmt: skip
 
 
 def migrate(chat: dict) -> dict:
@@ -79,6 +79,12 @@ def _row(chat: dict) -> dict:
     if any(x.get("missed") for x in chat.get("later") or []):
         row["waiting"] = True  # a message's time went by: send it now?
     return row
+
+
+def project_of(chat: dict) -> str:
+    """The folder of the project a chat belongs to. `folder` is where it works: the same one, or
+    its own copy of the project (see copies.py)."""
+    return str(chat.get("project") or chat.get("folder") or "")
 
 
 def folder_key(folder: str | Path) -> str:
@@ -278,9 +284,13 @@ class CodohStore:
             gone = read_saved(path, {})
             if isinstance(gone, dict) and gone.get("id"):
                 row = gone.get("row") or {}
-                about = {key: row.get(key) or "" for key in ("title", "folder")}
+                about = {"title": row.get("title") or "", "folder": project_of(row)}
                 found.append({"id": gone["id"], "at": gone.get("at") or 0, **about})
         return sorted(found, key=lambda one: one["at"], reverse=True)
+
+    def trashed_chat(self, chat_id: str) -> dict | None:
+        data = read_saved(self._trash_dir(chat_id) / "chat.json", None)
+        return data if isinstance(data, dict) else None
 
     def forget(self, chat_id: str) -> None:
         """A deleted chat goes for good."""

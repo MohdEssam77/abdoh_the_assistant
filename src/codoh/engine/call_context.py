@@ -197,7 +197,7 @@ def read(folder: str | Path, path: str) -> str:
     from fnmatch import fnmatch
 
     from codoh.engine import workspace
-    from codoh.engine.cloud import SECRETS
+    from codoh.engine.gitops import SECRETS
 
     base, name = Path(str(folder or "")), str(path or "").strip().strip("\"'`")
     found = workspace.read_file_preview(base, name)

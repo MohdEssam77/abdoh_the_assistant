@@ -46,8 +46,8 @@ PORT_TAKEN = (
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 SHARED = ("markdown.js", "mentions.js", "replies.js", "prompts.js", "chatsearch.js", "later.js",
-          "find.js", "graph.js", "logos.js", "themes.js", "spending.js", "kept_page.js", "back.js",
-          "arrange.js")  # fmt: skip
+          "owncopy.js", "find.js", "graph.js", "logos.js", "themes.js", "spending.js",
+          "kept_page.js", "back.js", "arrange.js")  # fmt: skip
 
 NOT_PAIRED = "This phone isn't paired with Codoh. Scan the code in Settings → Phone App again."
 OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone App."
@@ -287,6 +287,7 @@ class CodohPhoneApp(PhoneHTTPBase):
                     pick["account"],
                     pick["model"],
                     pick["mode"],
+                    data.get("copy") is True,
                 )
                 if made.get("chat"):
                     self.hub.codoh_sent(str(made["chat"]), phone["id"])

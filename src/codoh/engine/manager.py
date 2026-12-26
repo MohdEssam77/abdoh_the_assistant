@@ -42,6 +42,7 @@ from codoh.engine import (
     MODES,
     cards,
     cloud,
+    copies,
     git,
     replies,
     triage,
@@ -56,11 +57,20 @@ from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
 from codoh.engine.later import SendLater
 from codoh.engine.orchestrator import OrchestratorBrain
+from codoh.engine.own_copy import FIRST, NOT_AWAY, OwnCopies
 from codoh.engine.prompts import SavedPrompts
 from codoh.engine.quiet import Quiet
 from codoh.engine.search import ChatSearch, TextSearch
 from codoh.engine.spending import Spending
-from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, folder_key, last_reply, new_id
+from codoh.engine.store import (
+    FOLDER,
+    TRASH_DAYS,
+    CodohStore,
+    folder_key,
+    last_reply,
+    new_id,
+    project_of,
+)
 
 log = logging.getLogger(__name__)
 
@@ -153,7 +163,7 @@ NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a nam
 RESET_SLACK = 60.0  # limits reset on the minute: a little after it
 RESET_BY_ITSELF = 12 * 3600.0  # one further away (a weekly limit) is offered, not just done
 # What a linked computer can ask this one for (an older Codoh there can't all of it).
-CAN = ("undelete", "defaults", "search", "archive", "later", "mute", "export")
+CAN = ("undelete", "defaults", "search", "archive", "later", "mute", "export", "copy")
 RESET_LATE = 12 * 3600.0  # Codoh was closed or the computer asleep: it still goes on this late
 RESET_TRIES = 3  # times in a row it may hit the limit again at once
 GO_ON = "(The limit of my plan has reset. Go on with what I asked you, from where you stopped.)"
@@ -484,7 +494,7 @@ class Chat:
                                               "account", "model", "mode", "effort", "where",
                                               "where_note", "created", "updated",
                                               "goes_on_at", "moved", "archived",
-                                              "later_at", "muted")}  # fmt: skip
+                                              "later_at", "muted", "project")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
         if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
             out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
@@ -653,6 +663,7 @@ class Codoh:
         self._steps = whose.Steps()  # what each chat does, to tell its changes from the rest
         self._undos = Undos()  # deleted chats and removed projects, to put back
         self.later = SendLater(self)
+        self.copies = OwnCopies(self, copies.room(cfg.app_dir))
         self.quiet = Quiet(self)
         self.prompts = SavedPrompts(self.store.root / "prompts.json", self._undos)
         self._chat_search = ChatSearch(self.store, self._open_items)
@@ -986,7 +997,7 @@ class Codoh:
             self.spending.add(
                 str(by.get("account") or ""),
                 str(event.get("model") or by.get("model") or ""),
-                str(chat.data.get("folder") or ""),
+                project_of(chat.data),
                 tokens,
                 event.get("usd"),
             )
@@ -1250,6 +1261,7 @@ class Codoh:
     def tidy(self) -> None:
         """One round of keep_tidy."""
         for job in (self.go_on_due, self.prune_checkpoints, self.empty_trash, self._close_idle,
+                    self.copies.tidy,
                     lambda: self._keep_usage(self.accounts())):  # fmt: skip
             try:
                 job()
@@ -1347,7 +1359,7 @@ class Codoh:
         archived: dict[str, int] = {}  # folder -> how many: the page asks for them when it's opened
         for c in chats:
             if c.get("archived"):
-                archived[c["folder"]] = archived.get(c["folder"], 0) + 1
+                archived[project_of(c)] = archived.get(project_of(c), 0) + 1
         chats = [c for c in chats if not c.get("archived")]
         with self._lock:
             for chat in self._chats.values():
@@ -1435,7 +1447,7 @@ class Codoh:
         folder = opened["folder"]["path"]
         chats = [
             c for c in self.store.chats()
-            if self._same_folder(c.get("folder"), folder)
+            if self._same_folder(project_of(c), folder)
             and not (c.get("archived") or c.get("moved") or c.get("theme"))
         ]  # fmt: skip
         if chats:
@@ -1465,7 +1477,7 @@ class Codoh:
         """Remove a project from Codoh: its chats are deleted (a running one is stopped first)
         and the folder is forgotten. Nothing on disk is touched (ABDOH_EPIC_17.md, story 233).
         Forgetting the folder alone wasn't enough: the chats list rebuilt it from its chats."""
-        ids = [c["id"] for c in self.store.chats() if self._same_folder(c.get("folder"), path)]
+        ids = [c["id"] for c in self.store.chats() if self._same_folder(project_of(c), path)]
         stopped, kept, folders = 0, [], FileBefore(self.store.root / "folders.json")
         entries = [f for f in self.store.folders() if self._same_folder(f["path"], path)]
         for chat_id in ids:
@@ -1813,8 +1825,9 @@ class Codoh:
         folder = self._terminal_folder(chat_id)
         if folder is None:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
+        project = project_of(self._chat(chat_id).data)  # a copy has the project's own buttons
         found = [{**r, "key": f"{r['from']}:{r['name']}"} for r in project_runs.found(folder)]
-        own = [{**r, "key": f"own:{r['name']}", "from": "yours"} for r in self.store.runs(folder)]
+        own = [{**r, "key": f"own:{r['name']}", "from": "yours"} for r in self.store.runs(project)]
         tabs = {t["name"]: t for t in self.terminals.list_sessions(chat_id, folder)}
         for run in found + own:
             tab = tabs.get(run["name"])
@@ -1833,15 +1846,17 @@ class Codoh:
         checked = project_runs.own(run)
         if checked is None:
             return {"ok": False, "error": "Give it a name and a command (one line)."}
-        kept = [r for r in self.store.runs(folder) if r["name"] not in (old_name, checked["name"])]
-        self.store.save_runs(folder, [*kept, checked])
+        project = project_of(self._chat(chat_id).data)
+        kept = [r for r in self.store.runs(project) if r["name"] not in (old_name, checked["name"])]
+        self.store.save_runs(project, [*kept, checked])
         return {"ok": True, "run": checked}
 
     def run_delete(self, chat_id: str, name: str) -> dict:
         folder = self._terminal_folder(chat_id)
         if folder is None:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
-        self.store.save_runs(folder, [r for r in self.store.runs(folder) if r["name"] != name])
+        project = project_of(self._chat(chat_id).data)
+        self.store.save_runs(project, [r for r in self.store.runs(project) if r["name"] != name])
         return {"ok": True}
 
     def run_start(self, chat_id: str, key: str) -> dict:
@@ -2027,6 +2042,7 @@ class Codoh:
             "archived",
             "later_at",
             "muted",
+            "project",
             "waiting",
         )
         with self._lock:
@@ -2099,6 +2115,7 @@ class Codoh:
                 "queued": [q["text"] for q in chat.queue],
                 "paused": chat.paused and bool(chat.queue),
                 "later": self.later.shown(chat),
+                "copy": self.copies.shown(chat.data),
                 "queue_items": [
                     {
                         "id": q["id"],
@@ -2257,7 +2274,7 @@ class Codoh:
             chat = self._chats.pop(chat_id, None)
         if chat is not None:
             chat.gone = True  # what still runs for it (its name, a last save) leaves it alone
-            used = bool(chat.items or chat.data.get("queue"))
+            used = bool(chat.items or chat.data.get("queue") or chat.data.get("copy"))
             if chat.proc is not None:
                 chat.proc.close()
             for worker in list(chat.workers.values()):
@@ -2266,7 +2283,8 @@ class Codoh:
             chat.workers.clear()
         else:
             used = any(c["id"] == chat_id and c.get("last") for c in self.store.chats())
-            used = used or bool((self.store.load(chat_id) or {}).get("items"))
+            data = {} if used else self.store.load(chat_id) or {}
+            used = used or bool(data.get("items") or data.get("copy"))
         self.terminals.close(chat_id)
         if not used:  # nothing was said in it: there's nothing to bring back
             codoh_attachments.cleanup_chat(self.store.root, chat_id)
@@ -2346,7 +2364,7 @@ class Codoh:
             if (c.get("updated") or 0) < before
             and not c.get("archived")
             and not c.get("waiting")
-            and self._same_folder(c.get("folder"), folder)
+            and self._same_folder(project_of(c), folder)
             and not self._why_not_archived(c)
         ]
         if not do or not ids:
@@ -2394,6 +2412,7 @@ class Codoh:
         gone = next((c for c in self.store.trashed() if c["id"] == chat_id), None)
         if gone is not None:
             self._forget_checkpoints(gone["folder"], chat_id)
+            self.copies.of_deleted(chat_id)
             self.store.forget(chat_id)
         return {"ok": True}
 
@@ -2605,6 +2624,12 @@ class Codoh:
             return str(ready.get("why") or f"{cloud.NAMES[agent]} isn't ready.")
         return cloud.why_not(agent, self._cloud_exe(agent), Path(folder) if folder else None)
 
+    def _cloud_cant(self, data: dict) -> str:
+        """Why this chat can't go to the cloud ("": it can)."""
+        if data.get("copy"):
+            return NOT_AWAY
+        return self.cloud_why_not(data["agent"], data["account"], data["folder"])
+
     def cloud_agents(self) -> list[dict]:
         """Each agent's cloud, for the settings: {agent, name, ready, why, setup}. Ready: a task
         has started there before, or the agent itself says it's set up (Antigravity). Whether
@@ -2651,7 +2676,8 @@ class Codoh:
         data = chat.data
         return {
             "where": where.choice(data.get("where")),
-            "why_not": self.cloud_why_not(data["agent"], data["account"], data["folder"]),
+            "why_not": self._cloud_cant(data),
+            "copy_why_not": self.copies.why_not(data),
             "agent": data["agent"],
             "setup": cloud.SETUP.get(data["agent"], ("", ""))[1],
         }
@@ -2665,7 +2691,7 @@ class Codoh:
         kind, why = where.judge(text, self.ask_ai)
         if kind != where.CLOUD:
             return {}
-        if self.cloud_why_not(data["agent"], data["account"], data["folder"]):
+        if self._cloud_cant(data):
             return {}
         return {"where": where.CLOUD, "reason": why}
 
@@ -2689,7 +2715,7 @@ class Codoh:
                 kind, why = where.judge(text)
             if kind != where.CLOUD:
                 return where.LOCAL, ""
-        cant = self.cloud_why_not(data["agent"], data["account"], data["folder"])
+        cant = self._cloud_cant(data)
         if cant:
             return where.LOCAL, f"This runs on your computer. {cant}" if wanted == "cloud" else ""
         return where.CLOUD, why
@@ -3041,6 +3067,16 @@ class Codoh:
         with chat.lock:
             if gone := chat.elsewhere():  # it began to move while we thought about it
                 return {"ok": False, "error": gone}
+            if chat.data.get("copy"):
+                waits = self.copies.waits(chat.data)
+                if waits == "failed":
+                    return {"ok": False, "error": FIRST}
+                if waits:  # its own copy is being made: it goes as soon as that's there
+                    entry = self._model_entry(str(target)) if target else None
+                    self._enqueue(chat, text, text, by_voice, by_phone, entry, attached)
+                    self._name_first(chat, text)
+                    return {"ok": True, "queued": True, "chat": chat.summary()}
+                self.copies.mend(chat)
             if not chat.running:
                 self._set_aside(chat)  # steps that wait (a plan, a failed step) are let go
                 planned = self._plan(
@@ -3528,6 +3564,8 @@ class Codoh:
         """The queue's next message, to send now (None: it has to wait, or there's none)."""
         if chat.running or chat.paused or not chat.queue or self._held(chat):
             return None
+        if self.copies.waits(chat.data):
+            return None
         return self._pop_queue(chat)
 
     def _send_entry(self, chat: Chat, entry: dict) -> dict:
@@ -3727,6 +3765,8 @@ class Codoh:
             self._before_reply(chat)
         prompt, images = codoh_attachments.prepare_prompt(text, attachments)
         prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
+        if join and place == where.LOCAL:
+            prompt += self.copies.note(chat)  # that it works in a copy, once
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
             prompt += codoh_side.next_turn_note(chat.side_lines)
             chat.side_lines = []
@@ -3860,10 +3900,11 @@ class Codoh:
                 if uuid:
                     item["uuid"] = uuid
 
-    def fork(self, chat_id: str, item_id: str = "") -> dict:
+    def fork(self, chat_id: str, item_id: str = "", own: bool = False) -> dict:
         """/fork, or Fork from here: a new chat in the same folder with the same model, holding
         the conversation up to that message's reply (the whole chat without `item_id`). The
-        agent's own copy of its session when it can; otherwise a summary to start from."""
+        agent's own copy of its session when it can; otherwise a summary to start from. `own`: it
+        gets its own copy of the project (as every fork of a chat that has one does)."""
         chat = self._chat(chat_id)
         if chat is None:
             return {"ok": False, "error": "That chat isn't there any more."}
@@ -3888,8 +3929,12 @@ class Codoh:
                 kept.pop()
             if not any(i.get("kind") == "user" for i in kept):
                 return {"ok": False, "error": "There's nothing to fork yet."}
-            sessions, handoff = self._fork_sessions(chat, kept, items[end:])
             source = chat.data
+            own = own or bool(source.get("copy"))
+            if own:  # a session belongs to its folder
+                sessions, handoff = {}, self._retold(chat, kept)
+            else:
+                sessions, handoff = self._fork_sessions(chat, kept, items[end:])
             title = source.get("title") or NEW_CHAT
             last = next(n for n, i in enumerate(items) if i["id"] == kept[-1]["id"])
             fresh = self._fresh_from(chat, last + 1)
@@ -3910,6 +3955,8 @@ class Codoh:
         self.store.save(data)
         with self._lock:
             self._chats[data["id"]] = forked
+        if own:
+            self.copies.forked(forked, source)
         return {"ok": True, "chat": forked.summary()}
 
     @staticmethod
@@ -3935,10 +3982,15 @@ class Codoh:
                 turns = sum(1 for i in later if i.get("kind") == "done" and i.get("session") == sid)
                 cut = {"fork": True, "turns": turns}
                 return {chat.key: {"session": sid, "cut": cut}}, ""
+        return {}, self._retold(chat, kept)
+
+    @staticmethod
+    def _retold(chat: Chat, kept: list[dict]) -> str:
+        """What was said, for a new session of the same agent ("": nothing was answered yet)."""
         fresh = int(chat.data.get("fresh_at", 0) or 0)
         if not any(i.get("kind") == "assistant" for i in kept[fresh:]):
-            return {}, ""
-        return {}, summary(kept[fresh:], who(chat.by), again=True)
+            return ""
+        return summary(kept[fresh:], who(chat.by), again=True)
 
     # ----- checkpoints: what each reply changed, and Edit from here (story 309) -----
 
@@ -5990,6 +6042,7 @@ class Codoh:
                     self._mark_done(chat, chat.items[upto:], event.get("uuid", ""))
                     if resend is None and not chat.section:
                         self._after_reply(chat)
+                        self.copies.after_reply(chat)
                 if resend is None:
                     if chat.queue and chat.queue[0].get("now"):  # "Stop and send"
                         queued_send = self._pop_queue(chat)
@@ -6238,6 +6291,24 @@ class Codoh:
                    by_phone: bool = False) -> dict:  # fmt: skip
         """A message that goes at a time (codoh/engine/later.py)."""
         return self.later.add(chat_id, text, at, attachments, target, by_phone)
+
+    def copy_start(self, chat_id: str) -> dict:
+        """The chat's own copy of the project (codoh/engine/own_copy.py)."""
+        return self.copies.start(chat_id)
+
+    def copy_fork(self, chat_id: str, item_id: str = "") -> dict:
+        return self.copies.fork(chat_id, item_id)
+
+    def copy_do(self, chat_id: str, action: str, value=None) -> dict:
+        return self.copies.do(chat_id, action, value)
+
+    def copies_list(self) -> dict:
+        """Every chat's copy with its size, for the settings."""
+        return self.copies.listed()
+
+    def copies_remove(self, chat_id: str, unsaved: bool = False) -> dict:
+        """The settings' Throw away; `unsaved`: also with work that isn't in the project."""
+        return self.copies.remove(chat_id, unsaved)
 
     def later_times(self, chat_id: str) -> dict:
         return self.later.times(chat_id)
