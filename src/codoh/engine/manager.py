@@ -55,6 +55,7 @@ from codoh.engine import spending as spending_module
 from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
 from codoh.engine.orchestrator import OrchestratorBrain
+from codoh.engine.prompts import SavedPrompts
 from codoh.engine.spending import Spending
 from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, last_reply, new_id
 
@@ -645,6 +646,7 @@ class Codoh:
         self.home: Path | None = None  # where the agents' own folders are (tests change it)
         self._steps = whose.Steps()  # what each chat does, to tell its changes from the rest
         self._undos = Undos()  # deleted chats and removed projects, to put back
+        self.prompts = SavedPrompts(self.store.root / "prompts.json", self._undos)
         self._trash_looked = 0.0  # when the trash was last looked through
         self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end

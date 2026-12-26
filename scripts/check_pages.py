@@ -659,12 +659,12 @@ async def check_slash_menu(browser, gate: asyncio.Semaphore, at: dict[str, str])
             found.append("leaving the box for a moment closed the menu")
             await box.press("/")
         titles = await page.locator("#cx-mentions .cx-menu-title").all_text_contents()
-        if titles[:3] != ["Codoh", "Claude Code · Built in", "Claude Code · This project"]:
+        if titles[1:4] != ["Codoh", "Claude Code · Built in", "Claude Code · This project"]:
             found.append(f"the groups are {titles}")
-        await box.type("rev")
-        first = await page.locator(".cx-slash").first.inner_text()
+        await box.type("review")
+        first = await page.locator(".cx-slash.on").inner_text()
         if not first.startswith("/review"):
-            found.append(f"/rev lists {first!r} first")
+            found.append(f"/review picks {first!r}")
         await box.press("Enter")
         if await box.input_value() != "/review ":
             found.append(f"picking /review left {await box.input_value()!r} in the box")
@@ -769,6 +769,7 @@ async def check_box_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             "Skills",
             "Commands",
             "Start afresh",
+            "Your prompts",
             "Customize this bar",
         ]
         if [x.strip() for x in labels] != want:

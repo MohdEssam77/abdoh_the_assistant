@@ -97,6 +97,7 @@
     external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
     quote: '<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>',
     steps: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    bookmark: '<path d="M6 4h12v17l-6-4.5L6 21z"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
     call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
     monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
@@ -876,7 +877,9 @@
             : el("div", { class: "cx-msg-tools" }, el("button", { class: "cx-icon-btn", type: "button", title: "Edit from here: change this message and go on from it",
               "aria-label": "Edit from here", onclick: () => editFromHere(item) }, icon("pencil", "small")),
               el("button", { class: "cx-icon-btn", type: "button", title: "Fork from here: a new chat with the conversation up to this message's reply",
-                "aria-label": "Fork from here", onclick: () => forkChat(item.id) }, icon("branch", "small"))));
+                "aria-label": "Fork from here", onclick: () => forkChat(item.id) }, icon("branch", "small")),
+              String(item.text || "").trim() ? el("button", { class: "cx-icon-btn", type: "button", title: "Save as a prompt: it's in the / menu from then on",
+                "aria-label": "Save as a prompt", onclick: () => promptForm({ text: item.text }) }, icon("bookmark", "small")) : null));
       case "side":  // drawn under its question (sideCards), or here when that's gone
         return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
@@ -1600,6 +1603,8 @@
       agents.length ? { label: "Agent map", icon: "agents", run: () => openAgents(anchor),
         line: `${agents.length} agent${agents.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` } : null,
       ...names.map((name) => line[name]),
+      typedMessage().trim() ? { label: "Save as a prompt", icon: "bookmark", line: "What's in the box, to use again", run: () => promptForm({ text: typedMessage() }) } : null,
+      { label: "Your prompts", icon: "bookmark", line: "Texts you use often: change them, or save a new one", run: () => openPrompts() },
       { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open("box") },
     ] }], "up");
   }
@@ -2566,6 +2571,7 @@
     box.addEventListener("keydown", (e) => {
       if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
+      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && nextBlank(box)) { e.preventDefault(); return; }
       if (recall.key(e)) return;
       if (!C.dictating && C.reply.key(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && wordsComing()) {
@@ -3080,8 +3086,8 @@
     ["phone", "Phone App", "Codoh on your phone"], ["computers", "Computers", "Your laptop's and PC's chats, and moving one"],
     ["themes", "Themes", "Colours and themes"], ["general", "General", "Start-up, notifications, updates"],
     ["abdoh", "Abdoh", "The link with Abdoh"]];
-  const PAL_KINDS = { chat: "Chat", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
-  const PAL_ORDER = ["chat", "command", "project", "run", "setting", "file"];
+  const PAL_KINDS = { chat: "Chat", prompt: "Prompt", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
+  const PAL_ORDER = ["chat", "prompt", "command", "project", "run", "setting", "file"];
 
   function palEntries() {
     const st = C.state || {};
@@ -3099,13 +3105,14 @@
       { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },
       ...(C.chat ? TERM_SIZES.map(([size, name, line]) => ({ kind: "command", title: `Terminal: ${name}`, line, run: () => { if (!C.termOpen) toggleTerminal(); sizeTerminal(size); } })) : []),
       { kind: "command", title: "Files", line: "The project's files", run: () => openInspector("files") },
+      ...(C.chat ? [{ kind: "command", title: "Your prompts", line: "Texts you use often", run: () => openPrompts() }] : []),
       ...(C.chat ? CODOH_COMMANDS.map((c) => ({ kind: "command", title: `/${c.name}`, line: c.about, run: () => c.run() })) : []),
     ];
     const settings = SETTINGS_PAGES.map(([id, title, line]) => ({ kind: "setting", title, line, run: () => window.openCodohSettings(id) }));
     return [...chats, ...commands, ...projects, ...settings];
   }
 
-  const PAL_ICONS = { chat: "bubble", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" };
+  const PAL_ICONS = { chat: "bubble", prompt: "bookmark", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" };
 
   function openPalette() {
     closeMenu();
@@ -3114,6 +3121,7 @@
       icon: (kind) => icon(PAL_ICONS[kind] || "dots", "small"),
       later: (add) => {  // the open project's files and Run scripts, as they come
         if (!C.chat) return;
+        myPrompts().then((all) => add(all.map((p) => ({ kind: "prompt", title: p.name, line: p.text.split("\n")[0], also: p.text, run: () => usePrompt(p) }))));
         loadPaths().then((p) => {
           if (p) add(p.entries.filter((x) => x.kind === "file").map((x) => ({ kind: "file", title: x.path.split("/").pop(), line: x.path, also: x.path, typed: true, run: () => openFilePreview(x.path, 1) })));
         });
@@ -3273,12 +3281,106 @@
     return C.cmds.data;
   }
 
+  /* ---------- your saved prompts (ABDOH_EPIC_27.md) ---------- */
+
+  const PR = window.CodohPrompts;
+  const promptsHere = () => PR.forFolder(C.prompts || [], C.chat && C.chat.folder);
+
+  /* The ones for this chat's project. Asked for each time the / menu opens: the phone may have
+     saved one meanwhile. */
+  async function myPrompts() {
+    const all = await call("codoh_prompts");
+    if (Array.isArray(all)) C.prompts = all;
+    return promptsHere();
+  }
+
+  /* A prompt's text in the box, instead of what's from `start` to `end`: its first blank is
+     selected, Tab goes on to the next. */
+  function putPrompt(box, prompt, start, end) {
+    box.focus();
+    box.setRangeText(prompt.text, start, end, "end");
+    C.blanks = PR.blanks(prompt.text);
+    box.dispatchEvent(new Event("input"));
+    closeMentions();
+    nextBlank(box, start);
+  }
+
+  function nextBlank(box, from = box.selectionEnd) {
+    const at = C.blanks && C.blanks.length ? PR.next(box.value, C.blanks, from) : null;
+    if (at) box.setSelectionRange(at.start, at.end);
+    return Boolean(at);
+  }
+
+  /* From the list or Ctrl+K: after what's in the box. */
+  function usePrompt(prompt) {
+    const box = $("#cx-input");
+    if (!box) return;
+    if (box.value.trim()) box.value = `${box.value.trimEnd()}\n\n`;
+    else box.value = "";
+    putPrompt(box, prompt, box.value.length, box.value.length);
+  }
+
+  function promptForm(prompt, saved = () => {}) {
+    const here = C.chat && C.chat.folder, other = prompt.project && !PR.forFolder([prompt], here).length;
+    const project = other ? prompt.project : here;
+    const name = el("input", { type: "text", class: "cx-input-line", maxlength: "60", placeholder: "Review my changes", value: prompt.name || "" });
+    const text = el("textarea", { class: "cx-input-line cx-prompt-text", rows: "7", placeholder: "Review {what} and look for bugs. Don't change anything yet." });
+    text.value = prompt.text || "";
+    const only = el("input", { type: "checkbox", checked: Boolean(prompt.project) });
+    const save = async () => {
+      const res = await call("codoh_prompt_save", { id: prompt.id || "", name: name.value, text: text.value, project: only.checked ? project : "" });
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't save it.", true); return; }
+      C.prompts = res.prompts;
+      dialog.close();
+      toast(`“${res.prompt.name}” is saved. Type / to use it.`);
+      saved();
+    };
+    const body = el("div", { class: "cx-run-form" },
+      el("label", {}, el("span", {}, "Name"), name),
+      el("label", {}, el("span", {}, "Text"), text),
+      project ? el("label", { class: "cx-prompt-only" }, only, `Only in ${CM.plain(project).split(/[\\/]/).filter(Boolean).pop()}`) : null,
+      el("p", { class: "cx-use-note" }, "{Words in braces} are places to fill in: Tab goes from one to the next."));
+    const dialog = openModal({ title: prompt.id ? "Change this prompt" : "Save a prompt", body, actions: [
+      el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
+      el("button", { class: "btn primary", type: "button", onclick: save }, "Save")] });
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); save(); } });
+  }
+
+  async function openPrompts() {
+    const list = el("div", { class: "cx-prompts" });
+    const dialog = openModal({ title: "Your prompts", body: list, actions: [
+      el("button", { class: "btn primary", type: "button", onclick: () => promptForm({}, draw) }, "New prompt")] });
+    const remove = async (p) => {
+      const res = await call("codoh_prompt_delete", p.id);
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't delete it.", true); return; }
+      C.prompts = res.prompts;
+      draw();
+      undoToast(`“${p.name}” is deleted.`, async () => { if (await undelete(res.undo)) { await myPrompts(); draw(); } });
+    };
+    function draw() {
+      if (!list.isConnected) return;
+      const all = C.prompts || [];
+      const rows = all.map((p) => el("div", { class: "cx-prompt" },
+        el("button", { class: "cx-prompt-use", type: "button", title: "Put it in the box", onclick: () => { dialog.close(); usePrompt(p); } },
+          el("b", {}, p.name), el("small", {}, p.text.split("\n")[0]),
+          p.project ? el("small", { class: "cx-prompt-where" }, `Only in ${CM.plain(p.project).split(/[\\/]/).filter(Boolean).pop()}`) : null),
+        el("button", { class: "cx-icon-btn", type: "button", title: `Change ${p.name}`, "aria-label": `Change ${p.name}`, onclick: () => promptForm(p, draw) }, icon("pencil", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: `Delete ${p.name}`, "aria-label": `Delete ${p.name}`, onclick: () => remove(p) }, icon("trash", "small"))));
+      const at = el("div");
+      list.replaceChildren(at, ...(rows.length ? rows : [el("p", { class: "cx-use-note" }, "None yet. Save a text you use often here, or with the bookmark on one of your messages. Then type / in the box to use it.")]));
+      Find.box("prompts", { label: "Search your prompts", rows: () => rows, place: (node) => at.replaceWith(node) });
+    }
+    draw();
+    await myPrompts();
+    draw();
+  }
+
   /* "/" at the start of the box or of a line, up to the caret. */
   function slashToken(box) {
     const caret = box.selectionStart;
-    const m = /(^|\n)\/([\w:.-]*)$/.exec(box.value.slice(0, caret));
+    const m = /(^|\n)\/([\p{L}\p{N}_:.-]*)$/u.exec(box.value.slice(0, caret));
     if (!m) return null;
-    const after = /^[\w:.-]*/.exec(box.value.slice(caret))[0];
+    const after = /^[\p{L}\p{N}_:.-]*/u.exec(box.value.slice(caret))[0];
     return { start: m.index + m[1].length, end: caret + after.length, query: m[2].toLowerCase() };
   }
 
@@ -3296,14 +3398,18 @@
     const list = $("#cx-mentions");
     if (!list) return false;
     const data = agentCommands();
+    if (!C.slash) myPrompts().then(() => { if (C.slash && $("#cx-input") === box) slashList(box); });
     const who = agentName(C.chat.agent);
     const found = [
+      ...slashMatches(promptsHere().map((p) => ({ name: p.name, about: p.text.split("\n")[0], prompt: p })), tok.query).map((c) => ({ ...c, group: "Yours" })),
       ...slashMatches(CODOH_COMMANDS, tok.query).map((c) => ({ ...c, codoh: true, group: "Codoh" })),
       ...slashMatches(data.items || [], tok.query).map((c) => ({ ...c, group: `${who} · ${c.group}` })),
     ];
     const same = C.slash && C.slash.tok.query === tok.query;
     C.mention = null;
-    C.slash = { found, at: same ? Math.min(C.slash.at, Math.max(0, found.length - 1)) : 0, tok, data, who };
+    // the one whose whole name is typed, else the first
+    const exact = Math.max(0, found.findIndex((c) => c.name.toLowerCase() === tok.query));
+    C.slash = { found, at: same && C.slash.moved ? Math.min(C.slash.at, Math.max(0, found.length - 1)) : exact, moved: Boolean(same && C.slash.moved), tok, data, who };
     drawSlash(box);
     return true;
   }
@@ -3320,7 +3426,7 @@
       rows.push(el("button", {
         class: `cx-mention cx-slash${i === s.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === s.at),
         title: c.about || "", onmousedown: (e) => { e.preventDefault(); s.at = i; pickSlash(box); },
-      }, el("b", {}, `${c.insert && c.insert.startsWith("$") ? "$" : "/"}${c.name}`),
+      }, el("b", {}, c.prompt ? c.name : `${c.insert && c.insert.startsWith("$") ? "$" : "/"}${c.name}`),
       c.hint ? el("span", { class: "cx-slash-hint" }, c.hint) : null,
       c.about ? el("small", { class: "cx-slash-about" }, c.about) : null));
     });
@@ -3340,6 +3446,7 @@
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       s.at = (s.at + (e.key === "ArrowDown" ? 1 : s.found.length - 1)) % s.found.length;
+      s.moved = true;
       drawSlash(box);
       return true;
     }
@@ -3352,6 +3459,7 @@
     const s = C.slash;
     const c = s && s.found[s.at];
     if (!c) return;
+    if (c.prompt) { putPrompt(box, c.prompt, s.tok.start, s.tok.end); return; }
     const before = box.value.slice(0, s.tok.start), after = box.value.slice(s.tok.end);
     closeMentions();
     if (c.codoh) {

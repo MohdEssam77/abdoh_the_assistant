@@ -80,6 +80,7 @@ window.PhoneCodoh = (() => {
     folder: '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
     file: '<path d="M7 3.5h7l4.5 4.5V20a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4.5"/>',
     branch: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-11 6"/>',
+    bookmark: '<path d="M6.5 4h11v16.5L12 16l-5.5 4.5z"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     down: '<path d="M6 9l6 6 6-6"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
@@ -1151,6 +1152,7 @@ window.PhoneCodoh = (() => {
       { label: "Run", line: "The project's scripts", icon: "term", run: runSheet },
       ...moveItems(c),
       pinItem(((P.home || {}).chats || []).find((x) => x.id === P.chatId) || {}, { id: P.chatId }),
+      { label: "Your prompts", line: "Texts you use often", icon: "bookmark", run: promptsSheet },
       { label: "Customize the message row", line: "Move and hide its buttons", icon: "dots", run: customizeRow },
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
@@ -2089,19 +2091,90 @@ window.PhoneCodoh = (() => {
     return P.cmds.data;
   }
 
+  /* ----- your saved prompts (ABDOH_EPIC_27.md) ----- */
+
+  async function myPrompts() {
+    try {
+      const r = await call("GET", "/api/codoh/prompts");
+      if (r && r.ok) P.prompts = r.prompts;
+    } catch (e) { /* the last list */ }
+    return window.CodohPrompts.forFolder(P.prompts || [], P.chat && P.chat.folder);
+  }
+
+  /* Its text in the message, instead of what's from `start` to `end`; what's to fill in is
+     asked first. */
+  async function putPrompt(prompt, start, end) {
+    const PR = window.CodohPrompts, blanks = PR.blanks(prompt.text);
+    const put = (text) => {
+      const box = document.getElementById("pc-input");
+      if (!box) return;
+      box.setRangeText(text, Math.min(start, box.value.length), Math.min(end, box.value.length), "end");
+      document.getElementById("pc-mentions").hidden = true;
+      box.dispatchEvent(new Event("input"));
+      box.focus();
+    };
+    if (!blanks.length) { put(prompt.text); return; }
+    const fields = blanks.map((name) => [name, el("input", { class: "pc-input", "aria-label": name, autocomplete: "off" })]);
+    const s = sheet(prompt.name, el("div", { class: "pc-fill" }, fields.map(([name, input]) => el("label", {}, el("span", {}, name), input))), { actions: [
+      el("button", { class: "pc-b", type: "button", onclick: () => s.shut() }, "Cancel"),
+      el("button", { class: "pc-b primary", type: "button", onclick: () => { s.shut(); put(PR.fill(prompt.text, Object.fromEntries(fields.map(([name, input]) => [name, input.value.trim()])))); } }, "Put it in")] });
+    setTimeout(() => fields[0][1].focus(), 250);
+  }
+
+  async function promptsSheet() {
+    const mine = await myPrompts();
+    const box = document.getElementById("pc-input"), typed = box ? box.value.trim() : "";
+    choose("Your prompts", [
+      ...mine.map((p) => ({ label: p.name, line: p.text.split("\n")[0], icon: "bookmark", run: () => choose(p.name, [
+        { label: "Put it in the message", icon: "arrow", run: () => {
+          const now = document.getElementById("pc-input");
+          if (!now) return;
+          now.value = now.value.trim() ? `${now.value.trimEnd()}\n\n` : "";
+          putPrompt(p, now.value.length, now.value.length);
+        } },
+        { label: "Change", icon: "file", run: () => promptForm(p) },
+        { label: "Delete", icon: "trash", danger: true, run: async () => {
+          const r = await tryCall("POST", "/api/codoh/prompt", { delete: p.id });
+          if (r && r.ok) backBar(`“${p.name}” is deleted`, r.undo);
+        } }]) })),
+      typed ? { label: "Save what's in the message", line: typed.split("\n")[0], icon: "plus", run: () => promptForm({ text: typed }) } : null,
+      { label: "New prompt", line: "A text you use often; type / to use it", icon: "plus", run: () => promptForm({}) },
+    ].filter(Boolean));
+  }
+
+  function promptForm(prompt) {
+    const name = el("input", { class: "pc-input", maxlength: "60", placeholder: "Name", "aria-label": "Name", value: prompt.name || "" });
+    const text = el("textarea", { class: "pc-input", rows: 6, placeholder: "Review {what} and look for bugs.", "aria-label": "Text" });
+    text.value = prompt.text || "";
+    const project = prompt.project || (P.chat && P.chat.folder) || "";
+    const only = el("input", { type: "checkbox", checked: Boolean(prompt.project) });
+    const s = sheet(prompt.id ? "Change this prompt" : "Save a prompt", el("div", { class: "pc-fill" }, name, text,
+      project ? el("label", { class: "pc-tick" }, only, el("span", {}, el("b", {}, `Only in ${project.split(/[\\/]/).filter(Boolean).pop()}`))) : null,
+      el("p", { class: "pc-muted" }, "{Words in braces} are asked for when you use it.")), { actions: [
+      el("button", { class: "pc-b", type: "button", onclick: () => s.shut() }, "Cancel"),
+      el("button", { class: "pc-b primary", type: "button", onclick: async () => {
+        const r = await tryCall("POST", "/api/codoh/prompt", { prompt: { id: prompt.id || "", name: name.value, text: text.value, project: only.checked ? project : "" } });
+        if (r && r.ok) { s.shut(); toast(`“${r.prompt.name}” is saved`); }
+      } }, "Save")] });
+  }
+
   async function slashList(box) {
     const list = document.getElementById("pc-mentions");
-    const m = /(^|\n)\/([\w:.-]*)$/.exec(box.value.slice(0, box.selectionStart));
-    if (!m) return false;
+    const m = /(^|\n)\/([\p{L}\p{N}_:.-]*)$/u.exec(box.value.slice(0, box.selectionStart));
+    if (!m) { P.slashing = null; return false; }
     const start = m.index + m[1].length, end = box.selectionStart, query = m[2].toLowerCase();
-    const data = await phoneCommands();
+    P.slashing = P.slashing || myPrompts();  // asked for once each time the menu opens
+    const [mine, data] = await Promise.all([P.slashing, phoneCommands()]);
     const match = (c) => !query || c.name.toLowerCase().includes(query);
+    const yours = mine.filter(match);
     const own = PHONE_COMMANDS.filter(match);
     const theirs = (data.items || []).filter(match).slice(0, 40);
     const row = (c, run) => el("button", { class: "pc-mention pc-slash", type: "button", onclick: run },
       el("span", {}, `${(c.insert || "").startsWith("$") ? "$" : "/"}${c.name}`), el("small", {}, c.about || c.group || ""));
-    list.hidden = !(own.length || theirs.length);
+    list.hidden = !(yours.length || own.length || theirs.length);
     list.replaceChildren(
+      ...yours.map((p) => el("button", { class: "pc-mention pc-slash", type: "button", onclick: () => { list.hidden = true; putPrompt(p, start, end); } },
+        icon("bookmark"), el("span", {}, p.name), el("small", {}, p.text.split("\n")[0]))),
       ...own.map((c) => row(c, () => { box.value = box.value.slice(0, start) + box.value.slice(end); list.hidden = true; box.dispatchEvent(new Event("input")); c.run(); })),
       ...theirs.map((c) => row(c, () => {
         box.setRangeText(c.insert || `/${c.name} `, start, end, "end");

@@ -14,6 +14,10 @@
     { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false, unread: true },
   ];
 
+  let prompts = [
+    { id: "p1", name: "Explain it simply", text: "Explain {what} as if I were new here, with one example.", project: "" },
+    { id: "p2", name: "Review my changes", text: "Look through the changes I haven't committed yet. Tell me about bugs, most important first.", project: "" }];
+
   // ?computers: a second computer's project and chats (codoh/machines.py)
   const PC = "~3f9a01bc~", API = `${PC}D:/work/notes-api`;
   const withPc = new URLSearchParams(location.search).has("computers");
@@ -217,6 +221,15 @@ export function useTheme() {
     if (p === "/api/codoh/tidy") {
       const text = String(body.text || "");
       return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };
+    }
+    if (p === "/api/codoh/prompts") return { ok: true, prompts: prompts.map((x) => ({ ...x })) };
+    if (p === "/api/codoh/prompt") {
+      if (body.delete) { prompts = prompts.filter((x) => x.id !== body.delete); return { ok: true, prompts, undo: "" }; }
+      const text = String(body.prompt.text || "").trim();
+      if (!text) return { ok: false, error: "Write what the prompt says first." };
+      const prompt = { ...body.prompt, text, id: body.prompt.id || `p${Date.now()}`, name: body.prompt.name.trim() || text.split(/\s+/).slice(0, 5).join(" ") };
+      prompts = [...prompts.filter((x) => x.id !== prompt.id), prompt];
+      return { ok: true, prompt, prompts };
     }
     if (p === "/api/codoh/commands") {
       return { ok: true, agent: "claude", known: true, loading: false, items: [

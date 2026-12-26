@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from abdoh_core.backup import Part, layout_part, shortcuts_part
+from abdoh_core.backup import Part, kept_files, layout_part, shortcuts_part
 from codoh import custom_themes
 from codoh.config import CodohConfig
 from codoh.self_layout import PLACES
@@ -58,7 +58,8 @@ def freer(cfg: CodohConfig, data) -> str:
     return f"Agents may then do more: {', and '.join(more)}." if more else ""
 
 
-def parts(cfg: CodohConfig, save: Callable[[dict], dict], book, layout) -> list[Part]:
+def parts(cfg: CodohConfig, save: Callable[[dict], dict], book, layout,
+          prompts) -> list[Part]:  # fmt: skip
     """`save(patch)`: Codoh's settings, checked and used at once (ui/api.py save_settings)."""
     app_dir = Path(cfg.app_dir)
 
@@ -94,6 +95,8 @@ def parts(cfg: CodohConfig, save: Callable[[dict], dict], book, layout) -> list[
 
     places = {p.id for p in PLACES}
     return [
+        Part("prompts", "Your saved prompts", prompts.for_backup, prompts.load,
+             kept_files(prompts.path)),
         Part("themes", "Your themes", lambda: custom_themes.for_backup(app_dir), load_themes,
              keep_themes),
         setting_part("settings", "Settings", SETTINGS),

@@ -696,6 +696,16 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-ctx-dot.free { background: var(--border); }
 .cx-note.cx-compacted span { color: var(--muted); }
 /* The / menu (story 306) */
+.cx-run-form .cx-prompt-only { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.cx-prompt-text { min-height: 130px; resize: vertical; line-height: 1.5; }
+.cx-prompts { display: grid; gap: 2px; min-width: min(520px, 80vw); }
+.cx-prompts .find-box { margin-bottom: 8px; }
+.cx-prompt { display: flex; align-items: center; gap: 4px; border-radius: 10px; padding-right: 6px; }
+.cx-prompt[hidden] { display: none; }
+.cx-prompt:hover, .cx-prompt:focus-within { background: var(--hover); }
+.cx-prompt-use { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 9px 12px; text-align: left; background: none; border: 0; border-radius: 10px; color: inherit; font: inherit; cursor: pointer; }
+.cx-prompt-use small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-prompt-use .cx-prompt-where { color: var(--faint); }
 .cx-slash { gap: 8px; padding: 6px 10px; }
 .cx-slash b { white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
 .cx-slash .cx-slash-hint { color: var(--faint); font-size: 12px; white-space: nowrap; font-family: var(--mono); }

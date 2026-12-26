@@ -593,6 +593,7 @@ async function start() {
       ["markdown.js", "AbdohMarkdown"],
       ["mentions.js", "CodohMentions"],
       ["replies.js", "CodohReplies"],
+      ["prompts.js", "CodohPrompts"],
       ["graph.js", "GitGraph"],
       ["logos.js", "Logos"],
       ["themes.js", "CodohThemes"],

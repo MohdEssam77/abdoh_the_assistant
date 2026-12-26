@@ -16,6 +16,7 @@ const PAGE = [
   "markdown.js",
   "mentions.js",
   "replies.js",
+  "prompts.js",
   "graph.js",
   "logos.js",
   "themes.js",

@@ -19,6 +19,7 @@ from abdoh_core.undo import Undos
 from codoh import backup as codohs
 from codoh import custom_themes
 from codoh.config import CodohConfig, save_config
+from codoh.engine.prompts import SavedPrompts
 from codoh.shortcuts import book as codohs_book
 
 KEY = "sk-ant-secret-value-1234567890"
@@ -271,6 +272,7 @@ class Codoh:
         folder.mkdir()
         self.dir, self.cfg = folder, CodohConfig(app_dir=folder)
         self.layout, self.book = LayoutStore.of(folder), codohs_book(folder)
+        self.prompts = SavedPrompts(folder / "prompts.json", Undos())
 
         def save(patch):
             save_config(self.cfg, patch)
@@ -278,7 +280,8 @@ class Codoh:
 
         self.desk = BackupDesk(
             "Codoh", "1.0", folder,
-            lambda: codohs.parts(self.cfg, save, self.book, self.layout), Undos(),
+            lambda: codohs.parts(self.cfg, save, self.book, self.layout, self.prompts),
+            Undos(),
         )  # fmt: skip
 
 
@@ -292,19 +295,20 @@ def test_codohs_settings_themes_layout_and_shortcuts(tmp_path):
     a.layout.save("head", {"hidden": ["run"]})
     a.layout.save("projects", {"order": ["C:\\secret\\project"]})
     a.book.set("terminal", "ctrl+j")
+    a.prompts.save({"name": "Review", "text": "Look at {what}."})
     path = tmp_path / "c.zip"
-    a.desk.save(path, ["themes", "settings", "trust", "layout", "shortcuts"])
+    a.desk.save(path, ["prompts", "themes", "settings", "trust", "layout", "shortcuts"])
     assert not any(w in t for t in everything(path).values() for w in ("project", "claude.exe"))
     rows = {p["id"]: p for p in b.desk.look(path)["parts"]}
     assert "Full access" in rows["trust"]["warn"] and not rows["trust"]["ticked"]
-    got = b.desk.load(["themes", "settings", "layout", "shortcuts"])
-    assert not got["problems"]
+    got = b.desk.load(["prompts", "themes", "settings", "layout", "shortcuts"])
+    assert not got["problems"] and [p["name"] for p in b.prompts.all()] == ["Review"]
     assert (b.cfg.theme, b.cfg.tts_rate, b.cfg.default_mode) == (theme["id"], 220, "ask")
     assert custom_themes.load(b.dir, slug)["css"].startswith(".x")
     assert b.layout.place("head") == {"hidden": ["run"]} and b.book.keys("terminal") == ("ctrl+j",)
     assert b.desk.undos.undo(got["undo"])["ok"]
     assert b.cfg.theme == "system" and not custom_themes.all_themes(b.dir)
-    assert b.layout.places() == {} and b.book.store.own() == {}
+    assert b.layout.places() == {} and b.book.store.own() == {} and not b.prompts.all()
 
 
 def test_a_theme_from_someone_else_fetches_nothing(tmp_path):

@@ -822,7 +822,85 @@ async def check_lists(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return found
 
 
+async def check_prompts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's saved prompts: the / menu, their blanks, saving, changing and undoing; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Saved prompts: {what}")
+
+    async with gate:
+        context, page = await fresh(
+            browser, f"{at['codoh']}?demo&chat=demo-4&steps=done", found, "Codoh"
+        )
+        box = page.locator("#cx-input")
+        picked = "(b => b.value.slice(b.selectionStart, b.selectionEnd))(document.activeElement)"
+        await box.click()
+        await box.press("/")
+        yours = page.locator(".cx-slash", has_text="New forecast source")
+        await yours.wait_for()
+        if await page.locator("#cx-mentions .cx-menu-title").first.inner_text() != "Yours":
+            wrong("yours don't come first")
+        await box.type("forec")
+        await box.press("Enter")
+        if await page.evaluate(picked) != "{source}":
+            wrong(f"after picking one, {await page.evaluate(picked)!r} is selected")
+        await page.keyboard.type("DWD")
+        await box.press("Tab")
+        if await page.evaluate(picked) != "{address}":
+            wrong("Tab doesn't go to the next blank")
+        await page.keyboard.type("dwd.de")
+        value = await box.input_value()
+        if not value.startswith("Add DWD as a forecast") or "address: dwd.de\n" not in value:
+            wrong(f"filled in, it says {value!r}")
+        await box.press("Tab")
+        if await page.evaluate("document.activeElement.id") == "cx-input":
+            wrong("Tab is caught when nothing is left to fill in")
+        await box.fill("")  # typed whole, a command comes before a prompt that starts like it
+        await box.type("/review")
+        await box.press("Enter")
+        if await box.input_value() != "/review ":
+            wrong(f"/review and Enter gave {await box.input_value()!r}")
+        await box.fill("")
+
+        message = page.locator(".cx-msg.user").last
+        await message.hover()
+        await message.get_by_role("button", name="Save as a prompt").click()
+        form = page.locator(".modal")
+        await form.locator("input[type=text]").fill("From a message")
+        await form.locator("input[type=checkbox]").check()
+        await form.get_by_role("button", name="Save").click()
+        await page.locator(".toast", has_text="is saved").wait_for()
+        await page.click("#cx-box-more")
+        await page.locator(".cx-menu-item", has_text="Your prompts").click()
+        row = page.locator(".cx-prompt", has_text="From a message")
+        if "Only in weather-app" not in await row.inner_text():
+            wrong("one for this project doesn't say so")
+        await row.get_by_role("button", name="Delete").click()
+        await page.locator(".toast", has_text="is deleted").get_by_role("button").click()
+        await row.wait_for()
+        await page.locator(".cx-prompt-use", has_text="Explain it simply").click()
+        if await page.evaluate(picked) != "{what}":
+            wrong("one from the list isn't put in the box")
+        await context.close()
+
+        context, page = await fresh(
+            browser, f"{at['codoh_phone']}?demo&chat=c2", found, "Phone", (390, 844)
+        )
+        box = page.locator("#pc-input")
+        await box.click()
+        await box.type("/exp")
+        await page.locator(".pc-slash", has_text="Explain it simply").click()
+        await page.get_by_label("what", exact=True).fill("the form")
+        await page.get_by_role("button", name="Put it in").click()
+        if not (await box.input_value()).startswith("Explain the form as if"):
+            wrong(f"the phone's message says {await box.input_value()!r}")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_prompts,
     check_lists,
     check_own_keys,
     check_messages,

@@ -670,6 +670,9 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-place > span:not(.pc-i) { flex: 1; min-width: 0; }
 .pc-place .pc-i { flex: none; width: 18px; height: 18px; color: var(--accent-text); }
 .pc-move p { margin: 0 0 10px; line-height: 1.45; }
+.pc-fill { display: grid; gap: 12px; }
+.pc-fill label:not(.pc-tick) { display: grid; gap: 5px; }
+.pc-fill label > span:first-child { font-size: 13.5px; color: var(--muted); }
 .pc-tick { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px; }
 .pc-tick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .pc-tick span { min-width: 0; overflow-wrap: anywhere; }

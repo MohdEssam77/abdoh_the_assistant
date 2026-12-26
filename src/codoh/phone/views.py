@@ -305,6 +305,7 @@ GETS = (
     "/api/codoh/usage",
     "/api/codoh/spending",
     "/api/codoh/commands",
+    "/api/codoh/prompts",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -369,6 +370,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return {"ok": True, **codoh.spending_report(str(q("start") or ""), str(q("end") or ""))}
     if route == "/api/codoh/commands":  # the / menu (story 306)
         return {"ok": True, **codoh.commands(str(q("id") or ""))}
+    if route == "/api/codoh/prompts":
+        return {"ok": True, "prompts": codoh.prompts.all()}
     if route.startswith("/api/codoh/term/"):
         if not terminal_allowed:
             raise PermissionError(NO_TERMINAL)
@@ -455,6 +458,10 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.name_with_ai(chat_id)
     if route == "/api/codoh/delete":
         return codoh.delete(chat_id)
+    if route == "/api/codoh/prompt":  # save one, or delete it (its id)
+        if d("delete"):
+            return codoh.prompts.delete(str(d("delete")))
+        return codoh.prompts.save(d("prompt"))
     if route == "/api/codoh/undelete":
         return codoh.undelete(str(d("undo") or ""))
     if route == "/api/codoh/remove_project":

@@ -381,7 +381,7 @@ async def check_bar(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
         want = ("Model · ", "Access · ", "Where · ", "Effort · ", "Attach", "Context", "Voice call")
         if not all(line.startswith(w) for line, w in zip(menu, want, strict=False)):
             wrong("the menu", menu)
-        if menu[-1] != "Customize this bar" or len(menu) != 15:
+        if menu[-1] != "Customize this bar" or len(menu) != 16:
             wrong("the menu's end", menu)
         await page.get_by_role("menuitem", name="Access").click()
         await page.get_by_role("menuitem", name="Full access").click()

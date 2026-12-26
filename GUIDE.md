@@ -739,6 +739,12 @@ effort picks the nearest one and tells you.
 **Context**, **Compact now**, **Skills**, **Commands** (the `/` menu) and **Start afresh** (`/clear`).
 The chat's ⋯ (top right) is about the chat; the ⋯ by Codoh's name about the app.
 
+**Saved prompts:** a text you use often. Save one with the bookmark on one of your messages, or in the
+box's ⋯ (**Save as a prompt**, or **Your prompts** to change and delete them). They come first in the
+`/` menu, as "Yours", and in Ctrl+K; picking one puts its text in the box, not sent yet. `{words in
+braces}` are places to fill in: the first is selected, **Tab** goes to the next (the phone asks for
+them). A prompt is for every project, or only for one. They're in `prompts.json`, and in a backup.
+
 **Agents** (in the box, next to the context ring): once the agent calls a subagent (Claude
 Code's Task, to search the web or look through the code), an **Agents** button shows with how
 many there are; it isn't there before (on a narrow window it's in the box's ⋯). It opens the

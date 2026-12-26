@@ -419,6 +419,10 @@
       { name: "Messages", tokens: rest, kind: "used" }, { name: "Autocompact buffer", tokens: 33000, kind: "buffer" }] };
   };
 
+  let demoPrompts = [
+    { id: "p1", name: "Explain it simply", text: "Explain {what} as if I were new here, with one example.", project: "" },
+    { id: "p2", name: "Review my changes", text: "Look through the changes I haven't committed yet. Tell me about bugs and unclear names, most important first. Don't change anything yet.", project: "" },
+    { id: "p3", name: "New forecast source", text: "Add {source} as a forecast source, like the ones in src/sources.\nIts address: {address}\nWrite tests with a saved answer, never with the network.", project: WEATHER }];
   // The / menu's Claude Code commands and skills (story 306)
   const DEMO_COMMANDS = [
     { name: "init", about: "Initialize a new CLAUDE.md file with codebase documentation", hint: "", group: "Built in", insert: "/init " },
@@ -725,6 +729,18 @@ function demoRoute(chat, text, route) {
       const chat = codoh.chats[id];
       if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));
       return { ok: true };
+    },
+    codoh_prompts: async () => demoPrompts.map((p) => ({ ...p })),
+    codoh_prompt_save: async (p) => {
+      if (!p.text.trim()) return { ok: false, error: "Write what the prompt says first." };
+      const prompt = { ...p, id: p.id || `p${Date.now()}`, name: p.name.trim() || p.text.trim().split(/\s+/).slice(0, 5).join(" ") };
+      demoPrompts = [...demoPrompts.filter((x) => x.id !== prompt.id), prompt].sort((a, b) => a.name.localeCompare(b.name));
+      return { ok: true, prompt, prompts: demoPrompts };
+    },
+    codoh_prompt_delete: async (id) => {
+      const had = demoPrompts;
+      demoPrompts = demoPrompts.filter((p) => p.id !== id);
+      return { ok: true, prompts: demoPrompts, undo: undoable(() => { demoPrompts = had; }) };
     },
     codoh_commands: async () => ({ agent: "claude", known: true, loading: false, items: DEMO_COMMANDS }),
     codoh_answer: async (id, itemId, decision, answers) => {

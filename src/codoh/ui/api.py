@@ -304,7 +304,7 @@ class CodohApi:
     def _backup(self) -> BackupDesk:
         def parts():
             book, layout = self._manager.shortcuts, self._layout()
-            return backup.parts(self._cfg, self.save_settings, book, layout)
+            return backup.parts(self._cfg, self.save_settings, book, layout, self._manager.prompts)
 
         return BackupDesk("Codoh", __version__, self._cfg.app_dir, parts, Undos(),
                           lambda: self._state.feed("settings"))  # fmt: skip
@@ -614,6 +614,17 @@ class CodohApi:
 
     def codoh_run_delete(self, chat_id: str, name: str) -> dict:
         return self._desk.run_delete(str(chat_id), str(name))
+
+    # ----- your saved prompts (engine/prompts.py) -----
+
+    def codoh_prompts(self) -> list[dict]:
+        return self._manager.prompts.all()
+
+    def codoh_prompt_save(self, prompt: dict) -> dict:
+        return self._manager.prompts.save(prompt)
+
+    def codoh_prompt_delete(self, prompt_id: str) -> dict:
+        return self._manager.prompts.delete(str(prompt_id))
 
     def codoh_run_start(self, chat_id: str, key: str) -> dict:
         return self._desk.run_start(str(chat_id), str(key))
