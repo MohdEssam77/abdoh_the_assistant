@@ -54,7 +54,10 @@ your own Claude account (or your ChatGPT plan, or an API key).
 - **Codoh, when it runs too**: "tell Codoh to run the tests", "what is Codoh doing?", and it
   says when Codoh needs you.
 - **Act as**: a German teacher, a math tutor, with a board for code, maths and drawings.
-- **Modes and lamps**: "movie mode" switches screens, volume and your WiZ lamps at once.
+- **Modes and lamps**: "movie mode" switches screens, volume and your WiZ lamps at once. Modes and
+  commands can start by themselves: at a time, with an app, or when a screen or headphones connect.
+- **Quick to find and undo**: Ctrl+K searches everything, your own shortcuts, a clipboard history,
+  one file with all your settings for another computer, and Undo where something is deleted.
 - **Memory**: it remembers what you tell it, and the week's conversations.
 - **Talk naturally**: interrupt it, keep talking without the wake word, "stop listening".
 - **On your phone**: talk, type or call it from anywhere, privately through Tailscale; see its
@@ -75,7 +78,9 @@ A coding app for the real agents, on your own Claude, ChatGPT or Gemini plan or 
 - **Every step shown**: files read, edits as diffs, commands and their output. It asks before it
   changes things, unless you let it.
 - **Talk to it while it works**: add to the task, ask on the side, or queue what comes next.
-- **Source control, files and a terminal** next to the chat.
+- **Source control, files and a terminal** next to the chat, and **two chats side by side**.
+- **A chat in its own copy** of the project: try something, then bring it in or throw it away.
+- **Find anything**: Ctrl+K, search in all chats, saved prompts, an archive, and messages for later.
 - **Dictation and spoken notices**, with the speech models it shares with Abdoh.
 - **Its own phone app** through Tailscale, next to Abdoh's.
 
