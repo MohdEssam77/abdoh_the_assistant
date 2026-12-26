@@ -1400,7 +1400,43 @@ async def check_copy_phone(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Projects fold, and stay so."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Projects: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-1"
+        context, page = await fresh(browser, address, found, "Codoh")
+        project = page.locator(".cx-project", has_text="weather-app")
+        fold, rows = project.locator(".cx-project-fold"), project.locator(".cx-chat-row")
+        await fold.focus()
+        await page.keyboard.press("Enter")
+        await rows.first.wait_for(state="detached")
+        if await fold.get_attribute("aria-expanded") != "false":
+            wrong("a folded one doesn't say so to a screen reader")
+        if not await fold.evaluate("(b) => b === document.activeElement"):
+            wrong("the keyboard's place is lost after folding")
+        if "Needs you" not in await project.inner_text():
+            wrong(f"folded, it says only {await project.inner_text()!r}")
+        await page.reload()
+        await fold.wait_for()
+        if await rows.count():
+            wrong("it's open again after a restart")
+        await page.get_by_label("Search chats").fill("dark")
+        await rows.first.wait_for()
+        await page.get_by_label("Search chats").fill("")
+        await rows.first.wait_for(state="detached")
+        await fold.click()
+        await rows.first.wait_for()
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_projects,
     check_copies,
     check_copy_phone,
     check_save,

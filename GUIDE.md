@@ -1076,6 +1076,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   and prints well, or Markdown; with the steps too if you want them. **Copy all** copies the Markdown.
   On the phone, **Save or share** puts it into the phone's own share menu. Look through it before you
   share it: it has everything that was said.
+- **Projects are cards**: click one to fold it, and again to unfold it. Folded, it shows how many
+  chats it has, and whether one needs you, works or is done. **Fold all projects** is in a
+  project's menu (⋯, or a right-click). The phone folds them the same way.
 - **Archive**: **Archive** in a chat's menu takes it out of the list (with Undo), so the list stays
   short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
   a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones
