@@ -1606,6 +1606,7 @@
       agents.length ? { label: "Agent map", icon: "agents", run: () => openAgents(anchor),
         line: `${agents.length} agent${agents.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` } : null,
       ...names.map((name) => line[name]),
+      typedMessage().trim() ? { label: "Send later…", icon: "clock", line: "Or right-click the send button", run: () => laterMenu(anchor) } : null,
       typedMessage().trim() ? { label: "Save as a prompt", icon: "bookmark", line: "What's in the box, to use again", run: () => promptForm({ text: typedMessage() }) } : null,
       { label: "Your prompts", icon: "bookmark", line: "Texts you use often: change them, or save a new one", run: () => openPrompts() },
       { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open("box") },
@@ -2018,6 +2019,7 @@
     if (chat.running) return "running";
     if (chat.unread && chat.id !== C.chatId) return "done";
     if (goesOnAt(chat)) return `at ${goesOnAt(chat)}`;
+    if (chat.later_at) return `later ${CodohLater.when(chat.later_at)}`;
     return C.unsent.has(chat.id) && chat.id !== C.chatId ? "draft" : "";
   }
 
@@ -2080,6 +2082,7 @@
             : mark === "needs" ? el("small", { class: "cx-chat-needs" }, "Needs you")
             : mark === "done" ? el("small", { class: "cx-chat-done", title: "It finished since you last looked" }, "Done")
               : mark.startsWith("at ") ? el("small", { class: "cx-goes-on", title: `Goes on by itself when the limit resets: ${goesOnAt(chat)}` }, icon("clock", "small"), goesOnAt(chat))
+                : mark.startsWith("later ") ? el("small", { class: "cx-goes-on", title: `A message goes ${CodohLater.said(chat.later_at)}` }, icon("clock", "small"), mark.slice(6))
                 : mark === "draft" ? el("small", { class: "cx-chat-draft", title: "A message you haven't sent yet" }, "Draft")
                   : el("small", { "data-at": chat.updated }, ago(chat.updated))), more);
       }));
@@ -2347,7 +2350,7 @@
     const jump = el("button", { class: "cx-jump", id: "cx-jump", type: "button", hidden: true, title: "Go to the latest",
       "aria-label": "Scroll to the latest message", onclick: jumpToLatest }, icon("down"));
     return [head, scroll, el("div", { class: "cx-jump-row" }, jump), el("div", { class: "cx-term-dock", id: "cx-term-dock" }),
-      el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), el("div", { class: "cx-place", id: "cx-place", hidden: true }), composer()];
+      el("div", { class: "cx-later", id: "cx-later", hidden: true }), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), el("div", { class: "cx-place", id: "cx-place", hidden: true }), composer()];
   }
 
   /* Scrolled up: an arrow over the message box takes you to the latest; it shows a dot when
@@ -2744,6 +2747,7 @@
           if (wordsComing()) { sendWhenIn(); return; }
           if (C.running && !typedWords() && !C.attachments.length) stop(); else sendTyped(C.running ? C.route : "");
         } }, icon("send"))));
+    holdFor(wrap.querySelector("#cx-send"), laterMenu);
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
     wrap.addEventListener("dragleave", () => wrap.classList.remove("drop-over"));
     wrap.addEventListener("drop", (e) => {
@@ -2962,7 +2966,7 @@
       : there ? `Codoh can't stop ${agentName(there.agent)}'s cloud task: stop it on ${there.site || "its page"}`
       : stopping ? "Stop (Esc)"
       : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter)${stuckInCloud() ? "" : " · Esc to stop"}`
-      : "Send (Enter) · Shift+Enter for a new line";
+      : "Send (Enter) · Shift+Enter for a new line · right-click or hold: later";
     button.setAttribute("aria-label", there ? `Stop on ${there.site || "its page"}` : stopping ? "Stop" : "Send");
     button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(there ? "external" : stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
@@ -7139,6 +7143,7 @@
     drawLanes(thread);
     C.paused = Boolean(result.paused);
     queueStrip(result.queue_items || result.queued || []);
+    laterStrip(result.later || []);
     if (wasRunning !== C.running) {
       if (!C.running) C.route = "auto";  // the pill's choice lasts one reply
       if (!C.running && C.queueTarget) {
@@ -7174,6 +7179,109 @@
     if (!fresh || key !== C.modelsKey) return;
     C.models = fresh;
     fillPills();
+  }
+
+  /* ---------- messages for later (ABDOH_EPIC_27.md) ---------- */
+
+  /* A right-click on a button, or holding it: `run`, and no click then. */
+  function holdFor(button, run) {
+    let timer = 0, held = false;
+    const off = () => clearTimeout(timer);
+    button.addEventListener("pointerdown", (e) => { held = false; off(); if (e.button === 0) timer = setTimeout(() => { held = true; run(button); }, 550); });
+    for (const over of ["pointerup", "pointerleave", "pointercancel"]) button.addEventListener(over, off);
+    button.addEventListener("click", (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    button.addEventListener("contextmenu", (e) => { e.preventDefault(); off(); if (!held) run(button); });
+  }
+
+  /* Right-click or hold Send: when the message in the box goes. */
+  async function laterMenu(anchor) {
+    const chatId = C.chatId;
+    if (!chatId || (!typedWords() && !C.attachments.length)) return;
+    if (away() && !knows(C.chat.folder, "later")) { toast(`Update Codoh on ${CM.nameOf(away())} for this.`, true); return; }
+    const got = await call("codoh_later_times", chatId);
+    if (C.chatId !== chatId || !anchor.isConnected) return;
+    popover(anchor, [{ title: "Send later", options: [
+      ...CodohLater.times((got && got.reset) || 0).map((t) => ({ label: t.label, line: t.line, icon: "clock", run: () => sendAt(t.at) })),
+      { label: "Pick a time…", icon: "pencil", run: async () => { const pick = await askTime("Send it at", Date.now() / 1000 + 3600); if (pick) sendAt(pick.at); } },
+    ] }], "up", "later");
+  }
+
+  /* A day and a time (and, for one that waits, its words). */
+  function askTime(title, at, text = null) {
+    return new Promise((resolve) => {
+      const time = el("input", { class: "input", type: "datetime-local", value: CodohLater.field(at), min: CodohLater.field(Date.now() / 1000), "aria-label": "When" });
+      const words = text === null ? null : el("textarea", { class: "input", rows: 4, "aria-label": "The message" });
+      if (words) words.value = text;
+      let done = false;
+      const finish = (value) => { if (!done) { done = true; resolve(value); dialog.close(); } };
+      const dialog = openModal({ title, body: el("div", { class: "cx-later-form" }, words, time), onClose: () => finish(null),
+        actions: [el("div", { class: "spacer" }), el("button", { class: "btn", type: "button", onclick: () => finish(null) }, "Cancel"),
+          el("button", { class: "btn primary", type: "button", onclick: () => { if (time.value) finish({ at: CodohLater.read(time.value), text: words && words.value.trim() }); else time.focus(); } }, words ? "Save" : "Send then")] });
+      time.focus();
+    });
+  }
+
+  async function sendAt(at) {
+    const chatId = C.chatId, text = typedMessage().trim(), files = [...C.attachments];
+    if (!chatId || (!text && !files.length)) return;
+    const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
+    C.reply.clear();
+    C.attachments = [];
+    renderAttachments();
+    updateSend();
+    keepDraft();
+    const done = await call("codoh_send_later", chatId, text, at, files, target);
+    if (!done || !done.ok) {
+      toast((done && done.error) || "Couldn't keep it for later.", true);
+      if (C.chatId !== chatId) { drafts.back(chatId, text, files); return; }  // it waits in its own chat
+      C.reply.set(RP.before(text, typedMessage()), true);
+      C.attachments = [...files, ...C.attachments].slice(0, RP.FILES);
+      renderAttachments();
+      updateSend();
+      return;
+    }
+    if (C.chatId === chatId) poll(true);
+    refreshState();
+  }
+
+  /* Over the box: "Goes at 2 AM", and what's worth knowing about it. */
+  function laterStrip(list) {
+    const strip = $("#cx-later"), chatId = C.chatId;
+    if (!strip) return;
+    const asks = Boolean(C.chat && C.chat.mode === "ask"), key = JSON.stringify([list, asks]);
+    if (strip.dataset.key === key) return;
+    strip.dataset.key = key;
+    strip.hidden = !list.length;
+    const act = async (m, op, value = null) => {
+      const done = await call("codoh_later_do", chatId, m.id, op, value);
+      if (!done || !done.ok) toast((done && done.error) || "That didn't work.", true);
+      if (C.chatId === chatId) poll(true);
+      if (["now", "at", "drop"].includes(op)) refreshState();
+      return done || {};
+    };
+    const tick = (m, op, words) => el("label", { class: "cx-later-tick" }, el("input", { type: "checkbox", checked: Boolean(m[op]), onchange: (e) => act(m, op, e.currentTarget.checked) }), words);
+    const button = (label, run, cls = "") => el("button", { class: `btn small ${cls}`, type: "button", onclick: run }, label);
+    strip.replaceChildren(...list.map((m) => {
+      return el("div", { class: `cx-later-item${m.missed ? " missed" : ""}` },
+        el("div", { class: "cx-later-row" }, icon("clock", "small"),
+          el("b", {}, m.why ? "It couldn't go." : m.missed ? CodohLater.wasFor(m.at) : `Goes ${CodohLater.said(m.at)}`),
+          el("span", { class: "cx-queue-text", title: m.text }, ...queueWords(m.text)),
+          m.files ? el("small", {}, `+${plural(m.files, "file")}`) : null,
+          button(m.missed ? "Send now" : "Now", () => act(m, "now"), m.missed ? "primary" : ""),
+          button("Change", async () => {
+            const pick = await askTime("Change it", Math.max(m.at, Date.now() / 1000 + 3600 * (m.missed ? 1 : 0)), m.text);
+            if (!pick) return;
+            if (pick.text && pick.text !== m.text) await act(m, "text", pick.text);
+            if (CodohLater.field(pick.at) !== CodohLater.field(m.at)) await act(m, "at", pick.at);
+          }),
+          el("button", { class: "cx-icon-btn", type: "button", title: "Don't send it", "aria-label": "Don't send it", onclick: async () => {
+            const done = await act(m, "drop");
+            if (done.undo) undoToast("It won't be sent.", async () => { if (await undelete(done.undo) && C.chatId === chatId) poll(true); });
+          } }, icon("x", "small"))),
+        m.why ? el("div", { class: "cx-later-note" }, m.why) : null,
+        !m.missed && (m.sleeps || m.wake) ? el("div", { class: "cx-later-note" }, "Your computer may sleep by then. ", tick(m, "wake", "Wake it up for this")) : null,
+        !m.missed && asks ? el("div", { class: "cx-later-note" }, "It may wait for your OK. ", tick(m, "auto", "Let it change files by itself, for this message")) : null);
+    }));
   }
 
   /* Messages sent while Codoh works: they wait here, numbered. Each can be edited (double-click),
