@@ -72,6 +72,7 @@
       call("abdoh_link_state"),
       call("app_info"),
       call("update_status"),
+      need("timerange.js"),
     ]);
     // opened part-way through a download: the bar shows where it is
     if (updating && updating.state && updating.state !== "idle") state.updating = updating;
@@ -448,6 +449,18 @@
           await call("set_voice_notify", on);
           await refreshData();
         })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Quiet times"),
+          el("small", {}, "Nothing is said and the phone doesn't ring; the list still shows everything. A chat you write to then still tells you, and afterwards you hear in one sentence what happened.")
+        ),
+        TimeRange.control({ label: "Quiet times", on: settings.quiet_on, hours: settings.quiet_hours || "23:00-07:30", input: "input",
+          save: async ({ on, hours }) => {
+            const saved = await call("save_settings", hours ? { quiet_hours: hours } : { quiet_on: on });
+            if (saved && saved.ok) Object.assign(settings, saved.settings);
+            return Boolean(saved && saved.ok);
+          } })
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
@@ -1180,7 +1193,7 @@
   };
   /* Other names people look for (the names on the tabs are found by themselves). */
   const ALSO = {
-    "Microphone": "mic headset input", "Speech-to-text model": "whisper parakeet dictation language", "Spoken alerts": "voice sound mute silent notifications",
+    "Microphone": "mic headset input", "Speech-to-text model": "whisper parakeet dictation language", "Spoken alerts": "voice sound mute silent notifications", "Quiet times": "night hours do not disturb silent sleep",
     "In the cloud": "claude code codex antigravity github remote", "Account priority order": "fallback first", "Automatic account fallback": "limit switch",
     "Go on when a limit resets": "usage 5 hour continue", "Pair a new phone": "mobile iphone android qr", "Start at login": "startup autostart boot sign in",
     "Look for updates": "version new", "Link a computer": "laptop pc", "Follow Windows": "system light dark", "Voice engine": "piper speak off",

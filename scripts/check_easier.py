@@ -1162,6 +1162,43 @@ async def check_later(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return found
 
 
+async def check_mute(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Quiet times in the settings, and a chat that's muted and speaks up again; the phone."""
+    found: list[str] = []
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        row = page.locator(".cx-chat-row", has_text="Add a dark mode toggle")
+        for item, marks in (("Mute", 1), ("Unmute", 0)):
+            await row.click(button="right")
+            await page.get_by_role("menuitem", name=item, exact=False).first.click()
+            await page.wait_for_function(
+                f"document.querySelectorAll('.cx-muted-mark').length === {marks}"
+            )
+        await context.close()
+
+        context, page = await fresh(browser, f"{at['codoh']}?demo&settings=voice", found, "Codoh")
+        times = page.locator(".time-range")
+        switch, start = times.get_by_role("checkbox"), times.get_by_label("Quiet times: from")
+        await switch.wait_for()
+        if await switch.is_checked() or await start.is_enabled():
+            found.append("Quiet times: they're on before you switch them on")
+        await switch.click()
+        await start.fill("22:00")
+        await start.press("Enter")
+        kept = "call('get_settings').then((s) => s.quiet_on && s.quiet_hours === '22:00-07:30')"
+        await page.wait_for_function(kept)
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Mute").click()
+        await page.locator("#toast", has_text="Muted").wait_for()
+        await context.close()
+    return found
+
+
 async def check_archive(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A chat into the archive and back: by Undo, from the list, with a message; the phone."""
     found: list[str] = []
@@ -1250,6 +1287,7 @@ async def check_needs_you(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
 
 
 CHECKS = [
+    check_mute,
     check_later,
     check_needs_you,
     check_archive,

@@ -1953,7 +1953,7 @@
     const groups = [...zones.pinned, ...zones.rest].map((path) => by.get(path)).filter((g) => g.chats.length || !filter);
     C.unsent = drafts.chats();
     const stored = filter ? 0 : archivedIn();
-    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id)])]);
+    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id), Boolean(c.muted)])]);
     return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter, stored]) }, groups.length ? groups.map(projectGroup)
       : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : "Open a folder to start your first chat."),
     stored ? el("button", { class: "cx-archived", type: "button", onclick: openArchive }, icon("box", "small"), `Archived (${stored})`) : null);
@@ -2077,6 +2077,7 @@
           }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
             : el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
           pins("chats").includes(chat.id) ? el("span", { class: "cx-pinned", title: "Pinned" }, icon("pin", "small")) : null,
+          chat.muted ? el("span", { class: "cx-pinned cx-muted-mark", title: "Muted: nothing is said about it" }, icon("mute", "small")) : null,
           el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title),
           mark === "moved" ? el("small", { class: "cx-chat-moved", title: `It's on ${chat.moved.name || "your other computer"} now` }, "Moved")
             : mark === "needs" ? el("small", { class: "cx-chat-needs" }, "Needs you")
@@ -2092,6 +2093,19 @@
 
   /* How many are archived, of one project or of all. */
   const archivedIn = (folder = "") => Object.entries((C.state || {}).archived || {}).reduce((n, [path, m]) => n + (!folder || path === folder ? m : 0), 0);
+
+  /* "Mute": nothing is said about a chat, and the phone doesn't ring for it. */
+  const muteItem = (chat) => (isThemeChat(chat) || chat.moved || (CM.idOf(chat.id) && !knows(chat.id, "mute")) ? null
+    : chat.muted ? { label: "Unmute", icon: "volume", run: () => muteChat(chat, false) }
+      : { label: "Mute", line: "Nothing is said about it; the list still shows it", icon: "mute", run: () => muteChat(chat, true) });
+
+  async function muteChat(chat, on) {
+    const done = await call("codoh_mute", chat.id, on);
+    if (!done || !done.ok) { toast((done && done.error) || "That didn't work.", true); return; }
+    if (C.chatId === chat.id && C.chat) C.chat = { ...C.chat, muted: on };
+    toast(on ? `“${chat.title}” is muted.` : `“${chat.title}” speaks up again.`);
+    refreshState();
+  }
 
   const archiveItem = (chat) => (isThemeChat(chat) || chat.moved || (CM.idOf(chat.id) && !knows(chat.id, "archive")) ? null
     : chat.archived ? { label: "Bring back from the archive", icon: "box", run: () => archiveChat(chat, false) }
@@ -2164,6 +2178,7 @@
       ...(chat.moved || (chat.offline && CM.idOf(chat.id)) ? [] : moveItems(chat)),
       CM.idOf(chat.id) ? null : { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
       CM.idOf(chat.id) ? null : { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
+      muteItem(chat),
       archiveItem(chat),
       { label: "Delete this chat", icon: "x", danger: true, run: () => removeChat(chat) },
     ] }], "down");

@@ -92,6 +92,8 @@ window.PhoneCodoh = (() => {
     bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
     up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     arrow: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    mute: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="m22 9-6 6M16 9l6 6"/>',
+    volume: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
     refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4.5V9h-4.5"/>',
     code: '<path d="M6.3 3.6A2.2 2.2 0 0 0 4.1 5.8V9.7A2.3 2.3 0 0 1 1.8 12a2.3 2.3 0 0 1 2.3 2.3v3.9a2.2 2.2 0 0 0 2.2 2.2"/><path d="M17.7 3.6a2.2 2.2 0 0 1 2.2 2.2V9.7a2.3 2.3 0 0 0 2.3 2.3 2.3 2.3 0 0 0-2.3 2.3v3.9a2.2 2.2 0 0 1-2.2 2.2"/><path class="wave" d="M7.4 12q2.3-4.2 4.6 0t4.6 0"/>',
     trash: '<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>',
@@ -490,7 +492,7 @@ window.PhoneCodoh = (() => {
       el("button", { class: `pc-chat ${state}${c.offline ? " off" : ""}`, type: "button",
         onclick: () => (c.offline ? toast(`${c.on} can't be reached. Is it on, with Codoh open?`) : openChat(c.id)) },
         logo({ agent: c.agent, account: c.account, model: c.model }),
-        el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.pinned ? icon("pin", "pc-pinned") : null, c.title),
+        el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.pinned ? icon("pin", "pc-pinned") : null, c.muted ? icon("mute", "pc-pinned") : null, c.title),
           el("small", { class: goesOnAt(c) || (c.later_at && !state) ? "pc-goes-on" : null }, line)),
         el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null,
           el("small", { class: state === "done" ? "pc-chat-done" : unsent ? "pc-chat-draft" : null }, state === "done" ? "Done" : unsent ? "Draft" : ago(c.updated)))));
@@ -607,6 +609,20 @@ window.PhoneCodoh = (() => {
     loadHome();
     if (on) backBar(`“${c.title}” is in the archive`, true, () => {}, () => archiveChat(c, false)); else toast("Back in the list");
   }
+
+  const muteItem = (c) => {
+    const listed = ((P.home || {}).chats || []).find((x) => x.id === c.id);
+    if (!listed || !listed.mute || listed.moved) return null;
+    const on = !listed.muted;
+    return { label: on ? "Mute" : "Unmute", line: on ? "This phone doesn't ring for it, and nothing is said" : "", icon: on ? "mute" : "volume", run: async () => {
+      const r = await tryCall("POST", "/api/codoh/mute", { id: c.id, on });
+      if (!r || !r.ok) return;
+      listed.muted = on;
+      P.pulse = "";
+      loadHome();
+      toast(on ? "Muted" : "Not muted any more");
+    } };
+  };
 
   const archiveItem = (c) => {
     if (c.archived) return { label: "Bring back from the archive", icon: "box", run: () => archiveChat(c, false) };
@@ -1223,6 +1239,7 @@ window.PhoneCodoh = (() => {
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
       P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
+      muteItem({ id: P.chatId }),
       archiveItem({ ...c, id: P.chatId }),
       { label: "Delete chat", icon: "trash", danger: true, run: () => deleteChat(c) },
     ].filter(Boolean));

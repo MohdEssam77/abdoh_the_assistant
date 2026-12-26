@@ -1064,6 +1064,11 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   **Wake it up for this**; if the chat asks before it changes files, let it go ahead for this message
   only. A message whose time passed while Codoh was closed isn't sent by itself after an hour: it
   asks. On the phone, hold the send button.
+- **Quiet times** (Settings → Voice; off until you switch them on): nothing is said and the phone
+  doesn't ring, while the list still shows everything. A chat you write to in that time still tells
+  you, and afterwards you hear one sentence: "While it was quiet, 3 chats finished and 1 needs you."
+  **Mute** in a chat's menu (also on the phone) does it for one chat, until you unmute it. By voice:
+  "mute this chat", "Codoh quiet from 10 to 7".
 - **Archive**: **Archive** in a chat's menu takes it out of the list (with Undo), so the list stays
   short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
   a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones

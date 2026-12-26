@@ -46,7 +46,7 @@
     steps_at_once: false,
     default_mode: "ask",
     default_effort: "",
-    voice_notify: true,
+    voice_notify: true, quiet_on: false, quiet_hours: "23:00-07:30",
     call_barge_in: true,
     call_agent: true,
     command_limit_minutes: 10,
@@ -361,7 +361,7 @@
     if (card) out.cloud_task = { agent: card.agent, state: card.state, url: card.url, stoppable: card.agent === "antigravity", site: { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" }[card.agent], takes: CLOUD_TAKES[card.agent] || [] };
     return out;
   };
-  const summaryOf = (c) => ({ later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
+  const summaryOf = (c) => ({ muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -856,6 +856,7 @@ function demoRoute(chat, text, route) {
       if (op === "now") return api.codoh_send(id, m.text, []);
       return { ok: true, ...(op === "drop" ? { undo: undoable(() => { chat.later = kept; }) } : {}) };
     },
+    codoh_mute: async (id, on = true) => { codoh.chats[id].muted = on; return { ok: true }; },
     codoh_archive: async (id, on = true) => {
       const chat = codoh.chats[id];
       if (on && chat.running) return { ok: false, error: "It's working: stop it first." };
