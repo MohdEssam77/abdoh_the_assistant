@@ -372,6 +372,7 @@ class Daemon:
         router.on_setting = self._claude_setting
         router.on_layout = self._claude_layout
         router.on_shortcut = self._claude_shortcut
+        router.on_start = self._claude_start
         router.on_connector_form = self._connector_form  # "connect GitHub": its token form
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
@@ -2881,6 +2882,61 @@ class Daemon:
         command = next((c for c in registry.commands if c.name.casefold() == name.casefold()), None)
         return command is not None and not why_not(command)
 
+    @functools.cached_property
+    def _starts_by_voice(self):
+        from abdoh.starts import StartsByVoice
+
+        return StartsByVoice(self.starts.store, self._what_can_start)
+
+    def _what_can_start(self):
+        from abdoh.starts import SCREEN, There, why_not
+
+        apps = getattr(getattr(self.router, "computer", None), "apps", None)
+        modes = self.modes.modes() if self.modes is not None else []
+        windows = self.starts.windows
+
+        def app(name: str) -> str:
+            found = apps.find(name) if apps is not None else None
+            return found.name if found is not None else name
+
+        def connected(how: str) -> dict[str, str]:
+            try:
+                return windows.screens() if how == SCREEN else windows.sounds()
+            except Exception:
+                log.exception("Couldn't look at what's connected")
+                return {}
+
+        return There(
+            commands={c.name: why_not(c) for c in self._commands()},
+            modes=[m.name for m in modes],
+            timed=[(m.name, at) for m in modes for at in m.schedule],
+            app=app, connected=connected,
+        )  # fmt: skip
+
+    def _claude_start(self, arg: str) -> tuple[bool, str]:
+        """Claude: ACTION start: when something starts by itself (abdoh/starts.py). (done, what
+        to say)."""
+        done, said = self._starts_by_voice.do(arg)
+        if done:
+            self._starts_changed()
+        return done, said
+
+    def _starts_changed(self) -> None:
+        self.use_starts(later=True)
+        self.bus.emit("commands", None)  # their pages show it
+        self.bus.emit("modes", None)
+
+    def _phone_starts(self) -> list[dict]:
+        """What starts by itself, for the phone's list."""
+        there = [s for s in self.starts.store.all() if self._can_start(s.kind, s.name)]
+        return [{"id": s.id, "name": s.what, "text": s.view()["text"], "on": s.on} for s in there]
+
+    def _switch_start(self, start_id: str, on: bool) -> bool:
+        if self.starts.store.change(start_id, on=on, skip="") is None:
+            return False
+        self._starts_changed()
+        return True
+
     def _tell_started(self, start, note: str) -> None:
         """The small note, with "Not today" and "Turn off" (in the window), or from the tray when
         the window is closed. In quiet hours only the conversation shows it."""
@@ -4882,6 +4938,7 @@ class Daemon:
                                live=LiveScreen(names=self._screen_names),
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
+                               starts=(self._phone_starts, self._switch_start),
                                more_time=self.more_time,
                                remote_allowed=lambda: self.cfg.phone_control,
                                lamps=self._lamps, commands=self._commands,

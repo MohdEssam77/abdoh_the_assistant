@@ -149,6 +149,8 @@ SETTING = "setting"
 LAYOUT = "layout"
 # ... and its keyboard shortcuts (abdoh/shortcuts.py).
 SHORTCUT = "shortcut"
+# ... and what starts by itself (abdoh/starts.py).
+START = "start"
 # A wake-up call: Abdoh calls again and again until the user answers (abdoh/wakeup_calls.py).
 WAKE_UP = "wake_up"
 SELF_EDIT_ACTIONS = (SAVE_ITEM, DELETE_ITEM, UNDO_CHANGE)

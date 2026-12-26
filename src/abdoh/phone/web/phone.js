@@ -1218,7 +1218,7 @@ function renderCommands() {
    section opens while you search. */
 function searchControls() {
   const parts = () => [...$("#controls-parts").children];
-  const LISTS = "#modes > button, #commands > *, #lamps > *, #alarms > *";
+  const LISTS = "#modes > button, #commands > *, #lamps > *, #alarms > *, #starts > *";
   Find.box("controls", {
     label: "Search the controls", place: (box) => $("#controls-find").append(box),
     rows: () => parts().flatMap((p) => { const rows = [...p.querySelectorAll(LISTS)]; return rows.length ? rows : [p]; }),
@@ -3502,6 +3502,16 @@ async function control(kind, value = "") {
   }
 }
 
+/* "Work mode, when VS Code opens", with a switch (set up on the computer, or by asking). */
+function startRow(start) {
+  const on = el("input", { type: "checkbox", class: "switch", "aria-label": `${start.name} ${start.text}` });
+  on.checked = start.on;
+  on.addEventListener("change", async () => {
+    if (!await control(on.checked ? "start_on" : "start_off", start.id)) on.checked = !on.checked;
+  });
+  return el("label", { class: "alarm-row" }, el("span", { class: "alarm-about" }, el("b", {}, start.name), el("small", {}, start.text)), on);
+}
+
 async function openControls() {
   const sheet = $("#controls");
   Arrange.stop();
@@ -3515,6 +3525,9 @@ async function openControls() {
   $("#alarms").replaceChildren(...(data.alarms || []).map(alarmRow));
   $("#alarms-group").hidden = !(data.alarms || []).length;
   fold("alarms", (data.alarms || []).length, 4);
+  $("#starts").replaceChildren(...(data.starts || []).map(startRow));
+  $("#starts-group").hidden = !(data.starts || []).length;
+  fold("starts", (data.starts || []).length, 4);
   Find.clear("controls");
   searchControls();
   loadLamps(); // they answer over the network: shown when they have
@@ -3533,7 +3546,7 @@ async function openControls() {
 /* The controls in your order, on this phone only (a phone is used differently from the computer).
    Modes, commands and lamps come in the order you chose on the computer. */
 const CONTROLS = [["music", "Music"], ["volume", "Volume"], ["modes", "Modes"], ["commands", "Your commands"], ["lamps", "Lamps"],
-  ["alarms", "Timers and reminders"], ["wakeup", "Wake-up calls"], ["clipboard", "Clipboard"], ["screen", "See the screen"], ["lock", "Lock the computer"]];
+  ["alarms", "Timers and reminders"], ["starts", "Starts by itself"], ["wakeup", "Wake-up calls"], ["clipboard", "Clipboard"], ["screen", "See the screen"], ["lock", "Lock the computer"]];
 
 function setupLayout() {
   const key = "abdoh.layout";

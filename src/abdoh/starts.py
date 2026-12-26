@@ -439,3 +439,118 @@ class Starts:
             days, hour, mins = parse_schedule(start.when["at"])
             if now.weekday() in days and (now.hour, now.minute) == (hour, mins):
                 self.start(start)
+
+
+# ----- by voice: ACTION start -----
+
+OFF_WORDS, ON_WORDS = ("off", "pause", "stop"), ("on", "resume")
+GONE_WORDS = ("gone", "disconnected", "disconnects", "off")
+KINDS = {"time": TIME, "at": TIME, "app": APP, "screen": SCREEN, "monitor": SCREEN, "sound": SOUND,
+         "speaker": SOUND, "headphones": SOUND}  # fmt: skip
+
+
+@dataclass
+class There:
+    """What there is to choose from: `commands` (their name, and why they can't, or ""), `modes`,
+    `timed` (a mode, and when: its own times), `app(name)`: what it's called on this computer,
+    `connected(kind)`: {id: name}."""
+
+    commands: dict[str, str]
+    modes: list[str]
+    timed: list[tuple[str, str]]
+    app: Callable[[str], str] = str
+    connected: Callable[[str], dict[str, str]] = lambda how: {}
+
+
+class StartsByVoice:
+    def __init__(self, store: StartStore, there: Callable[[], There]) -> None:
+        self.store = store
+        self._there = there
+        self._before: list[tuple[list[Start], list[Start]]] = []  # and how it was then
+
+    def do(self, line: str) -> tuple[bool, str]:
+        """`Work mode | app | VS Code | until closed`, `Work mode | off`, `list`, `undo`.
+        (changed something, what to say)."""
+        from abdoh_core.layout_words import find_said
+
+        what, *how = [p.strip() for p in str(line).split("|")]
+        if what.casefold() == "undo" and not how:
+            return self._undo()
+        there = self._there()
+        if what.casefold() == "list" and not how:
+            return False, self.listed(there)
+        names = [((COMMAND, n), n) for n in there.commands] + [
+            ((MODE, n), f"{n} mode") for n in there.modes]  # fmt: skip
+        found = find_said(what, [(str(i), label) for i, (_, label) in enumerate(names)])
+        if found is None:
+            return False, f"You have no command or mode called {what or 'that'}."
+        (kind, name), label = names[int(found)]
+        mine = [s for s in self.store.all() if same(s, kind, name)]
+        word = how[0].casefold() if how else ""
+        try:
+            if not word:
+                return False, self.listed(there, label) or f"{label} doesn't start by itself."
+            if word in KINDS:
+                if kind == COMMAND and there.commands[name]:
+                    return False, there.commands[name]
+                when = checked(kind, self._when(KINDS[word], how[1:], there))
+                kept = [s for s in self.store.all() if s not in mine or s.when != when]
+                self._keep([*kept, Start(_new_id(), kind, name, when)])
+                return True, f"{label} starts {in_words(when)}."
+            if not mine and word in (*OFF_WORDS, *ON_WORDS, "remove"):
+                return False, f"{label} doesn't start by itself."
+            if word in OFF_WORDS or word in ON_WORDS:
+                on = word in ON_WORDS
+                self._keep([replace(s, on=on, skip="") if s in mine else s
+                            for s in self.store.all()])  # fmt: skip
+                now = "starts by itself again" if on else "no longer starts by itself"
+                return True, f"{label} {now}."
+            if word == "remove":
+                self._keep([s for s in self.store.all() if s not in mine])
+                return True, f"{label} no longer starts by itself."
+        except StartError as e:
+            return False, str(e)
+        return False, "It can start at a time, or when an app, a screen or headphones are there."
+
+    def _when(self, how: str, more: list[str], there: There) -> dict:
+        said = more[0] if more else ""
+        rest = " ".join(more[1:]).casefold()
+        if how == TIME:
+            return {"kind": how, "at": said}
+        if how == APP:
+            until = {"until_closed": True} if "clos" in rest else {}
+            return {"kind": how, "app": there.app(said) if said else "", **until}
+        name = "" if said.casefold() in ("any", "another", "another screen", "a screen") else said
+        alike = [(i, n) for i, n in there.connected(how).items()
+                 if name and means({"id": "", "name": name}, i, n)]  # fmt: skip
+        thing, name = alike[0] if len(alike) == 1 else ("", name)
+        gone = {"gone": True} if any(w in rest.split() for w in GONE_WORDS) else {}
+        return {"kind": how, "id": thing, "name": name, **gone}
+
+    def listed(self, there: There, only: str = "") -> str:
+        """What starts by itself, in sentences (`only`: of this one)."""
+        lines = [(f"{name} mode", in_words({"kind": TIME, "at": at}), True)
+                 for name, at in there.timed]  # fmt: skip
+        names = {(COMMAND, n.casefold()) for n in there.commands}
+        names |= {(MODE, n.casefold()) for n in there.modes}
+        lines += [(s.what, in_words(s.when), s.on) for s in self.store.all()
+                  if (s.kind, s.name.casefold()) in names]  # fmt: skip
+        said = [f"{what} starts {when}{'' if on else ' (switched off)'}."
+                for what, when, on in lines
+                if not only or what.casefold() == only.casefold()]  # fmt: skip
+        return " ".join(said) or ("" if only else "Nothing starts by itself yet.")
+
+    def _keep(self, starts: list[Start]) -> None:
+        before = self.store.all()
+        self.store.put(starts)
+        self._before = [*self._before, (before, starts)][-20:]
+
+    def _undo(self) -> tuple[bool, str]:
+        if not self._before:
+            return False, "There's no start to put back."
+        *self._before, (before, now) = self._before
+        if now != self.store.all():  # changed in the window since
+            self._before = []
+            return False, "There's no start to put back."
+        self.store.put(before)
+        return True, "It's as it was."

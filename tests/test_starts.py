@@ -15,7 +15,9 @@ from abdoh.starts import (
     Nothing,
     StartError,
     Starts,
+    StartsByVoice,
     StartStore,
+    There,
     because,
     checked,
     in_words,
@@ -544,3 +546,95 @@ def test_a_note_says_it_and_the_tray_when_the_window_is_closed(daemon):
     window._open = True
     WebWindow.route(window, "started", told)
     assert said == [told["text"]] and len(fed) == 2
+
+
+# ----- by voice, and from the phone -----
+
+
+@pytest.fixture
+def said(tmp_path):
+    store = StartStore(tmp_path)
+    there = There(
+        commands={"Focus": "", "Search": "It needs your words ({q}), so it can't start by itself."},
+        modes=["Work", "Movie"],
+        timed=[("Movie", "daily 21:00")],
+        app=lambda name: {"vs code": "Visual Studio Code"}.get(name.casefold(), name),
+        connected=lambda how: {"tv": "LG TV"} if how == "screen" else {},
+    )
+    voice = StartsByVoice(store, lambda: there)
+    return SimpleNamespace(store=store, do=voice.do)
+
+
+def test_set_up_by_asking(said):
+    assert said.do("work mode | app | vs code | until closed") == (
+        True, "Work mode starts when Visual Studio Code opens, until it closes.")  # fmt: skip
+    assert said.do("Movie mode | screen | tv")[0]
+    assert said.do("focus | time | weekdays 07:30") == (True, "Focus starts on weekdays at 07:30.")
+    assert said.do("Focus | sound | WH-1000XM4 | gone")[1].endswith("is disconnected.")
+    whens = [s.when for s in said.store.all()]
+    assert whens[1] == {"kind": "screen", "id": "tv", "name": "LG TV"}
+    assert whens[3] == {"kind": "sound", "id": "", "name": "WH-1000XM4", "gone": True}
+    assert said.do("list")[1].startswith("Movie mode starts every day at 21:00. Work mode starts")
+    assert said.do("focus")[1].count("Focus starts") == 2
+    assert said.do("focus | off") == (True, "Focus no longer starts by itself.")
+    assert "(switched off)" in said.do("focus")[1]
+    assert said.do("focus | remove")[0] and said.do("focus")[1] == "Focus doesn't start by itself."
+    assert said.do("undo")[0] and said.do("focus")[1].count("Focus starts") == 2
+
+
+def test_what_cannot_be_is_said(said):
+    for line, why in [("Gym | app | Slack", "no command or mode called Gym"),
+                      ("Search | time | daily 09:00", "needs your words"),
+                      ("Work mode | time | daily 09:00", "in the mode itself"),
+                      ("Work mode | app", "Which app?"), ("Work mode | off", "doesn't start"),
+                      ("Focus | full moon", "It can start at a time"),
+                      ("undo", "no start")]:  # fmt: skip
+        done, text = said.do(line)
+        assert not done and why in text, line
+    assert said.do("list")[1] == "Movie mode starts every day at 21:00."
+    assert said.store.all() == []
+
+
+def test_undo_leaves_what_you_changed_in_the_window_since(said):
+    said.do("focus | time | daily 09:00")
+    said.store.set(COMMAND, "Focus", [])
+    said.store.set(MODE, "Work", [{"when": CODE}])
+    assert not said.do("undo")[0] and len(said.store.all()) == 1
+
+
+def test_claude_sets_it_up_and_undoes_it(tmp_path):
+    from test_own_settings import FakeAct, FakeBrain, text_of
+
+    from abdoh.config import Config
+    from abdoh.router import Router as RealRouter
+
+    path = tmp_path / "commands.yaml"
+    path.write_text("- name: Focus\n  triggers: [focus]\n  actions: [{say: Hi}]\n")
+    cfg = Config(app_dir=tmp_path)
+    router = RealRouter(cfg, CommandRegistry(path), act=FakeAct())
+    made = make_daemon(router, cfg=cfg, bus=Bus())
+    made.starts.windows = Nothing()
+    router.brain = FakeBrain(["ACTION start: focus | app | Slack\n"])
+    assert "Focus starts when Slack opens." in text_of(router.handle("focus when I open slack"))
+    [one] = made.starts.store.all()
+    assert (one.name, one.when) == ("Focus", {"kind": "app", "app": "Slack"})
+    router.brain = FakeBrain(["ACTION undo_change: last\n"])
+    text_of(router.handle("undo that please"))
+    assert made.starts.store.all() == []
+
+
+def test_the_phones_list_and_its_switches(daemon):
+    from test_phone import make_hub
+
+    from abdoh.phone.hub import PhoneError
+
+    daemon.starts.windows = Nothing()
+    [one] = daemon.starts.store.set(COMMAND, "Good morning", [{"when": MORNING}])
+    daemon.starts.store.set(COMMAND, "Deleted", [{"when": MORNING}])
+    _, hub = make_hub(starts=(daemon._phone_starts, daemon._switch_start))
+    row = {"id": one.id, "name": "Good morning", "text": "on weekdays at 07:30", "on": True}
+    assert hub.controls()["starts"] == [row]
+    hub.control("start_off", one.id)
+    assert hub.controls()["starts"] == [{**row, "on": False}]
+    with pytest.raises(PhoneError):
+        hub.control("start_on", "gone")

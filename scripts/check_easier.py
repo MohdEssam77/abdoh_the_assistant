@@ -1565,6 +1565,15 @@ async def check_starts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
                 await box.get_by_role("button", name="Add").click()
                 await box.get_by_text("It needs your words ({query})").wait_for()
             await context.close()
+        context, page = await fresh(
+            browser, f"{at['abdoh_phone']}?demo", found, "Phone", (390, 844)
+        )
+        await page.evaluate("openControls()")
+        row = page.locator("#starts .alarm-row", has_text="Good morning")
+        await row.locator(".switch").click()
+        if not await row.locator(".switch").is_checked():
+            found.append("Starts on the phone: the switch goes back")
+        await context.close()
     return found
 
 

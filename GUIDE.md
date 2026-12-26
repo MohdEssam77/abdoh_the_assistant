@@ -1786,6 +1786,25 @@ time and days, or write `schedule: ["daily 23:00", "weekdays 09:00", "sat,sun 10
 `daily`, `weekdays`, `weekends`, or `mon` to `sun` joined by commas; 24-hour time). Abdoh says
 the mode aloud when it starts. Times that passed while Abdoh wasn't running are skipped.
 
+**Commands and modes that start by themselves.** In the editor of a command or a mode, at **Starts by
+itself**, press **Add** and choose when, then **Save**:
+
+- **At a time**, on the days you like (for a command; a mode has its own time right above).
+- **An app opens**: pick it from your apps. It counts when the app had no window before; what was already
+  open when Abdoh started doesn't. A mode can go off again when the app closes (that takes up to 40 seconds).
+- **A screen is connected or disconnected**: one of yours, or any.
+- **Headphones or a speaker connect or disconnect.** Windows has to make them its default, as it usually does.
+
+Or just say it: "switch to work mode when I open VS Code", "run good morning on weekdays at 7:30", "what
+starts by itself?". **Try it** starts it right away. The card shows when it starts, and on the phone the
+controls have the list with a switch for each.
+
+A small note says what started and why, with **Not today** and **Turn off** (both also end the mode). Only what
+a command itself says is spoken. The same one starts at most once a minute. In control mode, during a call (another
+program uses a microphone) and while the computer is locked, all but the times wait until that's over; then what's
+true at that moment counts. A command that needs your words (`{query}`) can't start by itself. They're
+kept in `starts.json`.
+
 **Night light** (Windows 11) is switched through a setting Windows doesn't document. Abdoh only
 changes it when it recognizes how your Windows stores it; otherwise it opens the Night light
 settings for you.

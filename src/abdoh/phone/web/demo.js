@@ -118,6 +118,9 @@
   ];
 
   // The timers and reminders running (the controls), and one ringing with ?demo=alarm.
+  let starts = [
+    { id: "s1", name: "Work mode", text: "when Visual Studio Code opens, until it closes", on: true },
+    { id: "s2", name: "Good morning", text: "on weekdays at 07:30", on: false }];
   let alarms = [
     { id: "t1", kind: "timer", text: "10 minute timer", at: now + 9 * 60 + 20, phone: "demo-phone" },
     { id: "r1", kind: "reminder", text: "call the dentist", at: now + 2 * 3600 + 25 * 60, phone: "" },
@@ -227,7 +230,11 @@
       }
       if (path === "/api/stop") { push({ type: "status", text: "Listening" }); return { ok: true }; }
       if (path === "/api/wake") return DEMO_WAKE(body.do, body.id, body.fields);
-      if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work", alarms };
+      if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work", alarms, starts: kind === "empty" ? [] : starts };
+      if (path === "/api/control" && /^start_/.test(body.kind)) {
+        starts = starts.map((s) => (s.id === body.value ? { ...s, on: body.kind === "start_on" } : s));
+        return { ok: true };
+      }
       if (path === "/api/control" && body.kind === "more") {
         alarms = alarms.map((a) => (a.id === body.value ? { ...a, at: a.at + (a.kind === "reminder" ? 600 : 300) } : a));
         return { ok: true };
