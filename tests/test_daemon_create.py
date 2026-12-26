@@ -30,7 +30,8 @@ def test_everything_is_connected_without_an_error(tmp_path, monkeypatch, caplog)
     monkeypatch.setattr("abdoh.audio.stt.make_transcriber", lambda cfg: Ears())
     monkeypatch.setattr("abdoh.audio.vad.load_vad", lambda: None)
     monkeypatch.setattr("abdoh.computer.AppIndex.load_in_background", lambda self: None)
-    monkeypatch.setattr("abdoh.audio.ducking.Ducker", lambda: None)
+    left_alone = []
+    monkeypatch.setattr("abdoh.audio.ducking.Ducker", lambda leave: left_alone.append(leave))
     monkeypatch.setattr(daemon_module, "make_voice_watch", lambda cfg: None)
     monkeypatch.setattr(daemon_module.Daemon, "load_speech", lambda self: None)
     cfg = Config(app_dir=tmp_path)
@@ -40,5 +41,6 @@ def test_everything_is_connected_without_an_error(tmp_path, monkeypatch, caplog)
         daemon = daemon_module.Daemon.create(cfg, speaker=Voice())
 
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert left_alone == [{"codoh"}]  # Codoh's own voice isn't lowered while it talks
     assert daemon.modes is not None
     assert daemon._foreground_check is not None

@@ -287,6 +287,12 @@ class Ducker:
                     log.debug("Couldn't resume media", exc_info=True)
 
 
+def abdohs_ducker(**parts) -> Ducker:
+    """Abdoh's: it leaves Codoh alone. Codoh asks for quiet while it talks (hold_others), and it
+    uses the microphone, so it was taken for a call and its own voice went down to 25%."""
+    return Ducker(leave=frozenset({"codoh"}), **parts)
+
+
 def _state(session) -> str:
     if session.muted:
         return "muted"

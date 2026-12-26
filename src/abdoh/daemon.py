@@ -6278,7 +6278,7 @@ class Daemon:
         set up, the daemon still handles typed requests and reports the problem as its status.
         """
         from abdoh.audio.devices import DeviceWatch, reload_portaudio
-        from abdoh.audio.ducking import Ducker
+        from abdoh.audio.ducking import abdohs_ducker
         from abdoh.audio.mic import Microphone
         from abdoh.audio.stt import make_transcriber
         from abdoh.audio.vad import load_vad
@@ -6322,7 +6322,7 @@ class Daemon:
             earcons=Earcons(),
             vad=load_vad(),
             voice_watch=None if listen_error else make_voice_watch(cfg),
-            ducker=Ducker(),
+            ducker=abdohs_ducker(),
         )
         daemon._start_chat()
         router.computer = Computer(
