@@ -531,6 +531,7 @@ def test_the_editors_and_the_notes_buttons(daemon):
 def test_a_note_says_it_and_the_tray_when_the_window_is_closed(daemon):
     from abdoh.ui.app import WebWindow
 
+    daemon.cfg.quiet_hours_on = False  # also when the tests run at night
     [one] = daemon.starts.store.set(MODE, "Work", [{"when": CODE}])
     daemon.handle_request("start", one.id)
     [told] = [v for k, v in daemon.bus.pending_events() if k == "started"]
