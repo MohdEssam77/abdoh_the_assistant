@@ -920,6 +920,16 @@ function demoRoute(chat, text, route) {
       return { ok: true, dirs };
     },
     codoh_tree_stamps: async (folder, rels = [""], file = "") => ({ ok: true, dirs: Object.fromEntries(rels.map((r) => [r, "demo"])), file: file ? "demo" : "" }),
+    codoh_search: async (typed, before, machine = "") => {
+      const words = typed.toLowerCase().split(/\s+/).filter(Boolean), chats = [];
+      await new Promise((r) => setTimeout(r, machine ? 400 : 60));
+      for (const c of Object.values(codoh.chats).filter((x) => (window.CodohMachines.idOf(x.id) || "") === machine).sort((a, b) => b.updated - a.updated)) {
+        const hits = c.items.filter((i) => ["user", "assistant"].includes(i.kind) && words.every((w) => String(i.text).toLowerCase().includes(w))).reverse().slice(0, 3)
+          .map((i) => { const at = Math.max(0, i.text.toLowerCase().indexOf(words[0]) - 50); return { item: i.id, kind: i.kind, text: `${at ? "…" : ""}${i.text.slice(at, at + 170).replace(/\*\*|`|#{1,6} /g, "").replace(/\s+/g, " ")}` }; });
+        if (hits.length) chats.push({ chat: c.id, title: c.title, folder: c.folder, agent: c.agent, updated: c.updated, hits });
+      }
+      return { ok: true, chats, older: 0 };
+    },
     codoh_find_files: async (folder, query = "") => ({
       ok: true, query,
       files: [

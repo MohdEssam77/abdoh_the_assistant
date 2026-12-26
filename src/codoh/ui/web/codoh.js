@@ -1445,11 +1445,12 @@
     return scope === "preview" ? ($("#cx-pane-preview .cx-pv-group.focused .cx-prev-body") || $("#cx-pane-preview .cx-prev-body")) : $("#cx-thread");
   }
 
-  function openFind(scope) {
+  function openFind(scope, exactly = false) {
     if (scope === "preview" && !findRoot("preview")) scope = "chat";
-    const query = C.find ? C.find.query() : C.lastFind || "";
+    const query = C.find && !exactly ? C.find.query() : C.lastFind || "";
     closeFind(false);
-    C.find = Find.bar({ label: scope === "preview" ? "Find in this file" : "Find in this chat", query, skip: ".cx-msg-hidden, button.cx-icon-btn",
+    C.lastFind = query;
+    C.find = Find.bar({ exactly, query, label: scope === "preview" ? "Find in this file" : "Find in this chat", skip: ".cx-msg-hidden, button.cx-icon-btn",
       root: () => findRoot(scope), host: () => $(scope === "preview" ? "#cx-pane-preview" : "#cx-scroll"),
       closed: (back, words) => { C.lastFind = words; C.find = null; if (back && scope === "chat") focusComposer(); } });
     if (C.find) C.find.scope = scope;
@@ -1837,6 +1838,39 @@
 
   /* The list's projects and chats, drawn again only when they'd look different: it stays where it
      was scrolled to, and the search box above it keeps its words. */
+  /* ---------- in the messages of every chat (ABDOH_EPIC_27.md) ---------- */
+
+  const searchPlaces = () => ((C.state || {}).machines || []).filter((m) => m.online && (m.can || []).includes("search")).map((m) => m.id);
+  const messageSearch = (show) => window.CodohChatSearch.make({ ask: (typed, before, machine) => call("codoh_search", typed, before, machine), machines: searchPlaces, show });
+  const inMessages = messageSearch(() => drawFound());
+  const foundBox = el("div", { class: "cx-found", role: "group", "aria-label": "In the messages" });
+  const folderOf = (path) => CM.plain(path).split(/[\\/]/).filter(Boolean).pop() || "";
+
+  function drawFound() {
+    const look = inMessages, row = (chat, hit) => el("button", { class: "cx-found-hit", type: "button", title: "Open the chat here", onclick: () => goToMessage(chat.chat, hit.item, look.typed) },
+      el("span", {}, el("b", {}, hit.kind === "user" ? "You: " : ""), ...Find.mark(hit.text, look.typed)));
+    foundBox.replaceChildren(...(!look.on() ? [] : [
+      el("div", { class: "cx-found-head" }, "In the messages", look.busy ? el("span", { class: "cx-spin" }) : null),
+      ...look.chats.map((c) => el("div", { class: "cx-found-chat" },
+        el("div", { class: "cx-found-title" }, el("span", { class: `cx-dot ${c.agent}` }), el("b", {}, c.title || "New chat"),
+          c.archived ? el("small", { class: "cx-found-archived" }, "Archived") : null, el("small", {}, folderOf(c.folder))),
+        ...c.hits.map((hit) => row(c, hit)))),
+      !look.busy && !look.chats.length ? el("p", { class: "cx-side-empty" }, "Nothing in the messages.") : null,
+      !look.busy && look.older() ? el("button", { class: "btn small", type: "button", onclick: () => { look.more(); drawFound(); } }, "Search older ones") : null,
+    ].filter(Boolean)));
+  }
+
+  /* The chat at that message, with Ctrl+F's marks on the words. */
+  async function goToMessage(chatId, item, words) {
+    await openChat(chatId);
+    if (C.chatId !== chatId || !C.chat) return;
+    showItem(item);
+    C.lastFind = words;
+    openFind("chat", true);
+    const node = C.nodes.get(item);
+    if (C.find && node) C.find.within(node);
+  }
+
   function drawList() {
     const list = $(".cx-projects");
     if (!list || C.arrangingList) return;
@@ -1887,7 +1921,7 @@
     C.unsent = drafts.chats();
     const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id)])]);
     return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter]) }, groups.length ? groups.map(projectGroup)
-      : el("p", { class: "cx-side-empty" }, filter ? "No chats match." : "Open a folder to start your first chat."));
+      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : "Open a folder to start your first chat."), foundBox);
   }
 
   /* ---------- pinned projects and chats, and your order (story 343; codoh/pins.py for the phone) ---------- */
@@ -1955,7 +1989,10 @@
 
   function side() {
     const search = el("input", { placeholder: "Search chats", "aria-label": "Search chats", value: C.filter });
-    search.addEventListener("input", () => { C.filter = search.value; drawList(); });
+    search.addEventListener("input", () => { C.filter = search.value; inMessages.type(C.filter); drawList(); });
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && search.value) { e.preventDefault(); search.value = ""; search.dispatchEvent(new Event("input")); }
+    });
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
@@ -3087,7 +3124,7 @@
     ["phone", "Phone App", "Codoh on your phone"], ["computers", "Computers", "Your laptop's and PC's chats, and moving one"],
     ["themes", "Themes", "Colours and themes"], ["general", "General", "Start-up, notifications, updates"],
     ["abdoh", "Abdoh", "The link with Abdoh"]];
-  const PAL_KINDS = { chat: "Chat", prompt: "Prompt", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
+  const PAL_KINDS = { chat: "Chat", message: "Message", prompt: "Prompt", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
   const PAL_ORDER = ["chat", "prompt", "command", "project", "run", "setting", "file"];
 
   function palEntries() {
@@ -3113,13 +3150,16 @@
     return [...chats, ...commands, ...projects, ...settings];
   }
 
-  const PAL_ICONS = { chat: "bubble", prompt: "bookmark", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" };
+  const PAL_ICONS = { chat: "bubble", message: "bubble", prompt: "bookmark", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" };
 
   function openPalette() {
     closeMenu();
+    let give = () => {};
+    const look = messageSearch(() => give(look.chats.slice(0, 12).map((c) => ({ kind: "message", title: c.title || "New chat", line: c.hits[0].text, run: () => goToMessage(c.chat, c.hits[0].item, look.typed) }))));
     need("palette.js").then(() => Palette.open({
       placeholder: "Search chats, files, commands, settings…", kinds: PAL_KINDS, order: PAL_ORDER, entries: palEntries(),
       icon: (kind) => icon(PAL_ICONS[kind] || "dots", "small"),
+      search: (typed, show) => { give = show; look.type(typed); },
       later: (add) => {  // the open project's files and Run scripts, as they come
         if (!C.chat) return;
         myPrompts().then((all) => add(all.map((p) => ({ kind: "prompt", title: p.name, line: p.text.split("\n")[0], also: p.text, run: () => usePrompt(p) }))));

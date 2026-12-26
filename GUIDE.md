@@ -1044,9 +1044,17 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   were typing waits in each chat's box, with the photos and files you picked, when you switch
   chats and even after a restart; on the phone too.
 - **Ctrl+K** searches everything at once: chats (their titles and last replies), projects, the
-  open project's files, its Run scripts, Codoh's commands and the settings pages. An exact
+  open project's files, its Run scripts, Codoh's commands and the settings pages, and from three
+  letters on the messages of every chat ("Message"). An exact
   title comes first; ↑↓ to choose, Enter opens it (a chat, a file in Preview, a run in the
   terminal, a settings page), Esc closes.
+- **Search in every chat**: type in **Search chats** above the list. The titles that match come
+  first, and from three letters on **In the messages** shows the chats where one message (yours,
+  a reply or a plan) has all the words, the latest first, with the words marked. A click opens the
+  chat at that message, with Ctrl+F's bar on the same words. Linked computers are asked at the same
+  time, each shows when it answers. With very many chats it stops after a moment and offers
+  **Search older ones**. Nothing is indexed or sent anywhere. On the phone: the same field above
+  the chats.
 - **Run**: the **Run** pill in the chat's top bar lists the project's scripts: `package.json`
   scripts (with npm, pnpm, yarn or bun, by the lock file), `pyproject.toml` scripts, `Makefile`
   targets and Django's `manage.py runserver`. **Add a command** keeps one of your own (a name,
