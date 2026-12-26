@@ -522,11 +522,15 @@
     const added = tools.reduce((n, t) => n + Number(t.dataset.added || 0), 0);
     const removed = tools.reduce((n, t) => n + Number(t.dataset.removed || 0), 0);
     const open = !group.querySelector(":scope > .cx-steps-body").hidden;
+    // folded is folded: a quick command's name would only come and go here. What runs now is in the tooltip
     const now = running && running.querySelector(".cx-tool-head");
-    const doing = now ? [...now.querySelectorAll(".cx-tool-verb, .cx-tool-title, .cx-file-link")].map((n) => n.textContent).join(" ") : "";
+    head.title = now ? `Now: ${[...now.querySelectorAll(".cx-tool-verb, .cx-tool-title, .cx-file-link")].map((n) => n.textContent).join(" ")}` : "Show or hide what it did on the way";
+    const said = stepsSummary(tools), key = [said, tools.length, waiting, failed, added, removed, open].join("|");
+    if (head.dataset.key === key) return;
+    head.dataset.key = key;
     head.replaceChildren(
-      running ? el("span", { class: "cx-spin" }) : icon("steps", "kind"),
-      el("span", { class: "cx-steps-text" }, running && doing ? doing : stepsSummary(tools)),
+      icon("steps", "kind"),
+      el("span", { class: "cx-steps-text" }, said),
       el("small", { class: "cx-steps-count" }, `${tools.length} step${tools.length === 1 ? "" : "s"}`),
       waiting ? el("span", { class: "cx-tag warn" }, "Needs you") : null,
       failed ? el("span", { class: "cx-steps-failed" }, `${failed} failed`) : null,
@@ -574,7 +578,8 @@
         group.querySelector(":scope > .cx-steps-body").append(kid);
         continue;
       }
-      if (!kid.classList.contains("cx-msg-hidden")) group = null;  // a hidden item doesn't split them
+      // a hidden item doesn't split them, nor what always comes last: "Working…", a message on its way
+      if (!kid.matches(".cx-msg-hidden, .cx-working, .cx-msg.sending")) group = null;
     }
     for (const g of box.querySelectorAll(":scope > .cx-steps")) {
       if (!g.querySelector(":scope > .cx-steps-body > .cx-tool")) g.remove();
