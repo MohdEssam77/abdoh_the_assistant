@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fakes import FakeTranscriber, FakeWakeWord
+from fakes import FakeMic, FakeTranscriber, FakeWakeWord, silent_block, tone_block
 
 from abdoh.commands.actions import ActionError
 from abdoh.commands.registry import CommandRegistry
@@ -26,6 +26,7 @@ from abdoh.wakeup_calls import (
     WakeCalls,
 )
 
+TONE, QUIET = tone_block(), silent_block()
 EVENING = datetime(2026, 12, 24, 22, 0)
 SEVEN = datetime(2026, 12, 25, 7, 0)
 
@@ -325,6 +326,69 @@ def test_its_own_words_over_it_are_no_answer(world, monkeypatch):
     assert over_it(world, monkeypatch, "Stop sleeping") == "" and world.calls.calling()
     assert over_it(world, monkeypatch, "Tell me once you're awake") == ""
     assert over_it(world, monkeypatch, "I'm awake") == "I'm awake"
+
+
+def room(world, *said):
+    """Between two rounds, without the wake word: these are said, one after the other."""
+    daemon = world.daemon
+    daemon.vad = SimpleNamespace(reset=lambda: None, is_speech=lambda b: b == TONE,
+                                 speech_prob=lambda b: float(b == TONE))  # fmt: skip
+    daemon.transcriber = FakeTranscriber(list(said))
+    daemon._listen_now.clear()  # the moment after the round went by
+    for _ in said:
+        daemon._hear(QUIET)
+        daemon._hear_from = 0
+        daemon._listen_and_answer(FakeMic([QUIET] + [TONE] * 6 + [QUIET] * 15))
+
+
+def test_it_listens_until_youre_up(world):
+    """The owner, 2026-12-26: it listened a few seconds after each round, and was deaf until the
+    next one."""
+    world.store.add(at=SEVEN)
+    assert not world.daemon.keeps_listening()
+    world.at(SEVEN)
+    before = len(world.daemon.speaker.said)
+    room(world, "and now the weather for the weekend", "yes")
+    assert world.calls.calling() and len(world.daemon.speaker.said) == before  # not a word
+    room(world, "I told you, I'm up!")
+    assert not world.calls.calling() and world.daemon.speaker.said[-1] == "Good morning!"
+    assert not world.daemon.keeps_listening()
+
+
+def test_it_listens_while_paused_and_after_a_snooze_no_more(world):
+    world.daemon.paused = True  # "stop listening", last night
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    room(world, "ten more minutes")
+    assert not world.calls.calling() and not world.daemon.keeps_listening()
+    world.at(SEVEN + timedelta(minutes=11))
+    assert world.daemon.keeps_listening()
+    room(world, "I'm awake")
+    assert not world.store.all()
+
+
+def test_talking_to_abdoh_by_name_in_between(world):
+    asked = []
+    world.router.handle = lambda text, **how: asked.append(text) or "Sunny."
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    room(world, "Hey Abdoh, what's the weather today?")
+    assert not world.calls.calling() and len(asked) == 1
+
+
+def test_only_the_phone_rings_only_the_phone_listens(world):
+    world.hub.phones = ["p1"]
+    world.store.add(at=SEVEN, where="phone")
+    world.at(SEVEN)
+    assert world.calls.calling() and not world.daemon.keeps_listening()
+
+
+def test_it_asks_once_a_round(world):
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    assert world.say("mm hmm") == "Are you up?" and world.say("mm hmm") == ""
+    world.at(SEVEN + timedelta(minutes=2))
+    assert world.say("mm hmm") == "Are you up?"
 
 
 def test_nobody_answers(world):

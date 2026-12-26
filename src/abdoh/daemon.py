@@ -277,6 +277,7 @@ class Daemon:
         self._media_touched = False  # user asked Abdoh to control media: don't auto-resume it
         self._via_voice = False  # this request interrupted a reply
         self._via_speech = False  # ... was heard while Abdoh keeps listening (no wake word)
+        self._for_call = False  # ... only because a wake-up call goes on (_only_for_the_call)
         self._hear_vad = None  # the speech detector for that (its own state)
         self._hearing = False  # ... and it's hearing now
         self._heard_for = 0.0  # seconds of speech in a row so far
@@ -4608,7 +4609,8 @@ class Daemon:
         """Every microphone block while Abdoh listens: True when you started talking over a
         reply that is running."""
         watch = self.voice_watch
-        if self.paused or not self._can_hear_over_itself() or not self._handle_lock.locked():
+        deaf = self.paused and not self._call_listens()
+        if deaf or not self._can_hear_over_itself() or not self._handle_lock.locked():
             if self._watching:
                 self._watching = False
                 watch.idle()
@@ -5402,8 +5404,18 @@ class Daemon:
     def keeps_listening(self) -> bool:
         """In a lesson, Abdoh hears you without the wake word: a role is on (and you didn't say
         to stop listening), Abdoh's window is open, the board shows something, and you or Abdoh
-        said something in the last lesson_listen_seconds (a setting; 0 = never). Otherwise, as
-        usual: the wake word."""
+        said something in the last lesson_listen_seconds (a setting; 0 = never). And while a
+        wake-up call goes on, until it's answered. Otherwise, as usual: the wake word."""
+        return self._talks_freely() or self._call_listens()
+
+    def _call_listens(self) -> bool:
+        """A wake-up call goes on here: Abdoh listens for your answer, between the rounds too."""
+        return self.wake is not None and self.wake.listens()
+
+    def _only_for_the_call(self) -> bool:
+        return self._call_listens() and not self._talks_freely()
+
+    def _talks_freely(self) -> bool:
         if self._watch_on() or self._control_mode_on():
             return True  # watching or controlling the screen: talk directly, no wake word
         acting = self.acting
@@ -5429,12 +5441,14 @@ class Daemon:
                 if controlling
                 else "Watching the screen"
                 if watching
+                else "Wake-up call"
+                if self._only_for_the_call()
                 else "In a lesson"
             )
             log.info(
                 f"{why}: listening without the wake word"
                 if now
-                else "No lesson, watch or control mode going on: the wake word again"
+                else "No lesson, wake-up call, watch or control mode: the wake word again"
             )
         self._listening_now = now
         on = bool(acting is not None and acting.keeps_listening and self.cfg.lesson_listen_seconds)
@@ -5634,7 +5648,8 @@ class Daemon:
         now = time.monotonic()
         if self.keeps_listening() != self._listening_now:
             self._show_listening()  # a lesson began or ended (the window, the board, quiet)
-        if self.paused or self._handle_lock.locked() or not self._listening_now:
+        deaf = self.paused and not self._call_listens()  # (a call listens while paused too)
+        if deaf or self._handle_lock.locked() or not self._listening_now:
             self._hearing, self._heard_for = False, 0.0
             cooldown = (
                 self.CONTROL_SILENT_COOLDOWN
@@ -5674,8 +5689,15 @@ class Daemon:
 
     def _on_speech(self) -> None:
         """You started talking while Abdoh keeps listening: hear you out (no chime: you're
-        already talking)."""
+        already talking). For a wake-up call nothing else changes: it may be the television, or
+        the music it plays."""
         self._via_speech = True
+        self._for_call = self._only_for_the_call()
+        if self._for_call:
+            self._warm_speech()
+            self._recording = True
+            self._interrupted.clear()
+            return
         self._last_exchange = time.monotonic()
         self._warm_speech()
         self._duck()
@@ -5756,7 +5778,7 @@ class Daemon:
                 on_missed=self._missed_after_wake,
                 hear=self._hear,
                 on_speech=self._on_speech,
-                fast_speech=self._control_mode_on,
+                fast_speech=lambda: self._control_mode_on() or self._for_call,
                 on_speech_end=self._on_control_speech_end,
             )
         except MicrophoneError:
@@ -5771,11 +5793,14 @@ class Daemon:
         via_hotkey, self._via_hotkey = self._via_hotkey, False
         via_voice, self._via_voice = self._via_voice, False
         via_speech, self._via_speech = self._via_speech, False
+        for_call, self._for_call = self._for_call, False
         aside = answer and self._soft_chime  # the moment after a reply, not an answer to it
         self._soft_chime = False
         self.speaker.language = getattr(self.transcriber, "last_language", "")
         if text and (via_hotkey or answer or via_voice):
             self._handle_spoken(text, aside)  # the hotkey and answers work even while paused
+        elif text and for_call:
+            self._heard_for_the_call(text)
         elif text and via_speech:
             self._handle_spoken(text, aside=True)  # no wake word: it may be for someone else
         elif text and self.paused:
@@ -5792,6 +5817,20 @@ class Daemon:
         mic.clear()  # don't react to our own voice
         if not self._control_mode_on():
             self.engine.reset()
+
+    def _heard_for_the_call(self, text: str) -> None:
+        """Something was said while a wake-up call goes on: your answer to it, something for
+        Abdoh by name, or nobody's business (the television, talk in the room)."""
+        from abdoh.commands.matcher import normalize, strip_wake_words
+
+        said = normalize(text)
+        named = strip_wake_words(text, getattr(self.router, "wake_words", [])) != said
+        if self.wake is not None and self.wake.answers(text):
+            self._handle_spoken(text)
+        elif named and not self.paused:
+            self._handle_spoken(text, woken=True)
+        else:
+            log.info("Heard %d words, no answer to the wake-up call", len(said.split()))
 
     # ----- your voice check (audio/voicecheck.py) -----
 

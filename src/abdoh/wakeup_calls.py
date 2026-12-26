@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 LOUDNESS = 40  # percent: a round is never quieter than this ...
 LOUDER = 10  # ... and each one is this much louder than the one before
 ASKED_SECONDS = 60.0  # a plain "yes" answers "Are you up?" this long
+OVERHEARD_SECONDS = 25.0  # ... and this long when it may be anybody's
 FULL = 100
 MUSIC_SECONDS = 25.0  # a video needs this long at most until it's heard: else Abdoh rings
 SOUND_SECONDS = 3.0  # a song may be quiet this long and still be playing
@@ -110,6 +111,8 @@ class WakeCalls:
             power=power,
         )
         self._asked = float("-inf")  # when "Are you up?" was asked last
+        self._asked_in: tuple | None = None  # the round it was asked in: once is enough
+        self._rings_here = ""  # the call that rings (also) on this computer: it listens for it
         self._ringing = False  # this computer is making itself heard right now
         calling = self.store.calling()
         self._music = calling is not None and calling.how == MUSIC  # it plays for the call
@@ -575,7 +578,9 @@ class WakeCalls:
             self.daemon.bus.emit("phone_wake", call)
         if item.round == 1:
             self.daemon.bus.emit("history", f"Abdoh: {text}")
-        if item.where != "phone" or not self._phones()[0]:  # no phone after all: ring here
+        here = item.where != "phone" or not self._phones()[0]  # no phone after all: ring here
+        self._rings_here = item.id if here else ""
+        if here:
             self._here(item, self._words(item, aloud=True))
 
     def _words(self, item: WakeUp, aloud: bool = False) -> str:
@@ -875,12 +880,17 @@ class WakeCalls:
     def calling(self) -> bool:
         return self.store.calling() is not None
 
+    def listens(self) -> bool:
+        """This computer listens for your answer, all the time until there is one."""
+        item = self.store.calling()
+        return item is not None and item.id == self._rings_here
+
     def answers(self, text: str) -> bool:
         """What was heard while it calls clearly is an answer to it, whoever else is talking."""
         item = self.store.calling()
         if item is None:
             return False
-        asked = time.monotonic() - self._asked < ASKED_SECONDS
+        asked = time.monotonic() - self._asked < OVERHEARD_SECONDS
         meant, _ = wakeup_words.meant(text, asked, bool(item.text))
         clear = (wakeup_words.UP, wakeup_words.LATER) + (wakeup_words.NOT_UP,) * asked
         return meant in clear
@@ -917,7 +927,9 @@ class WakeCalls:
         if (not voice and not spoken) or (phone and words >= 2) or (woken and words >= 3):
             self.up(phone, hello=False)  # you type, or talk with Abdoh by name: you're up
             return None
-        self._asked = time.monotonic()
+        if voice and self._asked_in == (item.id, item.round):
+            return ""  # the television, maybe: it listens on, and asks again next time
+        self._asked, self._asked_in = time.monotonic(), (item.id, item.round)
         return ARE_YOU_UP
 
     def _hello(self, item: WakeUp) -> str:
