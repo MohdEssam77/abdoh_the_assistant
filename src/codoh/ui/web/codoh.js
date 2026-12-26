@@ -1341,7 +1341,7 @@
         : el("p", { class: "cx-run-task" }, step.task);
       if (planned) {
         task.value = step.task;
-        const fit = () => { task.style.height = "auto"; task.style.height = `${task.scrollHeight}px`; };
+        const fit = () => { RP.fitBox(task); };
         task.addEventListener("input", fit);
         task.addEventListener("change", () => { if (task.value.trim() && task.value.trim() !== step.task) editStep(n, { task: task.value }); });
         requestAnimationFrame(fit);
@@ -2747,8 +2747,7 @@
     C.pending = text ? { start, end: start + text.length } : null;
     const caret = start + text.length;
     box.setSelectionRange(caret, caret);
-    box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    RP.fitBox(box, 240);
     box.scrollTop = box.scrollHeight;
     drawMirror(box);
   }
@@ -2777,8 +2776,7 @@
         box.value = now;
         const caret = job.start + res.text.length;
         box.setSelectionRange(caret, caret);
-        box.style.height = "auto";
-        box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+        RP.fitBox(box, 240);
         C.tidied = { part: job.part, start: job.start, raw, text: res.text, now: res.text, box: now };
       } else job.part.text = now;
     }
@@ -2816,8 +2814,7 @@
     t.now = next;
     t.box = box.value;
     box.setSelectionRange(t.start + next.length, t.start + next.length);
-    box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    RP.fitBox(box, 240);
     box.focus();
     typedChanged(box);
   }
@@ -2861,8 +2858,7 @@
     const job = tidyHere();
     if (job) job.part.busy = false;
     C.pending = job ? { start: job.start, end: job.end } : null;
-    box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    RP.fitBox(box, 240);
     typedChanged(box);
     closeMentions();
   }
@@ -2893,7 +2889,7 @@
     const around = C.dictateAround;
     C.dictateAround = null;
     if (box) { box.readOnly = false; box.classList.remove("dictating", "finishing"); }
-    const restore = () => { C.pending = null; C.sendWhenTidy = false; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
+    const restore = () => { C.pending = null; C.sendWhenTidy = false; if (box && around) { box.value = around.typed; RP.fitBox(box, 240); } if (box) drawMirror(box); };
     if (cancel) { restore(); updateSend(); return; }
     if (!res || !res.ok) { restore(); updateSend(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
     const [, gap, text] = /^(\s*)([\s\S]*?)\s*$/.exec(String(res.text || ""));
@@ -2941,7 +2937,7 @@
   function composer() {
     const chat = C.chat;
     const box = el("textarea", { id: "cx-input", rows: 1, "data-chat": chat.id, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
-    const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
+    const resize = () => { RP.fitBox(box, 240); };
     box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
     box.addEventListener("scroll", () => { const m = $("#cx-input-mirror"); if (m) m.scrollTop = box.scrollTop; });
@@ -7078,7 +7074,8 @@
     const s = $("#cx-scroll");
     if (!s || !C.chatId) return;
     const saved = C.scrollPos.get(C.chatId);
-    if (!saved || saved.atBottom) s.scrollTop = s.scrollHeight;
+    if ($("#cx-start")) s.scrollTop = 0;
+    else if (!saved || saved.atBottom) s.scrollTop = s.scrollHeight;
     else s.scrollTop = saved.top;
   }
 
@@ -7498,7 +7495,8 @@
         if (C.changesOpen) refreshInspector();
       }
     }
-    if (stick) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
+    // a new chat has no end to follow, and with nothing new the page stays where you scrolled it
+    if (stick && !$("#cx-start") && (first || result.items.length || wasRunning !== C.running)) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
     drawJump(result.items.length > 0 && !first);
     if (result.items.length) findAgain("chat");
     drawAgents();
@@ -7688,7 +7686,7 @@
   function editQueued(span, q) {
     if (!span || span.closest(".cx-queue").querySelector(".cx-queue-edit")) return;
     const input = el("textarea", { class: "input cx-queue-edit", rows: 1, "aria-label": "Edit the queued message" });
-    const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight + 2, 180)}px`; };
+    const fit = () => { RP.fitBox(input, 180, 2); };
     input.value = q.text;
     input.addEventListener("input", fit);
     const chatId = C.chatId;
