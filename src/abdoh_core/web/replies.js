@@ -26,6 +26,17 @@ const CodohReplies = (() => {
   const FILES = 8;  // on one message, at most
   const FROM = /^From the file (.+?)(?:, lines? (\d+)(?:-(\d+))?)?:$/;
 
+  /* A box as high as its words, `most` px at most. To measure it has to shrink for a moment, and
+     what's behind it would scroll meanwhile: its place on the page stays as it is until it's done. */
+  function fitBox(box, most = Infinity, more = 0) {
+    const place = box.parentElement;
+    const was = place ? place.style.minHeight : "";
+    if (place) place.style.minHeight = `${place.offsetHeight}px`;
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight + more, most)}px`;
+    if (place) place.style.minHeight = was;
+  }
+
   function clip(text) {
     const t = String(text || "").replace(/\r\n?/g, "\n").trim();
     const most = source(t) ? FILE_CHARS : CHARS;
@@ -431,7 +442,7 @@ const CodohReplies = (() => {
   /* A message that comes back, and what was typed since, as one. */
   const before = (message, since) => (String(since || "").trim() ? `${message}\n\n${since}` : message);
 
-  return { CHARS, FILE_CHARS, FILES, clip, quoted, join, split, brief, attach, drafts, recall, before,
+  return { CHARS, FILE_CHARS, FILES, fitBox, clip, quoted, join, split, brief, attach, drafts, recall, before,
     filePart, source, placeOf, pickedLines, linesIn, shownPart };
 })();
 

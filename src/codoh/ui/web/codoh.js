@@ -522,11 +522,15 @@
     const added = tools.reduce((n, t) => n + Number(t.dataset.added || 0), 0);
     const removed = tools.reduce((n, t) => n + Number(t.dataset.removed || 0), 0);
     const open = !group.querySelector(":scope > .cx-steps-body").hidden;
+    // folded is folded: a quick command's name would only come and go here. What runs now is in the tooltip
     const now = running && running.querySelector(".cx-tool-head");
-    const doing = now ? [...now.querySelectorAll(".cx-tool-verb, .cx-tool-title, .cx-file-link")].map((n) => n.textContent).join(" ") : "";
+    head.title = now ? `Now: ${[...now.querySelectorAll(".cx-tool-verb, .cx-tool-title, .cx-file-link")].map((n) => n.textContent).join(" ")}` : "Show or hide what it did on the way";
+    const said = stepsSummary(tools), key = [said, tools.length, waiting, failed, added, removed, open].join("|");
+    if (head.dataset.key === key) return;
+    head.dataset.key = key;
     head.replaceChildren(
-      running ? el("span", { class: "cx-spin" }) : icon("steps", "kind"),
-      el("span", { class: "cx-steps-text" }, running && doing ? doing : stepsSummary(tools)),
+      icon("steps", "kind"),
+      el("span", { class: "cx-steps-text" }, said),
       el("small", { class: "cx-steps-count" }, `${tools.length} step${tools.length === 1 ? "" : "s"}`),
       waiting ? el("span", { class: "cx-tag warn" }, "Needs you") : null,
       failed ? el("span", { class: "cx-steps-failed" }, `${failed} failed`) : null,
@@ -574,7 +578,8 @@
         group.querySelector(":scope > .cx-steps-body").append(kid);
         continue;
       }
-      if (!kid.classList.contains("cx-msg-hidden")) group = null;  // a hidden item doesn't split them
+      // a hidden item doesn't split them, nor what always comes last: "Working…", a message on its way
+      if (!kid.matches(".cx-msg-hidden, .cx-working, .cx-msg.sending")) group = null;
     }
     for (const g of box.querySelectorAll(":scope > .cx-steps")) {
       if (!g.querySelector(":scope > .cx-steps-body > .cx-tool")) g.remove();
@@ -1341,7 +1346,7 @@
         : el("p", { class: "cx-run-task" }, step.task);
       if (planned) {
         task.value = step.task;
-        const fit = () => { task.style.height = "auto"; task.style.height = `${task.scrollHeight}px`; };
+        const fit = () => { RP.fitBox(task); };
         task.addEventListener("input", fit);
         task.addEventListener("change", () => { if (task.value.trim() && task.value.trim() !== step.task) editStep(n, { task: task.value }); });
         requestAnimationFrame(fit);
@@ -1671,7 +1676,7 @@
       typedMessage().trim() ? { label: "Send later…", icon: "clock", line: "Or right-click the send button", run: () => laterMenu(anchor) } : null,
       typedMessage().trim() ? { label: "Save as a prompt", icon: "bookmark", line: "What's in the box, to use again", run: () => promptForm({ text: typedMessage() }) } : null,
       { label: "Your prompts", icon: "bookmark", line: "Texts you use often: change them, or save a new one", run: () => openPrompts() },
-      { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open("box") },
+      { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open() },
     ] }], "up");
   }
 
@@ -1888,13 +1893,14 @@
         line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
       spending: { label: "Spending", icon: "coins", line: "What your AIs' tokens are worth", run: openSpending },
       themes: { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
-      customize: { label: "Customize the window", icon: "arrange", line: "Move and hide buttons, tabs and menus", run: () => CL.open(C.chat ? "head" : "app") },
+      customize: { label: "Customize the window", icon: "arrange", line: "Move, name and hide what's in it", run: () => CL.open() },
       settings: { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
     };
     popover(e.currentTarget, [
       { options: [
-        App.update ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
-        ...CL.shown("app", CL.APP).map((name) => lines[name]),
+        App.update && !CL.active() ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
+        ...Arrange.list("app", CL.APP.map(([name]) => name), undefined, { all: CL.active() }).filter((name) => lines[name]).map((name) => ({
+          ...lines[name], label: Arrange.label("app", name, lines[name].label), item: name, away: Arrange.hidden("app").has(name) })),
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
     ], "down");
@@ -1969,7 +1975,7 @@
   function drawList() {
     drawNeeds();
     const list = $(".cx-projects");
-    if (!list || C.arrangingList) return;
+    if (!list || C.arrangingList || list.querySelector(".ip-lifted")) return;
     const next = projects();
     if (next.dataset.key === list.dataset.key) return;
     const top = list.scrollTop, held = list.contains(document.activeElement) && document.activeElement.dataset.chat;
@@ -2121,6 +2127,27 @@
         ...(held.length > 1 ? [{ place: "chats", heading: "Pinned chats", zones: [{ id: "pinned", label: "", names: held }],
           items: held.map((id) => { const c = chats.find((x) => x.id === id); return { name: id, label: c.title }; }) }] : [])],
       done: () => { C.arrangingList = false; drawList(); } });
+  }
+
+  /* The projects while you customize the window (customize.js): dragged among the pinned ones a
+     project is pinned too; the first one you move makes it your own order. */
+  function projectsInPlace() {
+    if (C.filter) return null;
+    const all = (C.state || {}).folders || [], pinned = pins("projects");
+    const zones = () => projectZones(all), order = () => Object.values(zones()).flat();
+    const keep = (next) => window.InPlace.change(["projects"], () => Arrange.set("projects", next));
+    return { place: "projects", order, takes: "Hide it", cls: "inside", pad: 2,
+      items: all.filter((f) => !unseen().includes(f.path)).map((f) => {
+        const head = [...document.querySelectorAll(".cx-project-fold")].find((b) => b.dataset.project === f.path);
+        return { name: f.path, label: f.name, node: head && head.closest(".cx-project") };
+      }),
+      store(names, moved) {
+        const others = zones().pinned.filter((p) => p !== moved), at = names.indexOf(moved);
+        const pin = at < others.length || (pinned.includes(moved) && at === others.length);
+        const top = names.filter((p) => others.includes(p) || (pin && p === moved));
+        keep({ zones: { ...Arrange.value("projects").zones, pinned: top, rest: names.filter((p) => !top.includes(p)) } });
+      },
+      remove: (path) => keep({ hidden: [...unseen(), path] }) };
   }
 
   /* Whose project it is, when it's another computer's: [its name, can it be reached]. */
@@ -2449,6 +2476,7 @@
       if (!chip) return;
       chip.style.order = i + 1;
       chip.toggleAttribute("data-away", away.has(name));
+      if (["files", "terminal", "run"].includes(name)) Arrange.title(chip, "head", name);
     });
   }
 
@@ -2457,9 +2485,9 @@
     const away = Arrange.hidden("head");
     const git = C.git[C.chat.folder];
     const lines = {
-      files: { label: "Files", icon: "file", run: () => toggleInspector("files") },
-      terminal: { label: "Terminal", icon: "command", run: toggleTerminal },
-      run: isThemeChat(C.chat) ? null : { label: "Run", icon: "play", line: "The project's scripts", run: () => openRuns(anchor) },
+      files: { label: Arrange.label("head", "files", "Files"), icon: "file", run: () => toggleInspector("files") },
+      terminal: { label: Arrange.label("head", "terminal", "Terminal"), icon: "command", run: toggleTerminal },
+      run: isThemeChat(C.chat) ? null : { label: Arrange.label("head", "run", "Run"), icon: "play", line: "The project's scripts", run: () => openRuns(anchor) },
       branch: git ? { label: `Branch · ${git.branch}`, icon: "branch", run: () => branchChip({ currentTarget: anchor }) } : null,
       changes: git ? { label: git.changed ? `${git.changed} changed` : "No changes", icon: "diff", run: () => toggleInspector("changes") } : null,
     };
@@ -2747,8 +2775,7 @@
     C.pending = text ? { start, end: start + text.length } : null;
     const caret = start + text.length;
     box.setSelectionRange(caret, caret);
-    box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    RP.fitBox(box, 240);
     box.scrollTop = box.scrollHeight;
     drawMirror(box);
   }
@@ -2777,8 +2804,7 @@
         box.value = now;
         const caret = job.start + res.text.length;
         box.setSelectionRange(caret, caret);
-        box.style.height = "auto";
-        box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+        RP.fitBox(box, 240);
         C.tidied = { part: job.part, start: job.start, raw, text: res.text, now: res.text, box: now };
       } else job.part.text = now;
     }
@@ -2816,8 +2842,7 @@
     t.now = next;
     t.box = box.value;
     box.setSelectionRange(t.start + next.length, t.start + next.length);
-    box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    RP.fitBox(box, 240);
     box.focus();
     typedChanged(box);
   }
@@ -2861,8 +2886,7 @@
     const job = tidyHere();
     if (job) job.part.busy = false;
     C.pending = job ? { start: job.start, end: job.end } : null;
-    box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    RP.fitBox(box, 240);
     typedChanged(box);
     closeMentions();
   }
@@ -2893,7 +2917,7 @@
     const around = C.dictateAround;
     C.dictateAround = null;
     if (box) { box.readOnly = false; box.classList.remove("dictating", "finishing"); }
-    const restore = () => { C.pending = null; C.sendWhenTidy = false; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
+    const restore = () => { C.pending = null; C.sendWhenTidy = false; if (box && around) { box.value = around.typed; RP.fitBox(box, 240); } if (box) drawMirror(box); };
     if (cancel) { restore(); updateSend(); return; }
     if (!res || !res.ok) { restore(); updateSend(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
     const [, gap, text] = /^(\s*)([\s\S]*?)\s*$/.exec(String(res.text || ""));
@@ -2941,7 +2965,7 @@
   function composer() {
     const chat = C.chat;
     const box = el("textarea", { id: "cx-input", rows: 1, "data-chat": chat.id, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
-    const resize = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; };
+    const resize = () => { RP.fitBox(box, 240); };
     box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
     box.addEventListener("scroll", () => { const m = $("#cx-input-mirror"); if (m) m.scrollTop = box.scrollTop; });
@@ -4250,7 +4274,7 @@
     const menu = el("div", { class: "cx-menu", role: "menu", "data-menu": named || null });
     C.nextMenu = "";
     const item = (o) => el("button", {
-      class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled,
+      class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled, "data-item": o.item || null, "data-away": Boolean(o.away),
       "data-feature": `item.${String(o.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
       onclick: () => { closeMenu(); o.run(); },
     }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
@@ -4715,7 +4739,10 @@
     const away = Arrange.hidden("panel");
     const order = Arrange.arranged(Arrange.value("panel").order, CL.PANEL.map(([id]) => id));
     if (order.join() !== [...box.children].map((b) => b.dataset.tab).join()) box.append(...order.map((id) => box.querySelector(`[data-tab="${id}"]`)));
-    for (const b of box.children) b.toggleAttribute("data-away", away.has(b.dataset.tab) && !(C.changesOpen && b.dataset.tab === C.inspectorTab));
+    for (const b of box.children) {
+      b.toggleAttribute("data-away", away.has(b.dataset.tab) && (CL.active() || !(C.changesOpen && b.dataset.tab === C.inspectorTab)));
+      Arrange.title(b, "panel", b.dataset.tab);
+    }
   }
 
   /* The tab the panel opens on when nothing asks for one: the last one, at first your first. */
@@ -7078,7 +7105,8 @@
     const s = $("#cx-scroll");
     if (!s || !C.chatId) return;
     const saved = C.scrollPos.get(C.chatId);
-    if (!saved || saved.atBottom) s.scrollTop = s.scrollHeight;
+    if ($("#cx-start")) s.scrollTop = 0;
+    else if (!saved || saved.atBottom) s.scrollTop = s.scrollHeight;
     else s.scrollTop = saved.top;
   }
 
@@ -7498,7 +7526,8 @@
         if (C.changesOpen) refreshInspector();
       }
     }
-    if (stick) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
+    // a new chat has no end to follow, and with nothing new the page stays where you scrolled it
+    if (stick && !$("#cx-start") && (first || result.items.length || wasRunning !== C.running)) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
     drawJump(result.items.length > 0 && !first);
     if (result.items.length) findAgain("chat");
     drawAgents();
@@ -7688,7 +7717,7 @@
   function editQueued(span, q) {
     if (!span || span.closest(".cx-queue").querySelector(".cx-queue-edit")) return;
     const input = el("textarea", { class: "input cx-queue-edit", rows: 1, "aria-label": "Edit the queued message" });
-    const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight + 2, 180)}px`; };
+    const fit = () => { RP.fitBox(input, 180, 2); };
     input.value = q.text;
     input.addEventListener("input", fit);
     const chatId = C.chatId;
@@ -8106,6 +8135,18 @@
       arrangeBar();
       fillPills();
       drawList();
+    },
+    /* What Customize needs of the window (customize.js). */
+    arranging: {
+      chat: () => Boolean(C.chat),
+      projects: projectsInPlace,
+      pill: (name) => barNode(name),
+      panel: () => Boolean(C.changesOpen && C.chat),
+      openPanel: openInspector,
+      togglePanel: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); },
+      menu: () => (C.menu && C.menu.menu.dataset.menu === "app" ? C.menu.menu : null),
+      openMenu: () => appMenu({ currentTarget: [...document.querySelectorAll(".cx-app-menu")].find((b) => b.offsetWidth) }),
+      closeMenu,
     },
     /* A newer Codoh is out (App.update): its name and its menu say so. */
     statusChanged,

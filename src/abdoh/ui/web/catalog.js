@@ -173,6 +173,7 @@
     if (!data || !root) return;
     S.data = data;
     root.replaceChildren(hero(data), el("div", { class: "ct-body" }, start(data), pills(data), el("div", { id: "ct-list" })));
+    titled($("h1", root), "sidebar", "catalog");  // your own name for the page
     drawList();
   }
 

@@ -1940,7 +1940,7 @@ window.PhoneCodoh = (() => {
 
   function composer() {
     const box = el("textarea", { id: "pc-input", rows: 1, placeholder: "Tell Codoh… (@ files, / commands)", "aria-label": "Message Codoh", enterkeyhint: "send" });
-    const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
+    const grow = () => { RP.fitBox(box, 160); };
     box.addEventListener("input", () => { grow(); mentionList(box); composerState(); draftSoon(); });
     box.addEventListener("focus", () => loadPaths());
     box.addEventListener("keydown", (e) => {

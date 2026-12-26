@@ -1046,7 +1046,7 @@
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => need("backup.js").then(() => Backup.save()) }, "Save…"),
           el("button", { class: "btn small", onclick: () => need("backup.js").then(() => Backup.load({ loaded: () => settingChanged(null), undo: (id) => id })) }, "Load…"))),
-      row("Your layout", "Pages, cards and lists as you arranged them (the Customize buttons).",
+      row("Your layout", "Pages, cards and lists as you arranged and named them (Customize, in the sidebar).",
         el("button", { class: "btn small", disabled: !Arrange.any(), onclick: async (e) => {
           const button = e.currentTarget;
           if (!(await confirmBox("Everything goes back to its usual place, and what you hid shows again.", "Reset everything"))) return;
@@ -1119,14 +1119,15 @@
       el("p", { class: "faint", style: "text-align:center;margin:8px 0 0" }, `Abdoh ${App.version}`),
     ].filter(Boolean));
     usual = $$("#settings-content > [data-part]").map((n) => ({
-      name: n.dataset.part, label: titleOf(n), icon: (n.querySelector("summary h2 svg") || {}).outerHTML,
+      name: n.dataset.part, label: titleOf(n),
     }));
+    for (const n of $$("#settings-content > [data-part]")) n.dataset.usual = titleOf(n);  // links find it, whatever you call it
     pageTools("settings");
     if (scroller) scroller.scrollTop = top;
     startMeter();
   }
 
-  customizable("settings", { title: "Your settings cards", hide: true, parts: () => usual, draw: render });
+  customizable("settings", { hide: true, parts: () => usual, draw: render });
 
   registerPage("settings", {
     show: render,

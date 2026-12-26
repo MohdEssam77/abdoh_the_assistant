@@ -81,7 +81,7 @@
     const kinds = (Lamps.options && Lamps.options.kinds) || {};
     const kind = kinds[lamp.kind] ? capital(kinds[lamp.kind]) : "WiZ lamp";
     if (!lamp.answers) {
-      return el("div", { class: "lamp-card off-line" },
+      return el("div", { class: "lamp-card off-line", "data-item": lamp.mac },
         el("div", { class: "lamp-card-head" }, bulb("off"),
           el("div", { class: "lamp-card-name" }, el("b", {}, lamp.name), el("small", { class: "muted" }, kind))),
         el("p", { class: "muted" }, "Not answering. Is it switched on at the wall?"),
@@ -94,7 +94,7 @@
       set(lamp.name, value ? "on" : "off");
       setTimeout(load, 900); // "on" brings back what it was: read it
     }, `${lamp.name} on or off`);
-    return el("div", { class: `lamp-card${on ? "" : " is-off"}` },
+    return el("div", { class: `lamp-card${on ? "" : " is-off"}`, "data-item": lamp.mac },
       el("div", { class: "lamp-card-head" }, bulb(lamp.how),
         el("div", { class: "lamp-card-name" }, el("b", {}, lamp.name), el("small", { class: "muted" }, kind)),
         power),
@@ -163,7 +163,7 @@
   }
 
   customizable("lamps", {
-    title: "Your lamps", draw: render, searching: () => !!Find.typed("lamps"),
+    draw: render,
     lists: () => [{ place: "list.lamps", newLast: true, items: state.lamps.map((l) => ({ name: l.mac, label: l.name })) }],
   });
 
@@ -177,7 +177,7 @@
       stopRefresh();
       state.refresh = setInterval(() => {
         if (!active()) return stopRefresh();
-        if (!document.querySelector(".modal-back")) load(); // not while you're in the dialog
+        if (!document.querySelector(".modal-back") && !window.Studio.active()) load(); // not while you're in the dialog
       }, REFRESH_MS);
     },
     hide: stopRefresh,

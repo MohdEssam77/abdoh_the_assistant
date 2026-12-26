@@ -993,7 +993,7 @@ FEATURES: list[dict] = [
         "title": "Your look",
         "icon": "layers",
         "line": "Other colours, or your own, rounder or square corners, and bigger text.",
-        "what": "Customize in the sidebar opens a bar under the window. Look has seven looks, each "
+        "what": "Customize in the sidebar opens a bar under the window. Its Look has seven looks, each "
         "for light and dark, and a colour of your own that Abdoh makes a whole look of. The window "
         "changes while you try them, Undo takes a change back, and your phone wears the same "
         "colours. Text stays easy to read in every one.",
@@ -1006,7 +1006,7 @@ FEATURES: list[dict] = [
         ],
         "steps": [
             "Press Customize at the bottom of the sidebar (or Ctrl+Shift+E).",
-            "Pick a look, or Your own and a colour.",
+            "Press Look, then pick one, or Your own and a colour.",
             "Press Done.",
         ],
         "where": {"page": "home", "label": "Customize, in the sidebar"},
@@ -1034,7 +1034,7 @@ FEATURES: list[dict] = [
         ],
         "steps": [
             "Press Customize at the bottom of the sidebar (or Ctrl+Shift+E), then Cards.",
-            "Tap a card to add it, and drag it by its grip.",
+            "Tap a card to add it, then drag it where you want it.",
             "Press Done.",
         ],
         "where": {"page": "home", "label": "Customize → Cards"},
@@ -1243,28 +1243,30 @@ FEATURES: list[dict] = [
         "section": "memory",
         "title": "Your layout",
         "icon": "layers",
-        "line": "Put pages, cards and lists in your order, and hide what you don't need.",
-        "what": "The Customize button in the sidebar, on Home and on each page turns on arranging: "
-        "drag by the grip or use the arrows, hide with the eye, then Done. Every change is saved "
-        "at once, and Undo and Reset take it back. What you hide still works: by voice, from the "
-        "Catalog, and with “Show” at the bottom of its page. Or just ask.",
+        "line": "Drag pages and cards where you want them, name them, and hide what you don't need.",
+        "what": "Press Customize and the window stays as it is, with a dashed line around everything "
+        "you can change: the pages in the sidebar, the page's name, its cards and your lists. Drag "
+        "one where you want it, click its name to give it your own, hide it with the eye. Every "
+        "change is saved at once, and Undo and Reset take it back. What you hide still works: by "
+        "voice, from the Catalog, and with “Show” at the bottom of its page. Or just ask.",
         "say": [
             "Put Modes above Browser",
             "Hide the Lamps page",
+            "Call the Modes page Scenes",
             "What have I hidden?",
             "Open on Connectors",
             "Reset the sidebar",
         ],
         "steps": [
-            "Press Customize at the bottom of the sidebar and then Pages, or Customize on the page you "
-            "want to change.",
-            "Drag the rows, or hide one with its eye.",
+            "Open the page you want to change and press Customize (in the sidebar, or on the page).",
+            "Drag what has a dashed line, click a name to change it, or press its eye to hide it.",
             "Press Done.",
         ],
         "where": {"page": "home", "label": "Customize, in the sidebar"},
         "tips": [
             "Home and Settings always stay in the sidebar.",
             "Your suggestions in an empty chat can be your own words: Customize on Home.",
+            "Pages in the bar says which page Abdoh opens on.",
             "On your phone, the Controls have a layout of their own.",
         ],
     },

@@ -93,7 +93,8 @@ new | <folder> | <what to do there> (a new chat)
 rename | <a new name for this chat>
 setting | <name> | <value> (Codoh's own settings: {settings})
 layout | hide or show | <place> | <thing> (Codoh's window; also layout | move | <place> | \
-<thing> | before <another>, after <another>, first, last, left or right, layout | reset | <place>, \
+<thing> | before <another>, after <another>, first, last, left or right, layout | rename | \
+<place> | <thing> | <its new name>, layout | reset | <place>, \
 layout | undo, layout | hidden for what's hidden, and layout | text | look | up or down for \
 bigger or smaller text. The places: {places})
 shortcut | <which> | <its new keys, like ctrl+j; usual or none; nothing to hear them> (or \

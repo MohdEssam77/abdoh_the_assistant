@@ -118,3 +118,22 @@ def test_claude_arranges_and_undoes(tmp_path):
 def test_the_instructions_name_the_places():
     text = for_claude()
     assert "- sidebar: Home, Browser" in text and "- list.modes: the user's own, by name" in text
+
+
+def test_things_get_your_own_names(mine, tmp_path):
+    assert mine.do("rename | sidebar | Modes | Scenes") == (True, "")
+    assert LayoutStore.of(tmp_path).place("sidebar")["names"] == {"modes": "Scenes"}
+    assert mine.do("rename | sidebar | Modes | Scenes") == (False, "It's called Scenes already.")
+    # from now on both names are understood, and yours is what it says
+    assert mine.do("hide | sidebar | Scenes") == (True, "")
+    assert mine.do("hidden") == (True, "Hidden: Scenes in the sidebar.")
+    assert mine.do("move | sidebar | Modes | before Browser") == (True, "")
+    assert mine.do("rename | sidebar | Scenes | Modes") == (True, "")
+    assert "names" not in LayoutStore.of(tmp_path).place("sidebar")
+    assert mine.do("rename | home.top | Wake-up calls | Alarm") == (
+        False,
+        "Wake-up calls can't get another name.",
+    )
+    assert mine.do("rename | list.modes | work | Job")[0] is False
+    assert mine.do("undo")[0]
+    assert "Scenes" not in for_claude()

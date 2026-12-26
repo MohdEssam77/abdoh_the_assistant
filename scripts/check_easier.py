@@ -1391,6 +1391,19 @@ async def check_beside(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
             if await beside.locator(part).locator("visible=true").count():
                 wrong(f"the second one has {part}")
 
+        # on a wide screen too (over 1100 px each, the second one was empty)
+        await page.set_viewport_size({"width": 3000, "height": 900})
+        wide = "document.querySelector('.cx-main').offsetWidth"
+        try:
+            await page.wait_for_function("document.querySelector('.cx-beside').offsetWidth > 1200")
+            widths = [await page.evaluate(wide), await beside.locator("body").evaluate(wide)]
+            if min(widths) < 1100:
+                wrong(f"on a wide screen the chats have {widths} px")
+        except Exception:
+            wrong("the second one doesn't grow with the window")
+        await page.set_viewport_size({"width": 1500, "height": 900})
+        await page.wait_for_function("document.querySelector('.cx-beside').offsetWidth < 1000")
+
         # keys: what the window has once is done over both, the rest where you are
         await beside.locator("#cx-input").click()
         await page.keyboard.type("right words")
@@ -1448,6 +1461,7 @@ async def check_beside(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
 
         # the border between them: dragged, and a double-click makes them the same size
         wide = "document.querySelector('.cx-beside').offsetWidth"
+        await page.wait_for_function(f"{wide} < 1000")  # both again, after the small window
         half = await page.evaluate(wide)
         grip = await page.locator(".cx-split-beside").bounding_box()
         await page.mouse.move(grip["x"] + 4, 400)

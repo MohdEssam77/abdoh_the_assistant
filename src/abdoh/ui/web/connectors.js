@@ -452,7 +452,11 @@
   function render() {
     const view = state.view;
     if (!view) return;
-    const cards = Arrange.list("list.connectors", view.connected, (c) => c.id, { newLast: true }).map(connectedCard);
+    const cards = Arrange.list("list.connectors", view.connected, (c) => c.id, { newLast: true }).map((c) => {
+      const card = connectedCard(c);
+      card.dataset.item = c.id;
+      return card;
+    });
     const waiting = Object.entries(state.waiting)
       .filter(([cid]) => !view.connected.some((c) => c.id === cid))
       .map(([cid, wait]) => waitingCard(cid, wait));
@@ -480,11 +484,11 @@
   }
 
   customizable("connectors", {
-    title: "Your connectors", hide: true, draw: render, searching: () => !!Find.typed("connectors"),
+    hide: true, draw: render,
     parts: () => PARTS.filter(([name]) => name !== "chat" || ((state.chats || {}).apps || []).length).map(([name, label]) => ({ name, label })),
     // one that waits for you, or doesn't work, is never hidden
     must: () => (Object.keys(state.waiting).length || state.view.connected.some((c) => c.on && !["connected", "checking"].includes(c.status)) ? ["connected"] : []),
-    lists: () => [{ place: "list.connectors", heading: "Your connected services", newLast: true,
+    lists: () => [{ place: "list.connectors", newLast: true,
       items: ((state.view || {}).connected || []).map((c) => ({ name: c.id, label: c.name })) }],
   });
 

@@ -97,3 +97,69 @@
 ::highlight(cx-find-now) { background-color: rgba(249, 115, 22, .75); color: #111; }
 .find-box small { flex: none; color: var(--muted); font-size: 12.5px; }
 .find-box small:empty { display: none; }
+
+/* ----- customizing in place (inplace.js): a dashed line around what you can change, over the page ----- */
+.ip { position: fixed; inset: 0; z-index: var(--ip-z, 20); --ip: var(--accent); }
+.ip-layer { position: absolute; inset: 0; }
+.ip-frame { position: absolute; border: 1.5px dashed color-mix(in srgb, var(--ip) 75%, transparent); border-radius: 12px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; transition: background 0.12s, opacity 0.12s; }
+.ip-frame:is(.on-frame, .on-dark) { --ip: var(--side-accent, var(--accent)); }
+.ip-frame.only { cursor: text; }
+.ip-frame.still:not(.only) { cursor: pointer; }
+.ip-frame:hover, .ip-frame:focus-visible, .ip-frame:focus-within { border-color: var(--ip); background: color-mix(in srgb, var(--ip) 9%, transparent); z-index: 1; }
+.ip-frame:focus-visible { outline: 2px solid var(--ip); outline-offset: 2px; }
+.ip-frame.away { border-style: dotted; background: color-mix(in srgb, var(--bg) 52%, transparent); }
+.ip-frame.away.on-frame { background: color-mix(in srgb, var(--frame) 52%, transparent); }
+.ip-frame.gone:not(.dragged) { opacity: 0; pointer-events: none; }
+.ip-frame.dragged { z-index: 3; border-style: solid; border-color: var(--ip); background: none; box-shadow: 0 22px 46px -14px rgba(0, 0, 0, 0.5); cursor: grabbing; }
+.ip.dragging, .ip.dragging .ip-frame { cursor: grabbing; }
+.ip.dragging .ip-frame:not(.dragged) { background: none; opacity: 0.45; }
+.ip.dragging .ip-tools { visibility: hidden; }
+/* its buttons: always there on a card, on the way over a small one */
+.ip-tools { position: absolute; top: -13px; right: 10px; display: flex; gap: 1px; padding: 2px; border-radius: 999px; background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ip) 45%, transparent), 0 5px 14px -4px rgba(0, 0, 0, 0.35); }
+.ip-tools button { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--text); cursor: pointer; }
+.ip-tools button:hover:not(:disabled) { background: var(--accent); color: var(--on-accent, #fff); }
+.ip-tools button:disabled { opacity: 0.35; cursor: default; }
+.ip-tools svg { width: 14px; height: 14px; }
+.ip-frame.bare > .ip-tools { display: none; }
+.ip-frame.small > .ip-tools { right: -8px; opacity: 0; pointer-events: none; }
+.ip-frame.small:is(:hover, :focus-within) > .ip-tools, .ip-frame.small.away > .ip-tools { opacity: 1; pointer-events: auto; }
+.ip-frame.small.away:not(:hover, :focus-within) > .ip-tools { box-shadow: none; background: none; }
+.ip-frame.small.away:not(:hover, :focus-within) > .ip-tools [data-do="rename"] { display: none; }
+.ip-frame.low > .ip-tools { top: auto; bottom: -13px; }
+.ip-frame.on-frame > .ip-tools { top: 50%; bottom: auto; right: 5px; margin-top: -14px; }
+.ip-frame.inside > .ip-tools { top: 5px; right: 6px; }
+.ip-mark { position: absolute; z-index: 4; border-radius: 4px; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); pointer-events: none; }
+.ip-mark[hidden], .ip-tray[hidden] { display: none; }
+.ip-lifted { position: relative; z-index: 30; pointer-events: none; opacity: 0.94; }
+.ip-name { position: absolute; z-index: 6; padding: 0 10px; border: 0; border-radius: calc(11px * var(--round, 1)); outline: 2px solid var(--accent); background: var(--panel); color: var(--text); box-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.45); }
+.ip-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ip-tray { position: absolute; padding: 10px 14px 13px; border-radius: calc(18px * var(--round, 1)); background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--border), 0 18px 44px -12px rgba(0, 0, 0, 0.45); }
+.ip-tray.over { box-shadow: 0 0 0 2px var(--accent), 0 18px 44px -12px rgba(0, 0, 0, 0.45); }
+.ip-tray b { display: block; margin-bottom: 9px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.ip-tray div { display: flex; flex-wrap: wrap; gap: 11px; }
+.ip-chip { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 999px; background: var(--field, var(--panel-2)); font-size: 13px; font-weight: 550; white-space: nowrap; }
+.ip-chip i { display: grid; } .ip-chip svg { width: 15px; height: 15px; }
+body.customizing [data-away] { opacity: 0.5; }
+
+/* the bar under the page */
+.studio { pointer-events: none; position: absolute; z-index: 5; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: calc(100vw - 24px); }
+.studio > * { pointer-events: auto; }
+.studio-bar {
+  display: flex; align-items: center; gap: 4px; padding: 7px; border-radius: 999px; background: var(--panel); color: var(--text); white-space: nowrap;
+  box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.6), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+  animation: studio-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes studio-in { from { transform: translateY(26px); opacity: 0; } }
+.studio-hint { padding: 0 10px 0 14px; color: var(--muted); font-size: 13px; }
+.studio-tool, .studio-btn { display: inline-flex; align-items: center; gap: 8px; padding: 8px 15px; border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.studio-tool:hover { background: var(--field, var(--panel-2)); }
+.studio-tool.on { background: var(--accent-soft); color: var(--accent-text); }
+.studio-tool svg { width: 17px; height: 17px; flex: none; }
+.studio-gap { width: 1px; height: 22px; margin: 0 8px; background: var(--border-strong, var(--border)); }
+.studio-btn { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.studio-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 14%, transparent); }
+.studio-btn:disabled { opacity: 0.45; cursor: default; }
+.studio-btn.main, .studio-btn.main:hover { background: var(--accent); color: var(--on-accent, #fff); }
+@media (max-width: 1080px) { .studio-hint { display: none; } }
+@media (max-width: 760px) { .studio-tool > span:last-child { display: none; } .studio-gap { margin: 0 2px; } }
+@media (prefers-reduced-motion: reduce) { .studio-bar { animation: none; } }

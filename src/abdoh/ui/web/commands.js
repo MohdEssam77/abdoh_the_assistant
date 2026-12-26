@@ -34,7 +34,7 @@
   }
 
   function card(command) {
-    const node = el("div", { class: "cmd", tabindex: "0", role: "button", title: "Edit" },
+    const node = el("div", { class: "cmd", "data-item": command.name, tabindex: "0", role: "button", title: "Edit" },
       el("div", { class: "cmd-head" },
         el("span", { class: "cmd-icon", html: svg(command.actions[0] ? command.actions[0].type : "bolt") }),
         el("span", { class: "cmd-name" }, command.name), keysChip("command", command.name),
@@ -182,7 +182,7 @@
   }
 
   customizable("commands", {  // only how they're shown: commands.yaml keeps its own order, which decides
-    title: "Your commands", draw: render, searching: () => !!$("#cmd-search").value.trim(),
+    draw: render,
     lists: () => [{ place: "list.commands", newLast: true, items: state.commands.map((c) => ({ name: c.name, label: c.name })) }],
   });
 

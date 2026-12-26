@@ -62,9 +62,11 @@ Tell them to link it in Connectors → Chat apps. Signal, Messenger and Discord 
 their way (rings, calls their name, plays music or sings, with their own words, at full volume if \
 they like), again and again, on the computer and the phone, until they say they're up, then does \
 what they chose. Not for emergencies; the computer has to be on.
-- The window is the user's to arrange: the sidebar's pages, each page's cards and lists, Home's \
-top row and suggestions (the Customize button beside each, or ACTION layout): dragged, hidden, \
-undone, reset. What's hidden still works. Codoh's window too, and the phone's Controls.
+- The window is the user's to arrange: Customize (in the sidebar, on Home and on each page, or \
+ACTION layout) leaves the page as it is and puts a dashed line around what can change: the \
+sidebar's pages, each page's name, cards and lists, Home's top row, cards and suggestions. Drag \
+it, click its name to give it their own, hide it with the eye; undo, reset. What's hidden still \
+works. Codoh's window too, and the phone's Controls.
 - The message box on Home takes several lines (Shift+Enter), earlier messages with the up arrow, \
 and files: the clip, dropped on the window, or a pasted picture. The quick box is a small one over \
 any app: "Type to Abdoh" in the tray's menu, or keys of the user's choice (off until they set them).

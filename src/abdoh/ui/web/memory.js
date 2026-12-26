@@ -257,7 +257,7 @@
   }
 
   customizable("memory", {
-    title: "Your memory page", draw: render,
+    draw: render,
     parts: () => [{ name: "facts", label: "What Abdoh remembers" }, { name: "conversations", label: "Conversations" }],
   });
 

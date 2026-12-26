@@ -110,7 +110,7 @@
       <section class="browser-section" data-part="sites">
         <div class="browser-section-head"><h2>Your sites</h2><span class="muted">${state.sites.length}</span></div>
         ${state.sites.length ? `<div class="browser-site-grid">${sites().map((s) => `
-          <div class="card browser-site-card">
+          <div class="card browser-site-card" data-item="${esc(s.id)}">
             <div class="browser-site-top">
               <div><button class="browser-site-name br-rename" data-id="${esc(s.id)}" data-name="${esc(s.name)}" title="Rename">${esc(s.name)}<span class="browser-rename-hint" aria-hidden="true">✎</span></button><div class="browser-site-url">${esc(s.url)}</div>${s.keep_alive ? `<div class="browser-site-url" title="It signs people out when unused">Kept signed in: read every ${esc(s.keep_alive)} min</div>` : ""}</div>
               ${siteBadge(s.login_status)}
@@ -141,7 +141,7 @@
           const site = siteOf(r);
           const conn = connectorOf(r);
           return `
-          <div class="card browser-routine-row">
+          <div class="card browser-routine-row" data-item="${esc(r.id)}">
             <div class="browser-routine-info">
               <div class="browser-routine-title"><b>${esc(r.name)}</b>${routineBadge(r.status)}<span class="muted">${esc(r.schedule_label || r.schedule)}${site ? ` · ${esc(site.name)}` : ""}${conn ? ` · ${mark(conn)}${esc(conn.name)}: ${esc(r.watch.tool)}` : ""}</span></div>
               ${r.notes ? `<div class="browser-routine-notes">${esc(r.notes)}${r.save_to ? ` <span class="muted">→ ${esc(r.save_to)}</span>` : ""}</div>` : ""}
@@ -186,7 +186,7 @@
     const held = r.held || [];
     const last = r.last_report;
     return `
-          <div class="card browser-routine-row browser-task">
+          <div class="card browser-routine-row browser-task" data-item="${esc(r.id)}">
             <div class="browser-routine-info">
               <div class="browser-routine-title"><b>${esc(r.name)}</b>${badge("task", "Task")}${routineBadge(r.status)}<span class="muted">${esc(r.schedule_label || r.schedule)}</span></div>
               <div class="browser-routine-notes">${esc(r.what)}</div>
@@ -690,13 +690,13 @@
   const quick = document.getElementById("browser-quick-btn");
   if (quick) quick.onclick = () => openBrowser("");
   customizable("browser", {
-    title: "Your browser page", hide: true, draw: render,
+    hide: true, draw: render,
     parts: () => [{ name: "sites", label: "Your sites" }, { name: "routines", label: "Routines and deadlines" }],
     // work that waits for your OK is never hidden
     must: () => (state.routines.some((r) => r.status === "needs_login" || (r.held || []).length) ? ["routines"] : []),
     lists: () => [
-      { place: "list.sites", heading: "Your sites", newLast: true, items: state.sites.map((s) => ({ name: s.id, label: s.name })) },
-      { place: "list.routines", heading: "Your routines", newLast: true, items: state.routines.map((r) => ({ name: r.id, label: r.name })) }],
+      { place: "list.sites", within: "sites", newLast: true, items: state.sites.map((s) => ({ name: s.id, label: s.name })) },
+      { place: "list.routines", within: "routines", newLast: true, items: state.routines.map((r) => ({ name: r.id, label: r.name })) }],
   });
 
   registerPage("browser", {
