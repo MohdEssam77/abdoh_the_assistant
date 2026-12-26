@@ -1847,6 +1847,8 @@
   const foundBox = el("div", { class: "cx-found", role: "group", "aria-label": "In the messages" });
   const folderOf = (path) => CM.plain(path).split(/[\\/]/).filter(Boolean).pop() || "";
 
+  const withFound = (list) => { list.append(foundBox); return list; };
+
   function drawFound() {
     const look = inMessages, row = (chat, hit) => el("button", { class: "cx-found-hit", type: "button", title: "Open the chat here", onclick: () => goToMessage(chat.chat, hit.item, look.typed) },
       el("span", {}, el("b", {}, hit.kind === "user" ? "You: " : ""), ...Find.mark(hit.text, look.typed)));
@@ -1878,7 +1880,9 @@
     const next = projects();
     if (next.dataset.key === list.dataset.key) return;
     const top = list.scrollTop, held = list.contains(document.activeElement) && document.activeElement.dataset.chat;
-    list.replaceWith(next);
+    const found = foundBox.contains(document.activeElement) ? document.activeElement : null;
+    list.replaceWith(withFound(next));
+    if (found) found.focus({ preventScroll: true });
     next.scrollTop = top;
     if (held) { const row = [...next.querySelectorAll(".cx-chat")].find((b) => b.dataset.chat === held); if (row) row.focus(); }
   }
@@ -1922,7 +1926,7 @@
     C.unsent = drafts.chats();
     const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id)])]);
     return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter]) }, groups.length ? groups.map(projectGroup)
-      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : "Open a folder to start your first chat."), foundBox);
+      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : "Open a folder to start your first chat."));
   }
 
   /* ---------- pinned projects and chats, and your order (story 343; codoh/pins.py for the phone) ---------- */
@@ -2005,7 +2009,7 @@
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
       el("div", { class: "cx-find-row" }, el("label", { class: "cx-find" }, icon("search"), search),
         el("button", { class: "cx-icon-btn", id: "cx-list-arrange", type: "button", title: "Pin and reorder projects", "aria-label": "Pin and reorder projects", onclick: arrangeList }, icon("arrange"))),
-      projects(),
+      withFound(projects()),
       el("button", { class: "cx-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder…"));
   }
 

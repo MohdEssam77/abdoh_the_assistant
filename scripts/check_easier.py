@@ -633,7 +633,9 @@ async def check_messages(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             App.api[what] = async (...a) => { did.push([what, ...a]); return true; };
           addHistory('Abdoh: It is ten.'); addHistory('You: open Slack and be quiet.'); }""")
         await page.wait_for_function("""() => { const c = document.querySelector('#chat');
-          return c.scrollTop + c.clientHeight > c.scrollHeight - 2; }""")  # scrolled: it stays put
+          const down = c.scrollTop + c.clientHeight > c.scrollHeight - 2, at = performance.now();
+          if (!down || c.scrollTop !== window.was) { window.was = c.scrollTop; window.since = at; }
+          return down && at - window.since > 300; }""")  # scrolled down, and it stays there
         mine = page.locator(".msg.you").last
         his = page.locator(".msg.abdoh:not(.chat-card):not(.typing)").last
         tall = await mine.evaluate("(m) => m.offsetHeight")
@@ -962,6 +964,9 @@ async def check_search(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
         await box.fill("temperature spread")
         hit = page.locator(".cx-found-hit").first
         await hit.wait_for()
+        await box.dispatch_event("input")  # the list again, and nothing in it changed
+        if not await hit.is_visible():
+            wrong("what was found is gone when the list is looked at again")
         if "No titles match." not in await page.locator(".cx-projects").inner_text():
             wrong("no word about the titles")
         await hit.click()
