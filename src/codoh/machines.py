@@ -55,22 +55,22 @@ CHAT_CALLS = frozenset(
     attach_project_file attachment_view attach_data where_hint where_info cloud_do stop
     rewind_preview rewind
     rewind_undo fork runs run_save run_delete run_start clear steps_edit steps_action answer
-    configure rename name_with_ai delete undelete term_list term_new term_close term_run
+    configure rename name_with_ai delete undelete archive term_list term_new term_close term_run
     term_poll term_stop term_clear""".split()
 )
 # ... and about a project's folder.
 FOLDER_CALLS = frozenset(
-    """folder_info forget_folder remove_project project_defaults new_chat changes diff tree
-    tree_many tree_stamps git_stamp read_document read_image read_file git_op paths
+    """folder_info forget_folder remove_project project_defaults archive_older new_chat changes
+    diff tree tree_many tree_stamps git_stamp read_document read_image read_file git_op paths
     find_files search_text""".split()
 )
-OTHER_CALLS = frozenset({"models", "search_chats"})
+OTHER_CALLS = frozenset({"models", "search_chats", "archived"})
 MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)
 # Asked again when the connection broke: they change nothing.
 LOOKS = frozenset(
     """chat output commands context skills attachment_view where_info rewind_preview runs term_list
     term_poll folder_info changes diff tree tree_many tree_stamps git_stamp read_document read_image
-    read_file paths find_files search_text search_chats models
+    read_file paths find_files search_text search_chats archived models
     move_look move_job move_known""".split()
 )
 OFF = {"ok": False, "offline": True}
@@ -770,7 +770,7 @@ class Desk:
             got = self._machines.call(machine, name, there, *args, **kw)
             if name == "output":
                 return got if isinstance(got, str) else ""
-            if name == "remove_project":
+            if name in ("remove_project", "archive_older"):
                 return self._undoable(machine, got)
             return self._marked(machine, got)
 
@@ -801,6 +801,7 @@ class Desk:
         if not machines:
             return found
         chats, folders, theirs = list(found["chats"]), list(found["folders"]), set()
+        archived = dict(found["archived"])
         for m in machines:
             for chat in m.state.get("chats") or []:
                 shown = {**chat, "id": mark(m.id, chat["id"]), "machine": m.id,
@@ -811,11 +812,13 @@ class Desk:
                 theirs.add((m.id, chat["id"]))
             folders += [{**f, "path": mark(m.id, f["path"]), "machine": m.id}
                         for f in m.state.get("folders") or []]  # fmt: skip
+            archived.update({mark(m.id, f): n for f, n in (m.state.get("archived") or {}).items()})
         chats = [c for c in chats if not c.get("moved") or c.get("machine")
                  or (c["moved"].get("to"), c["moved"].get("chat")) not in theirs]  # fmt: skip
         chats.sort(key=lambda c: c.get("updated") or 0, reverse=True)
-        return {**found, "chats": chats, "folders": folders, "machines": self._machines.list(),
-                "machine_name": self._machines.me["name"]}  # fmt: skip
+        name = self._machines.me["name"]
+        return {**found, "chats": chats, "folders": folders, "archived": archived,
+                "machines": self._machines.list(), "machine_name": name}  # fmt: skip
 
     def list_mark(self) -> str:
         return f"{self._manager.list_mark()}|{self._machines.serial}"
@@ -845,6 +848,18 @@ class Desk:
             return got if isinstance(got, dict) else {"ok": False, "error": ""}
         for chat in got.get("chats") or []:
             chat.update(chat=mark(machine, chat["chat"]), folder=mark(machine, chat["folder"]))
+        return got
+
+    def archived(self, machine: str = "") -> dict:
+        """One computer's archive, "" for this one's."""
+        if not machine:
+            return self._manager.archived()
+        got = self._machines.call(machine, "archived")
+        if not isinstance(got, dict) or not got.get("ok"):
+            return got if isinstance(got, dict) else {"ok": False, "error": ""}
+        for chat in got.get("chats") or []:
+            folder = mark(machine, chat.get("folder") or "")
+            chat.update(id=mark(machine, chat["id"]), folder=folder, machine=machine)
         return got
 
     def attach_paths(self, chat_id: str, paths: list[str]) -> dict:

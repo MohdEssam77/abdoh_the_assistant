@@ -137,7 +137,8 @@ class ChatSearch:
             if hits:
                 found.append({"chat": row["id"], "title": row.get("title") or "",
                               "folder": row.get("folder") or "", "updated": updated,
-                              "agent": row.get("agent") or "", "hits": hits})  # fmt: skip
+                              "agent": row.get("agent") or "", "hits": hits,
+                              **({"archived": True} if row.get("archived") else {})})  # fmt: skip
         return {"ok": True, "chats": found, "older": 0}
 
 

@@ -679,6 +679,16 @@ class CodohApi:
     def codoh_delete(self, chat_id: str) -> dict:
         return self._desk.delete(str(chat_id))
 
+    def codoh_archive(self, chat_id: str, on: bool = True) -> dict:
+        return self._desk.archive(str(chat_id), bool(on))
+
+    def codoh_archive_older(self, folder: str, days: int = 30, do: bool = False) -> dict:
+        """A project's older chats: how many, and with `do` they go into the archive."""
+        return self._desk.archive_older(str(folder), int(days or 30), bool(do))
+
+    def codoh_archived(self, machine: str = "") -> dict:
+        return self._desk.archived(str(machine or ""))
+
     def codoh_undelete(self, undo_id: str) -> dict:
         """The Undo after deleting a chat or removing a project."""
         return self._desk.undelete(str(undo_id))

@@ -120,7 +120,8 @@ def chats(state: dict, first: list[str] = ()) -> dict:
     """Codoh's chats (running first, then most recently updated) and known project folders.
     `first`: the pinned ones, which are always among them."""
     names = {m["id"]: m["name"] for m in state.get("machines") or []}
-    undo = {m["id"] for m in state.get("machines") or [] if "undelete" in (m.get("can") or [])}
+    can = {m["id"]: m.get("can") or [] for m in state.get("machines") or []}  # an older Codoh: less
+    stored = state.get("archived") or {}
     found = sorted(
         [c for c in state.get("chats") or [] if c.get("kind") != "theme"],
         key=lambda c: (c["id"] not in first, not c.get("running"), -(c.get("updated") or 0)),
@@ -142,8 +143,8 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "unread": bool(c.get("unread")),
                 "goes_on_at": c.get("goes_on_at") or 0,
                 "title_by": c.get("title_by", ""),
-                # deleting it can be taken back (not on a computer with an older Codoh)
-                "undo": not c.get("machine") or c["machine"] in undo,
+                "undo": not c.get("machine") or "undelete" in can.get(c["machine"], []),
+                "archive": not c.get("machine") or "archive" in can.get(c["machine"], []),
                 **({"on": names.get(c["machine"], "")} if c.get("machine") else {}),
                 **({"offline": True} if c.get("offline") else {}),
                 **({"moved": c["moved"].get("name", "")} if c.get("moved") else {}),
@@ -159,6 +160,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 ),
                 **({"on": names.get(f["machine"], "")} if f.get("machine") else {}),
                 **({"defaults": f["defaults"]} if f.get("defaults") else {}),
+                **({"archived": stored[f["path"]]} if stored.get(f.get("path")) else {}),
             }
             for f in state.get("folders") or []
             if f.get("exists", True)
@@ -169,12 +171,14 @@ def chats(state: dict, first: list[str] = ()) -> dict:
         },
         "default_account": state.get("default_account", ""),
         "limited": state.get("limited_text", ""),
+        "archived": sum(stored.values()),
         **({"machines": _machines(state), "here": state.get("machine_name", "")} if names else {}),
     }
 
 
 def _machines(state: dict) -> list[dict]:
-    return [{**{k: m[k] for k in ("id", "name", "online")}, "search": "search" in m.get("can", [])}
+    return [{**{k: m[k] for k in ("id", "name", "online")}, "search": "search" in m.get("can", []),
+             "archive": "archive" in m.get("can", [])}
             for m in state["machines"]]  # fmt: skip
 
 
@@ -207,6 +211,7 @@ def pulse(home_data: dict) -> str:
     ]
     parts += [f"{x['id']}:{x['status']}:{len(x['needs'])}" for x in home_data.get("live") or []]
     parts += [f"{f.get('path', '')}:{f.get('pinned')}" for f in home_data.get("folders") or []]
+    parts.append(str(home_data.get("archived")))
     parts += [f"{m['id']}:{m['name']}:{m['online']}" for m in home_data.get("machines") or []]
     return str(hash("|".join(parts)))
 
@@ -310,6 +315,7 @@ GETS = (
     "/api/codoh/prompts",
     "/api/codoh/search",
     "/api/codoh/search_text",
+    "/api/codoh/archived",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -374,6 +380,10 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return {"ok": True, **codoh.spending_report(str(q("start") or ""), str(q("end") or ""))}
     if route == "/api/codoh/commands":  # the / menu (story 306)
         return {"ok": True, **codoh.commands(str(q("id") or ""))}
+    if route == "/api/codoh/archived":  # one computer's archive
+        got = codoh.archived(*((str(q("machine")),) if q("machine") else ()))
+        keys = ("id", "title", "folder", "agent", "updated")
+        return {**got, "chats": [{k: c.get(k) for k in keys} for c in got.get("chats") or []]}
     if route == "/api/codoh/search":  # in every chat's messages, of one computer
         machine = (str(q("machine")),) if q("machine") else ()
         return codoh.search_chats(str(q("q") or ""), _float(q("before")), *machine)
@@ -467,6 +477,8 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.name_with_ai(chat_id)
     if route == "/api/codoh/delete":
         return codoh.delete(chat_id)
+    if route == "/api/codoh/archive":
+        return codoh.archive(chat_id, d("on") is not False)
     if route == "/api/codoh/prompt":  # save one, or delete it (its id)
         if d("delete"):
             return codoh.prompts.delete(str(d("delete")))

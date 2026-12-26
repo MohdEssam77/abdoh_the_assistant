@@ -479,7 +479,7 @@ class Chat:
         out = {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
                                               "account", "model", "mode", "effort", "where",
                                               "where_note", "created", "updated",
-                                              "goes_on_at", "moved")}  # fmt: skip
+                                              "goes_on_at", "moved", "archived")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
         if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
             out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
@@ -1337,6 +1337,11 @@ class Codoh:
         for c in chats:
             if self._is_themes_folder(Path(str(c.get("folder") or ""))):
                 c["kind"] = "theme"
+        archived: dict[str, int] = {}  # folder -> how many: the page asks for them when it's opened
+        for c in chats:
+            if c.get("archived"):
+                archived[c["folder"]] = archived.get(c["folder"], 0) + 1
+        chats = [c for c in chats if not c.get("archived")]
         with self._lock:
             for chat in self._chats.values():
                 if chat.running:
@@ -1346,10 +1351,16 @@ class Codoh:
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
         return {
-            "can": ["undelete", "defaults", "search"],  # for a linked computer: an older one can't
+            "can": [
+                "undelete",
+                "defaults",
+                "search",
+                "archive",
+            ],  # for a linked computer: an older one can't
             "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
+            "archived": archived,
             "accounts": self.accounts(),
             "default_account": self.default_account(),
             "limited_until": limited["until"] if limited else 0,
@@ -1935,7 +1946,7 @@ class Codoh:
     def list_mark(self) -> str:
         """Another one when the list of chats shows something else: a chat that works, waits for
         the user, is done, or has another name."""
-        keys = ("id", "title", "folder", "agent", "goes_on_at", "unread", "moved")
+        keys = ("id", "title", "folder", "agent", "goes_on_at", "unread", "moved", "archived")
         with self._lock:
             live = [(i, c.status == "Waiting for you") for i, c in self._chats.items() if c.running]
         rows = [[c.get(key) for key in keys] for c in self.store.chats()]
@@ -2179,6 +2190,83 @@ class Codoh:
             self.store.delete(chat_id)
             return False
         return self.store.trash(chat_id)  # its checkpoints stay until it goes from there
+
+    # ----- the archive (ABDOH_EPIC_27.md) -----
+
+    def _why_not_archived(self, row: dict) -> str:
+        """Why a chat stays in the list: something of it still goes on ("": it can go)."""
+        with self._lock:
+            chat = self._chats.get(row["id"])
+        if chat is not None and chat.running:
+            waits = chat.status == "Waiting for you"
+            return "It waits for you: answer it first." if waits else "It's working: stop it first."
+        if chat is not None and chat.elsewhere() and not chat.data.get("moved"):
+            return chat.elsewhere()
+        if row.get("goes_on_at"):
+            return "It goes on by itself when the limit resets."
+        queue = chat.queue if chat is not None else (self.store.load(row["id"]) or {}).get("queue")
+        return "It still has a message to send." if queue else ""
+
+    def _set_archived(self, chat_id: str, on: bool) -> None:
+        """Without a trace in the chat's time: it comes back where it was."""
+        at = self._now() if on else None
+        with self._lock:
+            chat = self._chats.get(chat_id)
+        if chat is not None:
+            with chat.lock:
+                chat.data["archived"] = at
+                if on:
+                    chat.data.pop("unread", None)
+                self._save(chat, touch=False)
+        elif (data := self.store.load(chat_id)) is not None:  # not open: it needn't be for this
+            data["archived"] = at
+            if on:
+                data.pop("unread", None)
+            self.store.save(data)
+
+    def archive(self, chat_id: str, on: bool = True) -> dict:
+        """Out of the chats list, or back into it. A message to it brings it back too."""
+        row = next((c for c in self.store.chats() if c["id"] == chat_id), None)
+        if row is None:
+            return {"ok": False, "error": "That chat is gone."}
+        if on and (why := self._why_not_archived(row)):
+            return {"ok": False, "error": why}
+        if bool(row.get("archived")) != bool(on):
+            self._set_archived(chat_id, bool(on))
+            self._chat_changed()
+        return {"ok": True}
+
+    def archive_older(self, folder: str, days: int = 30, do: bool = False) -> dict:
+        """A project's chats that weren't used for `days`: how many there are, and with `do`
+        they go into the archive. The ones that still have something to do, or whose last
+        answer waits for the user, stay."""
+        before = self._now() - max(int(days or 0), 1) * 86400
+        ids = [
+            c["id"]
+            for c in self.store.chats()
+            if (c.get("updated") or 0) < before
+            and not c.get("archived")
+            and not c.get("waiting")
+            and self._same_folder(c.get("folder"), folder)
+            and not self._why_not_archived(c)
+        ]
+        if not do or not ids:
+            return {"ok": True, "count": len(ids)}
+        for chat_id in ids:
+            self._set_archived(chat_id, True)
+        self._chat_changed()
+        log.info("Codoh: %d older chats went into the archive", len(ids))
+
+        def back() -> None:
+            for chat_id in ids:
+                self._set_archived(chat_id, False)
+            self._chat_changed()
+
+        return {"ok": True, "count": len(ids), "undo": self._undos.keep(back)}
+
+    def archived(self) -> dict:
+        """What's in the archive, the latest first."""
+        return {"ok": True, "chats": [c for c in self.store.chats() if c.get("archived")]}
 
     # ----- deleted chats (ABDOH_EPIC_27.md) -----
 
@@ -2881,6 +2969,7 @@ class Codoh:
             chat.voice, chat.phone = by_voice, by_phone
             if not Path(chat.data["folder"]).is_dir():
                 return {"ok": False, "error": FOLDER_GONE}
+            chat.data.pop("archived", None)
             said = text
             if match is not None:  # "@sonnet add the tests": that model does it
                 self._use(chat, match)
