@@ -1166,6 +1166,18 @@ class Brain(ABC):
     on_step = None
     # How Abdoh is right now ("mode on: Work; voice replies on"), sent with every message.
     state = None
+    # Today's conversation, for one that begins in the middle of a request (the router's: it left
+    # it out of the prompt while the one before still knew it).
+    catch_up = None
+
+    def caught_up(self, prompt: str) -> str:
+        """The request for a conversation that begins now, with today's before it (once)."""
+        try:
+            note = self.catch_up() if self.catch_up is not None else ""
+        except Exception:
+            log.exception("Couldn't tell the AI today's conversation")
+            note = ""
+        return prompt if not note or note in prompt else note + prompt
 
     def _raw_mode(self) -> bool:
         tls = getattr(self, "_apart_tls", None)

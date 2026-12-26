@@ -566,6 +566,13 @@ class ClaudeCodeBrain(Brain):
             self._started_with = (command, now, seconds)  # it knows them: see same_setup
         return news
 
+    def _for_new(self, session: _Session, prompt: str) -> str:
+        """A conversation can begin in the middle of a request (the last one got full with its
+        look-up, or its process ended): it's told what you talked about today."""
+        if session.turns or getattr(self._apart, "seconds", None):
+            return prompt
+        return self.caught_up(prompt)
+
     def _send(self, session: _Session, prompt: str, image: bytes | None = None) -> None:
         raw = bool(getattr(self._apart, "raw", False))
         content = prompt if raw else stamp(self._added(session) + prompt, state=self.state_now())
@@ -598,13 +605,13 @@ class ClaudeCodeBrain(Brain):
         """One try at a reply, in the open conversation (or a new one)."""
         session = self._take_session()
         try:
-            self._send(session, prompt, image)
+            self._send(session, self._for_new(session, prompt), image)
         except (OSError, ValueError):  # it died while waiting: one fresh try
             log.info("Claude Code had stopped; starting it again")
             self._retire(session)
             session = self._take_session()
             try:
-                self._send(session, prompt, image)
+                self._send(session, self._for_new(session, prompt), image)
             except (OSError, ValueError) as e:
                 detail = session.error_text()
                 self._retire(session)

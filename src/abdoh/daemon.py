@@ -1555,9 +1555,9 @@ class Daemon:
         brain.on_activity = self._activity
         brain.on_step = self._step  # the phone shows each step
         brain.state = self._state_line  # the mode that's on, with every message
+        brain.catch_up = lambda: self.router.today_note()  # for one that starts over in between
         if hasattr(brain, "on_switch"):  # Automatic: another account answers now
             brain.on_switch = self._claude_switched
-            brain.catch_up = self.router.today_note
         if self.cfg.openrouter_api_key:  # AI pictures: the state line says the credit left
             threading.Thread(target=self._read_credit, name="abdoh-credit", daemon=True).start()
         warm_up = getattr(brain, "warm_up", None)

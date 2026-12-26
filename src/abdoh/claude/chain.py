@@ -71,9 +71,7 @@ class ChainBrain(Brain):
         self._unsure: set[str] = set()  # failed, and didn't say when they work again
         self._tried: dict[str, float] = {}  # when one was last tried (look_again)
         self._trying = False
-        # Today's conversation, for an AI that takes over in the middle of a request (the
-        # router's: it left it out of the prompt when the one before knew it).
-        self.catch_up: Callable[[], str] | None = None
+        self._catch_up: Callable[[], str] | None = None
         # (account, back): another account answers now; back: one before it in the order
         self.on_switch: Callable[[str, bool], None] | None = None
         self._apart_tls = threading.local()
@@ -114,6 +112,16 @@ class ChainBrain(Brain):
         for brain in self._each():
             brain.state = value
 
+    @property
+    def catch_up(self):
+        return self._catch_up
+
+    @catch_up.setter
+    def catch_up(self, value) -> None:
+        self._catch_up = value
+        for brain in self._each():
+            brain.catch_up = value
+
     # ----- the accounts -----
 
     def link(self, account: str) -> Brain | None:
@@ -130,6 +138,7 @@ class ChainBrain(Brain):
             brain.on_activity = self._on_activity
             brain.on_step = self._on_step
             brain.state = self._state
+            brain.catch_up = self._catch_up
         with self._lock:
             if account in self._links:  # made meanwhile, by another thread
                 if brain is not None:
@@ -265,7 +274,7 @@ class ChainBrain(Brain):
                 continue
             self._ensure_apart(brain)
             if not apart and (failed or account in self._missed):
-                prompt = self._caught_up(prompt)
+                prompt = self.caught_up(prompt)  # it doesn't know what the others kept
             said = False
             inner = brain.stream(prompt, image_png)
             try:
@@ -303,16 +312,6 @@ class ChainBrain(Brain):
         health.worked(account)
         self._unsure.discard(account)
         self._settle(account)
-
-    def _caught_up(self, prompt: str) -> str:
-        """The request for the account that takes over: it doesn't know the conversation the one
-        before kept itself, so today's goes along (once)."""
-        try:
-            note = self.catch_up() if self.catch_up is not None else ""
-        except Exception:
-            log.exception("Couldn't tell the next AI today's conversation")
-            note = ""
-        return prompt if not note or note in prompt else note + prompt
 
     def _told(self, account: str) -> None:
         """`account` answers the user: the others that keep a conversation miss this part."""

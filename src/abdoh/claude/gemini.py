@@ -583,6 +583,8 @@ class GeminiPlanBrain(Brain):
                     rules = self.instructions()
                     if not first_turn:  # connected or changed since it began: it's told now
                         prompt = added_since(self._main_told, rules) + prompt
+                    else:
+                        prompt = self.caught_up(prompt)
                     self._main_told = rules
                 blocks = self.blocks(prompt, image_png, agent.takes_images(), first_turn=first_turn)
             except AppServerError as e:
