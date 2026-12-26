@@ -2475,6 +2475,8 @@ class Daemon:
                     first = time.perf_counter() - started
                     self._answered = True
                 spoken.append(sentence)
+                if not self._quiet_turn:
+                    self.bus.emit("answer_part", sentence)
                 # While sentence N plays, prefetch & pre-synthesize sentence N+1 in parallel so
                 # the gap between consecutive sentences drops to ~0ms.
                 pf_thread = None
@@ -2647,6 +2649,26 @@ class Daemon:
         names = ", ".join(j.title for j in stopped)
         return f"Stopped {names}."
 
+    def say_again(self, text: str) -> bool:
+        """Say one of the replies once more, because you asked (also with voice replies off). Not
+        a new message in the conversation; the hotkey stops it. False: busy, not said."""
+        if not self._handle_lock.acquire(blocking=False):
+            return False
+
+        def run() -> None:
+            try:
+                self._interrupted.clear()
+                self._floor.set()
+                self._answered = True  # a notice, not an answer being thought about
+                self._speak(text, always=True)
+                self._unduck_unless_listening()
+                self._status_idle()
+            finally:
+                self._handle_lock.release()
+
+        threading.Thread(target=run, name="abdoh-say-again", daemon=True).start()
+        return True
+
     def announce(self, text: str, phone: str = "") -> None:
         """Something finished on its own (a timer): get attention, then say it. Set from a
         phone (`phone`: its id), it rings there, and is only shown here; on the laptop when
@@ -2747,6 +2769,16 @@ class Daemon:
                 return True
         return self.wake is not None and self.wake.store.cancel(key)
 
+    def more_time(self, key: str) -> bool:
+        """Five minutes more for the timer with that id, ten for the reminder. False: it's
+        gone."""
+        computer = getattr(self.router, "computer", None)
+        for source, seconds in (("timers", 300), ("_reminders", 600)):
+            more = getattr(getattr(computer, source, None), "more", None)
+            if more is not None and more(key, seconds):
+                return True
+        return False
+
     # ----- keys that work in every app (ABDOH_EPIC_27.md) -----
 
     def start_hotkeys(self) -> None:
@@ -2775,6 +2807,14 @@ class Daemon:
     def _hotkey_pressed(self, name: str) -> None:
         if name == "talk":
             self.push_to_talk()
+        elif name == "quick":
+            self.bus.emit("quick")  # the window shows it at once, while the key still counts
+        elif name.startswith("command:"):
+            self.bus.request("command", name.removeprefix("command:"))
+        elif name.startswith("mode:"):  # the keys of the mode that's on: back to normal
+            mode = name.removeprefix("mode:")
+            on = getattr(self.modes, "current", None) or ""
+            self.bus.request("mode", "" if on.casefold() == mode.casefold() else mode)
 
     def push_to_talk(self) -> None:
         """The hotkey: stop a reply that's being spoken, otherwise listen for one request."""
@@ -2912,6 +2952,7 @@ class Daemon:
         files=None,
         camera: str = "",
         screen: bool = False,
+        command: str = "",
     ) -> str:
         """Route one request and speak the reply. Never raises.
 
@@ -2922,23 +2963,24 @@ class Daemon:
         or how clearly the name was heard: (score, voice check or None)). `phone`: it came from
         the phone (abdoh/phone): the reply goes there, and nothing is said here (True, or the
         phone's id). `spoken`: it was said into the phone, not typed (the laptop doesn't listen
-        afterwards). `files`: what the phone sent with it (full paths on this computer).
+        afterwards). `files`: what came with it (full paths on this computer).
         `camera`: the phone camera's picture with it, or (`screen`) a screenshot of the phone.
+        `command`: run this one of your commands; `text` is what the conversation shows.
         """
         with self._handle_lock:
             self._phone_turn = self.router.phone = bool(phone)
             self._phone_asker = phone if isinstance(phone, str) else ""
-            self.router.phone_files = list(files or []) if phone else []
+            self.router.sent_files = list(files or [])
             self.router.phone_camera = str(camera or "") if phone else ""
             self.router.phone_screen = bool(screen and phone)
             if phone:
                 self._phone_app = ""  # a new request: nothing opened for it yet
             try:
-                return self._handle_text(text, voice, aside, woken, phone, spoken)
+                return self._handle_text(text, voice, aside, woken, phone, spoken, command)
             finally:
                 self._phone_turn = self.router.phone = False
                 self._phone_asker = ""
-                self.router.phone_files = []
+                self.router.sent_files = []
                 self.router.phone_camera = ""
                 self.router.phone_screen = False
 
@@ -2948,8 +2990,9 @@ class Daemon:
         return self._phone_asker if self._phone_turn else ""
 
     def _handle_text(
-        self, text: str, voice: bool, aside: bool, woken, phone: bool, spoken: bool = False
-    ) -> str:
+        self, text: str, voice: bool, aside: bool, woken, phone: bool, spoken: bool = False,
+        command: str = "",
+    ) -> str:  # fmt: skip
         self._interrupted.clear()
         self._hands.reset()  # a previous turn's stop must never block a new request
         self._you_stopped = False
@@ -2980,7 +3023,10 @@ class Daemon:
         try:
             try:
                 maybe = {"aside": aside} if aside else {"woken": woken} if woken else {}
-                reply = self._to_wake_call(text, voice, phone, woken, spoken)
+                if command:
+                    reply = self.router.run_command(command)
+                else:
+                    reply = self._to_wake_call(text, voice, phone, woken, spoken)
                 if reply is None:
                     reply = self.router.handle(text, **maybe)
             except Exception:
@@ -3454,7 +3500,7 @@ class Daemon:
             self._notifier = Notifier(
                 is_away=self._presence_now().away, say_later=self.say_later,
                 to_phones=self._routine_to_phones, show_card=self._routine_card,
-                quiet_hours=lambda: self.cfg.quiet_hours,
+                quiet_hours=lambda: self.cfg.quiet_hours if self.cfg.quiet_hours_on else "",
                 allow_phone=lambda: self.cfg.routines_to_phone,
                 voice_on=lambda: self.voice_enabled, folder=self.cfg.app_dir,
             )  # fmt: skip
@@ -4548,9 +4594,12 @@ class Daemon:
                 if start_control is not None:
                     start_control()
             return
-        if kind == "text":
-            if value and value.strip():
-                self.handle_text(value.strip())
+        if kind == "text":  # typed in the window: the text, or {"text", "files"}
+            given = value if isinstance(value, dict) else {"text": value}
+            if text := str(given.get("text") or "").strip():
+                self.handle_text(text, files=given.get("files"))
+        elif kind == "command":  # one of your commands, by its name
+            self.handle_text(str(value), command=str(value))
         elif kind == "phone":  # the phone page (phone/hub.py): {"text", "spoken"?, "files"?}
             text = str((value or {}).get("text") or "").strip()
             if text:
@@ -4713,6 +4762,7 @@ class Daemon:
                                live=LiveScreen(names=self._screen_names),
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
+                               more_time=self.more_time,
                                remote_allowed=lambda: self.cfg.phone_control,
                                lamps=self._lamps, commands=self._commands,
                                wakeups=self.wake.do if self.wake else None)  # fmt: skip
@@ -5218,14 +5268,19 @@ class Daemon:
     def _judge_answer(self, question: str, words: str) -> str:
         """Whether the user's own `words` mean yes, no or something else, to a question Abdoh
         asked (system_skills.answer_to): the cheapest model of the user's AI, a few seconds."""
+        prompt = system_skills.JUDGE_PROMPT.format(question=question, words=words)
+        return self.ask_quick(prompt, JUDGE_SECONDS)
+
+    def ask_quick(self, prompt: str, seconds: float) -> str:
+        """One question to the cheapest model of the user's AI, with no tools and nothing of the
+        conversation. "" when none answers in time."""
         from abdoh_core.ai.oneshot import ask_quick
 
         backend = str(getattr(getattr(self.cfg, "claude", None), "backend", "auto") or "auto")
         if backend == "off":
             return ""
-        prompt = system_skills.JUDGE_PROMPT.format(question=question, words=words)
         account = "" if backend == "auto" else backend
-        return ask_quick(self.cfg, prompt, seconds=JUDGE_SECONDS, account=account)
+        return ask_quick(self.cfg, prompt, seconds=seconds, account=account)
 
     def _ask_ai(self, prompt: str, seconds: float = 18.0) -> str:
         """One question to Abdoh's active AI brain, apart from the user's conversation (its own
@@ -5450,6 +5505,7 @@ class Daemon:
                 if configure:
                     configure(rate=self._speech_rate())
         self.bus.emit(f"{kind}s", None)  # "commands", "modes", "roles"
+        self.shortcuts.refresh()  # one that's gone has no keys in Windows any more
 
     def _listening_changed(self, on: bool) -> None:
         self._show_listening()

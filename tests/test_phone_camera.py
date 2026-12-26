@@ -101,7 +101,7 @@ def test_the_daemon_hands_the_picture_to_the_router(tmp_path):
     seen = []
 
     class Router:
-        phone, phone_files, phone_camera = False, [], ""
+        phone, sent_files, phone_camera = False, [], ""
         brain = registry = None
 
         def add_builtin(self, *a):

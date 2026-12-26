@@ -240,9 +240,9 @@ class Timers:
         log.info("Timer set: %s (%.0f s)%s", label, seconds, " from the phone" * bool(phone))
         return f"Okay, {label} timer starting now."
 
-    def _run(self, seconds: float, label: str, phone: str) -> None:
+    def _run(self, seconds: float, label: str, phone: str, key: str = "") -> None:
         """Start the countdown (holding the lock)."""
-        key = secrets.token_hex(4)
+        key = key or secrets.token_hex(4)
         timer = self._start_timer(seconds, self._finished, args=(key, label, phone))
         timer.daemon = True
         self._running.append({"id": key, "label": label, "at": self._clock() + seconds,
@@ -268,6 +268,22 @@ class Timers:
             self._run(left, item["label"], item["phone"])
         log.info("Timer %s: %.0f s more", item["label"], more[0])
         return f"Okay, your {item['label']} timer has {length_left(left)} left."
+
+    def more(self, key: str, seconds: float) -> bool:
+        """The timer with this id goes on for `seconds` longer, and keeps its id. False: it's
+        gone, or that would be too long."""
+        with self._lock:
+            item = next((t for t in self._running if t["id"] == key), None)
+            if item is None:
+                return False
+            left = max(0.0, item["at"] - self._clock()) + seconds
+            if left > LONGEST_TIMER:
+                return False
+            item["timer"].cancel()
+            self._running.remove(item)
+            self._run(left, item["label"], item["phone"], key)
+        log.info("Timer %s: %.0f s more", item["label"], seconds)
+        return True
 
     def _finished(self, key: str, label: str, phone: str = "") -> None:
         with self._lock:
@@ -402,6 +418,10 @@ class AppIndex:
         with self._lock:
             self._apps, self._loaded_at, self._refreshing = apps, time.monotonic(), False
         log.info("Found %d installed apps", len(apps))
+
+    def names(self) -> list[str]:
+        """The installed apps' names, as far as they're loaded (this waits for nothing)."""
+        return [app.name for app in self._apps or []]
 
     def load_in_background(self) -> None:
         with self._lock:

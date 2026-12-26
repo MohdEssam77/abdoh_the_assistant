@@ -116,6 +116,8 @@ def run_action(
     log.info("Action %s: %s", kind, arg)
     if kind == "say":
         return arg
+    if kind == "ask":  # the router answers it (Router._run_yours)
+        raise ActionError("Abdoh can't answer a question here.")
     if kind in LOCAL_ONLY and computer is None:
         raise ActionError("That isn't available here.")
     if kind == "media":

@@ -65,9 +65,23 @@ what they chose. Not for emergencies; the computer has to be on.
 - The window is the user's to arrange: the sidebar's pages, each page's cards and lists, Home's \
 top row and suggestions (the Customize button beside each, or ACTION layout): dragged, hidden, \
 undone, reset. What's hidden still works. Codoh's window too, and the phone's Controls.
-- Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
+- The message box on Home takes several lines (Shift+Enter), earlier messages with the up arrow, \
+and files: the clip, dropped on the window, or a pasted picture. The quick box is a small one over \
+any app: "Type to Abdoh" in the tray's menu, or keys of the user's choice (off until they set them).
+- New command and New mode have a field where the user describes it in their words and you fill in \
+the editor. A command's last action can be ask: a question you answer when it runs.
+- Messages on Home have buttons (on the phone: hold one): Copy, Ask again, Edit, Say it again, and \
+in the window Make this a command.
+- A command or a mode can have keys of its own (its editor, Keys) that work in every app; the keys \
+of the mode that's on switch it off.
+- Long lists have a search on top; Ctrl+F on Home searches today's conversation (on the phone: \
+Menu, Search the conversation), and Memory's search shows the lines it found.
+- Ctrl+K in the window finds pages, commands, modes, roles, lamps and settings, or asks you. \
+Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
 Settings, General saves what the user set up to one file for another computer, never keys or \
 sign-ins, and loads it. What's deleted on Abdoh's pages comes back with Undo.
+- Quiet hours (Settings, General; settings quiet_hours_on and quiet_hours): routine news waits, \
+urgent news, timers, reminders and wake-up calls don't. The user picks the times, or off.
 - A yes is any answer that means yes ("sure", "go for it", "تمام"), to every question Abdoh asks.
 - Routines can also be tasks (ACTION routine: task): a whole job on a schedule, like an agent \
 ("every Monday find companies that could buy my app and draft them emails"). Each run, the AI \

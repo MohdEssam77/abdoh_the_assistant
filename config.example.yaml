@@ -53,7 +53,8 @@ setup_done: false                # the first-start setup was finished or skipped
 phone: false                     # use Abdoh from your phone (Settings → Phone, with Tailscale)
 phone_port: 47811                # the phone page's port on this computer (127.0.0.1 only)
 phone_control: false             # the phone may use the mouse and keyboard (tap and type on the live screen)
-quiet_hours: "23:00-07:30"       # routines tell normal news after these hours (urgent news comes at once); "" = none
+quiet_hours_on: true             # routines tell normal news after these hours (urgent news comes at once)
+quiet_hours: "23:00-07:30"       # from-to, also in the day
 routines_to_phone: true          # when you're away from the laptop, routine news comes to your phone
 claude:
   backend: "auto"                # auto: every AI account you connected, in `order`; or one: code, chatgpt, gemini, api, openrouter, gemini_key; or off

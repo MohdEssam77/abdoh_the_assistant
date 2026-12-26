@@ -226,12 +226,13 @@ function unpaired(message = "This phone isn't paired any more. Pair it again to 
 /* What can lie over the conversation, and the button that closes it: for the phone's Back
    (back.js). A call goes to the bar on top; an alarm or someone calling isn't answered by it. */
 const LAYERS = { menu: "menu-close", wakeups: "wakeups-close", controls: "controls-close", live: "live-close", viewer: "viewer-close",
-  "board-view": "board-close", "settings-view": "settings-close", "siri-view": "siri-close", clip: "clip-close",
+  "board-view": "board-close", "settings-view": "settings-close", "siri-view": "siri-close", clip: "clip-close", message: "message-close",
   camera: "camera-close", call: "call-min", "speaker-sheet": "speaker-close", incoming: "", alarm: "" };
 
 const layers = () => Object.entries(LAYERS).map(([id, button]) => ({ node: $(`#${id}`), button }))
   .filter(({ node }) => !node.hidden && !node.classList.contains("docked"))
-  .map(({ node, button }) => ({ node, close: button ? () => $(`#${button}`).click() : null }));
+  .map(({ node, button }) => ({ node, close: button ? () => $(`#${button}`).click() : null }))
+  .concat(findBar ? [{ node: document.querySelector(".cx-findbar"), close: () => findBar.close() }] : []);
 
 async function openApp() {
   $("#screen").hidden = true;
@@ -266,7 +267,7 @@ function openFrom(data) {
   if (params.has("open")) history.replaceState(history.state, "", location.pathname + (DEMO ? "?demo" : ""));
   stopAlarm(); // a timer's notification: it rang there
   if (data.open === "find") toast("Found it");
-  for (const sheet of ["#menu", "#controls", "#clip", "#wakeups"]) $(sheet).hidden = true;
+  for (const sheet of ["#menu", "#controls", "#clip", "#wakeups", "#message"]) $(sheet).hidden = true;
   if (live.open) closeLive();
   if (board.open) closeBoard();
   if (prefs.open) closeSettings();
@@ -836,6 +837,23 @@ function alarmRow(item) {
     $("#alarms-group").hidden = !$("#alarms").children.length;
     $("#alarms-count").textContent = `· ${$("#alarms").children.length}`;
   });
+  const extra = item.kind === "timer" ? 5 : item.kind === "reminder" && ms < 3600000 ? 10 : 0;
+  if (extra) {
+    const more = el("button", { class: "pill", type: "button", "aria-label": `${extra} more minutes: ${title}` }, `+${extra}`);
+    more.addEventListener("click", async () => {
+      more.disabled = true;
+      try {
+        await api("POST", "/api/control", { kind: "more", value: item.id });
+        row.replaceWith(alarmRow({ ...item, at: item.at + extra * 60 }));
+        toast(`${extra} minutes more`);
+      } catch (error) {
+        if (error instanceof Unpaired) return unpaired();
+        more.disabled = false;
+        toast(error.shown ? error.message : "Can't reach your computer right now.");
+      }
+    });
+    row.append(more);
+  }
   row.append(cancel);
   return row;
 }
@@ -1150,7 +1168,7 @@ const COMMAND_ICONS = {
   lamp: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3z"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/>',
 };
-const commands = { list: [], query: "", open: "" };
+const commands = { list: [], open: "" };
 /* A section of the controls that folds (modes, your commands, lamps, timers and reminders): its title says how many,
    and it stays as you last left it on this phone; at first, folded when it holds more than `many`. */
 const foldKey = (name) => (name === "commands" ? "abdoh.commands.shown" : `abdoh.fold.${name}`);
@@ -1192,10 +1210,21 @@ function renderCommands() {
   const list = commands.list;
   $("#commands-group").hidden = !list.length;
   fold("commands", list.length, 6);
-  $("#commands-search").hidden = list.length < 7;
-  const query = commands.query.trim().toLowerCase();
-  const shown = list.filter((c) => !query || c.name.toLowerCase().includes(query) || c.phrase.toLowerCase().includes(query));
-  $("#commands").replaceChildren(...(shown.length ? shown.map(commandRow) : [el("p", { class: "muted" }, "No command has that in its name.")]));
+  $("#commands").replaceChildren(...list.map(commandRow));
+  searchControls();
+}
+
+/* One search over the controls (story 361): modes, commands, lamps, timers, and the rest. A folded
+   section opens while you search. */
+function searchControls() {
+  const parts = () => [...$("#controls-parts").children];
+  const LISTS = "#modes > button, #commands > *, #lamps > *, #alarms > *";
+  Find.box("controls", {
+    label: "Search the controls", place: (box) => $("#controls-find").append(box),
+    rows: () => parts().flatMap((p) => { const rows = [...p.querySelectorAll(LISTS)]; return rows.length ? rows : [p]; }),
+    groups: () => parts().filter((p) => p.querySelector(LISTS)), least: 14,
+    drawn: (typed) => $("#controls").classList.toggle("searching", !!typed),
+  });
 }
 
 function commandRow(command) {
@@ -1261,6 +1290,7 @@ function renderLamps() {
   const rows = list.map(lampRow);
   if (list.length > 1 && answering.length) rows.unshift(lampRow(allLamps(answering)));
   $("#lamps").replaceChildren(...rows);
+  searchControls();
 }
 
 /* All lamps: on only when every lamp that answers is (its switch turns them all on or off). */
@@ -1976,14 +2006,16 @@ async function showSettings() {
 }
 
 function settingRow(s) {
-  const save = async (value, undo) => {
+  const save = async (value, undo, key = s.key) => {
     try {
-      const result = await api("POST", "/api/settings", { key: s.key, value });
-      if (!result.ok) { toast(result.error || "That can't be changed."); undo(); return; }
+      const result = await api("POST", "/api/settings", { key, value });
+      if (!result.ok) { toast(result.error || "That can't be changed."); undo(); return false; }
       toast(result.restart ? `${result.text} · after a restart` : result.text);
+      return true;
     } catch (error) {
       toast(error.shown ? error.message : "Can't reach your computer right now.");
       undo();
+      return false;
     }
   };
   let control;
@@ -1995,6 +2027,9 @@ function settingRow(s) {
       s.choices.map(([value, name]) => el("option", { value, selected: value === s.value }, name)));
     const was = s.value;
     control.addEventListener("change", () => save(control.value, () => { control.value = was; }));
+  } else if (s.kind === "hours") {
+    control = TimeRange.control({ label: s.label, on: s.on, hours: s.value, input: "prefs-time",
+      save: ({ on, hours }) => save(hours || on, () => {}, hours ? s.key : `${s.key}_on`) });
   } else {
     const shown = el("span", { class: "prefs-value" });
     const show = (v) => {
@@ -2007,7 +2042,7 @@ function settingRow(s) {
     slider.addEventListener("change", () => save(Number(slider.value), () => { slider.value = was; show(was); }));
     control = el("div", { class: "prefs-number" }, slider, shown);
   }
-  const wide = s.kind === "number";
+  const wide = s.kind === "number" || s.kind === "hours";
   return el("div", { class: `prefs-row${wide ? " stacked" : ""}` },
     el("span", { class: "prefs-label" }, el("b", {}, s.label), s.help ? el("small", {}, s.help) : null), control);
 }
@@ -2355,6 +2390,71 @@ function bubble(who, text, label = null) {
   return place(el("div", { class: "bubble" }, label ? el("span", { class: "from" }, label) : null,
     file ? el("span", { class: "sent-file" }, `📎 ${file}`) : null,
     el("span", { class: "text" }, words)), `msg ${who}`);
+}
+
+/* The words of today's conversation, from the menu. */
+let findBar = null;
+function findInChat() {
+  findBar = Find.bar({ label: "Search the conversation", root: () => $("#messages"), host: () => $("#chat"), closed: () => { findBar = null; } });
+}
+
+/* A long press on a message (story 357): Copy, Ask again and Edit; for Abdoh's, Say it again.
+   (A mouse: the right button.) */
+const HOLD_MS = 450;
+function bindMessages() {
+  const list = $("#messages");
+  let timer = 0, from = null;
+  const over = () => { clearTimeout(timer); timer = 0; };
+  const held = (target) => target.closest(".msg.you, .msg.abdoh:not(.typing):not(.media):not(.work-msg)");
+  list.addEventListener("touchstart", (e) => {
+    over();
+    const node = held(e.target);
+    if (!node || e.touches.length > 1 || e.target.closest("a, button")) return;
+    from = e.touches[0];
+    timer = setTimeout(() => { timer = 0; openMessage(node); }, HOLD_MS);
+  }, { passive: true });
+  list.addEventListener("touchmove", (e) => {
+    if (timer && Math.hypot(e.touches[0].clientX - from.clientX, e.touches[0].clientY - from.clientY) > 10) over();
+  }, { passive: true });
+  for (const kind of ["touchend", "touchcancel"]) list.addEventListener(kind, over);
+  $("#chat").addEventListener("scroll", over, { passive: true });
+  list.addEventListener("contextmenu", (e) => {
+    const node = held(e.target);
+    if (!node || e.target.closest("a")) return;
+    e.preventDefault();
+    if ($("#message").hidden) openMessage(node);
+  });
+  $("#message-close").addEventListener("click", () => { $("#message").hidden = true; });
+  $("#message").addEventListener("click", (e) => { if (e.target.id === "message") e.target.hidden = true; });
+}
+
+function openMessage(node) {
+  const text = (node.querySelector(".text") || {}).textContent || "";
+  if (!text.trim()) return;
+  const choice = (label, run) => el("button", { class: "sheet-button", type: "button", onclick: () => { $("#message").hidden = true; run(); } }, label);
+  const copy = choice("Copy", async () => {
+    try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (error) { toast("It couldn't be copied."); }
+  });
+  const mine = node.classList.contains("you");
+  $("#message-words").textContent = text;
+  $("#message-choices").replaceChildren(...(mine ? [copy,
+    node.querySelector(".sent-file") ? "" : choice("Ask again", () => send(text, { withFile: false })),
+    choice("Edit", () => {
+      const box = $("#text");
+      box.value = box.value.trim() ? `${box.value}\n${text}` : text;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.focus();
+    })] : [copy, choice("Say it again", () => sayAgain(text))]));
+  $("#message").hidden = false;
+}
+
+async function sayAgain(text) {
+  silence();
+  audioContext(); // made in the tap: a phone lets no sound start later by itself
+  const turn = player.turn;
+  let sound = null;
+  try { sound = (await api("POST", "/api/sound", { text })).audio; } catch (error) { /* the phone's own voice */ }
+  if (turn === player.turn) play({ text, audio: sound });
 }
 
 /* "explain this [sent photo.jpg]" -> ["explain this", "photo.jpg"]: what the phone sent with
@@ -3415,6 +3515,8 @@ async function openControls() {
   $("#alarms").replaceChildren(...(data.alarms || []).map(alarmRow));
   $("#alarms-group").hidden = !(data.alarms || []).length;
   fold("alarms", (data.alarms || []).length, 4);
+  Find.clear("controls");
+  searchControls();
   loadLamps(); // they answer over the network: shown when they have
   loadCommands();
   const pick = (name) => async () => {
@@ -3484,8 +3586,9 @@ function setupControls() {
   $("#call-bar-end").addEventListener("click", () => endCall());
   $("#board-close").addEventListener("click", closeBoard);
   $("#board-pdf").addEventListener("click", boardPdf);
+  bindMessages();
   $("#clipboard").addEventListener("click", openClipboard);
-  $("#commands-search").addEventListener("input", (e) => { commands.query = e.target.value; renderCommands(); });
+  $("#open-find").addEventListener("click", () => { $("#menu").hidden = true; findInChat(); });
   setupFolds();
   $("#clip-copy").addEventListener("click", copyHere);
   $("#clip-send").addEventListener("click", sendClipboard);
@@ -3631,6 +3734,7 @@ function enableSwipeClose(panel, handle, scrollEl, onClose) {
 function setupSwipeDismiss() {
   enableSwipeClose($("#menu .sheet"), $("#menu .sheet-head"), $("#menu .sheet"), () => { $("#menu").hidden = true; });
   enableSwipeClose($("#controls .sheet"), $("#controls .sheet-head"), $("#controls .sheet"), () => { $("#controls").hidden = true; });
+  enableSwipeClose($("#message .sheet"), $("#message .sheet-head"), $("#message .sheet"), () => { $("#message").hidden = true; });
   enableSwipeClose($("#clip .sheet"), $("#clip .sheet-head"), $("#clip .sheet"), () => { $("#clip").hidden = true; });
   enableSwipeClose($("#settings-view"), $("#settings-head"), $("#settings-body"), closeSettings);
   document.addEventListener("keydown", (e) => {

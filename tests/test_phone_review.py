@@ -26,7 +26,7 @@ def test_translate_this_with_a_photo_is_about_the_photo(tmp_path):
     photo = tmp_path / "menu.jpg"
     photo.write_bytes(b"x" * 2048)
     router = router_for(tmp_path, FakeBrain(["It says: soup of the day."]))
-    router.phone, router.phone_files = True, [str(photo)]
+    router.phone, router.sent_files = True, [str(photo)]
     text_of(router.handle("translate this [sent menu.jpg]"))
     prompt, image = router.brain.asked[0]
     assert image is None  # no picture of the laptop's screen

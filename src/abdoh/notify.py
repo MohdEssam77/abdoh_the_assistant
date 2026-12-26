@@ -20,8 +20,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from abdoh.routines import RoutineAlert, digest, in_quiet_hours
+from abdoh.routines import RoutineAlert, digest
 from abdoh_core.files import read_saved
+from abdoh_core.quiet import in_quiet_hours
 
 log = logging.getLogger(__name__)
 
@@ -105,7 +106,7 @@ class Notifier:
         alert = (
             waited[0]
             if len(waited) == 1
-            else digest(waited, f"{len(waited)} updates from your routines overnight")
+            else digest(waited, f"{len(waited)} updates from your routines while it was quiet")
         )
         return self._send(alert)
 

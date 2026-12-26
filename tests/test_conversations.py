@@ -299,6 +299,10 @@ def test_the_memory_page_shows_days_that_only_have_their_summary(tmp_path, monke
     assert search("wiz") == ["2026-11-24"] and search("PECORINO") == ["2026-11-25"]
     assert search("e") == ["2026-11-25", "2026-11-24", "2026-10-14"]
     assert search("submarine") == search("  ") == search(None) == []
+    lines = api.search_conversations("pecorino")["lines"]["2026-11-25"]
+    assert lines and "pecorino" in lines[0]["text"].lower()
+    assert lines[0]["who"] in ("You", "Abdoh") and lines[0]["at"] == 0
+    assert api.search_conversations("lisbon")["lines"] == {"2026-10-14": []}  # only its summary
     assert api.delete_conversation_day("2026-10-14")["ok"]
     assert search("lisbon") == [] and api.conversation_day("2026-10-14")["ok"] is False
 
@@ -350,3 +354,20 @@ def test_how_long_they_are_kept_is_a_setting(app_dir):
     with pytest.raises(SettingsError):
         save_settings(app_dir, {"conversation_days": 0})
     assert save_settings(app_dir, {"keep_conversations": False}).keep_conversations is False
+
+
+def test_a_found_line_shows_the_part_with_the_words(tmp_path):
+    from abdoh.conversations import _around
+
+    long = "one two three " * 40 + "the needle is here " + "four five " * 40
+    part = _around(long, ["needle"])
+    assert part.startswith("…") and part.endswith("…") and "the needle is here" in part
+    assert len(part) <= 162
+    assert _around("A short\nline.", ["line"]) == "A short line."
+    days = kept(tmp_path)
+    days.add("open the garage", "Done.")
+    days.add("and the lights", "The garage lights are on.")
+    today = days.today()
+    assert [x["at"] for x in days.lines("garage lights", today)] == [1]  # both words
+    assert [(x["at"], x["who"]) for x in days.lines("open lights", today)] == [
+        (0, "You"), (1, "You"), (1, "Abdoh")]  # fmt: skip

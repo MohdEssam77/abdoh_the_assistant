@@ -264,6 +264,7 @@ def _open_path(target) -> None:
 UPDATE_CLOSE_SECONDS = 2.0
 MAIL_GONE = "That email isn't kept any more: ask me to show it again."
 PHONE_FILE_GONE = "That file isn't in Downloads › From your phone any more."
+SENT_FILE_GONE = "That file isn't there any more."
 AI_PICTURE_GONE = "That picture isn't in Pictures › Abdoh any more."
 # Edge made no PDF: the page opens the print dialog instead.
 PRINT_INSTEAD = " I opened the print dialog instead: pick Microsoft Print to PDF."
@@ -292,6 +293,7 @@ class AppApi:
         self._state = state
         self._cfg = cfg
         self._undos = Undos()  # what was deleted on the pages, to put back
+        self._sent: dict[str, Path] = {}  # files sent from the window, by the name shown
         self._window = window  # WebWindow: hide, pick a folder, restart
         self._daemon = None  # set once the daemon is running (for the mic level)
         self._open_url = open_url
@@ -360,10 +362,15 @@ class AppApi:
 
         return book(self._config())
 
-    def shortcut_set(self, name, keys=None, sure=False) -> dict:
-        """New keys for one ("": none, None: the usual). See ShortcutBook.set."""
-        keys = None if keys is None else str(keys)
-        return self._shortcuts().set(str(name or ""), keys, bool(sure))
+    def shortcut_set(self, name, keys=None, sure=False, new=False) -> dict:
+        """New keys for one ("": none, None: the usual). See ShortcutBook.set. `new`: only
+        whether a command or mode that's still being written can have them."""
+        from abdoh import shortcuts
+
+        name, keys = str(name or ""), None if keys is None else str(keys)
+        what, _, called = name.partition(":")
+        one = {"command": shortcuts.command, "mode": shortcuts.mode}.get(what) if new else None
+        return self._shortcuts().set(name, keys, bool(sure), one(called) if one else None)
 
     def shortcuts_rest(self, on) -> None:
         """The page waits for new keys: Abdoh's hotkeys rest until it has them (15 s at most)."""
@@ -430,8 +437,19 @@ class AppApi:
         return store.view()
 
     def _renamed(self, place: str, old, new: str) -> None:
+        """A command, mode or role was saved, maybe under a new name: its place and its keys go
+        along."""
         if old:
             self._layout().rename(place, str(old), new)
+        self._keys_of(place, str(old or new), new)
+
+    def _keys_of(self, place: str, old: str = "", new: str = "") -> None:
+        """What has keys changed: only what's there now has its keys in Windows."""
+        kind = {"list.commands": "command:", "list.modes": "mode:"}.get(place)
+        if kind:
+            book = self._shortcuts()
+            book.store.rename(kind + old, kind + new)
+            book.refresh()
 
     def events(self, wait: float = 0) -> list:
         """What happened since the last call, as [kind, value] pairs. When nothing did, it
@@ -443,13 +461,55 @@ class AppApi:
 
     # ----- talking to Abdoh -----
 
-    def send(self, text) -> bool:
-        """A typed request."""
+    def send(self, text, files=None) -> bool | dict:
+        """A typed request, with files (their full paths) or without. A file that can't come
+        along: {"ok": False, "error"}, and nothing is asked."""
         text = str(text or "").strip()
         if not text:
             return False
-        self._bus.request("text", text)
+        if not files:
+            self._bus.request("text", text)
+            return True
+        from abdoh.attach import MOST, FileProblem, give
+
+        try:
+            given = [give(path, self._config()) for path in list(files)[:MOST]]
+        except FileProblem as e:
+            return {"ok": False, "error": str(e)}
+        shown = f"[sent {', '.join(self._sent_name(path) for path in given)}]"
+        self._bus.request("text", {"text": f"{text} {shown}", "files": [str(p) for p in given]})
         return True
+
+    def attach_pick(self) -> dict:
+        """The clip: files chosen in Windows' picker, for the message box. Only their paths."""
+        from abdoh.attach import MOST, FileProblem, give, view
+
+        chosen = self._window.pick_files() if self._window is not None else []
+        files, problems = [], []
+        for path in chosen[:MOST]:
+            try:
+                files.append(view(give(path, self._config())))
+            except (FileProblem, OSError) as e:
+                problems.append(str(e))
+        return {"ok": not problems, "files": files, "error": " ".join(problems)}
+
+    def attach_data(self, name, data) -> dict:
+        """A file dropped or pasted into the page (`data`: a data: URL)."""
+        from abdoh.attach import FileProblem, save, view
+
+        try:
+            return {"ok": True, "files": [view(save(str(name or ""), data, self._config()))]}
+        except (FileProblem, OSError) as e:
+            return {"ok": False, "files": [], "error": str(e)}
+
+    def _sent_name(self, path: Path) -> str:
+        """How the conversation names a file you sent; `open_sent` finds it by that. Another
+        one with the same name gets its folder before it."""
+        for name in (path.name, f"{path.parent.name}\\{path.name}", str(path)):
+            name = name.replace(", ", ",")
+            if self._sent.setdefault(name, path) == path:
+                break
+        return name
 
     def talk(self) -> None:
         """Listen for one request now (like the hotkey)."""
@@ -615,7 +675,8 @@ class AppApi:
             items = self._store().load()
         except CommandsFileError as e:
             return {"ok": False, "error": str(e), "commands": [], "templates": TEMPLATES}
-        return {"ok": True, "commands": items, "templates": TEMPLATES}
+        return {"ok": True, "commands": items, "templates": TEMPLATES,
+                "left_out": self._store().left_out()}  # fmt: skip
 
     def save_command(self, command, old_name=None) -> dict:
         """Add a command, or change the one called old_name."""
@@ -629,13 +690,16 @@ class AppApi:
 
     def delete_command(self, name) -> dict:
         try:
-            undo = self._delete_from(
-                self._store(), str(name), lambda: self._bus.request("commands_changed")
-            )
+            undo = self._delete_from(self._store(), str(name), self._commands_back)
         except CommandsFileError as e:
             return {"ok": False, "error": str(e)}
+        self._keys_of("list.commands")
         self._bus.request("commands_changed")
         return {"ok": True, "undo": undo}
+
+    def _commands_back(self) -> None:
+        self._keys_of("list.commands")
+        self._bus.request("commands_changed")
 
     # ----- undo after deleting (ABDOH_EPIC_27.md) -----
 
@@ -759,9 +823,11 @@ class AppApi:
         }
 
     def search_conversations(self, text) -> dict:
-        """The days (their dates) with these words, said or in the summary."""
-        found = self._conversations().search(str(text or "")[:200])
-        return {"ok": True, "dates": [d.isoformat() for d in found]}
+        """The days (their dates) with these words, said or in the summary, and what was said."""
+        kept, text = self._conversations(), str(text or "")[:200]
+        found = kept.search(text)
+        lines = {d.isoformat(): kept.lines(text, d) for d in found[:60]}
+        return {"ok": True, "dates": [d.isoformat() for d in found], "lines": lines}
 
     def delete_conversation_day(self, day) -> dict:
         try:
@@ -965,9 +1031,12 @@ class AppApi:
         from abdoh.modes.model import ModesFileError
 
         try:
-            undo = self._delete_from(self._modes_store(), str(name))
+            undo = self._delete_from(
+                self._modes_store(), str(name), lambda: self._keys_of("list.modes")
+            )
         except ModesFileError as e:
             return {"ok": False, "error": str(e)}
+        self._keys_of("list.modes")
         return {"ok": True, "undo": undo}
 
     def activate_mode(self, name) -> None:
@@ -1144,6 +1213,11 @@ class AppApi:
             return True
         return daemon.speak_sample(language=language if language in SAMPLES else "")
 
+    def say_again(self, text: str) -> bool:
+        """A reply's "Say it again" button. False while Abdoh is busy with something else."""
+        daemon, text = self._daemon, str(text or "").strip()
+        return bool(text and daemon is not None and daemon.say_again(text))
+
     def show_drawing(self) -> bool:
         """Settings -> Show me: Abdoh draws a few marks on the screen you're using (story 271)."""
         daemon = self._daemon
@@ -1218,6 +1292,18 @@ class AppApi:
         if self._window is None:
             return None
         return self._window.pick_folder()
+
+    def open_sent(self, name, folder=False) -> dict:
+        """Open a file you sent from the window (its name in the conversation), or show it in
+        its folder."""
+        path = self._sent.get(str(name or ""))
+        if path is None or not path.is_file():
+            return {"ok": False, "error": SENT_FILE_GONE}
+        if folder:
+            self._reveal_path(path)
+        else:
+            self._open_path(str(path))
+        return {"ok": True}
 
     def _phone_file(self, name) -> Path | None:
         """A file the phone sent (in Downloads › From your phone), by its name, or None."""
@@ -1697,6 +1783,65 @@ class AppApi:
 
         return {"lamps": self._lamp_list().states(), "options": options()}
 
+    # ----- described in your own words (commands/describe.py) -----
+
+    def describe(self, kind, text, now=None) -> dict:
+        """A command or a mode from your own words, to look at in its editor. Nothing is saved."""
+        from abdoh.commands.describe import NO_AI, describe
+
+        brain = getattr(getattr(self._daemon, "router", None), "brain", None)
+        ask = getattr(self._daemon, "ask_quick", None)
+        if ask is None or brain is None:
+            return {"ok": False, "error": NO_AI}
+        kind = "mode" if kind == "mode" else "command"
+        return describe(kind, text, ask, self._what_you_have(), now, self._config().allow_run)
+
+    def _what_you_have(self) -> dict[str, list[str]]:
+        """Names the AI can use in a draft."""
+        have = self.everything()
+        screens = [f"{d['number']} ({d.get('nickname') or d['label']})"
+                   for d in self._display_list()]  # fmt: skip
+        apps = getattr(getattr(self._daemon.router, "computer", None), "apps", None)
+        return {
+            "lamps": have["lamps"], "modes": have["modes"], "roles": have["roles"],
+            "screens": screens, "speakers": self._output_names(),
+            "apps": (apps.names() if apps is not None else [])[:200],
+        }  # fmt: skip
+
+    # ----- Ctrl+K (web/everything.js) -----
+
+    def everything(self) -> dict:
+        """What Ctrl+K finds besides the pages. Nothing here waits for the network."""
+        from abdoh.commands.store import CommandsFileError
+        from abdoh.modes.model import ModesFileError
+        from abdoh.self_settings import KNOBS
+
+        try:
+            commands = [{"name": c["name"], "trigger": c["triggers"][0]}
+                        for c in self._store().load()]  # fmt: skip
+        except CommandsFileError:
+            commands = []
+        try:
+            modes = [m["name"] for m in self._modes_store().forms()]
+        except ModesFileError:
+            modes = []
+        acting = getattr(self._daemon, "acting", None)
+        role = getattr(acting, "current", None)
+        return {
+            "commands": commands,
+            "modes": modes,
+            "mode": self._state.snapshot_mode(),
+            "roles": self._role_names(),
+            "role": role.name if role is not None else "",
+            "lamps": [lamp.name for lamp in self._lamp_list().all()],
+            "settings": [{"label": k.label, "section": k.section, "help": k.help, "page": k.page}
+                         for k in KNOBS if not k.key.endswith("_hours_on")],
+        }  # fmt: skip
+
+    def run_command(self, name) -> None:
+        """One of your commands, by its name."""
+        self._bus.request("command", str(name or ""))
+
     # ----- the cards on Home (web/cards.js) -----
 
     def timers(self) -> list[dict]:
@@ -1707,6 +1852,10 @@ class AppApi:
     def cancel_timer(self, key) -> bool:
         cancel = getattr(self._daemon, "cancel_alarm", None)
         return bool(cancel is not None and cancel(str(key or "")))
+
+    def more_time(self, key) -> bool:
+        more = getattr(self._daemon, "more_time", None)
+        return bool(more is not None and more(str(key or "")))
 
     def media(self, key) -> bool:
         """The music card's buttons: a media or volume key."""

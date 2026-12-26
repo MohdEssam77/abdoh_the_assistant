@@ -45,8 +45,9 @@ const Shortcuts = (() => {
   }
 
   /* The keys of one thing, with Change beside them. `keys()`: those it has; `set(keys, sure)`
-     gives {ok}, {error} or {ask}; `usual()`: what it has by itself. */
-  function field({ label, keys, set, usual }) {
+     gives {ok}, {error} or {ask}; `usual()`: what it has by itself; `suggest`: keys to offer
+     when it has none. */
+  function field({ label, keys, set, usual, suggest = "" }) {
     const now = el("span", { class: "keys-now" }), said = el("small", { class: "keys-said", role: "status" });
     const buttons = el("span", { class: "keys-buttons" });
     const box = el("div", { class: "keys-field" }, el("div", { class: "keys-line" }, now, buttons), said);
@@ -59,6 +60,7 @@ const Shortcuts = (() => {
       now.replaceChildren(...(all.length ? all.flatMap((k, i) => [i ? el("i", {}, "or") : "", el("span", { class: "keys" }, ...chips(k))]) : [el("i", {}, "No keys")]));
       const own = usual && String(usual()) !== String(keys());
       buttons.replaceChildren(
+        ...(!all.length && suggest ? [button(`Use ${Keys.words(suggest)}`, () => save(suggest))] : []),
         button(all.length ? "Change" : "Set keys", listen, { "aria-label": `Change the keys: ${label}` }),
         ...(all.length ? [button("✕", () => save(""), { class: "btn small ghost keys-x", title: "No keys", "aria-label": `No keys: ${label}` })] : []),
         ...(own ? [button("↺", () => save(null), { class: "btn small ghost keys-x", title: "Back to the usual keys", "aria-label": `The usual keys: ${label}` })] : []));
@@ -93,10 +95,10 @@ const Shortcuts = (() => {
   }
 
   /* One of the app's shortcuts. */
-  const of = (id) => Keys.everywhere().find((s) => s.id === id) || Keys.list().find((s) => s.id === id);
+  const of = (id) => Keys.everywhere().find((s) => s.id === id) || Keys.list().find((s) => s.id === id) || { keys: [], usual: [] };
   function one(id) {
     return field({
-      label: of(id).label, keys: () => of(id).keys, usual: () => of(id).usual,
+      label: of(id).label, keys: () => of(id).keys, usual: of(id).usual.length || of(id).suggest ? () => of(id).usual : null, suggest: of(id).suggest,
       set: async (keys, sure) => {
         const got = await call("shortcut_set", id, keys, sure);
         if (got && got.ok) { Keys.wear(got); redraw(); }

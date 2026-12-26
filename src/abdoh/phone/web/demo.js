@@ -113,6 +113,7 @@
       b("voice_interrupts", "Stop when I start talking", true, "Abdoh goes quiet as soon as it hears you."),
       c("voice_interrupt_sensitivity", "How easily your voice stops Abdoh", "medium", [["low", "Low"], ["medium", "Medium"], ["high", "High"]], "Higher reacts sooner; lower is for loud rooms."),
       b("duck_others", "Lower other sounds while I talk to Abdoh", true, "Music and videos go quieter while Abdoh listens and answers.")] },
+    { title: "General", settings: [{ key: "quiet_hours", label: "Quiet hours", help: "Routine news waits until they're over. Urgent news still comes through.", kind: "hours", value: "23:00-07:30", on: true, choices: [] }] },
     { title: "Memory", settings: [b("memory", "Remember things about me", true, "Abdoh remembers what you tell it."), n("conversation_days", "How long conversations are kept", 7, 1, 30, 1, "days"), b("day_summaries", "A summary of each day", true, "When a day is over, the AI sums it up, so Abdoh remembers it much longer.")] },
   ];
 
@@ -227,6 +228,10 @@
       if (path === "/api/stop") { push({ type: "status", text: "Listening" }); return { ok: true }; }
       if (path === "/api/wake") return DEMO_WAKE(body.do, body.id, body.fields);
       if (path === "/api/controls") return { modes: ["Work", "Movie night", "Focus", "Gaming"], mode: kind === "empty" ? "" : "Work", alarms };
+      if (path === "/api/control" && body.kind === "more") {
+        alarms = alarms.map((a) => (a.id === body.value ? { ...a, at: a.at + (a.kind === "reminder" ? 600 : 300) } : a));
+        return { ok: true };
+      }
       if (path === "/api/control" && body.kind === "cancel") {
         alarms = alarms.filter((a) => a.id !== body.value);
         return { ok: true };

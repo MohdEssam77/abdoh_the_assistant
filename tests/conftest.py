@@ -7,6 +7,15 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 
 
+def _real_claude() -> set[Path]:
+    from abdoh_core.proc import editor_binaries, find_claude_code
+
+    return {Path(p).resolve() for p in (find_claude_code(), *editor_binaries(Path.home())) if p}
+
+
+REAL_CLAUDE = _real_claude()
+
+
 @pytest.fixture
 def app_dir(tmp_path, monkeypatch):
     """A temp app dir containing the example files, with no API key in the environment."""
@@ -46,6 +55,23 @@ def no_real_key_presses(monkeypatch):
             raise AssertionError("a test pressed a real key")
 
         monkeypatch.setattr(ctypes.windll.user32, "keybd_event", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    """Tests never start the Claude Code of this computer: it would cost the user's plan. For the
+    app it's as if it couldn't be started."""
+    import subprocess
+
+    start = subprocess.Popen.__init__
+
+    def guarded(self, args, *more, **options):
+        first = args if isinstance(args, (str, bytes, Path)) else next(iter(args), "")
+        if Path(str(first)).resolve() in REAL_CLAUDE:
+            raise OSError("the real Claude isn't started in tests")
+        start(self, args, *more, **options)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", guarded)
 
 
 @pytest.fixture(autouse=True)

@@ -28,16 +28,21 @@ const Bridge = (() => {
       };
     })();
     let demoTimers = [{ id: "t1", kind: "timer", text: "Pasta", at: Date.now() / 1000 + 512 }, { id: "r1", kind: "reminder", text: "Call Lina", at: Date.now() / 1000 + 5400 }];
-    const demoKeys = { own: {}, everywhere: [{ id: "talk", group: "In every app", label: "Talk to Abdoh, or stop it", keys: ["ctrl+alt+space"], usual: ["ctrl+alt+space"] }] };
+    const demoKeys = { own: {}, everywhere: [{ id: "talk", group: "In every app", label: "Talk to Abdoh, or stop it", keys: ["ctrl+alt+space"], usual: ["ctrl+alt+space"] },
+      { id: "quick", group: "In every app", label: "Type to Abdoh, over any app", keys: [], usual: [], suggest: "ctrl+shift+space" }] };
     const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
-    const demoShortcut = (id, keys, sure) => {  // as abdoh_core/shortcuts.py, in short
-      const all = [...demoKeys.everywhere, ...Keys.list()], one = all.find((s) => s.id === id), wanted = keys === null ? one.usual : [keys].filter(Boolean);
+    const demoShortcut = (id, keys, sure, fresh) => {  // as abdoh_core/shortcuts.py, in short
+      const [kind, name] = id.split(":"), all = [...demoKeys.everywhere, ...Keys.list()];
+      const one = all.find((s) => s.id === id) || { id, group: `Your ${kind}s`, label: kind === "mode" ? `${name} mode` : name, keys: [], usual: [] }, wanted = keys === null ? one.usual : [keys].filter(Boolean);
       if (/^ctrl\+[cvxaz]$/.test(keys || "")) return { ok: false, error: `${Keys.words(keys)} is for text: copy, paste, undo.` };
       const other = all.find((s) => s.id !== id && (s.group === "Settings") === (one.group === "Settings") && keysOf(s).some((k) => wanted.includes(k)));
       if (other && !sure) return { ok: false, ask: `${Keys.words(wanted[0])} is “${other.label}”. Use it for this instead?` };
+      if (fresh) return { ok: true };
       if (other) demoKeys.own[other.id] = "";
+      if (name && !all.includes(one)) demoKeys.everywhere.push(one);
       if (keys === null) delete demoKeys.own[id]; else demoKeys.own[id] = keys;
       for (const s of demoKeys.everywhere) s.keys = keysOf(s);
+      demoKeys.everywhere = demoKeys.everywhere.filter((s) => !s.id.includes(":") || s.keys.length);
       return { ok: true, own: { ...demoKeys.own }, everywhere: demoKeys.everywhere };
     };
     let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
@@ -47,7 +52,7 @@ const Bridge = (() => {
       wake_words: ["abdoh", "hey abdoh", "ya abdoh"], wake_word_aliases: ["abdo", "abdul"],
       wake_word_model: "models/hey_abdoh.onnx", wake_word_threshold: 0.5, wake_word_voice_threshold: 0.5, hotkey: "ctrl+alt+space",
       whisper_model: "small", languages: ["en"], speech_engine: "auto", arabic_speech: "whisper", has_munsit_key: false, match_threshold: 85,
-      silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, watch_live: true, draw_on_screen: true, ink_color: "cyan", ink_seconds: 15, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, day_summaries: true, summary_days: 365, use_gpu: true, reminders_to_phone: true, calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, wake_media_action: "pause", wake_call_action: "duck", tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
+      silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, watch_live: true, draw_on_screen: true, ink_color: "cyan", ink_seconds: 15, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, day_summaries: true, summary_days: 365, use_gpu: true, reminders_to_phone: true, quiet_hours_on: true, quiet_hours: "23:00-07:30", calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, wake_media_action: "pause", wake_call_action: "duck", tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
       allow_run: false, allow_power: true, phone_control: false, check_updates: true, theme: "system", setup_done: true, log_file: "~/.abdoh/abdoh.log",
       has_api_key: false,
       claude: {
@@ -406,6 +411,7 @@ const Bridge = (() => {
       demo: true,
       frame_colour: async () => true,
       timers: async () => demoTimers,
+      more_time: async (id) => { demoTimers = demoTimers.map((t) => (t.id === id ? { ...t, at: t.at + (t.kind === "reminder" ? 600 : 300) } : t)); return demoTimers.some((t) => t.id === id); },
       cancel_timer: async (id) => { demoTimers = demoTimers.filter((t) => t.id !== id); return true; },
       media: async () => true,
       layout_reset: async () => { demoLayout = { turn: demoLayout.turn + 1, places: {} }; return demoLayout; },
@@ -415,9 +421,9 @@ const Bridge = (() => {
         push("layout", demoLayout);
         return demoLayout;
       },
-      shortcut_set: async (id, keys, sure) => {
-        const got = demoShortcut(id, keys, sure);
-        if (got.ok) push("shortcuts", got);
+      shortcut_set: async (id, keys, sure, fresh) => {
+        const got = demoShortcut(id, keys, sure, fresh);
+        if (got.ok && !fresh) push("shortcuts", got);
         return got;
       },
       shortcuts_rest: async () => true,
@@ -445,7 +451,13 @@ const Bridge = (() => {
         for (const end = Date.now() + (wait || 0) * 1000; !queue.length && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
         return queue.splice(0);
       },
-      send: async (text) => {
+      attach_pick: async () => ({ ok: true, files: [{ path: "C:\\Users\\mo\\Documents\\Offer.pdf", name: "Offer.pdf", size: 284512, kind: "pdf" },
+        { path: "C:\\Users\\mo\\Pictures\\receipt.png", name: "receipt.png", size: 912004, kind: "image", picture: MUG }], error: "" }),
+      attach_data: async (name, data) => ({ ok: true, files: [{ path: `C:\\Users\\mo\\Downloads\\Sent to Abdoh\\${name}`, name, size: Math.round(data.length * 0.75),
+        kind: /^data:image/.test(data) ? "image" : "file", picture: /^data:image/.test(data) ? data : "" }] }),
+      open_sent: async () => ({ ok: true }),
+      send: async (text, files) => {
+        if (files && files.length) text += ` [sent ${files.map((f) => f.split("\\").pop()).join(", ")}]`;
         push("history", `You: ${text}`);
         push("status", "Thinking...");
         const key = /time/i.test(text) ? "time" : /timer/i.test(text) ? "timer" : null;
@@ -480,6 +492,19 @@ const Bridge = (() => {
       quit: async () => {},
       open_link: async () => true,
       commands: async () => ({ ok: true, commands, templates }),
+      everything: async () => ({ commands: commands.map((c) => ({ name: c.name, trigger: c.triggers[0] })), modes: modes.map((m) => m.name), mode: currentMode,
+        roles: roles.map((r) => r.name), role: currentRole || "", lamps: ["Desk lamp", "Shelf"], settings: [
+          { label: "Speed", section: "Voice", help: "How fast Abdoh talks.", page: "settings" }, { label: "Quiet hours", section: "General", help: "Routine news waits until they're over.", page: "settings" },
+          { label: "Remember things about me", section: "Memory", help: "Abdoh remembers what you tell it.", page: "memory" }] }),
+      describe: async (kind, text) => {
+        await new Promise((r) => setTimeout(r, 500));
+        if (/nothing/.test(text)) return { ok: false, error: "Abdoh couldn't make anything of that. Say what it should do, step by step." };
+        return { ok: true, left: ["fly to the moon (Abdoh can't do that)"], form: kind === "mode"
+          ? { name: "Cinema", icon: "film", phrases: ["film night"], settings: { volume: 40, dark_mode: true }, actions: [{ type: "open_app", value: "Netflix" }], exit_actions: [], schedule: [] }
+          : { name: "Work time", triggers: ["work time", "let's work"], actions: [{ type: "open_app", value: "Slack" }, { type: "volume", value: "30" }, { type: "ask", value: "What's on my calendar today?" }] } };
+      },
+      say_again: async () => true,
+      run_command: async (name) => { push("history", `You: ${name}`); push("history", "Abdoh: Done."); },
       save_command: async (command, oldName) => {
         if (!command.name.trim()) return { ok: false, error: "Give the command a name." };
         if (!command.triggers.length) return { ok: false, error: "Add at least one phrase that triggers the command." };
@@ -532,7 +557,10 @@ const Bridge = (() => {
       },
       search_conversations: async (text) => {
         const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-        return { ok: true, dates: Object.entries(demoTalks).filter(([, d]) => words.every((w) => JSON.stringify(d).toLowerCase().includes(w))).map(([date]) => date) };
+        const dates = Object.entries(demoTalks).filter(([, d]) => words.every((w) => JSON.stringify(d).toLowerCase().includes(w))).map(([date]) => date);
+        const lines = Object.fromEntries(dates.map((date) => [date, demoTalks[date].exchanges.flatMap((x, at) => [["You", x.you], ["Abdoh", x.abdoh]]
+          .filter(([, said]) => words.every((w) => String(said || "").toLowerCase().includes(w))).map(([who, text]) => ({ at, time: x.at, who, text }))).slice(0, 3)]));
+        return { ok: true, dates, lines };
       },
       delete_conversation_day: async (date) => { const before = demoTalks; demoTalks = { ...demoTalks }; delete demoTalks[date]; return { ok: true, undo: undoable(() => { demoTalks = before; }) }; },
       forget_conversations: async () => { const n = Object.keys(demoTalks).length; demoTalks = {}; return { ok: true, days: n }; },
@@ -925,6 +953,7 @@ const Bridge = (() => {
     return {
       ...api,
       commands: async () => ({ ok: true, commands: [], templates: [] }),
+      everything: async () => ({ commands: [], modes: [], mode: null, roles: [], role: "", lamps: [], settings: [] }),
       modes: async () => ({ ok: true, modes: [], templates: [], current: null, displays: [], outputs: [], icons: {}, roles: [] }),
       roles: async () => ({ ok: true, roles: [], suggestions: [], current: null }),
       memory: async () => ({ ok: true, entries: [], max_entries: 60, max_chars: 4000, chars: 0 }),

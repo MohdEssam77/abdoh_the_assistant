@@ -14,6 +14,7 @@ from abdoh.daemon import CALL_WAIT_SECONDS, OPEN_WAIT_SECONDS
 from abdoh.events import Bus
 from abdoh.local_skills import LocalSkills
 from abdoh.phone.hub import PhoneError
+from abdoh.ui.quick import QuickBox
 
 
 class SizedWindows(Windows):
@@ -106,6 +107,7 @@ def test_the_window_does_it():
 
     window = WebWindow.__new__(WebWindow)
     window.window, window.bus = Page(), Bus(ui_attached=False)
+    window.quick = QuickBox(window.bus, None)
     for action in ("hide", "minimize", "maximize", "restore", "show"):
         window.route("own_window", action)
     assert window.window.did == ["hide", "minimize", "show", "maximize", "show", "restore",

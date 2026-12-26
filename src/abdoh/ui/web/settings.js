@@ -1030,6 +1030,13 @@
             if (result) toast(result.error, true);
           } else toast(on ? "Abdoh will start when you sign in." : "Abdoh won't start by itself.");
         }, "Start at sign-in")),
+      row("Quiet hours", "Routine news waits until they're over. Urgent news still comes through, and timers, reminders and wake-up calls ring.",
+        TimeRange.control({ label: "Quiet hours", on: settings.quiet_hours_on, hours: settings.quiet_hours, input: "input compact",
+          save: async ({ on, hours }) => {
+            const saved = await saveSettings(hours ? { quiet_hours: hours } : { quiet_hours_on: on }, true);
+            if (saved) toast(hours ? `Quiet from ${hours.replace("-", " to ")}.` : on ? "Quiet hours are on." : "No quiet hours: routine news comes at any time.");
+            return saved;
+          } })),
       updateRow(settings),
       row("Your files", "Settings, commands and logs.",
         el("div", { class: "btn-row" },
@@ -1062,7 +1069,7 @@
 
   /* Other names people look for (the names on the page are found by themselves). */
   const ALSO = {
-    "Microphone": "mic headset input", "Appearance": "dark light theme mode colours looks", "Updates": "version new", "Speed": "faster slower voice",
+    "Microphone": "mic headset input", "Appearance": "dark light theme mode colours looks", "Updates": "version new", "Quiet hours": "night do not disturb silent sleep routines", "Speed": "faster slower voice",
     "Start Abdoh when I sign in": "startup autostart boot login", "Your files": "data folder logs", "Hotkey": "shortcut keyboard keys",
     "Voice replies": "speak talk sound mute silent", "Wake words": "hey abdoh name", "Languages you speak to Abdoh": "german arabic english",
     "Windows volume": "loud quiet microphone level", "Use the graphics card": "gpu", "Draw on your screen": "ink pen",
@@ -1075,6 +1082,8 @@
     pick: ({ node }) => goTo(node.closest(".row, .ai-account, .model-item, .phone-step") || node.closest(".card") || node),
   });
 
+  Keys.add({ id: "palette", group: "Abdoh", label: "Search everything, or ask Abdoh", keys: "ctrl+k", when: () => !$(".modal-back"),
+    run: () => { need("palette.js").then(() => need("everything.js")).then(() => Everything.open()); } });
   Keys.add({ id: "shortcuts", group: "Abdoh", label: "All shortcuts", keys: "ctrl+/", when: () => !$(".modal-back"),
     run: () => { showPage("settings"); setTimeout(() => showSetting("Shortcuts"), 250); } });
   Keys.add({ id: "settings.find", group: "Settings", label: "Search the settings", keys: "ctrl+f",
@@ -1082,7 +1091,7 @@
 
   async function render() {
     const [voices, mics, login, models, munsit] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models"),
-      App.settings.has_munsit_key ? call("munsit_voices") : null, need("shortcuts.js")]);
+      App.settings.has_munsit_key ? call("munsit_voices") : null, need("shortcuts.js"), need("timerange.js")]);
     const speech = speechCard(models);
     speech.id = "speech-card";
     const extra = (window.SettingsExtras || []).map((make, i) => {

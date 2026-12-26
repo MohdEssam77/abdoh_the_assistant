@@ -362,7 +362,475 @@ async def check_backup(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return found
 
 
+async def check_message_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Abdoh's message box: many lines, earlier messages, and what wasn't sent."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Message box: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        await page.evaluate("""() => { const real = App.api.send; window.sent = [];
+          App.api.send = async (...a) => { sent.push(a); return real(...a); }; }""")
+        box = page.locator("#prompt")
+        one = (await box.bounding_box())["height"]
+        lines = "\n".join(f"line {n}" for n in range(20))
+        await box.fill(lines)
+        tall = (await box.bounding_box())["height"]
+        if not one * 3 < tall < 230:
+            wrong(f"20 lines are {tall} px high (one is {one})")
+        await box.press("Enter")
+        if await page.evaluate("sent.map((a) => a[0])") != [lines]:
+            wrong("20 lines weren't sent as they were")
+        if (await box.bounding_box())["height"] != one:
+            wrong("it stays high after sending")
+        await page.locator(".msg.you", has_text="line 19").wait_for()
+        await box.press("ArrowUp")
+        if await box.input_value() != lines:
+            wrong("↑ doesn't bring back the last message")
+        await box.press("ArrowDown")
+        await box.type("half a")
+        await box.press("Shift+Enter")
+        await box.type("thought")
+        await page.wait_for_timeout(500)
+        await page.reload(wait_until="networkidle")
+        if await box.input_value() != "half a\nthought":
+            wrong(f"what wasn't sent is {await box.input_value()!r} after a restart")
+        if await page.locator("#send").is_disabled():
+            wrong("what wasn't sent can't be sent after a restart")
+        await context.close()
+
+        # files: the clip, dropped on any page, pasted, too big, taken out, kept and sent
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        await page.evaluate("""() => { window.sent = [];
+          App.api.send = async (...a) => { sent.push(a); return sent.length > 1
+            || { ok: false, error: "“Offer.pdf” isn't there any more." }; }; }""")
+        names = page.locator("#prompt-files .box-file span")
+        await page.click("#attach")
+        await page.evaluate("showPage('memory')")
+        drop = """([where, kind, name, size]) => {
+          const data = new DataTransfer();
+          const file = new File(["hello"], name, { type: "text/plain" });
+          if (size) Object.defineProperty(file, "size", { value: size });
+          data.items.add(file);
+          const event = kind === "paste"
+            ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })
+            : new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true });
+          if (size) Object.defineProperty(event, "dataTransfer",
+            { value: { types: ["Files"], files: [file] } });
+          return document.querySelector(where).dispatchEvent(event); }"""
+        if await page.evaluate(drop, ["#page-memory", "drop", "notes.txt", 0]):
+            wrong("a dropped file would open over the page")
+        await names.nth(2).wait_for()
+        if await page.evaluate("document.querySelector('.page.active').id") != "page-home":
+            wrong("a file dropped on another page doesn't show the message box")
+        await page.evaluate(drop, ["#prompt", "paste", "image.png", 0])
+        await names.nth(3).wait_for()
+        await page.evaluate(drop, ["#prompt", "drop", "film.mp4", 30_000_000])
+        if not await page.locator(".toast", has_text="Use the clip").count():
+            wrong("a file that's too big isn't said")
+        if not await page.locator("#send").is_disabled():
+            wrong("files without a word can be sent")
+        await page.click('[aria-label="Leave out notes.txt"]')
+        await page.fill("#prompt", "Sum these up")
+        await page.press("#prompt", "Enter")
+        await page.locator(".toast", has_text="isn't there any more").wait_for()
+        kept = [await page.locator("#prompt").input_value(), await names.all_inner_texts()]
+        if kept != ["Sum these up", ["Offer.pdf", "receipt.png", "image.png"]]:
+            wrong(f"after a message that couldn't go, the box has {kept}")
+        await page.press("#prompt", "Enter")
+        paths = await page.evaluate("sent[1][1].map((p) => p.split('\\\\').pop())")
+        if paths != ["Offer.pdf", "receipt.png", "image.png"] or await names.count():
+            wrong(f"sent {paths}, {await names.count()} files are still there")
+        await page.evaluate("addHistory('You: Sum these up [sent Offer.pdf, a.png]')")
+        if await page.locator(".msg.you").last.locator(".sent-open").count() != 2:
+            wrong("a message doesn't show its files")
+        await context.close()
+    return found
+
+
+async def check_quick_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The small box to type to Abdoh from any app, and the keys it suggests."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Quick box: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        worn = await page.evaluate("getComputedStyle(document.documentElement)"
+                                   ".getPropertyValue('--accent').trim()")  # fmt: skip
+        await page.evaluate("showPage('settings')")
+        await page.keyboard.press("Control+Slash")
+        row = page.locator(".keys-list [data-keys='quick']")
+        await row.get_by_role("button", name="Use Ctrl+Shift+Space").click()
+        await page.wait_for_timeout(120)
+        if "Space" not in await row.locator(".keys-now").inner_text():
+            wrong("the suggested keys aren't taken")
+        if await row.get_by_role("button", name="Use Ctrl").count():
+            wrong("keys are still suggested when it has some")
+
+        url = at["abdoh"].replace("index.html", "quick.html")
+        await page.set_viewport_size({"width": 640, "height": 620})
+        await page.goto(f"{url}?demo", wait_until="networkidle")
+        if await page.evaluate("document.activeElement.id") != "text":
+            wrong("the cursor isn't in it")
+        if await page.evaluate("getComputedStyle(document.documentElement)"
+                               ".getPropertyValue('--accent').trim()") != worn:  # fmt: skip
+            wrong("it doesn't wear Abdoh's colours")
+        await page.evaluate("""() => { window.seen = [];
+          const said = document.querySelector("#said"), look = () => seen.push(said.textContent);
+          new MutationObserver(look).observe(said, { childList: true }); }""")
+        await page.keyboard.type("one")
+        await page.keyboard.press("Shift+Enter")
+        await page.keyboard.type("two")
+        await page.keyboard.press("Enter")
+        if await page.evaluate("window.sent_") != "one\ntwo":
+            wrong(f"it sent {await page.evaluate('window.sent_')!r}")
+        await page.locator("#said", has_text="Before that you're free.").wait_for()
+        if not await page.evaluate("seen.some((t) => t.endsWith('about the offer.'))"):
+            wrong("the answer isn't shown as it comes")
+        await page.locator("#state", has_text="Esc closes this").wait_for()
+        await page.keyboard.press("Escape")
+        await page.click("#open")
+        if not await page.evaluate("window.closed_ && window.opened_"):
+            wrong("Esc or Open in Abdoh does nothing")
+        await context.close()
+    return found
+
+
+async def check_quiet_hours(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The switch and the two times, in Settings and on the phone."""
+    found: list[str] = []
+    async with gate:
+        for app, url in (("Abdoh", f"{at['abdoh']}?demo&page=settings"),
+                         ("Abdoh's phone", f"{at['abdoh_phone']}?demo")):  # fmt: skip
+            size = (390, 844) if "phone" in app else (1200, 860)
+            context, page = await fresh(browser, url, found, app, size)
+            if "phone" in app:
+                await page.evaluate("openSettings()")
+            row = page.locator(".time-range")
+            await row.wait_for()
+            start = row.locator("input[type=time]").first
+            await start.fill("07:30")
+            await start.blur()
+            if "two different" not in await row.inner_text():
+                found.append(f"{app}: quiet from 07:30 to 07:30 says nothing")
+            await start.fill("22:15")
+            await start.press("Enter")
+            await page.locator(".toast", has_text="22:15").first.wait_for()
+            await row.locator(".switch").click()
+            await page.wait_for_timeout(150)
+            if not await start.is_disabled() or await start.input_value() != "22:15":
+                found.append(f"{app}: off doesn't keep the times")
+            await context.close()
+    return found
+
+
+async def check_everything(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Ctrl+K in Abdoh: a page, a command, one with a gap, a mode, a lamp, a setting, a question."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Abdoh's Ctrl+K: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        commands = await page.evaluate("App.api.commands().then((c) => c.commands)")
+        gap = next(c for c in commands if "{" in c["triggers"][0])
+        plain = next(c for c in commands if "{" not in c["triggers"][0])
+        await page.evaluate("""() => { window.did = [];
+          for (const what of ['run_command', 'activate_mode', 'set_lamp', 'send']) {
+            const real = App.api[what];
+            App.api[what] = async (...a) => { did.push([what, ...a]); return real(...a); }; } }""")
+
+        async def go(typed: str, kind: str, keys: str = "Enter") -> None:
+            await page.keyboard.press("Control+k")
+            box = page.locator(".cx-palette-box")
+            await box.wait_for()
+            await page.locator(".cx-palette-kind", has_text="Command").first.wait_for()
+            await box.fill(typed)
+            row = page.locator(".cx-palette-row.on")
+            if keys == "ArrowUp":  # the last line
+                row = page.locator(".cx-palette-row").last
+                await row.click()
+                return
+            first = await row.locator(".cx-palette-kind").inner_text()
+            if first != kind:
+                wrong(f"“{typed}” finds a {first} first, not a {kind}")
+            await page.keyboard.press(keys)
+            await page.wait_for_timeout(80)
+
+        await go("lamps", "Page")
+        if await page.evaluate("App.current") != "lamps":
+            wrong("a page isn't opened")
+        await go(plain["name"], "Command")
+        await go("Desk lamp off", "Lamp")
+        await go(gap["name"], "Command")
+        typed = await page.locator("#prompt").input_value()
+        if not typed or not gap["triggers"][0].startswith(typed):
+            wrong(f"a command with a gap puts {typed!r} into the box")
+        await page.fill("#prompt", "")
+        await go("quiet hours", "Setting")
+        await page.locator(".row.lit", has_text="Quiet hours").wait_for()
+        await go("remember things", "Setting")
+        await page.locator(".row.lit", has_text="Remember things about me").wait_for()
+        await go("how old is the moon", "Ask", "ArrowUp")
+        did = await page.evaluate("did")
+        wanted = [["run_command", plain["name"]], ["set_lamp", "Desk lamp", "off"],
+                  ["send", "how old is the moon"]]  # fmt: skip
+        if did != wanted:
+            wrong(f"it did {did}")
+        await context.close()
+    return found
+
+
+async def check_describe(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A command and a mode described in your own words: filled in, never saved by itself."""
+    found: list[str] = []
+    async with gate:
+        for kind, wanted in (("command", "Work time"), ("mode", "Cinema")):
+            url = f"{at['abdoh']}?demo&page={kind}s"
+            context, page = await fresh(browser, url, found, "Abdoh")
+            await page.evaluate("""(kind) => { window.saved = 0;
+              App.api[`save_${kind}`] = async () => { saved += 1; return { ok: false }; }; }""",
+                                kind)  # fmt: skip
+            await page.click(f"#{'cmd' if kind == 'command' else 'mode'}-new")
+            box, go = page.locator(".describe textarea"), page.locator(".describe .btn")
+            if not await go.is_disabled():
+                found.append(f"Describe a {kind}: it can be sent empty")
+            await box.fill("nothing useful")
+            await box.press("Enter")
+            await page.locator(".describe-note.bad", has_text="step by step").wait_for()
+            await box.fill("something")
+            await go.click()
+            await go.click()  # Cancel
+            await page.wait_for_timeout(700)
+            if await page.locator("[aria-label=Name]").input_value():
+                found.append(f"Describe a {kind}: Cancel doesn't stop it")
+            await go.click()
+            await page.locator(".describe-note", has_text="Left out: fly to the moon").wait_for()
+            name = await page.locator("[aria-label=Name]").input_value()
+            if name != wanted or await page.evaluate("saved"):
+                found.append(f"Describe a {kind}: {name!r}, saved by itself")
+            types = await page.evaluate("""[...document.querySelectorAll('.action-row select')]
+              .map((s) => s.value + (s.querySelector('[value=ask]') ? '+' : ''))""")
+            expected = ["open_app+", "volume+", "ask+"] if kind == "command" else ["open_app"]
+            if types != expected:
+                found.append(f"Describe a {kind}: its steps are {types}")
+            await context.close()
+    return found
+
+
+async def check_messages(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The buttons on messages: with the mouse, the keyboard, and a long press on the phone."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=home", found, "Abdoh")
+        await page.evaluate("""() => { window.did = [];
+          for (const what of ['send', 'say_again'])
+            App.api[what] = async (...a) => { did.push([what, ...a]); return true; };
+          addHistory('Abdoh: It is ten.'); addHistory('You: open Slack and be quiet.'); }""")
+        await page.wait_for_function("""() => { const c = document.querySelector('#chat');
+          return c.scrollTop + c.clientHeight > c.scrollHeight - 2; }""")  # scrolled: it stays put
+        mine = page.locator(".msg.you").last
+        his = page.locator(".msg.abdoh:not(.chat-card):not(.typing)").last
+        tall = await mine.evaluate("(m) => m.offsetHeight")
+        await his.hover()
+        await page.click(".msg-bar [title='Say it again']")
+        await mine.hover()
+        if await page.locator(".msg-bar").count() != 1:
+            found.append("Message buttons: not one bar")
+        if await mine.evaluate("(m) => m.offsetHeight") != tall:
+            found.append("Message buttons: the message moves")
+        await page.click(".msg-bar [title='Ask again']")
+        await page.click(".msg-bar [title^='Edit']")
+        if await page.locator("#prompt").input_value() != "open Slack and be quiet.":
+            found.append("Message buttons: Edit doesn't fill the box")
+        if await page.evaluate("did") != [["say_again", "It is ten."],
+                                          ["send", "open Slack and be quiet."]]:  # fmt: skip
+            found.append(f"Message buttons: {await page.evaluate('did')}")
+        await page.mouse.move(5, 5)
+        await page.evaluate("document.querySelector('.msg[tabindex=\"0\"]').focus()")
+        for key in ("ArrowUp", "ArrowDown", "ArrowLeft", "Enter"):  # the last button: a command
+            await page.keyboard.press(key)
+        await page.locator(".describe").wait_for()
+        said = await page.locator(".describe textarea").input_value()
+        phrases = await page.locator(".modal .chips, .modal .chips-input").first.inner_text()
+        if said != "open Slack and be quiet." or "open Slack and be quiet" not in phrases:
+            found.append(f"Make this a command: {said!r}, {phrases!r}")
+        await context.close()
+
+        context = await browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+        page = await context.new_page()
+        page.on("pageerror", lambda e: found.append(f"Abdoh's phone: {e}"))
+        await page.goto(f"{at['abdoh_phone']}?demo")
+        await page.locator(".msg.abdoh .text").last.wait_for()
+        for who, wanted in (("you", ["Copy", "Ask again", "Edit"]),
+                            ("abdoh", ["Copy", "Say it again"])):  # fmt: skip
+            node = page.locator(f".msg.{who}:not(.media):not(:has(.sent-file)) .text").last
+            await node.evaluate("""(n) => { n.scrollIntoView({ block: 'center' });
+              setTimeout(() => { const r = n.getBoundingClientRect();
+                const touch = new Touch({ identifier: 1, target: n, clientX: r.x, clientY: r.y });
+                const all = { bubbles: true, touches: [touch], changedTouches: [touch] };
+                n.dispatchEvent(new TouchEvent('touchstart', all)); }, 200); }""")
+            await page.locator("#message").wait_for()
+            choices = await page.locator("#message-choices button").all_inner_texts()
+            if choices != wanted:
+                found.append(f"Abdoh's phone: a long press on {who} offers {choices}")
+            if who == "you":
+                await page.click("#message-choices button >> nth=2")
+                if not await page.locator("#text").input_value():
+                    found.append("Abdoh's phone: Edit doesn't fill the box")
+        await context.close()
+    return found
+
+
+async def check_own_keys(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Keys for a command and a mode: from Save on, shown on the card and in the list."""
+    found: list[str] = []
+    async with gate:
+        for kind, keys, shown in (("command", "Control+Alt+j", "CtrlAltJ"),
+                                  ("mode", "Control+Alt+w", "CtrlAltW")):  # fmt: skip
+            url = f"{at['abdoh']}?demo&page={kind}s"
+            context, page = await fresh(browser, url, found, "Abdoh")
+            cards = page.locator(f"#{'cmd' if kind == 'command' else 'mode'}-list .cmd")
+            name = await cards.first.locator(".cmd-name").inner_text()
+            card = cards.filter(has=page.get_by_text(name, exact=True))
+            await card.locator(".cmd-name").click()
+            field = page.locator(".modal .keys-field")
+            await field.get_by_role("button", name="Change the keys").click()
+            await page.keyboard.press("Control+k")
+            await field.get_by_role("button", name="Leave it").click()  # Ctrl+K is the search's
+            await field.get_by_role("button", name="Change the keys").click()
+            await page.keyboard.press(keys)
+            await field.locator(".keys").wait_for()
+            if await page.evaluate("Keys.everywhere().length") != 2:
+                found.append(f"Keys for a {kind}: kept before Save")
+            await page.locator(".modal .btn", has_text="Save").last.click()
+            await card.locator(".keys").wait_for()
+            if (got := await card.locator(".keys").inner_text()).replace("\n", "") != shown:
+                found.append(f"Keys for a {kind}: its card shows {got!r}")
+            await page.evaluate("showPage('settings')")
+            row = page.locator(f".keys-list [data-keys='{kind}:{name}']")
+            await row.wait_for(state="attached")
+            await page.evaluate("showSetting('Shortcuts')")
+            await row.locator(".keys-x").click()
+            if "No keys" not in await row.inner_text():
+                found.append(f"Keys for a {kind}: the list can't take them away")
+            await context.close()
+    return found
+
+
+async def check_lists(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The search over a long list, in memory's days, in today's conversation, on the phone."""
+    found: list[str] = []
+    visible = "[...document.querySelectorAll(%r)].filter((n) => n.offsetParent).length"
+
+    async def types(page, box, word: str, rows: str, what: str) -> None:
+        await box.fill("")
+        before = await page.evaluate(visible % rows)
+        await box.fill(word)
+        after = await page.evaluate(visible % rows)
+        if not 0 < after < before:
+            found.append(f"The search on {what}: {before} rows, and {after} with “{word}”")
+        await box.fill("zzzz")
+        if (
+            await page.evaluate(visible % rows)
+            or "Nothing" not in await box.locator("xpath=..").inner_text()
+        ):
+            found.append(f"The search on {what} doesn't say when there's nothing")
+        await box.press("Escape")
+        if await page.evaluate(visible % rows) != before:
+            found.append(f"The search on {what}: Esc doesn't bring everything back")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo&page=modes", found, "Abdoh")
+        if await page.locator("#page-modes .find-box").is_visible():
+            found.append("A short list of modes has a search")
+        await page.evaluate("""async () => { const real = App.api.modes;
+          App.api.modes = async () => { const r = await real(), more = [...Array(9).keys()];
+            r.modes = [...r.modes, ...more.map((i) => ({ ...r.modes[0], name: `Extra ${i}` }))];
+            return r; };
+          showPage('home'); showPage('modes'); }""")  # fmt: skip
+        box = page.locator("#page-modes .find-box input")
+        await box.wait_for()
+        await types(page, box, "extra 3", "#mode-list > .cmd", "Modes")
+        for name, word, rows in (("permissions", "youtube", "#perm-content .row"),
+                                 ("connectors", "todoist", ".cn-grid > *")):  # fmt: skip
+            await page.evaluate("(name) => showPage(name)", name)
+            box = page.locator(f"#page-{name} .find-box input")
+            await box.wait_for()
+            await box.fill(word)
+            await page.evaluate("App.pages[App.current].settingsChanged()")  # drawn again
+            if not await box.evaluate("(n) => n === document.activeElement && !!n.value"):
+                found.append(f"The search on {name} loses what you type when the page changes")
+            await types(page, box, word, rows, name)
+        await page.evaluate("showPage('memory')")
+        days = page.locator("#conv-search input")
+        await days.wait_for()
+        said = await page.evaluate("""async () => { const all = await App.api.conversations();
+          for (const { date } of all.days) { const day = await App.api.conversation_day(date);
+            if ((day.exchanges || []).length) return day.exchanges[0].you; } }""")  # fmt: skip
+        word = max(said.split(), key=len).strip(".,?!")
+        await days.fill(word)
+        line = page.locator(".conv-line").first
+        await line.wait_for()
+        if not await line.locator("mark").count():
+            found.append("Memory: the found line isn't marked")
+        await line.click()
+        await page.locator(".conv-day .conv-exchange.lit").wait_for()
+        await page.keyboard.press("Escape")
+        await page.evaluate("showPage('home'); addHistory('Abdoh: pebble one'); "
+                            "addHistory('You: Pebble two')")  # fmt: skip
+        await page.keyboard.press("Control+f")
+        await page.keyboard.type("pebble")
+        count = page.locator(".cx-find-count")
+        first = await count.inner_text()
+        await page.keyboard.press("Shift+Enter")
+        last = await count.inner_text()
+        many = first.split()[-1]
+        if not first.startswith("1 of") or int(many) < 2 or last != f"{many} of {many}":
+            found.append(f"Ctrl+F on Home: {first!r}, then {last!r}")
+        await page.keyboard.press("Escape")
+        if await page.locator("#cx-find").count():
+            found.append("Ctrl+F on Home: Esc doesn't close it")
+        await context.close()
+
+        context = await browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
+        page = await context.new_page()
+        page.on("pageerror", lambda e: found.append(f"Abdoh's phone: {e}"))
+        await page.goto(f"{at['abdoh_phone']}?demo")
+        await page.locator(".msg.abdoh .text").last.wait_for()
+        await page.evaluate("openControls()")
+        box = page.locator("#controls .find-box input")
+        await box.wait_for()
+        await page.locator(".lamp-row, #lamps > *").first.wait_for(state="attached")
+        await types(page, box, "lamp", "#controls-parts > *", "the phone's controls")
+        await page.click("#controls-close")
+        await page.evaluate("findInChat()")
+        await page.locator(".cx-find-input").fill("jazz")
+        if not (await page.locator(".cx-find-count").inner_text()).startswith("1 of"):
+            found.append("Abdoh's phone: the conversation's search finds nothing")
+        wide = await page.evaluate(
+            "document.querySelector('#cx-find').getBoundingClientRect().right"
+        )
+        if wide > 390:
+            found.append("Abdoh's phone: the search is wider than the screen")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_lists,
+    check_own_keys,
+    check_messages,
+    check_describe,
+    check_everything,
+    check_quiet_hours,
+    check_quick_box,
+    check_message_box,
     check_text_size,
     check_backup,
     check_shortcuts,

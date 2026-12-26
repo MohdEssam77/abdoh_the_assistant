@@ -181,6 +181,7 @@ class PhoneHub:
         push=None,
         alarms: Callable[[], list[dict]] | None = None,
         cancel_alarm: Callable[[str], bool] | None = None,
+        more_time: Callable[[str], bool] | None = None,
         lamps: Callable[[], object] | None = None,
         commands: Callable[[], list] | None = None,
         order: Callable[[str, list[str]], list[str]] | None = None,
@@ -200,6 +201,7 @@ class PhoneHub:
         self.live = live  # the screens, live (phone/live.py)
         self.push = push  # each phone's notifications (phone/push.py), or None
         self._alarms = alarms  # the timers and reminders: [{id, kind, text, at, phone}]
+        self._more_time = more_time  # +5 minutes for a timer, +10 for a reminder, by its id
         self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
         self._lamps = lamps  # your lamps (lights.Lamps, the Lamps page's), or None
         self._wakeups = wakeups  # (what, id, fields, phone): wakeup_calls.WakeCalls.do
@@ -1163,12 +1165,16 @@ class PhoneHub:
         return {"modes": modes, "mode": self._mode, "alarms": alarms}
 
     def control(self, kind: str, value: str = "", speak: bool = False, phone: str = "") -> None:
-        """A mode ("" = normal), a media key (MEDIA), locking the computer, or cancelling a
-        timer or reminder (its id)."""
+        """A mode ("" = normal), a media key (MEDIA), locking the computer, cancelling a
+        timer or reminder, or giving it more time (its id)."""
         value = str(value or "")
         if kind == "cancel":
             if self._cancel_alarm is None or not self._cancel_alarm(value):
                 raise PhoneError("That one already rang or was cancelled.")
+            return
+        if kind == "more":
+            if self._more_time is None or not self._more_time(value):
+                raise PhoneError("That one can't get more time, or it already rang.")
             return
         if kind == "media" and value not in MEDIA:
             raise PhoneError("That button doesn't do anything.")
@@ -1274,6 +1280,10 @@ class PhoneHub:
         if not wav:
             return None
         return _compress_phone_audio(wav)
+
+    def sound(self, text: str) -> str | None:
+        """The key of `text` said in Abdoh's voice (audio()); None: the phone's own voice."""
+        return self._render(text, always=True)
 
     def _render(self, text: str, always: bool = False) -> str | None:
         if not (self._speak or always) or self._voice is None:

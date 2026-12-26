@@ -513,7 +513,7 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 .composer .voice-string { position: absolute; left: 0; top: -46px; width: 100%; height: 76px; pointer-events: none; }
 .page:has(#chat-empty:not([hidden])) .composer .voice-string { display: none; }
 .composer-inner {
-  position: relative; max-width: 760px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 7px;
+  position: relative; max-width: 760px; margin: 0 auto; display: flex; align-items: flex-end; gap: 10px; padding: 7px;
   border-radius: calc(34px * var(--round)); background: var(--panel); box-shadow: var(--shadow); transition: box-shadow 0.2s;
 }
 .composer-inner:focus-within { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
@@ -547,13 +547,35 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
 .talk[data-state="hearing"]::after { animation-delay: 0.8s; }
 .talk[data-state="busy"] { background: var(--panel-2); color: var(--danger); box-shadow: none; }
 @keyframes ring { from { opacity: 0.8; transform: scale(1); } to { opacity: 0; transform: scale(1.55); } }
-.input-wrap { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 2px 0 8px; }
-.input-wrap input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 12px 0; font-size: 15.5px; }
-.input-wrap input::placeholder { color: var(--faint); }
+.input-wrap { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; padding: 4px 2px 4px 8px; }
+/* one line, and as many as you write up to eight: the browser's own (no script for each key) */
+.input-wrap textarea {
+  flex: 1 1 0; min-width: 0; width: 0; border: 0; outline: 0; background: transparent; padding: 12px 0; font: inherit; font-size: 15.5px; line-height: 22px;
+  color: inherit; resize: none; field-sizing: content; min-height: 46px; max-height: 200px;
+}
+.input-wrap textarea::placeholder { color: var(--faint); }
 .send {
   width: 46px; height: 46px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--accent); color: var(--on-accent);
   cursor: pointer; transition: transform 0.15s, background 0.15s, color 0.15s;
 }
+.clip {
+  width: 40px; height: 46px; flex: none; border: 0; display: grid; place-items: center; background: none; color: var(--faint); cursor: pointer;
+  border-radius: calc(14px * var(--round)); transition: color 0.15s;
+}
+.clip:hover { color: var(--text); }
+.clip svg { width: 19px; height: 19px; }
+.composer-inner.drop { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.box-files { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 4px 0 0; }
+.box-files[hidden] { display: none; }
+.box-file {
+  display: flex; align-items: center; gap: 8px; max-width: 240px; min-height: 38px; padding: 4px 4px 4px 10px; font-size: 13px;
+  border-radius: calc(12px * var(--round)); background: var(--panel-2);
+}
+.box-file img { width: 30px; height: 30px; margin-left: -5px; object-fit: cover; border-radius: calc(8px * var(--round)); }
+.box-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.box-file small { color: var(--muted); flex: none; }
+.box-file button { width: 28px; height: 28px; flex: none; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 17px; line-height: 1; }
+.box-file button:hover { color: var(--text); }
 .send:hover:not(:disabled) { transform: scale(1.05); }
 .send:disabled { background: transparent; color: var(--faint); cursor: default; }
 .send svg { width: 18px; height: 18px; }
@@ -1450,6 +1472,8 @@ body.customizing main { margin-bottom: 78px; box-shadow: 0 0 0 2px var(--side-ac
 .card-line { display: flex; align-items: center; gap: 9px; min-height: 34px; }
 .card-line > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-left { min-width: 58px; font-size: 17px; font-variant-numeric: tabular-nums; color: var(--accent-text); }
+.card-more { flex: none; height: 28px; padding: 0 9px; border: 0; border-radius: 14px; background: var(--field); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.card-more:hover { background: var(--panel-2); }
 .card-lamp { width: 10px; height: 10px; border-radius: 50%; background: var(--border-strong); }
 .card-lamp.on { background: var(--voice); box-shadow: 0 0 12px var(--voice); }
 .card-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1498,3 +1522,37 @@ body.customizing .card-body { pointer-events: none; opacity: 0.8; }
 .card-pick { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 0; border-radius: calc(15px * var(--round)); background: var(--field); font-weight: 550; text-align: left; cursor: pointer; }
 .card-pick:hover { background: var(--panel-2); }
 .card-pick.on { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* ----- Ctrl+K (everything.js; the rest is in shared.css) ----- */
+.cx-palette .cx-ico { display: inline-grid; place-items: center; }
+.cx-palette .cx-ico svg { width: 18px; height: 18px; }
+
+/* ----- described in your own words (describeBox) ----- */
+.describe { margin-bottom: 18px; padding: 12px; border-radius: calc(16px * var(--round)); background: var(--accent-soft); }
+.describe-line { display: flex; align-items: flex-end; gap: 10px; }
+.describe-line textarea { flex: 1; min-width: 0; min-height: 60px; max-height: 160px; resize: none; field-sizing: content; }
+.describe-line .btn { flex: none; }
+.describe-note { display: block; margin-top: 8px; color: var(--muted); font-size: 12.5px; }
+.describe-note:empty { display: none; }
+.describe-note.bad { color: var(--warn); }
+
+/* ----- buttons on a message (MessageBar): in the space beside it, so nothing moves ----- */
+.msg { position: relative; }
+.msg[tabindex]:focus { outline: none; }
+.msg[tabindex]:focus-visible .bubble { outline: 2px solid var(--accent); outline-offset: 2px; }
+.msg-bar { display: flex; align-self: center; gap: 2px; animation: fade 0.12s; }
+.msg.you .msg-bar { order: -1; }
+.msg-bar .icon-btn { width: 28px; height: 28px; color: var(--muted); }
+.msg-bar .icon-btn svg { width: 15px; height: 15px; }
+.msg-bar .icon-btn:hover, .msg-bar .icon-btn:focus-visible { color: var(--text); }
+@media (max-width: 800px) { .msg.you .msg-bar { flex-wrap: wrap; width: 58px; margin: -12px 0; } }
+.modal .keys-field { align-items: flex-start; }
+.modal .keys-line { justify-content: flex-start; }
+
+/* ----- a search over a long list (Find.box) ----- */
+.toolbar .find-box { flex: 1 1 200px; max-width: 340px; }
+.content > .find-box, .browser-find .find-box { max-width: 420px; margin-bottom: 16px; }
+.conv-line { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 5px 8px; margin: 2px -8px 0; border: 0; border-radius: calc(10px * var(--round)); background: none; color: var(--text); font: inherit; font-size: 13.5px; text-align: start; cursor: pointer; }
+.conv-line:hover, .conv-line:focus-visible { background: var(--accent-soft); }
+.conv-line small { flex: none; }
+.conv-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

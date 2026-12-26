@@ -54,6 +54,6 @@ def append_command(
     blank_line = "\n" if current.strip() else ""
     text = command_text(name, trigger, actions, said.replace("\n", " "))
     updated = current + blank_line + text
-    parse_commands(yaml.safe_load(updated))  # raises if the result wouldn't load
+    parse_commands(yaml.safe_load(updated), [])  # raises if the result wouldn't load
     write_atomic(path, updated)
     return name

@@ -60,6 +60,9 @@
     return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
   }
 
+  /* How many minutes more it can get: five for a timer, ten for a reminder that's soon. */
+  const MORE = (t) => (t.kind === "timer" ? 5 : t.kind === "reminder" && t.at - Date.now() / 1000 < 3600 ? 10 : 0);
+
   const BODY = {
     clock() {
       const now = new Date();
@@ -72,6 +75,8 @@
         el("button", { class: "chip", type: "button", onclick: () => sendText(`Set a timer for ${m} minutes`) }, `${m} min`)));
       return [...list.map((t) => el("div", { class: "card-line" },
         el("b", { class: "card-left", "data-at": t.at }, left(t.at - Date.now() / 1000)), el("span", {}, t.text || (t.kind === "reminder" ? "Reminder" : "Timer")),
+        ...(MORE(t) ? [el("button", { class: "card-more", type: "button", title: `${MORE(t)} more minutes`, "aria-label": `${MORE(t)} more minutes: ${t.text || "the timer"}`,
+          onclick: async () => { if (!(await call("more_time", t.id))) toast("That one already rang.", "warn"); refresh("timers"); } }, `+${MORE(t)}`)] : []),
         el("button", { class: "icon-btn", type: "button", title: "Cancel", "aria-label": `Cancel ${t.text || "the timer"}`, html: svg("x"),
           onclick: async () => { await call("cancel_timer", t.id); refresh("timers"); } }))), quick];
     },

@@ -37,6 +37,7 @@ HEADER = """\
 #   close_app: <program>   close a program's windows ("Spotify")
 #   focus_app: <program>   bring a program to the front
 #   window: <program> to <screen> [maximized|left|right], or minimize, maximize, ...
+#   ask: <question>        Abdoh answers it itself; only as the last action
 #   run: <shell command>   run a command (only if allow_run: true in config.yaml; no {slots})
 """
 
@@ -183,6 +184,14 @@ def dump(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _split(data) -> tuple[list[Command], list[dict]]:
+    left: list[dict] = []
+    commands = parse_commands(data, left)
+    known = iter(commands)
+    items = [dict(it) if any(it is x for x in left) else _item(next(known)) for it in data or []]
+    return commands, items
+
+
 class CommandsStore:
     """Your commands file, for the app. All methods raise CommandsFileError with a message
     that's safe to show (e.g. the file has an error you made by hand)."""
@@ -190,21 +199,35 @@ class CommandsStore:
     def __init__(self, path: Path):
         self.path = Path(path)
 
-    def _commands(self) -> list[Command]:
+    def _read(self) -> tuple[list[Command], list[dict]]:
+        """The commands, and every item of the file as it's written back: one with an action
+        this Abdoh doesn't know stays in the file as it is."""
         if not self.path.exists():
-            return []
+            return [], []
         try:
             data = yaml.safe_load(read_text(self.path))
         except (OSError, yaml.YAMLError) as e:
             raise CommandsFileError(f"Your commands file isn't valid: {e}") from e
-        return parse_commands(data)
+        return _split(data)
+
+    def _commands(self) -> list[Command]:
+        return self._read()[0]
+
+    def _all_items(self) -> list[dict]:
+        return self._read()[1]
 
     def load(self) -> list[dict]:
         return [as_dict(c) for c in self._commands()]
 
+    def left_out(self) -> list[str]:
+        """The names of the commands with an action this Abdoh doesn't know."""
+        commands, items = self._read()
+        known = {c.name for c in commands}
+        return [str(it["name"]) for it in items if it["name"] not in known]
+
     def save(self, command: dict, old_name: str | None = None) -> dict:
         """Add a command, or replace the one called `old_name`. Returns it as saved."""
-        items = [_item(c) for c in self._commands()]
+        items = self._all_items()
         item = _from_form(command)
         index = None
         if old_name is not None:
@@ -227,7 +250,7 @@ class CommandsStore:
         changing its own commands). The same checks as the app's. Returns it as saved."""
         commands = parse_commands([item])  # its own errors, with a clear message
         name = commands[0].name.lower()
-        existing = next((c.name for c in self._commands() if c.name.lower() == name), None)
+        existing = next((c["name"] for c in self._all_items() if c["name"].lower() == name), None)
         return self.save(as_dict(commands[0]), existing)
 
     def items(self) -> list[dict]:
@@ -236,7 +259,7 @@ class CommandsStore:
 
     def delete(self, name: str) -> tuple[dict, int]:
         """Gives the command and its place, for `restore`."""
-        items = [_item(c) for c in self._commands()]
+        items = self._all_items()
         at = next((i for i, it in enumerate(items) if it["name"] == name), None)
         if at is None:
             raise CommandsFileError(f"There's no command called '{name}'.")
@@ -246,7 +269,7 @@ class CommandsStore:
 
     def restore(self, item: dict, at: int) -> None:
         """A deleted command goes back to its place."""
-        items = [_item(c) for c in self._commands()]
+        items = self._all_items()
         if any(it["name"].lower() == item["name"].lower() for it in items):
             raise CommandsFileError(
                 f"There's a new command called '{item['name']}', so nothing was changed."
@@ -256,11 +279,11 @@ class CommandsStore:
 
     def put_all(self, items: list[dict]) -> None:
         """These from now on (a backup)."""
-        self._commands()  # a file with a mistake of yours in it isn't written over
-        self._write([_item(c) for c in parse_commands(items)])
+        unknown = [it for it in self._all_items() if it["name"] in self.left_out()]
+        self._write([*(_item(c) for c in parse_commands(items)), *unknown])
 
     def _write(self, items: list[dict]) -> None:
         text = dump(items)
-        if [_item(c) for c in parse_commands(yaml.safe_load(text))] != items:
+        if _split(yaml.safe_load(text))[1] != items:
             raise CommandsFileError("Couldn't write the commands file safely.")
         write_atomic(self.path, text)

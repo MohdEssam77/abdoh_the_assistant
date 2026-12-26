@@ -174,6 +174,14 @@ resume listening, stop speaking, voice replies on/off, edit commands, start at l
 and talk, no wake word needed (it works even while listening is paused). Press it while Abdoh
 is talking to stop it. Windows only for now.
 
+**The quick box: type to Abdoh from any app.** Give it keys in Settings → **Shortcuts** ("Type to Abdoh,
+over any app"; it suggests `Ctrl+Shift+Space`), or use **Type to Abdoh** in the tray's menu. A small box
+opens over what you're doing: type, press Enter, and the answer appears under it as it's written. The app
+you were in has the keyboard again meanwhile, so "close this window" or "what's this on my screen?" mean
+that app; the box itself is never in a picture of the screen. **Esc** closes it, so does a click somewhere
+else, and when you went on working it leaves by itself. **Open in Abdoh** shows the whole conversation. It
+costs nothing until you use it, and closes for good after ten minutes unused.
+
 **The window** is a modern app (light or dark, following Windows). **Home** shows what Abdoh is
 doing and the conversation. Type a request (it goes through the same commands and Claude as
 voice), press the round **Talk** button (same as the hotkey; it becomes a stop button while
@@ -191,6 +199,18 @@ back to its old, simple window.
 **The string** across Home is the voice you hear or are heard with: gold while Abdoh hears you,
 small quick waves while it thinks, green while it talks, and flat while it's paused. What you
 said is gold in the conversation too.
+
+### The message box
+
+**Enter** sends, **Shift+Enter** makes a new line, and the box grows to eight lines (what you paste keeps
+its lines). In an empty box **↑** brings back what you asked before, **↓** goes forward again. What you
+typed and didn't send is still there after a restart.
+
+**Files go with a message:** the clip chooses them, or drop them anywhere in the window, or paste a
+picture; then say what Abdoh should do with them. Ten at most. A file chosen with the clip stays where
+it is. What you drop or paste (25 MB at most), and a file outside the folders Abdoh may use, is copied to
+Downloads › **Sent to Abdoh** first. Keys, sign-in files and Abdoh's own files are refused, and it needs
+**Permissions → Work with your files**. Click a file in the conversation to open it.
 
 ### Talking with Abdoh
 
@@ -1482,6 +1502,21 @@ sign: Ctrl+Alt+Q is @ there. By voice: "change the shortcut for the terminal to 
 shortcut for the side panel?", "undo that". Only what you changed is kept, in `shortcuts.json` beside
 the settings (the hotkey to talk stays in `config.yaml`).
 
+### Keys for a command or a mode
+
+In the editor of a command or a mode, **Keys** → **Set keys**, press them, and **Save**. They work in every app,
+and pressing the keys of the mode that's on switches it off. They're shown on the cards and in Settings →
+**Shortcuts**, and by voice: "put Work mode on Ctrl+Alt+W". A command that needs your words, like "search youtube
+for {query}", can't have keys. They're kept in `shortcuts.json`, so older versions still read your commands and
+modes.
+
+### Finding things
+
+A list with 8 or more entries has a search on top: Modes, Lamps, Act as, Connectors, Permissions, Memory and
+the routines on Browser. On Memory, searching your days shows the lines that were found, and a click opens the
+day there. **Ctrl+F** on Home searches today's conversation: Enter for the next one, Shift+Enter for the one
+before. On the phone: a search over the Controls, and Menu → **Search the conversation**.
+
 ### Backup
 
 Settings → General → **Backup** in both apps puts what you set up in one file: **Save…**, tick what
@@ -1509,6 +1544,31 @@ phone keeps its own text size.
 By voice: "make yourself ocean blue", "use the twilight look", "bigger text", "round corners",
 "reset the look". It's kept with your layout (`layout.json`), so "undo that" works too.
 
+### Describe a command or a mode
+
+**New command** and **New mode** start with a field for your own words: "when I say work time, open Slack and
+Outlook, set the volume to 30 and start my focus playlist". Press **Fill in** and look it over: nothing is
+saved or run before you press **Save**. What Abdoh can't do is left out and named. With a command that's there
+already, say what should change. It needs a connected AI.
+
+**Ask Abdoh** can be the last step of a command: "good morning" switches the lamp on, then answers "What's on
+my calendar today?". Going back to Abdoh 0.24 or older: remove commands with that step first, because an older
+Abdoh stops reading the whole file at a step it doesn't know. From now on such a command is only left out.
+
+### Buttons on messages
+
+Point at a message on Home: **Copy**, and for yours **Ask again**, **Edit** (it goes into the message box) and
+**Make this a command** (the editor opens with your words, then **Fill in**). For Abdoh's: **Say it again**, also
+with voice replies off. With the keyboard: Tab to the last message, ↑ ↓ for another, → for its buttons. On the
+phone, hold a message for the same, without making a command.
+
+### Ctrl+K: find anything
+
+**Ctrl+K** searches the pages, your commands, modes, roles and lamps, and the settings. Enter opens or
+runs it: a command runs, a mode or a role switches on (or off, when it's on), a setting is shown and lit.
+A command with a gap ("search youtube for …") goes into the message box for your words. The last line always
+asks Abdoh what you typed.
+
 ### Cards on Home
 
 **Customize → Cards** puts what you use every day on Home: the clock, timers and reminders, music and
@@ -1517,6 +1577,7 @@ there until you add one. Tap a card to add it or take it away, then drag it by i
 arrow keys on the grip). They stand beside the conversation or above it; in a narrow window they're
 always above.
 
+On the timers card, **+5** gives a timer five minutes more (a reminder due within the hour: **+10**).
 By voice: "put the timers card on Home", "put the cards above the conversation", "take the lamps card
 away". The music card presses the same keys as your keyboard's play and volume keys. The cards are on
 the computer only, not on the phone.
@@ -1850,6 +1911,10 @@ addresses. On an **ask first** site, before anything that would change something
 solution"), it stops and asks: a card with a picture of the page on the Browser page, a
 notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or say "yes" / "no".
 
+**Quiet hours.** Settings → General (or the phone's Settings): a switch, and the two times you like, over
+midnight or in the day. Meanwhile routines keep their normal news; timers, reminders and wake-up calls
+ring as always. By voice: "quiet hours from 11 to 8", "turn off quiet hours" (the times are kept).
+
 **Routines.** "Keep checking my CMS courses for new sheets and deadlines, every 3 hours": a
 routine remembers what it saw and tells you only what's new: a new item, a deadline that moved,
 a deadline 48 hours and again 6 hours away, each once; what one check finds comes as one message
@@ -1858,8 +1923,8 @@ A check reads the pages it learned and asks the AI only when they changed; a cal
 (`.ics`) needs no AI at all. With your mail or calendar as the source ("every morning, check if
 the exam office wrote"), it looks there instead. At the laptop Abdoh says it when it's free, and
 the whole message also comes to your phone as a notification (`routines_to_phone`; long news
-is cut only after a whole sentence) and waits in the chat. During `quiet_hours`
-(23:00-07:30) normal news waits and comes as one summary in the morning; urgent news (due within
+is cut only after a whole sentence) and waits in the chat. During your quiet
+hours (23:00 to 07:30 unless you change it) normal news waits and comes as one summary afterwards; urgent news (due within
 3 hours, a deadline moved to today, a sign-in needed) comes at once. After the laptop slept, what
 the routines found comes as one summary. When a site wants you to sign in again, the routine
 pauses and tells you once: press **Sign in again**, sign in, close the window, and it goes on.
@@ -2279,7 +2344,7 @@ sound (tap **Stop**); with it closed, a notification. The computer only shows it
 conversation, quietly (you're away, and others at home shouldn't hear it). If the phone can't be
 reached at all (the app closed and notifications off), it rings on the computer as before, so
 it's never lost. A reminder remembers its phone across a restart. Controls → **Timers and
-reminders** lists what's running and when it rings, each with **Cancel**.
+reminders** lists what's running and when it rings, each with **Cancel**, and **+5** or **+10** minutes.
 
 **Wake-up calls** ring on the phone too: see [Wake-up calls](#wake-up-calls).
 
@@ -2677,7 +2742,8 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `mic_device` | `""` | A microphone's name; empty means Windows' default microphone (also used while the chosen one isn't connected) |
 | `allow_run` | `false` | Allow `run:` actions |
 | `phone_control` | `false` | The phone may use the mouse and keyboard (Control in its live view) |
-| `quiet_hours` | `"23:00-07:30"` | Routines keep normal news until then (urgent news comes at once); `""` = none |
+| `quiet_hours_on` | `true` | Quiet hours: routines keep normal news until they're over (urgent news comes at once) |
+| `quiet_hours` | `"23:00-07:30"` | From and to, also in the day |
 | `routines_to_phone` | `true` | Away from the laptop, routine news goes to your phone |
 | `check_updates` | `true` | Look for a new version once a day |
 | `setup_done` | `false` | The first-start setup was finished or skipped |

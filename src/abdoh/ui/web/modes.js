@@ -57,7 +57,7 @@
     const node = el("div", { class: on ? "cmd on" : "cmd", tabindex: "0", role: "button", title: "Edit" },
       el("div", { class: "cmd-head" },
         el("span", { class: "cmd-icon", html: svg(mode.icon || "sparkles") }),
-        el("span", { class: "cmd-name" }, mode.name),
+        el("span", { class: "cmd-name" }, mode.name), keysChip("mode", mode.name),
         on ? el("span", { class: "tag good" }, "On") : null,
         el("button", { class: on ? "btn small" : "btn small primary", onclick: (e) => { e.stopPropagation(); on ? endMode() : tryMode(mode); } },
           on ? "Turn off" : "Turn on")),
@@ -76,7 +76,7 @@
     $("#mode-empty").hidden = !!state.error || state.modes.length > 0;
     $("#mode-normal").disabled = !App.mode;
     renderScreens();
-    pageTools("modes");
+    listSearch("modes", "Search your modes", () => [...$("#mode-list").children]);
   }
 
   /* ---------- switching ---------- */
@@ -216,8 +216,8 @@
     };
   }
 
-  function openEditor(mode, fromTemplate = false) {
-    const editing = mode && !fromTemplate ? mode.name : null;
+  function openEditor(mode, fromTemplate = false, draft = null) {
+    const editing = draft ? draft.editing : mode && !fromTemplate ? mode.name : null;
     const start = mode || { name: "", icon: "sparkles", phrases: [], settings: {}, actions: [], exit_actions: [] };
     const s = given(start.settings);
     let icon = start.icon || "sparkles";
@@ -244,10 +244,13 @@
     const when = schedulePicker(start.schedule);
     const actions = actionRows(start.actions || [], true);
     const exits = actionRows(start.exit_actions || [], true);
+    const keys = keysField("mode", editing, (draft || {}).keys);
     const error = el("p", { class: "error-text", hidden: true });
     const setRow = (label, control) => el("div", { class: "set-row" }, el("b", {}, label), el("div", { class: "set-control" }, control));
 
     const body = el("div", {},
+      describeBox({ kind: "mode", placeholder: "Say it in your words: only the TV, lights warm and low, and start Netflix", now: () => read(), ...draft,
+        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left, keys: keys.now() }); } }),
       el("div", { class: "field" }, el("label", {}, "Name"), name),
       el("div", { class: "field" }, el("label", {}, "Icon"), icons),
       el("div", { class: "field" }, el("label", {}, "Say"), phrases.box,
@@ -271,6 +274,8 @@
       el("div", { class: "field" }, el("label", {}, "Switch it on by itself"), when.node,
         el("small", {}, "Abdoh switches this mode on at that time (while it's running).")),
       el("div", { class: "field" }, el("label", {}, "When the mode ends"), exits.box),
+      el("div", { class: "field" }, el("label", {}, "Keys"), keys.box,
+        el("small", {}, "Press them in any app to switch it on, and again to switch it off.")),
       error);
 
     const read = () => {
@@ -297,6 +302,7 @@
       if (!result) return;
       if (!result.ok) { error.textContent = result.error; error.hidden = false; return; }
       dialog.close();
+      await keys.keep(result.mode.name);
       await load();
       if (andTry) tryMode(result.mode);
       else toast(`Saved. Now say: “${result.mode.name.toLowerCase()} mode”`);
@@ -374,7 +380,7 @@
   }
 
   customizable("modes", {
-    title: "Your modes", hide: true, draw: render,
+    title: "Your modes", hide: true, draw: render, searching: () => !!Find.typed("modes"),
     parts: () => (state.displays && state.displays.length ? [{ name: "modes", label: "Your modes", fixed: true }, { name: "screens", label: "Your screens" }] : []),
     lists: () => [{ place: "list.modes", heading: "Your modes", newLast: true, items: state.modes.map((m) => ({ name: m.name, label: m.name, icon: svg(m.icon || "layers") })) }],
   });
@@ -390,7 +396,7 @@
     },
     event(kind) {
       if (!$("#page-modes").classList.contains("active")) return;
-      if (kind === "mode") render();
+      if (kind === "mode" || kind === "shortcuts") render();
       else if (kind === "modes") load();  // Abdoh changed one when you asked
     },
   });

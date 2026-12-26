@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Type to Abdoh</title>
+<!-- The quick box (abdoh/ui/quick.py): a page of its own, so it's there at once. Its colours are
+     the ones Abdoh's window wears now (customize.js puts them in Local Storage). -->
+<style>
+  @font-face { font-family: "Readex Pro"; src: url("vendor/fonts/readex-pro-latin.woff2") format("woff2"); font-weight: 160 700; font-display: swap;
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+  @font-face { font-family: "Readex Pro"; src: url("vendor/fonts/readex-pro-latin-ext.woff2") format("woff2"); font-weight: 160 700; font-display: swap;
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF; }
+  @font-face { font-family: "Readex Pro"; src: url("vendor/fonts/readex-pro-arabic.woff2") format("woff2"); font-weight: 160 700; font-display: swap;
+    unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC; }
+  :root {
+    color-scheme: light dark;
+    --panel: light-dark(#ffffff, #10231d); --panel-2: light-dark(#e6f0ec, #1a332b); --text: light-dark(#0d1f19, #e8f3ee);
+    --muted: light-dark(#4d635b, #9db5ab); --faint: light-dark(#6a7f77, #7f978d); --accent: light-dark(#0b8a60, #35c492);
+    --on-accent: light-dark(#ffffff, #04150e); --border: light-dark(#d5e2dc, #26443a);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--panel); color: var(--text); overflow: hidden; }
+  body { font: 15px/1.5 "Readex Pro", "Segoe UI", system-ui, sans-serif; }
+  #box { border-top: 3px solid var(--accent); }
+  #ask { display: flex; align-items: flex-end; gap: 8px; padding: 12px 12px 12px 20px; }
+  textarea {
+    flex: 1; min-width: 0; padding: 10px 0; border: 0; outline: 0; resize: none; background: none; color: inherit; font: inherit;
+    font-size: 17px; line-height: 24px; field-sizing: content; min-height: 44px; max-height: 188px;
+  }
+  textarea::placeholder { color: var(--faint); }
+  button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  #send { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--on-accent); }
+  #send:disabled { background: none; color: var(--faint); cursor: default; }
+  #send svg { width: 18px; height: 18px; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #reply { border-top: 1px solid var(--border); }
+  #said { max-height: 330px; overflow-y: auto; padding: 14px 20px 4px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  #said:empty { display: none; }
+  #foot { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 12px 8px 20px; font-size: 12.5px; color: var(--muted); }
+  #state { flex: 1; }
+  #open { padding: 5px 12px; border-radius: 10px; background: var(--panel-2); color: var(--text); font-size: 12.5px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="box">
+  <div id="ask">
+    <textarea id="text" rows="1" placeholder="Type to Abdoh…" aria-label="Type to Abdoh" spellcheck="true" autofocus></textarea>
+    <button id="send" type="button" title="Send" aria-label="Send" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+    </button>
+  </div>
+  <div id="reply" hidden>
+    <div id="said" role="status" tabindex="0"></div>
+    <div id="foot"><span id="state"></span><button id="open" type="button">Open in Abdoh</button></div>
+  </div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const box = $("text"), send = $("send"), reply = $("reply"), said = $("said"), state = $("state");
+let api = null, listening = false, parts = [], waiting = false;
+
+function wear() {
+  let kept = {};
+  try { kept = JSON.parse(localStorage.getItem("abdoh.quick") || "{}"); } catch { /* Abdoh's own */ }
+  for (const [name, value] of Object.entries(kept.colours || {})) document.documentElement.style.setProperty(name, value);
+  document.documentElement.style.colorScheme = kept.scheme || "light dark";
+}
+
+/* The window is as high as what's in it. */
+function fit() { if (api) api.size($("box").offsetHeight, devicePixelRatio); }
+new ResizeObserver(fit).observe($("box"));
+addEventListener("resize", () => requestAnimationFrame(fit));
+
+/* Events are asked for only while the box is on the screen; the call waits in Abdoh. */
+async function listen() {
+  if (listening) return;
+  listening = true;
+  try {
+    while (listening) {
+      for (const [kind, value] of await api.events(20)) {
+        if (kind === "hidden") listening = false;
+        else heard(kind, value);
+      }
+    }
+  } catch { /* closed */ }
+  listening = false;
+}
+
+function heard(kind, value) {
+  if (kind === "answer_part") { parts.push(value); show(parts.join(" ")); }
+  else if (kind === "history") { parts = []; show(value); }
+  else if (kind === "more") { reply.hidden = false; state.textContent = "There's more to see in Abdoh."; }
+  else if (kind === "status" && waiting) {
+    if (value === "Speaking") state.textContent = "Speaking…";
+    else if (value === "Thinking...") state.textContent = "Thinking…";
+    else {
+      waiting = false;
+      state.textContent = /^There's/.test(state.textContent) ? state.textContent : said.textContent ? "Esc closes this" : "Done";
+      if (document.hasFocus()) box.focus();
+    }
+  }
+}
+
+function show(text) {
+  reply.hidden = false;
+  said.textContent = text;
+}
+
+/* It's shown (again): the last answer goes, what you typed and didn't send stays. */
+function opened() {
+  wear();
+  reply.hidden = true;
+  said.textContent = state.textContent = "";
+  parts = [];
+  waiting = false;
+  box.focus();
+  box.select();
+  fit();
+  listen();
+}
+
+function go() {
+  const text = box.value.trim();
+  if (!text) return;
+  box.value = "";
+  send.disabled = waiting = true;
+  parts = [];
+  said.textContent = "";
+  state.textContent = "Thinking…";
+  reply.hidden = false;
+  api.send(text);
+}
+
+box.addEventListener("input", () => { send.disabled = !box.value.trim(); });
+box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } });
+send.addEventListener("click", go);
+$("open").addEventListener("click", () => api.open_abdoh());
+addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); api.hide(); } });
+addEventListener("blur", () => setTimeout(() => { if (!document.hasFocus()) api.left(); }, 80));
+document.addEventListener("pointerenter", () => api && api.stay(), true);
+document.addEventListener("contextmenu", (e) => { if (e.target !== box && !getSelection().toString()) e.preventDefault(); });
+
+function start(found) { api = found; opened(); }
+if (new URLSearchParams(location.search).has("demo")) {
+  const queue = [];
+  start({
+    size: async () => {}, stay: async () => {}, left: async () => {}, hide: async () => { window.closed_ = true; }, open_abdoh: async () => { window.opened_ = true; },
+    events: async () => { await new Promise((r) => setTimeout(r, 40)); return queue.splice(0); },
+    send: async (text) => {
+      window.sent_ = text;
+      queue.push(["status", "Thinking..."]);
+      setTimeout(() => queue.push(["answer_part", "Your next meeting is at 3 PM with Sara, about the offer."]), 300);
+      setTimeout(() => queue.push(["answer_part", "Before that you're free."], ["history", "Your next meeting is at 3 PM with Sara, about the offer. Before that you're free."], ["status", "Listening"]), 600);
+    },
+  });
+} else if (window.pywebview && window.pywebview.api) start(window.pywebview.api);
+else addEventListener("pywebviewready", () => start(window.pywebview.api));
+</script>
+</body>
+</html>

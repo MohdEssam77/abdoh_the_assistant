@@ -11,7 +11,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -66,7 +66,7 @@ from abdoh.claude.reply import (
     speakable,
 )
 from abdoh.claude.screen import MAX_SIDE, ScreenCaptureError, capture_screen, front_window
-from abdoh.commands.actions import ActionError, claude_action, run_actions
+from abdoh.commands.actions import ActionError, claude_action, render, run_actions
 from abdoh.commands.learn import append_command
 from abdoh.commands.matcher import (
     match,
@@ -76,7 +76,12 @@ from abdoh.commands.matcher import (
     strip_leading_fillers,
     strip_wake_words,
 )
-from abdoh.commands.registry import Command, CommandRegistry
+from abdoh.commands.registry import (
+    BUILTIN_PLACEHOLDERS,
+    PLACEHOLDER,
+    Command,
+    CommandRegistry,
+)
 from abdoh.commands.steps import StepRecorder
 from abdoh.computer import length_left
 from abdoh.config import Config
@@ -232,6 +237,11 @@ SCREEN_NOTE = (
 PHONE_FILES = (
     "(They sent this from the phone; it's on the computer now: {files}. Read, open or use it "
     "as they ask: you can read pictures too.) "
+)
+FILES_HERE = (
+    "(They gave you this with their message: {files}. Read, open or use it as they ask: you can "
+    "read pictures too, and one that's in the message already needn't be opened. A file in "
+    "“Sent to Abdoh” is a copy of theirs.) "
 )
 
 
@@ -491,7 +501,7 @@ class Router:
         self.on_send_file: Callable[[str], str] = lambda path: "Files only go to the phone."
         # ACTION save_picture: "" when the latest AI picture was copied there, else why not
         self.on_save_picture: Callable[[str], str] = lambda where: "There's no AI picture yet."
-        self.phone_files: list[str] = []  # files the phone sent with the request (full paths)
+        self.sent_files: list[str] = []  # files that came with the request (full paths)
         self.phone_camera = ""  # the phone camera's picture with the request (a path), or ""
         self.phone_screen = False  # ... and it's a screenshot of the phone (story 180)
         self.on_memory: Callable[[], None] = lambda: None  # the memory changed (the page)
@@ -704,7 +714,7 @@ class Router:
                 return self._then_ask_open(reply)
         offered = self._answering = self._open_offer()
         exact = match_command(request, self.registry.commands, 100)  # one of yours, as it is
-        whole = exact or offered or self.phone_files or self.phone_camera or self.control_mode
+        whole = exact or offered or self.sent_files or self.phone_camera or self.control_mode
         steps = [] if whole else split_steps(original)
         if offered is not None and self.brain is not None:
             reply = self._answer_offer(offered, original)
@@ -911,8 +921,9 @@ class Router:
     ) -> Reply:
         # "Remember that" is Claude's to understand: what it just did becomes a command
         # (ACTION save_steps), something you told it goes to memory, or it asks which.
-        if self.phone and (self.phone_files or self.phone_camera) and self.brain is not None:
-            # it came with a file or camera picture from the phone: answer about it directly
+        about_it = self.sent_files or (self.phone and self.phone_camera)
+        if about_it and self.brain is not None:
+            # it came with a file, or a picture of the phone's camera: answer about it directly
             note = _aside_note(aside) if aside else ""
             prompt = self._unclear_note() + note + self._with_context(original)
             return self._ask(prompt, original, aside=bool(aside))
@@ -941,7 +952,13 @@ class Router:
         if skills.is_summarize_request(words):
             return self._ask(skills.SUMMARIZE_PROMPT, original, screen=True)
 
-        # 5. Ask Claude (with the previous exchange, if this may be a follow-up)
+        # 5. Ask Claude
+        return self._ask_claude(request, original, aside, woken)
+
+    def _ask_claude(
+        self, request: str, original: str, aside: bool = False, woken: Wake = False
+    ) -> Reply:
+        """With the previous exchange, if this may be a follow-up."""
         if self.brain is not None:
             prompt = self._with_context(original) + self._clipboard(request)
             prompt += self._lamps_note(request) + self._set_note(request)
@@ -975,8 +992,9 @@ class Router:
         # 6. Nothing matched
         return f"{UNKNOWN} {NOT_CONNECTED}"
 
-    def _route_local(self, request: str, original: str) -> str | None:
-        """What Abdoh does without Claude: the reply, or None when none of it fits."""
+    def _route_local(self, request: str, original: str) -> Reply | None:
+        """What Abdoh does without Claude: the reply, or None when none of it fits. (Not a text
+        when one of your commands asks Abdoh something.)"""
         # 0. "Yes" or "no" to a mode's question ("Run it on what's connected?")
         if self.modes is not None:
             answered = self.modes.answer(request)
@@ -1006,19 +1024,7 @@ class Router:
         found = match_command(request, self.registry.commands, self.cfg.match_threshold)
         if found:
             log.info("Matched command %r (score %.0f)", found.command.name, found.score)
-            try:
-                computer = StepRecorder(self.computer, self._note_done) if self.computer else None
-                # Not among steps with Claude: there everything is said in turn, as it streams.
-                now = {"say_now": self.say_now} if self.say_now and not self._in_steps else {}
-                spoken = self._run(
-                    found.command, self.cfg.allow_run, computer=computer, slots=found.slots, **now
-                )
-                text = " ".join(spoken)
-                if any(isinstance(line, Question) for line in spoken):
-                    return Question(text)  # a mode asks first: listen for the answer
-                return text or Done("")  # your own "say" actions are spoken
-            except ActionError as e:
-                return str(e)
+            return self._run_yours(found.command, found.slots)
 
         # 3. Built-in skills that need no Claude (timers, media keys, open an app, ...)
         if self.local is not None:
@@ -1028,6 +1034,46 @@ class Router:
                 return reply
 
         return None
+
+    def _run_yours(self, command, slots=None) -> Reply:
+        """One of your commands: what it says, or done; or Abdoh's answer, when its last action
+        asks something (straight to the AI: it can't start a command again)."""
+        *before, (last, question) = command.actions
+        if last == "ask":
+            question = render(question, slots=slots)
+            said = self._run_yours(replace(command, actions=before), slots) if before else ""
+            if isinstance(said, Question):
+                return said  # a mode asks first
+            answer = self._ask_claude(question, question)
+            return _after(said, answer) if said else answer
+        try:
+            computer = StepRecorder(self.computer, self._note_done) if self.computer else None
+            # Not among steps with Claude: there everything is said in turn, as it streams.
+            now = {"say_now": self.say_now} if self.say_now and not self._in_steps else {}
+            spoken = self._run(command, self.cfg.allow_run, computer=computer, slots=slots, **now)
+            text = " ".join(spoken)
+            if any(isinstance(line, Question) for line in spoken):
+                return Question(text)  # a mode asks first: listen for the answer
+            return text or Done("")  # your own "say" actions are spoken
+        except ActionError as e:
+            return str(e)
+
+    def run_command(self, name: str) -> str:
+        """One of your commands by its name (Ctrl+K, its keys), whatever is asked right now."""
+        self.registry.refresh()
+        command = next((c for c in self.registry.commands if c.name == name), None)
+        if command is None:
+            return f"There's no command called {name}."
+        gaps = {gap for _, arg in command.actions for gap in PLACEHOLDER.findall(arg)}
+        if gaps - BUILTIN_PLACEHOLDERS:
+            return f"{name} needs your words: say “{command.triggers[0]}”."
+        log.info("Command %r, by its name", name)
+        self._requests += 1
+        self._done.clear()
+        if self.computer is not None:
+            self.computer.open_check = []  # an app already open is asked about (story 193)
+        self._open_turn = []
+        return self._then_ask_open(self._run_yours(command))
 
     # ----- several things at once -----
 
@@ -1044,8 +1090,8 @@ class Router:
         replies: list[str] = []
         for i, (request, part) in enumerate(parts):
             reply = self._route_local(request, part)
-            if reply is None:
-                return self._steps_with_claude(replies, parts[i:], original, aside, woken)
+            if not isinstance(reply, str):
+                return self._steps_with_claude(replies, parts[i:], original, aside, woken, reply)
             replies.append(reply)
             if isinstance(reply, Question):
                 break  # it needs your answer before anything else
@@ -1058,9 +1104,11 @@ class Router:
         original: str,
         aside: bool,
         woken: Wake,
+        first: Iterator[str] | None = None,
     ) -> Iterator[str]:
         """The steps from the first one only Claude knows: each in turn, after the one before
-        has finished (and was said)."""
+        has finished (and was said). `first`: that one's answer, when a command of yours asked
+        already."""
         turn = ClaudeTurn(original)  # the whole request, for the done sound and follow-ups
         turn.actions += self._done  # what Abdoh did itself before this
         said: list[str] = []
@@ -1072,13 +1120,15 @@ class Router:
                     yield reply
             for i, (request, part) in enumerate(rest):
                 before = len(self._done)
-                reply = None if i == 0 else self._route_local(request, part)
+                reply = first if i == 0 else self._route_local(request, part)
                 turn.actions += self._done[before:]
-                if reply is None:
-                    note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
-                    prompt = STEP.format(request=original, step=part)
-                    prompt = self._notes() + note + prompt
-                    answer = self._ask(prompt, part, aside=bool(aside or woken))
+                if not isinstance(reply, str):
+                    answer = reply
+                    if answer is None:
+                        note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
+                        prompt = STEP.format(request=original, step=part)
+                        prompt = self._notes() + note + prompt
+                        answer = self._ask(prompt, part, aside=bool(aside or woken))
                     for sentence in [answer] if isinstance(answer, str) else answer:
                         if sentence:
                             said.append(sentence)
@@ -1165,7 +1215,9 @@ class Router:
         if self.brain is None:
             return NOT_CONNECTED
         if self.phone:  # every prompt for a phone request (brain.PHONE says what that means)
-            prompt = FROM_PHONE + self._phone_files_note() + self._camera_note() + prompt
+            prompt = FROM_PHONE + self._files_note() + self._camera_note() + prompt
+        elif self.sent_files:
+            prompt = self._files_note() + prompt
         prompt = self._background_note() + prompt
         question = self.modes.open_question() if self.modes is not None else None
         if question:
@@ -1677,7 +1729,7 @@ class Router:
         chunks = None
         failed = ""  # why the AI couldn't answer, if it couldn't
         try:
-            image = self._capture() if screen else self._camera_image()
+            image = self._capture() if screen else self._sent_image()
             if screen:
                 prompt += self._looked()
             chunks = brain.stream(prompt, image)
@@ -2534,20 +2586,21 @@ class Router:
             return ""
         return SET_NOTE.format(now=clock_text(now, now), what="; ".join(said) or "none")
 
-    def _phone_files_note(self) -> str:
-        """Where the files the phone sent with this request are, for Claude."""
-        if not self.phone_files:
+    def _files_note(self) -> str:
+        """Where the files that came with this request are, for Claude."""
+        if not self.sent_files:
             return ""
         from abdoh.phone.media import file_kind, file_type
 
         described = []
-        for path in self.phone_files:
+        for path in self.sent_files:
             try:
                 size = Path(path).stat().st_size
             except OSError:
                 continue
             described.append(f"{path} ({file_kind(file_type(path))}, {_size(size)})")
-        return PHONE_FILES.format(files="; ".join(described)) if described else ""
+        note = PHONE_FILES if self.phone else FILES_HERE
+        return note.format(files="; ".join(described)) if described else ""
 
     def _camera_note(self) -> str:
         if not self.phone_camera:
@@ -2555,24 +2608,31 @@ class Router:
         note = SCREEN_NOTE if self.phone_screen else CAMERA_NOTE
         return note.format(path=self.phone_camera)
 
-    def _camera_image(self) -> bytes | None:
-        """The phone camera's picture for the AI, a JPEG as the screen's is, or None."""
-        if not (self.phone and self.phone_camera):
+    def _sent_image(self) -> bytes | None:
+        """The picture that came with the request, a JPEG as the screen's is, or None: the
+        phone camera's, or the first one given in the window (seen at once, no file to open)."""
+        path = self.phone_camera if self.phone else self._first_picture()
+        if not path:
             return None
         import io
 
         from PIL import Image
 
         try:
-            with Image.open(self.phone_camera) as picture:
+            with Image.open(path) as picture:
                 picture = picture.convert("RGB")
                 picture.thumbnail((MAX_SIDE, MAX_SIDE))
                 out = io.BytesIO()
                 picture.save(out, "JPEG", quality=85)
                 return out.getvalue()
         except (OSError, ValueError):
-            log.warning("The phone camera's picture couldn't be read", exc_info=True)
+            log.warning("The picture sent with a request couldn't be read", exc_info=True)
             return None
+
+    def _first_picture(self) -> str:
+        from abdoh.phone.media import file_kind, file_type
+
+        return next((p for p in self.sent_files if file_kind(file_type(p)) == "image"), "")
 
     def _with_context(self, text: str) -> str:
         """The request with today's conversation before it, for an AI that doesn't keep it
@@ -2762,6 +2822,12 @@ def _command_steps(turn: ClaudeTurn | None) -> list[tuple[str, str]]:
     from abdoh.commands.registry import ACTION_TYPES
 
     return [(k, a) for k, a in turn.actions if k in ACTION_TYPES] if turn is not None else []
+
+
+def _after(said: str, answer: Reply) -> Iterator[str]:
+    """What a command says, then the answer as it comes."""
+    yield said
+    yield from [answer] if isinstance(answer, str) else answer
 
 
 def _together(replies: list[str]) -> str:

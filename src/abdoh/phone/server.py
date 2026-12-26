@@ -58,7 +58,8 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 UI_WEB_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 SHARED_DIR = SHARED_WEB_DIR
 # the window's scripts, for the phone
-SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "looks.js")
+SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "timerange.js",
+          "looks.js", "find.js")  # fmt: skip
 _MEDIA = re.compile(r"/media/([0-9a-f]{32})")
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
@@ -272,6 +273,9 @@ class PhoneApp(PhoneHTTPBase):
         if route == "/api/stop":
             self.hub.stop()
             return answer({"ok": True})
+        if route == "/api/sound":  # "Say it again" on a message: its sound, in Abdoh's voice
+            text = str(_json(body[:MAX_JSON]).get("text") or "").strip()
+            return answer({"ok": True, "audio": self.hub.sound(text) if text else None})
         if route == "/api/camera":  # the camera's picture for the next request (story 164)
             if len(body) > MAX_CAMERA:
                 raise PhoneError("That camera picture is too big.")
@@ -431,7 +435,8 @@ _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", 
            "/api/upload", "/api/board_pdf", "/api/live", "/api/live/screens",
            "/api/settings", "/api/push", "/api/push/key", "/api/presence", "/api/input",
            "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",
-           "/api/shortcut", "/api/wake", "/api/camera", "/api/where", "/api/look"}  # fmt: skip
+           "/api/shortcut", "/api/wake", "/api/camera", "/api/where", "/api/look",
+           "/api/sound"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
@@ -481,7 +486,7 @@ class PhoneService:
 
     def __init__(self, cfg, bus, hear=None, voice=None, modes=None, screen=None,
                  clipboard=None, set_clipboard=None, live=None, settings=None,
-                 alarms=None, cancel_alarm=None, remote_allowed=None, lamps=None,
+                 alarms=None, cancel_alarm=None, more_time=None, remote_allowed=None, lamps=None,
                  commands=None, wakeups=None, server_class=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
         from abdoh_core.phone.push import KEYS_FILE, PushStore
@@ -493,7 +498,7 @@ class PhoneService:
         self.hub = PhoneHub(bus, hear=hear, voice=voice, modes=modes, screen=screen,
                             uploads_to=lambda: upload_folder(cfg), clipboard=clipboard,
                             set_clipboard=set_clipboard, live=live, push=self.push,
-                            alarms=alarms, cancel_alarm=cancel_alarm,
+                            alarms=alarms, cancel_alarm=cancel_alarm, more_time=more_time,
                             lamps=lamps, commands=commands, order=self._order,
                             wakeups=wakeups,
                             camera_to=lambda: cfg.app_dir / CAMERA_FOLDER,

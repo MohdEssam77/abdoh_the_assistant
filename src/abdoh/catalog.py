@@ -578,6 +578,28 @@ FEATURES: list[dict] = [
         ],
     },
     {
+        "id": "give-files",
+        "section": "claude",
+        "title": "Give it a file",
+        "icon": "file",
+        "line": "Drop a file or paste a picture, and ask about it.",
+        "what": "The clip in the message box chooses files, or drop them anywhere in the window, or "
+        "paste a picture. Then say what to do: sum it up, translate it, compare two offers. Up to "
+        "ten at once. Keys and sign-in files are refused.",
+        "say": [
+            "Sum this up in five lines",
+            "Which of these two offers is cheaper?",
+            "Translate this letter and write an answer",
+        ],
+        "steps": ["Drop a file on the window.", "Write what Abdoh should do, and press Enter."],
+        "where": {"page": "home", "label": "Home → the message box"},
+        "needs": "tools",
+        "setting": "claude.allow_files",
+        "tips": [
+            "Shift+Enter makes a new line. ↑ in the empty box brings back what you asked before.",
+        ],
+    },
+    {
         "id": "files",
         "section": "claude",
         "title": "Your files, Gmail and Calendar",
@@ -1032,6 +1054,86 @@ FEATURES: list[dict] = [
         "tips": ["What Abdoh changed for you by voice goes back with “undo that”."],
     },
     {
+        "id": "describe",
+        "section": "abdoh",
+        "title": "Describe it, Abdoh fills it in",
+        "icon": "sparkles",
+        "line": "Commands and modes from your own words. You only press Save.",
+        "what": "Say what a command or a mode should do, and its editor is filled in for you to look "
+        "over. A command can also end with a question, like what's on your calendar today, and Abdoh "
+        "answers it each time.",
+        "say": ["Make a command: when I say work time, open Slack and set the volume to 30"],
+        "steps": [
+            "On Commands or Modes, press New.",
+            "Write what it should do, and press Fill in.",
+            "Look it over and press Save.",
+        ],
+        "where": {"page": "commands", "label": "Commands → New"},
+        "tips": ["Open a command that's there and say what should change."],
+    },
+    {
+        "id": "message-buttons",
+        "section": "abdoh",
+        "title": "Buttons on messages",
+        "icon": "say",
+        "line": "Copy, ask again, edit, hear it again, or make it a command.",
+        "what": "Point at a message in the conversation and its buttons show up beside it. What you ask "
+        "often becomes a command from there. On the phone, hold a message.",
+        "say": [],
+        "steps": [
+            "Point at a message on Home, or press Tab to reach it.",
+            "Press the lightning to make what you said a command, then Fill in.",
+        ],
+        "where": {"page": "home", "label": "Home"},
+        "tips": ["Say it again works with voice replies off too."],
+    },
+    {
+        "id": "find-anywhere",
+        "section": "abdoh",
+        "title": "Search on every page",
+        "icon": "search",
+        "line": "Ctrl+F in the conversation, and a search over every long list.",
+        "what": "Long lists have a search on top. On Memory, searching your days shows what was said, and "
+        "a click opens the day right there. Ctrl+F on Home finds words in today's conversation.",
+        "say": [],
+        "steps": [
+            "Press Ctrl+F on Home and type a word.",
+            "Enter goes to the next one, Esc closes it.",
+        ],
+        "where": {"page": "home", "label": "Home"},
+        "tips": ["On the phone: Menu → Search the conversation."],
+    },
+    {
+        "id": "own-keys",
+        "section": "abdoh",
+        "title": "Keys for your commands and modes",
+        "icon": "keyboard",
+        "line": "Ctrl+Alt+W for work, in any app.",
+        "what": "Give a command or a mode keys of its own. They work in every app, also while Abdoh's "
+        "window is closed. The keys of the mode that's on switch it off again.",
+        "say": ["Put Work mode on Ctrl+Alt+W"],
+        "steps": [
+            "Open a command or a mode.",
+            "At Keys, press Set keys and then the keys you want.",
+            "Press Save.",
+        ],
+        "where": {"page": "modes", "label": "Modes"},
+        "tips": ["All of them are listed in Settings → Shortcuts."],
+    },
+    {
+        "id": "ctrl-k",
+        "section": "abdoh",
+        "title": "Find anything with Ctrl+K",
+        "icon": "keyboard",
+        "line": "Pages, commands, modes, lamps, settings: a few letters and Enter.",
+        "what": "Enter runs a command, switches a mode or a lamp, or shows a setting. The last line "
+        "asks Abdoh what you typed.",
+        "say": ["Change the shortcut for search to Ctrl+P"],
+        "steps": ["Press Ctrl+K in Abdoh's window.", "Type a few letters.", "Press Enter."],
+        "where": {"page": "home", "label": "Ctrl+K, on every page"},
+        "tips": ["Codoh has the same, for chats and files."],
+    },
+    {
         "id": "shortcuts",
         "section": "abdoh",
         "title": "Your shortcuts",
@@ -1048,6 +1150,40 @@ FEATURES: list[dict] = [
         "steps": ["Press Ctrl+/.", "Press Change, then the new keys."],
         "where": {"page": "settings", "label": "Settings → Shortcuts"},
         "tips": ["Codoh has the same list, also with Ctrl+/."],
+    },
+    {
+        "id": "quiet-hours",
+        "section": "abdoh",
+        "title": "Quiet hours",
+        "icon": "wake",
+        "line": "Routine news waits until you want it. You pick the times.",
+        "what": "What your routines find in your quiet hours comes as one summary afterwards. Urgent "
+        "news still comes through, and timers, reminders and wake-up calls ring.",
+        "say": [
+            "Quiet hours from 11 to 8",
+            "Quiet from 9 to 5",
+            "Turn off quiet hours",
+        ],
+        "steps": ["In Settings, General, switch Quiet hours on.", "Pick from when to when."],
+        "where": {"page": "settings", "label": "Settings → General"},
+        "tips": ["Switching them off keeps your times."],
+    },
+    {
+        "id": "quick-box",
+        "section": "abdoh",
+        "title": "Type to Abdoh from any app",
+        "icon": "keyboard",
+        "line": "A small box over whatever you're doing. Type, read the answer, Esc.",
+        "what": "Your app has the keyboard again as soon as you press Enter, so “close this window” or "
+        "“what's this on my screen?” mean that app. The answer appears in the box as it's written.",
+        "say": ["Set the keys for the quick box to Ctrl+Shift+Space"],
+        "steps": [
+            "In Settings, Shortcuts, press “Use Ctrl+Shift+Space” or choose your own keys.",
+            "Press them in any app, type, and press Enter.",
+            "Esc closes it.",
+        ],
+        "where": {"page": "settings", "label": "Settings → Shortcuts"},
+        "tips": ["“Type to Abdoh” is in the menu of Abdoh's icon beside the clock too."],
     },
     {
         "id": "backup",

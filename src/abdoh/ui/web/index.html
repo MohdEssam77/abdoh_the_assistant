@@ -150,7 +150,11 @@
           <svg id="talk-stop" viewBox="0 0 24 24" fill="currentColor" hidden><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
         </button>
         <div class="input-wrap">
-          <input id="prompt" placeholder="Type a request…" autocomplete="off" spellcheck="true" aria-label="Type a request">
+          <div class="box-files" id="prompt-files" hidden></div>
+          <textarea id="prompt" rows="1" placeholder="Type a request…" autocomplete="off" spellcheck="true" aria-label="Type a request"></textarea>
+          <button class="clip" id="attach" type="button" title="Give Abdoh files (or drop them here, or paste)" aria-label="Give Abdoh files">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </button>
           <button class="send" id="send" title="Send" disabled>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
@@ -344,6 +348,7 @@
 <script src="find.js"></script>
 <script src="arrange.js"></script>
 <script src="looks.js"></script>
+<script src="replies.js"></script>
 <script src="app.js"></script>
 <script src="customize.js"></script>
 <script src="cards.js"></script>

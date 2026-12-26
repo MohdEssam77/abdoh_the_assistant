@@ -11,11 +11,9 @@ from abdoh.routines import (
     ask_with_lookups,
     compute_next_at,
     extract_prompt,
-    in_quiet_hours,
     item_key,
     parse_due_date,
     parse_items,
-    valid_quiet_hours,
 )
 
 TZ = timezone(timedelta(hours=2))
@@ -51,15 +49,6 @@ def test_a_deadline_across_the_summer_time_change_keeps_its_hour():
         compute_next_at("daily 08:00", local(2026, 3, 28, 12).timestamp())
     )
     assert (sunday.day, sunday.hour) == (29, 8)
-
-
-def test_quiet_hours():
-    assert in_quiet_hours(datetime(2026, 5, 10, 23, 30, tzinfo=TZ), "23:00-07:30")
-    assert in_quiet_hours(datetime(2026, 5, 11, 6, 15, tzinfo=TZ), "23:00-07:30")
-    assert not in_quiet_hours(datetime(2026, 5, 11, 14, 0, tzinfo=TZ), "23:00-07:30")
-    assert not in_quiet_hours(NOW, "")
-    assert valid_quiet_hours("") and valid_quiet_hours("22:00-06:00")
-    assert not valid_quiet_hours("late") and not valid_quiet_hours("25:00-07:00")
 
 
 def test_schedules():

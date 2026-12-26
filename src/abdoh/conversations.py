@@ -61,6 +61,15 @@ def keeping(cfg) -> bool:
     return bool(cfg.memory and cfg.keep_conversations)
 
 
+def _around(text: str, words: list[str], long: int = 160) -> str:
+    """The part of `text` with the first of `words`, on one line."""
+    line = " ".join(text.split())
+    at = min((i for w in words if (i := line.lower().find(w)) >= 0), default=0)
+    start = 0 if at < long // 2 else line.rfind(" ", 0, at - 30) + 1
+    part = line[start : start + long]
+    return ("…" if start else "") + part + ("…" if start + long < len(line) else "")
+
+
 @dataclass
 class Exchange:
     """One request and its answer."""
@@ -249,6 +258,21 @@ class Conversations:
             said[day] = f"{before}\n{e.you}\n{e.abdoh}\n{e.board}"
         found = [d for d, t in said.items() if all(w in t.lower() for w in wanted)]
         return sorted(found, reverse=True) if wanted else []
+
+    def lines(self, text: str, day: date, most: int = 3) -> list[dict]:
+        """What was said that day with every word of `text`: {"at": which exchange, "time",
+        "who", "text": the part around it}. Several words may be apart: then those with one."""
+        wanted = text.lower().split()
+        said = [(i, e, who, words) for i, e in enumerate(self.day(day))
+                for who, words in (("You", e.you), ("Abdoh", e.abdoh)) if words]  # fmt: skip
+        for fits in (all, any):
+            found = [one for one in said if fits(w in one[3].lower() for w in wanted)]
+            if found and wanted:
+                return [
+                    {"at": i, "time": f"{e.at:%H:%M}", "who": who, "text": _around(words, wanted)}
+                    for i, e, who, words in found[:most]
+                ]
+        return []
 
     # ----- the summaries of finished days -----
 

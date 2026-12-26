@@ -11,6 +11,7 @@ from abdoh.day_chat import HISTORY
 from abdoh.events import Bus
 from abdoh.ui.api import AppApi, UiState
 from abdoh.ui.app import INDEX, WEB_DIR, WebWindow, webview2_available, windows_dark_mode
+from abdoh.ui.quick import QuickBox
 
 JS_FILES = sorted(WEB_DIR.glob("*.js"))
 
@@ -414,7 +415,19 @@ def window_without_gui(bus):
     win.bus, win.tray, win.state = bus, FakeTray(), UiState()
     win.window = FakeWebviewWindow()
     win._quitting = threading.Event()
+    win.quick = QuickBox(bus, None)  # never asked for
     return win
+
+
+def test_ctrl_k_gets_everything_in_one_call(app_dir):
+    bus = Bus()
+    api = AppApi(bus, UiState(), load_config(app_dir))
+    got = api.everything()
+    assert {c["name"] for c in got["commands"]} and got["role"] == "" and not got["mode"]
+    assert all(set(s) == {"label", "section", "help", "page"} for s in got["settings"])
+    assert [s["label"] for s in got["settings"]].count("Quiet hours") == 1
+    api.run_command("Work")
+    assert bus.next_request(0) == ("command", "Work")
 
 
 def test_route_sends_events_to_tray_window_and_page(bus):

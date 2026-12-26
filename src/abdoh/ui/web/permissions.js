@@ -141,11 +141,13 @@
       ]),
       named("connectors", connectorsCard()),
       named("instructions", instructionsCard()));
-    pageTools("permissions");
+    const parts = () => $$("#perm-content > [data-part]");
+    listSearch("permissions", "Search the permissions", () => parts().flatMap((p) => { const rows = $$(".row", p); return rows.length ? rows : [p]; }),
+      { groups: () => parts().filter((p) => p.querySelector(".row")), place: (box) => $("#perm-content > .page-head").after(box) });
   }
 
   customizable("permissions", {  // moved only: hiding one could hide something that's allowed
-    title: "Your permission cards", draw: render,
+    title: "Your permission cards", draw: render, searching: () => !!Find.typed("permissions"),
     parts: () => $$("#perm-content > [data-part]").length ? PARTS.map((name) => ({ name, label: $(`#perm-content > [data-part="${name}"] h2`).textContent })) : [],
   });
 

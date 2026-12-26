@@ -55,6 +55,7 @@ class Tray:
             "Abdoh",
             menu(
                 item("Show window", lambda: bus.emit("show"), default=True),
+                item("Type to Abdoh", lambda: bus.emit("quick")),
                 item(lambda i: "Resume listening" if self.paused else "Pause listening",
                      self.toggle_pause),
                 item("Stop speaking", lambda: bus.request("stop_speaking")),

@@ -1442,115 +1442,20 @@
     return scope === "preview" ? ($("#cx-pane-preview .cx-pv-group.focused .cx-prev-body") || $("#cx-pane-preview .cx-prev-body")) : $("#cx-thread");
   }
 
-  function placeFind() {
-    const f = C.find;
-    if (!f) return;
-    const host = f.scope === "preview" ? $("#cx-pane-preview") : $("#cx-scroll");
-    if (!host) { closeFind(); return; }
-    const r = host.getBoundingClientRect();
-    f.bar.style.top = `${Math.max(8, r.top + 8)}px`;
-    f.bar.style.right = `${Math.max(8, window.innerWidth - r.right + 18)}px`;
-  }
-
   function openFind(scope) {
     if (scope === "preview" && !findRoot("preview")) scope = "chat";
-    const picked = (window.getSelection && String(window.getSelection())) || "";
-    const query = picked && !picked.includes("\n") && picked.length < 80 ? picked : (C.find ? C.find.query : C.lastFind || "");
+    const query = C.find ? C.find.query() : C.lastFind || "";
     closeFind(false);
-    const input = el("input", { class: "cx-find-input", type: "text", value: query, spellcheck: "false",
-      placeholder: scope === "preview" ? "Find in this file" : "Find in this chat", "aria-label": scope === "preview" ? "Find in this file" : "Find in this chat" });
-    const count = el("small", { class: "cx-find-count", "aria-live": "polite" });
-    const bar = el("div", { class: "cx-findbar", id: "cx-find", role: "search" }, icon("search", "small"), input, count,
-      el("button", { class: "cx-icon-btn", type: "button", title: "Previous (Shift+Enter)", onclick: () => findStep(-1) }, el("span", { class: "cx-find-up" }, icon("down", "small"))),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Next (Enter)", onclick: () => findStep(1) }, icon("down", "small")),
-      el("button", { class: "cx-icon-btn", type: "button", title: "Close (Esc)", onclick: () => closeFind() }, icon("x", "small")));
-    input.addEventListener("input", () => { C.find.query = input.value; C.find.at = 0; findRun(true); });
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); findStep(e.shiftKey ? -1 : 1); }
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeFind(); }
-    });
-    C.find = { scope, query, at: 0, ranges: [], bar, input, count };
-    document.body.append(bar);
-    placeFind();
-    input.focus();
-    input.select();
-    findRun(true);
+    C.find = Find.bar({ label: scope === "preview" ? "Find in this file" : "Find in this chat", query, skip: ".cx-msg-hidden, button.cx-icon-btn",
+      root: () => findRoot(scope), host: () => $(scope === "preview" ? "#cx-pane-preview" : "#cx-scroll"),
+      closed: (back, words) => { C.lastFind = words; C.find = null; if (back && scope === "chat") focusComposer(); } });
+    if (C.find) C.find.scope = scope;
   }
 
-  function closeFind(back = true) {
-    const f = C.find;
-    if (!f) return;
-    C.lastFind = f.query;
-    if (CAN_FIND) { CSS.highlights.delete("cx-find"); CSS.highlights.delete("cx-find-now"); }
-    f.bar.remove();
-    C.find = null;
-    if (back && f.scope === "chat") focusComposer();
-  }
-
-  /* Every match of the words in what shows (case doesn't matter; a match may cross the parts
-     a highlighted line is made of). */
-  function findRun(go = false) {
-    const f = C.find;
-    if (!f) return;
-    const root = findRoot(f.scope);
-    const words = f.query.trim().toLowerCase();
-    f.ranges = [];
-    if (root && words) {
-      const nodes = [];
-      const starts = [];
-      let text = "";
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => {
-        const host = n.parentElement;
-        if (!host || host.closest("[hidden], .cx-msg-hidden, script, style, button.cx-icon-btn")) return NodeFilter.FILTER_REJECT;
-        return host.getClientRects().length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-      } });
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        nodes.push(n); starts.push(text.length); text += n.nodeValue.toLowerCase();
-      }
-      const where = (at) => {  // the text node an index of `text` falls in
-        let lo = 0, hi = nodes.length - 1;
-        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= at) lo = mid; else hi = mid - 1; }
-        return lo;
-      };
-      for (let i = text.indexOf(words); i >= 0 && f.ranges.length < 5000; i = text.indexOf(words, i + words.length)) {
-        const a = where(i), b = where(i + words.length - 1);
-        const range = new Range();
-        range.setStart(nodes[a], i - starts[a]);
-        range.setEnd(nodes[b], i + words.length - starts[b]);
-        f.ranges.push(range);
-      }
-    }
-    if (f.at >= f.ranges.length) f.at = Math.max(0, f.ranges.length - 1);
-    paintFind(go);
-  }
-
-  function paintFind(go) {
-    const f = C.find;
-    if (!f) return;
-    const now = f.ranges[f.at];
-    if (CAN_FIND) {
-      CSS.highlights.set("cx-find", new Highlight(...f.ranges));
-      if (now) CSS.highlights.set("cx-find-now", new Highlight(now)); else CSS.highlights.delete("cx-find-now");
-    }
-    f.count.textContent = !f.query.trim() ? "" : f.ranges.length ? `${f.at + 1} of ${f.ranges.length}` : "No results";
-    f.bar.classList.toggle("none", Boolean(f.query.trim()) && !f.ranges.length);
-    if (go && now) {
-      const host = now.startContainer.parentElement;
-      if (host) host.scrollIntoView({ block: "center" });
-    }
-  }
-
-  function findStep(by) {
-    const f = C.find;
-    if (!f || !f.ranges.length) return;
-    f.at = (f.at + by + f.ranges.length) % f.ranges.length;
-    paintFind(true);
-  }
-
+  const closeFind = (back = true) => { if (C.find) C.find.close(back); };
+  const findStep = (by) => { if (C.find) C.find.step(by); };
   /* The chat or the file changed under it: the matches again, at the same place. */
-  function findAgain(scope) {
-    if (C.find && C.find.scope === scope && C.find.query.trim()) findRun(false);
-  }
+  const findAgain = (scope) => { if (C.find && C.find.scope === scope) C.find.again(); };
 
   /* ---------- the page ---------- */
 
@@ -2661,7 +2566,7 @@
     box.addEventListener("keydown", (e) => {
       if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
-      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && recallKey(e)) return;
+      if (recall.key(e)) return;
       if (!C.dictating && C.reply.key(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && wordsComing()) {
         e.preventDefault();
@@ -3200,61 +3105,23 @@
     return [...chats, ...commands, ...projects, ...settings];
   }
 
+  const PAL_ICONS = { chat: "bubble", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" };
+
   function openPalette() {
-    if ($(".cx-palette")) { $(".cx-palette input").focus(); return; }
     closeMenu();
-    const box = el("input", { class: "cx-palette-box", type: "search", placeholder: "Search chats, files, commands, settings…", "aria-label": "Search everything",
-      spellcheck: "false", autocomplete: "off" });
-    const list = el("div", { class: "cx-palette-list", role: "listbox" });
-    const back = el("div", { class: "cx-palette-back", onmousedown: (e) => { if (e.target === back) shut(); } },
-      el("div", { class: "cx-palette", role: "dialog", "aria-label": "Search everything" }, el("div", { class: "cx-palette-head" }, icon("search"), box), list,
-        el("div", { class: "cx-palette-foot" }, el("span", {}, "↑↓ to choose"), el("span", {}, "Enter to open"), el("span", {}, "Esc to close"))));
-    const before = document.activeElement;
-    const shut = () => { back.remove(); if (before && before.isConnected && before.focus) before.focus(); };
-    const base = palEntries();
-    let runs = [], files = [], shown = [], at = 0;
-    const draw = () => {
-      const q = box.value.trim().toLowerCase();
-      const all = [...base, ...runs, ...(q ? files : [])];
-      shown = all.map((e) => ({ e, s: Math.max(Find.score(e.title, q), e.also ? Math.min(30, Find.score(e.also, q)) : 0) }))
-        .filter((x) => x.s > 0)
-        .sort((a, b) => b.s - a.s || PAL_ORDER.indexOf(a.e.kind) - PAL_ORDER.indexOf(b.e.kind) || (b.e.when || 0) - (a.e.when || 0))
-        .slice(0, q ? 40 : 14).map((x) => x.e);
-      at = Math.min(at, Math.max(0, shown.length - 1));
-      list.replaceChildren(...shown.map((e, i) => el("button", { class: `cx-palette-row${i === at ? " on" : ""}`, type: "button", role: "option", "aria-selected": i === at ? "true" : "false",
-        onmousemove: () => { if (at !== i) { at = i; mark(); } }, onclick: () => go(i) },
-        icon({ chat: "bubble", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" }[e.kind] || "dots", "small"),
-        el("span", { class: "cx-palette-text" }, el("b", {}, e.title), e.line ? el("small", {}, e.line) : null),
-        el("span", { class: "cx-palette-kind" }, PAL_KINDS[e.kind]))),
-      shown.length ? "" : el("p", { class: "cx-palette-empty" }, "Nothing found."));
-    };
-    const mark = () => list.querySelectorAll(".cx-palette-row").forEach((n, i) => {
-      n.classList.toggle("on", i === at); n.setAttribute("aria-selected", i === at ? "true" : "false");
-      if (i === at) n.scrollIntoView({ block: "nearest" });
-    });
-    const go = (i) => { const e = shown[i]; if (!e) return; back.remove(); e.run(); };
-    box.addEventListener("input", () => { at = 0; draw(); });
-    box.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowDown") { e.preventDefault(); at = Math.min(shown.length - 1, at + 1); mark(); }
-      else if (e.key === "ArrowUp") { e.preventDefault(); at = Math.max(0, at - 1); mark(); }
-      else if (e.key === "Enter") { e.preventDefault(); go(at); }
-      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); }
-    });
-    document.body.append(back);
-    draw();
-    box.focus();
-    if (C.chat) {  // the open project's files and Run scripts, as they come
-      loadPaths().then((p) => {
-        if (!p || !back.isConnected) return;
-        files = p.entries.filter((x) => x.kind === "file").map((x) => ({ kind: "file", title: x.path.split("/").pop(), line: x.path, also: x.path, run: () => openFilePreview(x.path, 1) }));
-        draw();
-      });
-      call("codoh_runs", C.chatId).then((r) => {
-        if (!r || !r.ok || !back.isConnected) return;
-        runs = [...r.found, ...r.own].map((x) => ({ kind: "run", title: `Run ${x.name}`, line: x.command, run: () => (x.running ? showRun(x.term_id) : startRun(x)) }));
-        draw();
-      });
-    }
+    need("palette.js").then(() => Palette.open({
+      placeholder: "Search chats, files, commands, settings…", kinds: PAL_KINDS, order: PAL_ORDER, entries: palEntries(),
+      icon: (kind) => icon(PAL_ICONS[kind] || "dots", "small"),
+      later: (add) => {  // the open project's files and Run scripts, as they come
+        if (!C.chat) return;
+        loadPaths().then((p) => {
+          if (p) add(p.entries.filter((x) => x.kind === "file").map((x) => ({ kind: "file", title: x.path.split("/").pop(), line: x.path, also: x.path, typed: true, run: () => openFilePreview(x.path, 1) })));
+        });
+        call("codoh_runs", C.chatId).then((r) => {
+          if (r && r.ok) add([...r.found, ...r.own].map((x) => ({ kind: "run", title: `Run ${x.name}`, line: x.command, run: () => (x.running ? showRun(x.term_id) : startRun(x)) })));
+        });
+      },
+    }));
   }
 
   /* ---------- Run buttons (story 311) ---------- */
@@ -6585,7 +6452,7 @@
       sendTyped(C.running ? C.route : "");
     }
     keepDraft();  // it waits for this chat (story 313)
-    C.recall = null;
+    recall.stop();
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
@@ -6641,37 +6508,13 @@
     if (!C.draftTimer) C.draftTimer = setTimeout(keepDraft, 400);
   }
 
-  /* This chat's earlier messages, newest first (the same one twice in a row once). */
-  function earlierPrompts() {
-    const said = [...C.items.values()].filter((i) => i.kind === "user" && !i.answer_to && i.state !== "queued" && String(i.text || "").trim())
-      .map((i) => i.text).reverse();
-    return said.filter((text, n) => n === 0 || text !== said[n - 1]);
-  }
-
-  /* ↑ in an empty box: the message before; ↓: the one after, then the empty box again. While
-     a recalled message is in the box as it was, ↑↓ go on through them; typing ends it. */
-  function recallKey(e) {
-    const r = C.recall;
-    const recalling = r && r.chatId === C.chatId && typedMessage() === r.text;
-    if (e.key === "ArrowUp") {
-      if (!recalling && typedMessage() !== "") return false;  // the caret moves, as in any box
-      const list = recalling ? r.list : earlierPrompts();
-      const at = recalling ? r.at + 1 : 0;
-      e.preventDefault();
-      if (at < list.length) showRecalled(list, at);
-      return true;
-    }
-    if (!recalling) return false;
-    e.preventDefault();
-    if (r.at === 0) { C.recall = null; C.reply.clear(); }
-    else showRecalled(r.list, r.at - 1);
-    return true;
-  }
-
-  function showRecalled(list, at) {
-    C.reply.set(list[at], true);  // a recalled "@file" or "/command" doesn't open its list
-    C.recall = { chatId: C.chatId, list, at, text: typedMessage() };
-  }
+  /* This chat's earlier messages with ↑. */
+  const recall = RP.recall({
+    list: () => [...C.items.values()].filter((i) => i.kind === "user" && !i.answer_to && i.state !== "queued" && String(i.text || "").trim())
+      .map((i) => i.text).reverse(),
+    typed: () => typedMessage(),
+    show: (text) => { if (text) C.reply.set(text, true); else C.reply.clear(); },  // a recalled "@file" or "/command" doesn't open its list
+  });
 
   async function folderGit(folder) {
     const info = await call("codoh_folder", folder);
@@ -7329,7 +7172,6 @@
   document.addEventListener("mousedown", (e) => {
     if (C.visible) C.area = e.target.closest && e.target.closest("#cx-pane-preview") ? "preview" : e.target.closest && e.target.closest("#cx-find") ? C.area : "chat";
   }, true);
-  window.addEventListener("resize", placeFind);
   const noDialog = () => !document.querySelector(".modal");
   const inChat = () => C.visible && Boolean(C.chat);
   const inPreview = () => inChat() && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && Boolean(C.pv);

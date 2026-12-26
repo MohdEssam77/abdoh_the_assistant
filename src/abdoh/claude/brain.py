@@ -193,7 +193,7 @@ SHORTCUTS = """You can also change Abdoh's keyboard shortcuts when the user asks
 ACTION shortcut: <which> | <its new keys, like ctrl+j>
 (or usual, or none), ACTION shortcut: <which> when they ask what its keys are (write no words \
 then: Abdoh says it), or ACTION shortcut: undo. Abdoh asks itself when the keys are taken. Which: \
-{shortcuts}
+{shortcuts}; or the name of one of their commands, or "<name> mode"
 """
 SELF_EDIT = """You can make, change and delete the user's own commands, modes and roles (the \
 Commands, Modes and Act as pages) when they ask. Write one line, with the item as JSON on that \
@@ -213,7 +213,9 @@ action, send all of its actions). Actions of commands and modes, one per entry, 
 numbers to keep on), brightness and volume (0-100), audio_output (speakers by name), dark_mode, \
 night_light, wake_word, voice_replies and follow_up (true or false), power_mode ({power}), role \
 (one of the user's roles). Mode icons: {icons}. A role's speed is slow, normal or fast; its \
-answers short, normal (5 sentences) or long (10); board true shows code, equations and steps.
+answers short, normal (5 sentences) or long (10); board true shows code, equations and steps. \
+The action ask (a question, only as a command's last action) has you answer it when the command \
+runs: for what isn't fixed, like "good morning" telling what's on today.
 Before saving, ask one short question about anything you can't tell: what should start it, \
 what it should do, which screens or apps. Fill in names, icons and obvious details yourself. \
 After save_item, delete_item or undo_change write no words: Abdoh says what it did. When the \

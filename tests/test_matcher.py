@@ -98,3 +98,15 @@ def test_slot_triggers_are_not_fuzzy_matched():
 
     yt = Command("yt", ["search youtube for {query}"], [])
     assert match("search youtube for", [yt], 50) is None
+
+
+def test_pasted_lines_stay_as_they_are():
+    from abdoh.commands.matcher import remove_wake_words
+
+    w = ["hey abdoh", "abdoh"]
+    code = "def hi():\n    print( 'Abdoh' , 1 )\n\n\nhi()"
+    assert remove_wake_words(code, w) == code
+    assert remove_wake_words(f"Hey Abdoh, what's this?\n{code}", w) == f"what's this?\n{code}"
+    assert remove_wake_words(f"Abdoh:\n{code}", w) == code
+    twenty = "\n".join(f"line {n} ." for n in range(20))
+    assert remove_wake_words(twenty, w) == twenty

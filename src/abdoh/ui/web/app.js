@@ -46,6 +46,8 @@ const PATHS = {
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+  again: '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   play: '<path d="M7 5v14l11-7z"/>',
@@ -282,8 +284,45 @@ const ACTIONS = {
   mode: { label: "Switch mode", placeholder: "Movie   (or: normal)" },
   role: { label: "Act as", placeholder: "German teacher   (or: off)" },
   type: { label: "Type some text", placeholder: "Best regards, Sam" },
+  ask: { label: "Ask Abdoh", placeholder: "What's on my calendar today?", last: true },
   run: { label: "Run a program", placeholder: "notepad.exe" },
 };
+
+/* "Say it in your words, and Abdoh fills the editor in" (story 359): on top of the editors for
+   commands and modes. `now()` is the form as it is, `fill(form, said)` puts the draft in it.
+   Nothing is saved before you press Save. */
+function describeBox({ kind, placeholder, now, fill, said = "", left = [], fresh = false }) {
+  const text = el("textarea", { class: "input", rows: 2, maxlength: 1500, placeholder, "aria-label": "Describe it in your words" });
+  text.value = said;
+  const note = el("small", { class: "describe-note", role: "status" });
+  const button = el("button", { class: "btn small", type: "button" });
+  let turn = 0;  // Cancel, or a newer try: an answer that comes later isn't used
+  const look = (busy) => {
+    button.replaceChildren(el("span", { html: svg(busy ? "x" : "sparkles") }), busy ? "Cancel" : "Fill in");
+    button.disabled = !busy && !text.value.trim();
+    text.readOnly = busy;
+  };
+  const tell = (words, bad = false) => { note.textContent = words; note.classList.toggle("bad", bad); };
+  if (left.length) tell(`Left out: ${left.join("; ")}`, true);
+  else if (said && !fresh) tell("Filled in. Look it over, then Save.");
+  async function go() {
+    if (button.textContent === "Cancel") { turn += 1; look(false); tell(""); return; }
+    if (!text.value.trim()) return;
+    const mine = turn += 1;
+    look(true);
+    tell("Abdoh is writing it…");
+    const got = await call("describe", kind, text.value, now());
+    if (mine !== turn || !text.isConnected) return;
+    look(false);
+    if (!got || !got.ok) { tell((got && got.error) || "That didn't work. Try again.", true); return; }
+    fill(got.form, text.value, got.left || []);
+  }
+  button.addEventListener("click", go);
+  text.addEventListener("input", () => look(false));
+  text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (button.textContent !== "Cancel") go(); } });
+  look(false);
+  return el("div", { class: "describe" }, el("div", { class: "describe-line" }, text, button), note);
+}
 
 /* Rows of actions ("what Abdoh does"), for commands and modes. A mode may have none. */
 function actionRows(actions, canBeEmpty = false) {
@@ -293,7 +332,7 @@ function actionRows(actions, canBeEmpty = false) {
   const draw = () => {
     box.replaceChildren(...rows.map((row, i) => {
       const type = el("select", { class: "input", "aria-label": "What Abdoh does" },
-        Object.entries(ACTIONS).map(([value, spec]) => el("option", { value, selected: value === row.type }, spec.label)));
+        Object.entries(ACTIONS).filter(([value]) => value !== "ask" || !canBeEmpty).map(([value, spec]) => el("option", { value, selected: value === row.type }, spec.label)));
       type.addEventListener("change", () => {
         row.type = type.value;
         const options = (ACTIONS[row.type] || {}).options;
@@ -805,6 +844,7 @@ function showPage(name) {
   const previous = App.pages[App.current];
   if (App.current !== name && previous && previous.hide) previous.hide();
   App.current = name;
+  if (HomeFind.bar) HomeFind.bar.close(false);
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${name}`));
   $$(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
   store("abdoh.page", name);
@@ -1015,16 +1055,20 @@ function addHistory(line) {
   const text = match ? match[2] : line;
   if (!text.trim()) return;
   $("#chat-empty").hidden = true;
-  // "... [sent IMG_5632.png]": files the phone sent, on this computer now: open them from here
-  const sent = phone ? /^([\s\S]*?)\s*\[sent (.+)\]$/.exec(text) : null;
+  // "... [sent IMG_5632.png]": files the phone sent, on this computer now, or the ones you gave
+  // in the message box: open them from here
+  const sent = who === "you" ? /^([\s\S]*?)\s*\[sent (.+)\]$/.exec(text) : null;
+  if (who === "you" && !phone) Box.heard(sent ? sent[1] : text);
+  const open = (name, folder) => (phone ? phoneFile(folder ? "show_phone_file" : "open_phone_file", name) : phoneFile("open_sent", name, folder));
   const bubble = el("div", { class: "bubble" }, sent ? sent[1] : text);
   if (sent) {
     bubble.append(el("div", { class: "sent-files" }, sent[2].split(", ").map((name) => el("span", { class: "sent-file" },
-      el("button", { class: "sent-open", type: "button", title: "Open it", onclick: () => phoneFile("open_phone_file", name) }, `📎 ${name}`),
-      el("button", { class: "sent-folder", type: "button", onclick: () => phoneFile("show_phone_file", name) }, "Show in folder")))));
+      el("button", { class: "sent-open", type: "button", title: "Open it", onclick: () => open(name, false) }, `📎 ${name}`),
+      el("button", { class: "sent-folder", type: "button", onclick: () => open(name, true) }, "Show in folder")))));
   }
   if (phone) bubble.prepend(el("span", { class: "from-phone", title: "Asked from your phone" }, "Phone"));
   const message = el("div", { class: `msg ${who}` }, who === "abdoh" ? avatar() : null, bubble);
+  if (who !== "note") MessageBar.on(message, sent ? sent[1] : text, !!sent);
   const inner = $("#chat-inner");
   const typing = $("#typing");
   inner.insertBefore(message, typing || null);
@@ -1043,6 +1087,9 @@ function replaceHistory(line) {
     const bubble = last.querySelector(".bubble");
     if (bubble) {
       bubble.textContent = match[1];
+      MessageBar.on(last, match[1]);
+      Box.said.pop();
+      Box.heard(match[1]);
       scrollChat();
       return;
     }
@@ -1082,7 +1129,8 @@ function showSetting(section, label) {
     return text || h2.textContent.trim();
   };
   const card = cards.find((c) => titleOf(c) === section);
-  const row = card && [...card.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === label);
+  const named = (box) => label && [...box.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === label);
+  const row = (card && named(card)) || named($(".page.active"));
   if (row || card) goTo(row || card);
 }
 
@@ -1095,9 +1143,9 @@ function goTo(target) {
   setTimeout(() => target.classList.remove("lit"), 2600);
 }
 
-/* A file the phone sent: open it, or show it in its folder. */
-async function phoneFile(how, name) {
-  const result = await call(how, name);
+/* A file sent with a message: open it, or show it in its folder. */
+async function phoneFile(how, ...what) {
+  const result = await call(how, ...what);
   if (result && !result.ok) toast(result.error, true);
 }
 
@@ -1185,6 +1233,100 @@ for (const [id, what] of [["up", "up"], ["snooze", "snooze"]]) {
   $(`#wake-call-${id}`).addEventListener("click", () => { $("#wake-call").hidden = true; call("wakeup", what); });
 }
 
+/* Buttons on a message (story 357): one bar for the whole conversation, that goes to the message
+   under the mouse or with the keyboard focus (Tab reaches the last one, ↑ and ↓ the others). */
+const MessageBar = {
+  bar: null,
+  at: null,
+
+  on(message, text, files = false) {
+    message.said = text;
+    message.withFiles = files;
+    $$(".msg[tabindex='0']", $("#chat-inner")).forEach((m) => { m.tabIndex = -1; });
+    message.tabIndex = 0;
+    if (this.at === message) this.at = null;
+  },
+
+  choices(message) {
+    const text = message.said;
+    if (message.classList.contains("abdoh")) return [
+      ["copy", "Copy", () => this.copy(text)],
+      ["volume", "Say it again", async () => { if (await call("say_again", text) === false) toast("Abdoh is busy. Try again in a moment.", true); }],
+    ];
+    return [
+      ["copy", "Copy", () => this.copy(text)],
+      message.withFiles ? null : ["again", "Ask again", () => sendText(text)],  // its files may be gone
+      ["pencil", "Edit: put it in the message box", () => { const typed = Box.typed().trim(); Box.put(typed ? `${typed}\n${text}` : text); $("#prompt").focus(); }],
+      ["bolt", "Make this a command", () => { showPage("commands"); App.pages.commands.make(text); }],
+    ].filter(Boolean);
+  },
+
+  async copy(text) {
+    try { await navigator.clipboard.writeText(text); toast("Copied."); } catch (e) { toast("It couldn't be copied.", true); }
+  },
+
+  show(message) {
+    if (!message || message.said === undefined || message === this.at) return;
+    this.at = message;
+    this.bar = this.bar || el("div", { class: "msg-bar", role: "toolbar", "aria-label": "This message" });
+    this.bar.replaceChildren(...this.choices(message).map(([icon, title, run]) => el("button", { class: "icon-btn", type: "button", tabindex: -1, title, "aria-label": title, html: svg(icon), onclick: run })));
+    message.append(this.bar);
+  },
+
+  hide() {
+    if (this.bar) this.bar.remove();
+    this.at = null;
+  },
+
+  keys(e) {
+    const message = e.target.closest(".msg");
+    if (!message || e.ctrlKey || e.altKey || e.metaKey) return;
+    const across = { ArrowLeft: -1, ArrowRight: 1 }[e.key], along = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (across && this.at === message) {
+      const buttons = [...this.bar.children], now = buttons.indexOf(document.activeElement);
+      buttons[now < 0 ? (across > 0 ? 0 : buttons.length - 1) : (now + across + buttons.length) % buttons.length].focus();
+    } else if (along) {
+      const all = $$(".msg", $("#chat-inner")).filter((m) => m.said !== undefined);
+      const next = all[all.indexOf(message) + along];
+      if (!next) return;
+      message.tabIndex = -1;
+      next.tabIndex = 0;
+      next.focus();
+    } else if (e.key === "Escape") $("#prompt").focus();
+    else return;
+    e.preventDefault();
+  },
+
+  bind() {
+    const list = $("#chat-inner");
+    list.addEventListener("mouseover", (e) => this.show(e.target.closest(".msg")));
+    list.addEventListener("mouseleave", () => { if (!list.contains(document.activeElement)) this.hide(); });
+    list.addEventListener("focusin", (e) => this.show(e.target.closest(".msg")));
+    list.addEventListener("focusout", (e) => { if (!list.contains(e.relatedTarget) && !list.matches(":hover")) this.hide(); });
+    list.addEventListener("keydown", (e) => this.keys(e));
+  },
+};
+MessageBar.bind();
+
+/* A search over a page's long list (story 361): it only shows from 8 rows on. */
+function listSearch(page, label, rows, more = {}) {
+  Find.box(page, { label, rows, drawn: () => pageTools(page),
+    place: (box) => { const bar = $(`#page-${page} .toolbar`); bar.insertBefore(box, bar.querySelector(".spacer")); }, ...more });
+}
+
+/* Ctrl+F on Home: today's conversation. */
+const HomeFind = {
+  bar: null, last: "",
+  open() {
+    this.bar = Find.bar({ label: "Search today's conversation", query: this.bar ? this.bar.query() : this.last, skip: ".msg-bar, .avatar, .empty",
+      root: () => $("#chat-inner"), host: () => $("#chat"),
+      closed: (back, words) => { this.bar = null; this.last = words; if (back) $("#prompt").focus(); } });
+  },
+  again() { if (this.bar) this.bar.again(); },
+};
+Keys.add({ id: "home.find", group: "Abdoh", label: "Search today's conversation", keys: "ctrl+f",
+  when: () => App.current === "home" && !$(".modal-back"), run: () => HomeFind.open() });
+
 /* A new day: the conversation starts empty (only today's is kept). */
 function clearHistory() {
   $$(".msg:not(#typing)", $("#chat-inner")).forEach((message) => message.remove());
@@ -1206,7 +1348,7 @@ function showTyping(on) {
 
 function scrollChat() {
   const chat = $("#chat");
-  requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
+  requestAnimationFrame(() => { if (HomeFind.bar) HomeFind.again(); else chat.scrollTop = chat.scrollHeight; });
 }
 
 function renderHowToTalk() {
@@ -1556,6 +1698,36 @@ function shortcutsChanged(view) {
   if (typeof Shortcuts !== "undefined") Shortcuts.redraw();
 }
 
+/* The keys of one of your commands or modes (story 360): shown on its card, and a field for its
+   editor. New ones count from Save on: `keep(name)`. */
+const keysOf = (kind, name) => ((Keys.everywhere().find((s) => s.id === `${kind}:${name}`) || {}).keys || [])[0] || "";
+function keysChip(kind, name) {
+  const keys = keysOf(kind, name);
+  return keys ? el("span", { class: "keys", title: "Works in every app" }, Keys.parts(keys).map((k) => el("kbd", {}, k))) : null;
+}
+function keysField(kind, name, waiting) {
+  const had = name ? keysOf(kind, name) : "";
+  let now = waiting === undefined ? had : waiting;
+  const box = el("div");
+  need("shortcuts.js").then(() => box.append(Shortcuts.field({
+    label: name || "this", keys: () => [now].filter(Boolean),
+    set: async (keys, sure) => {
+      const got = keys ? await call("shortcut_set", `${kind}:${name || ""}`, keys, sure, true) : { ok: true };
+      if (got && got.ok) now = keys || "";
+      return got;
+    },
+  })));
+  return {
+    box, now: () => now,
+    keep: async (saved) => {
+      if (now === had) return;
+      const got = await call("shortcut_set", `${kind}:${saved}`, now, true);
+      if (got && got.ok) shortcutsChanged(got);
+      else if (got) toast(`Saved, but without the keys: ${got.error}`, true);
+    },
+  };
+}
+
 /* While the phone uses this computer's mouse and keyboard: a banner with Stop, so someone at
    the computer knows. */
 function setRemote(value) {
@@ -1604,29 +1776,161 @@ document.addEventListener("visibilitychange", () => {  // opened: what came mean
 
 /* ---------- what you do ---------- */
 
-async function sendText(text) {
+async function sendText(text, files = []) {
   text = text.trim();
-  if (!text) return;
-  await call("send", text);
+  if (!text) return true;
+  return files.length ? call("send", text, files.map((f) => f.path)) : call("send", text);
 }
+
+/* The message box (story 353): what you typed and didn't send is there again after a restart,
+   and ↑ in the empty box brings back what you asked before. Files go with it: chosen with the
+   clip, dropped anywhere in the window, or pasted. */
+const Box = {
+  MOST: 10,
+  BYTES: 25 * 1024 * 1024,  // of a dropped or pasted file; the clip takes any
+  files: [],  // [{path, name, size, kind, picture?}]
+  drafts: CodohReplies.drafts("abdoh.draft", 1),
+  said: [],  // what you asked, the oldest first: typed or said, here
+  timer: 0,
+
+  typed: () => $("#prompt").value,
+
+  put(text) {
+    const box = $("#prompt");
+    box.value = text;
+    box.setSelectionRange(text.length, text.length);
+    this.changed();
+  },
+
+  changed() {
+    $("#send").disabled = !this.typed().trim();
+    if (!this.timer) this.timer = setTimeout(() => this.keep(), 400);
+  },
+
+  keep() {
+    clearTimeout(this.timer);
+    this.timer = 0;
+    this.drafts.keep("home", this.typed(), this.files);
+  },
+
+  /* ----- files ----- */
+
+  add(files) {
+    const fresh = (files || []).filter((f) => !this.files.some((had) => had.path === f.path));
+    if (this.files.length + fresh.length > this.MOST) toast(`At most ${this.MOST} files with one message.`, true);
+    this.files = [...this.files, ...fresh].slice(0, this.MOST);
+    this.drawFiles();
+    this.changed();
+  },
+
+  drawFiles() {
+    const row = $("#prompt-files");
+    row.hidden = !this.files.length;
+    row.replaceChildren(...this.files.map((file) => el("div", { class: "box-file", title: file.name },
+      file.picture ? el("img", { src: file.picture, alt: "" }) : null,
+      el("span", {}, file.name), el("small", {}, fileSize(file.size)),
+      el("button", { type: "button", "aria-label": `Leave out ${file.name}`, onclick: () => {
+        this.files = this.files.filter((f) => f !== file);
+        this.drawFiles();
+        this.changed();
+        $("#prompt").focus();
+      } }, "×"))));
+    $("#prompt").placeholder = !this.files.length ? "Type a request…"
+      : `What should Abdoh do with ${this.files.length > 1 ? "them" : "it"}?`;
+  },
+
+  took(result) {
+    if (!result) return;
+    this.add(result.files);
+    if (result.error) toast(result.error, true);
+  },
+
+  async pick() {
+    this.took(await call("attach_pick"));
+    $("#prompt").focus();
+  },
+
+  /* Files that came into the page have no path: Abdoh keeps a copy (abdoh/attach.py). */
+  async take(list) {
+    for (const file of [...list].slice(0, this.MOST + 1 - this.files.length)) {
+      if (file.size > this.BYTES) { toast(`“${file.name}” is too big to drop or paste (25 MB at most). Use the clip for this one.`, true); continue; }
+      const data = await new Promise((done) => {
+        const reader = new FileReader();
+        reader.onload = () => done(reader.result);
+        reader.onerror = () => done("");  // a folder, or gone
+        reader.readAsDataURL(file);
+      });
+      if (data) this.took(await call("attach_data", file.name || "pasted", data));
+      else toast(`“${file.name}” couldn't be read. A folder can't be dropped: choose the files in it.`, true);
+    }
+    $("#prompt").focus();
+  },
+
+  async send() {
+    const text = this.typed(), files = this.files;
+    if (!text.trim()) return;
+    $("#prompt").value = "";
+    this.files = [];
+    if (files.length) this.drawFiles();
+    this.changed();
+    this.keep();
+    $("#prompt").focus();
+    const sent = await sendText(text, files);
+    if (!sent || sent.ok === false) {  // a file is gone, or Abdoh is: nothing is lost
+      this.put(this.typed() ? `${text}\n${this.typed()}` : text);
+      this.add(files);
+      if (sent && sent.error) toast(sent.error, true);
+    }
+  },
+
+  /* A file over the window: dropped anywhere, it's for Abdoh (it never opens over the page). */
+  bindFiles() {
+    const inner = $(".composer-inner");
+    const mine = (e) => !e.defaultPrevented && e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+    addEventListener("dragover", (e) => { if (mine(e)) { e.preventDefault(); inner.classList.add("drop"); } });
+    addEventListener("dragleave", (e) => { if (!e.relatedTarget) inner.classList.remove("drop"); });
+    addEventListener("drop", (e) => {
+      inner.classList.remove("drop");
+      if (!mine(e)) return;
+      e.preventDefault();
+      showPage("home");
+      this.take(e.dataTransfer.files);
+    });
+    $("#prompt").addEventListener("paste", (e) => {
+      const files = e.clipboardData ? [...e.clipboardData.files] : [];
+      if (!files.length || e.clipboardData.getData("text/plain")) return;  // Word and Excel add a picture of the text
+      e.preventDefault();
+      this.take(files);
+    });
+    $("#attach").addEventListener("click", () => this.pick());
+  },
+
+  heard(text) {
+    this.said.push(text);
+    if (this.said.length > 100) this.said.shift();
+  },
+};
+const recall = CodohReplies.recall({ list: () => [...Box.said].reverse(), typed: Box.typed, show: (text) => Box.put(text) });
 
 function bindHome() {
   const prompt = $("#prompt");
   const send = $("#send");
-  prompt.addEventListener("input", () => { send.disabled = !prompt.value.trim(); });
+  const draft = Box.drafts.get("home");
+  prompt.value = draft.text;
+  send.disabled = !prompt.value.trim();
+  Box.files = draft.files;
+  if (Box.files.length) Box.drawFiles();
+  Box.bindFiles();
+  prompt.addEventListener("input", () => Box.changed());
+  addEventListener("pagehide", () => { if (Box.timer) Box.keep(); });  // closed right after the last word
   prompt.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (recall.key(e)) return;
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send.click();
     }
   });
-  send.addEventListener("click", () => {
-    const text = prompt.value;
-    prompt.value = "";
-    send.disabled = true;
-    sendText(text);
-    prompt.focus();
-  });
+  send.addEventListener("click", () => Box.send());
   $("#home-customize").innerHTML = Arrange.icon("arrange");
   $("#home-customize").addEventListener("click", customizeHome);
   $("#talk").addEventListener("click", () => {

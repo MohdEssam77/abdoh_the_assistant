@@ -36,6 +36,7 @@ ACTION_TYPES = (
     "mode",
     "role",
     "type",
+    "ask",
     "run",
 )
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
@@ -46,6 +47,10 @@ class CommandsFileError(ValueError):
     pass
 
 
+class UnknownAction(CommandsFileError):
+    """An action this Abdoh doesn't know: from a newer one, or misspelled."""
+
+
 @dataclass(frozen=True)
 class Command:
     name: str
@@ -53,8 +58,10 @@ class Command:
     actions: list[tuple[str, str]]  # (action type, argument)
 
 
-def parse_commands(data) -> list[Command]:
-    """Validate parsed YAML and turn it into Commands. Raises CommandsFileError."""
+def parse_commands(data, left_out: list[dict] | None = None) -> list[Command]:
+    """Validate parsed YAML and turn it into Commands. Raises CommandsFileError. With
+    `left_out`, a command with an action Abdoh doesn't know goes there, and the others are
+    used."""
     if data is None:
         return []
     if not isinstance(data, list):
@@ -78,7 +85,14 @@ def parse_commands(data) -> list[Command]:
         actions_raw = item.get("actions")
         if not isinstance(actions_raw, list) or not actions_raw:
             raise CommandsFileError(f"{where}: 'actions' must be a non-empty list.")
-        actions = parse_actions(where, actions_raw, triggers)
+        try:
+            actions = parse_actions(where, actions_raw, triggers)
+        except UnknownAction as e:
+            if left_out is None:
+                raise
+            log.warning("Left out for now: %s", e)
+            left_out.append(item)
+            continue
         commands.append(Command(name.strip(), [t.strip() for t in triggers], actions))
     return commands
 
@@ -87,12 +101,12 @@ def parse_actions(where: str, raw, triggers=()) -> list[tuple[str, str]]:
     """A list of `- kind: value` items -> [(kind, value)], each checked (modes use this too).
     Raises CommandsFileError."""
     actions = []
+    if not all(isinstance(action, dict) and len(action) == 1 for action in raw):
+        raise CommandsFileError(f"{where}: each action must have exactly one key.")
     for action in raw:
-        if not isinstance(action, dict) or len(action) != 1:
-            raise CommandsFileError(f"{where}: each action must have exactly one key.")
         ((kind, arg),) = action.items()
         if kind not in ACTION_TYPES:
-            raise CommandsFileError(
+            raise UnknownAction(
                 f"{where}: unknown action '{kind}' (use one of {', '.join(ACTION_TYPES)})."
             )
         if isinstance(arg, bool):  # YAML reads `dark_mode: on` as true
@@ -100,8 +114,12 @@ def parse_actions(where: str, raw, triggers=()) -> list[tuple[str, str]]:
         if not isinstance(arg, str | int | float) or not str(arg).strip():
             raise CommandsFileError(f"{where}: action '{kind}' needs a text value.")
         actions.append((kind, str(arg)))
+    if any(kind == "ask" for kind, _ in actions[:-1]):
+        raise CommandsFileError(f"{where}: asking Abdoh must be the last thing it does.")
     if not triggers:  # a mode's actions: nothing fills {slots}
         for kind, arg in actions:
+            if kind == "ask":
+                raise CommandsFileError(f"{where}: only a command can ask Abdoh.")
             if set(PLACEHOLDER.findall(arg)) - BUILTIN_PLACEHOLDERS:
                 raise CommandsFileError(f"{where}: '{kind}' can't use {{slots}} here.")
     _check_slots(where, list(triggers), actions)
@@ -215,6 +233,7 @@ class CommandRegistry:
         self.path = Path(path)
         self.commands: list[Command] = []
         self.error: str | None = None
+        self.left_out: list[dict] = []  # with an action this Abdoh doesn't know
         self._mtime: float | None = None
         self.refresh()
 
@@ -237,7 +256,8 @@ class CommandRegistry:
             return None
         self._mtime = mtime
         try:
-            self.commands = parse_commands(yaml.safe_load(text))
+            self.left_out = []
+            self.commands = parse_commands(yaml.safe_load(text), self.left_out)
         except (yaml.YAMLError, CommandsFileError) as e:
             self.error = str(e)
             log.error("Commands file has an error (keeping last valid version): %s", e)
