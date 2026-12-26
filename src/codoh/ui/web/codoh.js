@@ -8023,7 +8023,7 @@
     goToMessage,
     palette: paletteOptions,
     folder: () => (C.chat || {}).folder || "",
-    sizes: () => ({ side: (C.sideHidden && C.chat) || narrow() ? 0 : C.sideW, panel: C.changesOpen && Boolean(C.chat) && !narrow() }),
+    sizes: () => ({ side: (C.sideHidden && C.chat) || narrow() ? 0 : C.sideW, panel: C.changesOpen && C.chat && !narrow() ? C.inspW : 0 }),
     fit: applySizes,
     focus: () => { const input = $("#cx-input"); if (input) input.focus(); },
     leave: () => { keepDraft(); hide(); },

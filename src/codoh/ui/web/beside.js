@@ -5,7 +5,7 @@
 "use strict";
 
 window.CodohBeside = (() => {
-  const LEAST = 380, PANEL = 300;  // px a chat keeps, and the side panel
+  const LEAST = 380, PANEL = 300;  // px a chat keeps, and the side panel at least
   const HALF = "abdoh.codoh.beside";  // how much of the room the second chat has
   const me = window.Codoh;
   const B = { id: "", last: "", box: null, frame: null, tabs: null, front: "main", one: false, wide: 0, part: Number(store(HALF)) || 0.5 };
@@ -75,9 +75,11 @@ window.CodohBeside = (() => {
 
   /* ---------- how much room each has ---------- */
 
+  /* `all`: for the two chats, without the list and what the side panel wants (less when it's tight). */
   function room() {
-    const { side, panel } = me.sizes(), all = window.innerWidth - side;
-    return { all, panel, most: Math.max(LEAST, all - LEAST - (panel ? PANEL : 0)) };
+    const { side, panel } = me.sizes(), free = window.innerWidth - side;
+    const all = free - (panel ? Math.max(PANEL, Math.min(panel, free - 2 * LEAST)) : 0);
+    return { all, most: Math.max(LEAST, all - LEAST) };
   }
 
   function keepPart(part) {
@@ -95,8 +97,8 @@ window.CodohBeside = (() => {
      the tabs over it change which. */
   function fit() {
     if (!B.box) return;
-    const { all, panel, most } = room();
-    const one = window.innerWidth <= 1100 || all - (panel ? PANEL : 0) < 2 * LEAST;
+    const { all, most } = room();
+    const one = window.innerWidth <= 1100 || all < 2 * LEAST;
     widen(Split.clamp(all * B.part, LEAST, most));
     host().classList.toggle("one", one);
     if (one !== B.one) { B.one = one; me.tellShown(); }

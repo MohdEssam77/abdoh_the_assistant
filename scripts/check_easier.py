@@ -1426,6 +1426,14 @@ async def check_beside(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
         await beside.locator("#cx-chip-changes").click()
         await now("demo-1 demo-busy demo-1 demo-1", "its changes")
         await page.locator(".codoh.inspector-open #cx-pane-changes:not([hidden])").wait_for()
+        chat, other = await page.evaluate(
+            "['.cx-main', '.cx-beside'].map((s) => document.querySelector(s).offsetWidth)"
+        )
+        if abs(chat - other) > 20 or await page.evaluate(
+            "(({ scrollWidth, clientWidth }) => scrollWidth > clientWidth + 1)"
+            "(document.querySelector('.cx-main .cx-head'))"
+        ):
+            wrong(f"with the side panel the chats have {chat} and {other} px, or the bar is cut")
         await page.locator("#cx-chip-changes").click()
 
         # a small window: one of them, and tabs

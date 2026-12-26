@@ -1336,7 +1336,7 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   :is(.two, html.pane) .cx-head :is(.cx-chip:not([data-part]), #cx-chip-branch) { display: none; }
 }
 @container cxmain (max-width: 430px) {
-  .two .cx-title, .cx-head :is(.cx-chip:not([data-part]), #cx-chip-branch) { display: none; }
+  .shell-main.two .cx-title, .cx-head :is(.cx-chip:not([data-part]), #cx-chip-branch) { display: none; }
 }
 /* each pane in its own column, so hiding the chats list never shifts the others (wide windows
    only: a small one has a single column, and the list and the changes slide over it) */
