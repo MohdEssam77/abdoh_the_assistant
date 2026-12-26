@@ -856,6 +856,8 @@ function demoRoute(chat, text, route) {
       if (op === "now") return api.codoh_send(id, m.text, []);
       return { ok: true, ...(op === "drop" ? { undo: undoable(() => { chat.later = kept; }) } : {}) };
     },
+    codoh_export: async (id, kind) => ({ ok: true, path: `C:\\Users\\you\\Documents\\${codoh.chats[id].title}.${kind}` }),
+    codoh_export_text: async (id) => ({ ok: true, text: `# ${codoh.chats[id].title}\n` }),
     codoh_mute: async (id, on = true) => { codoh.chats[id].muted = on; return { ok: true }; },
     codoh_archive: async (id, on = true) => {
       const chat = codoh.chats[id];

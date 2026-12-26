@@ -1109,6 +1109,8 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 /* messages sent while Codoh works: they wait above the composer, and go when the reply ends */
 .cx-queue { display: flex; flex-direction: column; gap: 6px; max-width: calc(var(--cx-chat-w, 900px) - 2 * var(--cx-chat-pad, 28px)); width: calc(100% - 2 * (var(--cx-chat-pad, 28px) + var(--cx-gutter, 10px))); margin: 0 auto 8px; }
 .cx-queue[hidden], .cx-later[hidden] { display: none; }
+.cx-save { display: grid; gap: 2px; }
+.cx-save p { margin: 10px 8px 0; color: var(--muted); font-size: 13px; }
 .cx-later { display: flex; flex-direction: column; gap: 6px; max-width: calc(var(--cx-chat-w, 900px) - 2 * var(--cx-chat-pad, 28px)); width: calc(100% - 2 * (var(--cx-chat-pad, 28px) + var(--cx-gutter, 10px))); margin: 0 auto 8px; }
 .cx-later-item { padding: 7px 8px 7px 14px; border-radius: 15px; background: color-mix(in srgb, var(--panel) 70%, transparent); color: var(--text); font-size: 13.5px; }
 .cx-later-item.missed { background: var(--warn-soft); }

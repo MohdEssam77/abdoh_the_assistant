@@ -2179,6 +2179,8 @@
       CM.idOf(chat.id) ? null : { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
       CM.idOf(chat.id) ? null : { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
       muteItem(chat),
+      isThemeChat(chat) || (CM.idOf(chat.id) && !knows(chat.id, "export")) ? null
+        : { label: "Save as a document…", icon: "file", run: () => need("save.js").then(() => SaveChat.open(chat)) },
       archiveItem(chat),
       { label: "Delete this chat", icon: "x", danger: true, run: () => removeChat(chat) },
     ] }], "down");
