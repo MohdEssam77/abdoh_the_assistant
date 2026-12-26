@@ -62,15 +62,16 @@ CHAT_CALLS = frozenset(
 FOLDER_CALLS = frozenset(
     """folder_info forget_folder remove_project project_defaults new_chat changes diff tree
     tree_many tree_stamps git_stamp read_document read_image read_file git_op paths
-    find_files""".split()
+    find_files search_text""".split()
 )
-OTHER_CALLS = frozenset({"models"})
+OTHER_CALLS = frozenset({"models", "search_chats"})
 MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)
 # Asked again when the connection broke: they change nothing.
 LOOKS = frozenset(
     """chat output commands context skills attachment_view where_info rewind_preview runs term_list
     term_poll folder_info changes diff tree tree_many tree_stamps git_stamp read_document read_image
-    read_file paths find_files models move_look move_job move_known""".split()
+    read_file paths find_files search_text search_chats models
+    move_look move_job move_known""".split()
 )
 OFF = {"ok": False, "offline": True}
 REFUSED = {
@@ -833,6 +834,18 @@ class Desk:
             return self._manager.models(refresh)
         got = self._machines.call(machine, "models", refresh)
         return got if isinstance(got, dict) and "accounts" in got else {"accounts": []}
+
+    def search_chats(self, typed: str, before: float = 0.0, machine: str = "") -> dict:
+        """The chats of one computer, "" for this one: each is asked by itself, so one that's
+        slow or off doesn't hold up the others."""
+        if not machine:
+            return self._manager.search_chats(typed, before)
+        got = self._machines.call(machine, "search_chats", typed, before)
+        if not isinstance(got, dict) or not got.get("ok"):
+            return got if isinstance(got, dict) else {"ok": False, "error": ""}
+        for chat in got.get("chats") or []:
+            chat.update(chat=mark(machine, chat["chat"]), folder=mark(machine, chat["folder"]))
+        return got
 
     def attach_paths(self, chat_id: str, paths: list[str]) -> dict:
         """Files picked here, for a chat there: they're sent along."""

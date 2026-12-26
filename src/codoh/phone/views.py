@@ -174,7 +174,8 @@ def chats(state: dict, first: list[str] = ()) -> dict:
 
 
 def _machines(state: dict) -> list[dict]:
-    return [{k: m[k] for k in ("id", "name", "online")} for m in state["machines"]]
+    return [{**{k: m[k] for k in ("id", "name", "online")}, "search": "search" in m.get("can", [])}
+            for m in state["machines"]]  # fmt: skip
 
 
 def home(codoh) -> dict:
@@ -307,6 +308,8 @@ GETS = (
     "/api/codoh/spending",
     "/api/codoh/commands",
     "/api/codoh/prompts",
+    "/api/codoh/search",
+    "/api/codoh/search_text",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -371,6 +374,9 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return {"ok": True, **codoh.spending_report(str(q("start") or ""), str(q("end") or ""))}
     if route == "/api/codoh/commands":  # the / menu (story 306)
         return {"ok": True, **codoh.commands(str(q("id") or ""))}
+    if route == "/api/codoh/search":  # in every chat's messages, of one computer
+        machine = (str(q("machine")),) if q("machine") else ()
+        return codoh.search_chats(str(q("q") or ""), _float(q("before")), *machine)
     if route == "/api/codoh/prompts":
         return {"ok": True, "prompts": codoh.prompts.all()}
     if route.startswith("/api/codoh/term/"):
@@ -390,6 +396,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         if q("all"):
             return codoh.paths(folder)
         return codoh.find_files(folder, str(q("q") or ""), min(_int(q("limit"), 40), 120))
+    if route == "/api/codoh/search_text":
+        return codoh.search_text(folder, str(q("q") or ""))
     if route == "/api/codoh/changes":
         return codoh.git_op(folder, repo, "status", {})
     if route == "/api/codoh/diff":

@@ -251,7 +251,9 @@ def test_the_phone_moves_a_chat_too(pair):
     chat = here.new_chat()
     here.reply(chat, "hello", answer="Hi")
     home = views.home(here.desk)
-    assert home["machines"] == [{"id": there.id, "name": "Desktop", "online": True}]
+    assert home["machines"] == [
+        {"id": there.id, "name": "Desktop", "online": True, "search": False}
+    ]
     assert home["here"] == "Laptop"
     ask_ = {"id": chat, "to": there.id}
     assert views.get(here.desk, "/api/codoh/move_look", ask_, False)["ok"]

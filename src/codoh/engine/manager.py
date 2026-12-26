@@ -56,6 +56,7 @@ from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
 from codoh.engine.orchestrator import OrchestratorBrain
 from codoh.engine.prompts import SavedPrompts
+from codoh.engine.search import ChatSearch, TextSearch
 from codoh.engine.spending import Spending
 from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, folder_key, last_reply, new_id
 
@@ -647,6 +648,8 @@ class Codoh:
         self._steps = whose.Steps()  # what each chat does, to tell its changes from the rest
         self._undos = Undos()  # deleted chats and removed projects, to put back
         self.prompts = SavedPrompts(self.store.root / "prompts.json", self._undos)
+        self._chat_search = ChatSearch(self.store, self._open_items)
+        self._text_search = TextSearch()
         self._trash_looked = 0.0  # when the trash was last looked through
         self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end
@@ -1343,10 +1346,7 @@ class Codoh:
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
         return {
-            "can": [
-                "undelete",
-                "defaults",
-            ],  # for a linked computer: what an older Codoh doesn't know
+            "can": ["undelete", "defaults", "search"],  # for a linked computer: an older one can't
             "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
@@ -1620,6 +1620,27 @@ class Codoh:
         root = Path(str(folder or ""))
         statuses = self._git_statuses(root) if root.is_dir() else {}
         return workspace.find_files(root, query, limit=limit, statuses=statuses)
+
+    # ----- search in every chat, and in the files (engine/search.py) -----
+
+    def _open_items(self, chat_id: str) -> list | None:
+        with self._lock:
+            chat = self._chats.get(chat_id)
+        if chat is None:
+            return None
+        with chat.lock:
+            return list(chat.items)
+
+    def search_chats(self, typed: str, before: float = 0.0) -> dict:
+        found = self._chat_search.find(typed, float(before or 0))
+        theme = lambda c: self._is_themes_folder(Path(c["folder"]))  # noqa: E731
+        return {**found, "chats": [c for c in found["chats"] if not theme(c)]}
+
+    def search_text(self, folder: str, typed: str) -> dict:
+        root = Path(str(folder or ""))
+        if not root.is_dir():
+            return {"ok": False, "error": "That folder doesn't exist."}
+        return self._text_search.find(root, typed, lambda: self.paths(str(root)).get("files", []))
 
     def paths(self, folder: str) -> dict:
         """The project's files and folders for the @ picker, with git's states; kept 10 s

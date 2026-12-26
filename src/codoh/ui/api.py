@@ -615,6 +615,14 @@ class CodohApi:
     def codoh_run_delete(self, chat_id: str, name: str) -> dict:
         return self._desk.run_delete(str(chat_id), str(name))
 
+    def codoh_search(self, typed: str, before: float = 0, machine: str = "") -> dict:
+        """The chats of a computer ("": this one) with a message that has these words."""
+        more = (str(machine),) if machine else ()  # without links the desk is the manager itself
+        return self._desk.search_chats(str(typed), before, *more)
+
+    def codoh_search_text(self, folder: str, typed: str) -> dict:
+        return self._desk.search_text(str(folder), str(typed))
+
     def codoh_project_defaults(self, folder: str, chosen: dict) -> dict:
         return self._desk.project_defaults(str(folder), chosen)
 
