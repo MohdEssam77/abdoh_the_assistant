@@ -55,7 +55,7 @@
 
   function card(mode) {
     const on = App.mode && App.mode.toLowerCase() === mode.name.toLowerCase();
-    const node = el("div", { class: on ? "cmd on" : "cmd", tabindex: "0", role: "button", title: "Edit" },
+    const node = el("div", { class: on ? "cmd on" : "cmd", "data-item": mode.name, tabindex: "0", role: "button", title: "Edit" },
       el("div", { class: "cmd-head" },
         el("span", { class: "cmd-icon", html: svg(mode.icon || "sparkles") }),
         el("span", { class: "cmd-name" }, mode.name), keysChip("mode", mode.name),
@@ -383,9 +383,9 @@
   }
 
   customizable("modes", {
-    title: "Your modes", hide: true, draw: render, searching: () => !!Find.typed("modes"),
+    hide: true, draw: render,
     parts: () => (state.displays && state.displays.length ? [{ name: "modes", label: "Your modes", fixed: true }, { name: "screens", label: "Your screens" }] : []),
-    lists: () => [{ place: "list.modes", heading: "Your modes", newLast: true, items: state.modes.map((m) => ({ name: m.name, label: m.name, icon: svg(m.icon || "layers") })) }],
+    lists: () => [{ place: "list.modes", newLast: true, items: state.modes.map((m) => ({ name: m.name, label: m.name })) }],
   });
 
   registerPage("modes", {

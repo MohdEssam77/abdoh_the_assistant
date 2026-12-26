@@ -42,7 +42,7 @@
 
   function card(role) {
     const on = isOn(role);
-    const node = el("div", { class: on ? "cmd on" : "cmd", tabindex: "0", role: "button", title: "Edit" },
+    const node = el("div", { class: on ? "cmd on" : "cmd", "data-item": role.name, tabindex: "0", role: "button", title: "Edit" },
       el("div", { class: "cmd-head" },
         el("span", { class: "cmd-icon", html: svg("role") }),
         el("span", { class: "cmd-name" }, role.name),
@@ -211,7 +211,7 @@
   window.Roles = { load, board };
 
   customizable("roles", {
-    title: "Your roles", draw: render, searching: () => !!Find.typed("roles"),
+    draw: render,
     lists: () => [{ place: "list.roles", newLast: true, items: state.roles.map((r) => ({ name: r.name, label: r.name })) }],
   });
 
