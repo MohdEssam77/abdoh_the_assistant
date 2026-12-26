@@ -308,6 +308,8 @@ def new_chat(
     if not made.get("ok"):
         return made
     chat_id = made["chat"]["id"]
+    if unmark(folder)[0]:  # another computer's: this one's list has it
+        pins.hide(codoh.layout, str(folder), False)
     if own_copy:
         copied = codoh.copy_start(chat_id)
         if not copied.get("ok"):
@@ -483,6 +485,9 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         folder = str(d("folder") or "")
         name = known_folder(codoh, folder) if folder else chat_id
         pins.pin(codoh.layout, "projects" if folder else "chats", name, bool(d("on")))
+        return {"ok": True}
+    if route == "/api/codoh/hide":  # a project, out of the list
+        pins.hide(codoh.layout, known_folder(codoh, str(d("folder") or "")), bool(d("on")))
         return {"ok": True}
     if route == "/api/codoh/clear":  # /clear (story 306)
         return codoh.clear(chat_id)

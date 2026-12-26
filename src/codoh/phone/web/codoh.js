@@ -422,10 +422,11 @@ window.PhoneCodoh = (() => {
       nodes.push(el("h4", { class: "pc-section" }, "Working now"));
       for (const c of working) nodes.push(chatRow(c, live.get(c.id)));
     }
-    const folders = h.folders || [];
+    const away = words.length ? [] : (h.folders || []).filter((f) => f.hidden);
+    const folders = (h.folders || []).filter((f) => !away.includes(f));
     if (words.length && !chats.length) nodes.push(empty("No titles match."));
     else nodes.push(el("h4", { class: "pc-section" }, "Projects"));
-    if (!folders.length) nodes.push(empty("Open a project in Codoh on your computer first; then its chats show here."));
+    if (!folders.length && !away.length) nodes.push(empty("Open a project in Codoh on your computer first; then its chats show here."));
     const shut = store.get("shut", {});
     for (const f of folders) {
       const mine = chats.filter((c) => projectOf(c) === f.path);
@@ -443,6 +444,7 @@ window.PhoneCodoh = (() => {
         nodes.push(el("button", { class: "pc-new-in", type: "button", onclick: () => newChatSheet(f.path) }, icon("plus"), `New chat in ${f.name}`));
       }
     }
+    if (away.length) nodes.push(el("button", { class: "pc-new-in pc-archived", type: "button", onclick: () => choose("Hidden projects", away.map((f) => ({ label: f.name, line: `${plural(f.chats, "chat")}. Tap to show it again`, icon: "folder", run: () => hideProject(f, false) }))) }, icon("folder"), `Hidden projects (${away.length})`));
     if (h.archived && !words.length) nodes.push(el("button", { class: "pc-new-in pc-archived", type: "button", onclick: archiveSheet }, icon("box"), `Archived (${h.archived})`));
     list.replaceChildren(...nodes, el("div", { id: "pc-found" }));
     drawFound();
@@ -563,10 +565,21 @@ window.PhoneCodoh = (() => {
     choose(f.name, [
       pinItem(f, { folder: f.path }),
       { label: "New chat here", icon: "plus", run: () => newChatSheet(f.path) },
+      f.hidden ? { label: "Show in the list again", icon: "folder", run: () => hideProject(f, false) }
+        : { label: "Hide project", line: "Out of the list, with its chats, on the computer too", icon: "box", run: () => hideProject(f) },
       { label: "Remove project", line: "Its chats are deleted; the folder stays", icon: "trash", danger: true,
         run: () => confirmSheet(`Remove ${f.name}?`, `Codoh forgets this project and deletes its ${plural((f.chats || 0) + (f.archived || 0), "chat")}. The folder and its files stay on your computer.`,
           "Remove", async () => { const r = await tryCall("POST", "/api/codoh/remove_project", { folder: f.path }); if (r && r.ok) { if (r.undo) backBar(`${f.name} removed`, r.undo); else toast(`${f.name} removed`); P.pulse = ""; loadHome(); } }) },
     ]);
+  }
+
+  /* Out of the list, here and on the computer. */
+  async function hideProject(f, on = true) {
+    const r = await tryCall("POST", "/api/codoh/hide", { folder: f.path, on });
+    if (!r || !r.ok) return;
+    P.pulse = "";
+    loadHome();
+    if (on) backBar(`${f.name} is hidden`, true, () => {}, () => hideProject(f, false));
   }
 
   /* Pinned: on top, here and on the computer (story 343). */
@@ -628,7 +641,7 @@ window.PhoneCodoh = (() => {
   const archiveItem = (c) => {
     if (c.archived) return { label: "Bring back from the archive", icon: "box", run: () => archiveChat(c, false) };
     const listed = ((P.home || {}).chats || []).find((x) => x.id === c.id);
-    return listed && listed.archive && !listed.moved ? { label: "Archive", line: "Out of the list; search still finds it", icon: "box", run: () => archiveChat(c) } : null;
+    return listed && listed.archive && !listed.moved ? { label: "Archive", line: "Hides it from the list; search still finds it", icon: "box", run: () => archiveChat(c) } : null;
   };
 
   async function archiveSheet() {

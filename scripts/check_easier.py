@@ -1400,7 +1400,79 @@ async def check_copy_phone(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+OVER = """(tag) => tag.getBoundingClientRect().right
+  > tag.closest('.cx-project').getBoundingClientRect().right - 4"""
+
+
+async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Projects fold and stay so; one is hidden, searched, and shown again; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Projects: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-1"
+        context, page = await fresh(browser, address, found, "Codoh")
+        project = page.locator(".cx-project", has_text="weather-app")
+        fold, rows = project.locator(".cx-project-fold"), project.locator(".cx-chat-row")
+        await fold.focus()
+        await page.keyboard.press("Enter")
+        await rows.first.wait_for(state="detached")
+        if await fold.get_attribute("aria-expanded") != "false":
+            wrong("a folded one doesn't say so to a screen reader")
+        if not await fold.evaluate("(b) => b === document.activeElement"):
+            wrong("the keyboard's place is lost after folding")
+        if "Needs you" not in await project.inner_text():
+            wrong(f"folded, it says only {await project.inner_text()!r}")
+        await page.reload()
+        await fold.wait_for()
+        if await rows.count():
+            wrong("it's open again after a restart")
+        await page.get_by_label("Search chats").fill("dark")
+        await rows.first.wait_for()
+        await page.get_by_label("Search chats").fill("")
+        await rows.first.wait_for(state="detached")
+        await fold.click()
+        await rows.first.wait_for()
+
+        await fold.click(button="right")
+        await page.get_by_role("menuitem", name="Hide project").click()
+        await project.wait_for(state="detached")
+        await page.locator(".toast", has_text="is hidden").get_by_role("button").click()
+        await fold.click(button="right")
+        await page.get_by_role("menuitem", name="Hide project").click()
+        await page.get_by_label("Search chats").fill("dark")
+        await rows.first.wait_for()
+        await page.get_by_label("Search chats").fill("")
+        await page.get_by_role("button", name="Hidden projects (1)").click()
+        await page.get_by_role("button", name="Show weather-app again").click()
+        await rows.first.wait_for()
+        if await page.locator(".modal").count():
+            wrong("the empty list of hidden ones stays open")
+        await page.goto(f"{at['codoh']}?demo&computers")
+        tag = page.locator(".cx-project .cx-on", has_text="Studio PC")
+        await tag.wait_for()
+        if await tag.evaluate(OVER):
+            wrong("the other computer's name sticks out of the card")
+        await context.close()
+
+        context, page = await fresh(
+            browser, f"{at['codoh_phone']}?demo", found, "Phone", (390, 844)
+        )
+        project = page.locator(".pc-project").first
+        name = await project.locator("b").inner_text()
+        await project.click(button="right")  # as holding it
+        await page.locator(".pc-choice", has_text="Hide project").click()
+        await page.get_by_role("button", name="Hidden projects (1)").click()
+        await page.locator(".pc-choice", has_text=name).click()
+        await page.locator(".pc-project", has_text=name).wait_for()
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_projects,
     check_copies,
     check_copy_phone,
     check_save,
