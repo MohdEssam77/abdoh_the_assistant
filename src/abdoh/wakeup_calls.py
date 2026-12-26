@@ -35,6 +35,7 @@ LOUDNESS = 40  # percent: a round is never quieter than this ...
 LOUDER = 10  # ... and each one is this much louder than the one before
 AGAIN_SECONDS = 180.0  # a call set again this soon after another ...
 NEARLY = timedelta(minutes=2)  # ... for about the same time is that one, corrected
+ABOUT = timedelta(minutes=5)  # "cancel the one at 8" means the one at 8:03
 ASKED_SECONDS = 60.0  # a plain "yes" answers "Are you up?" this long
 OVERHEARD_SECONDS = 25.0  # ... and this long when it may be anybody's
 FULL = 100
@@ -445,11 +446,14 @@ class WakeCalls:
         items = self.store.all()
         said = wakeup_words.normalize(words)
         if not said or said in ("it", "that", "this", "all", "next", "the next one"):
-            return items
+            on = self.store.calling()
+            return [on] if on is not None and said != "all" else items
         days, left = wakeup_words.read_days(said)
         at = wakeup_words.read_when(left, self._now()) if left else None
         if at is not None:
-            return [i for i in items if (i.when.hour, i.when.minute) == (at.hour, at.minute)]
+            clock = [i for i in items if (i.when.hour, i.when.minute) == (at.hour, at.minute)]
+            return clock or [i for i in sorted(items, key=lambda i: _apart(i.when, at))
+                             if _apart(i.when, at) <= ABOUT][:1]  # fmt: skip
         if days:
             return [i for i in items if i.days == days]
         wanted = set(said.split())
@@ -974,6 +978,12 @@ class WakeCalls:
             return Question("You said no snooze. Are you up?")
         if meant == wakeup_words.NOT_UP:
             return "Okay, I'll call again in a moment."
+        cancel = _CANCEL.fullmatch(wakeup_words.normalize(text.replace("’", "'")))
+        if cancel and any(cancel.groupdict().values()):
+            return None  # all of them, or another one: done as usual
+        if cancel:
+            self.store.cancel(item.id) if not item.days else self.store.skip(item.id)
+            return "Okay, I stopped."
         words = len(text.split())
         if (not voice and not spoken) or (phone and words >= 2) or (woken and words >= 3):
             self.up(phone, hello=False)  # you type, or talk with Abdoh by name: you're up
@@ -1033,6 +1043,12 @@ class WakeCalls:
         ends = time.monotonic() + STEP_SECONDS
         while hub.busy() and time.monotonic() < ends and not self.daemon.stop_event.wait(0.2):
             pass
+
+
+def _apart(one: datetime, other: datetime) -> timedelta:
+    """How far apart two times of the day are."""
+    apart = timedelta(seconds=(one - other).total_seconds() % 86400)
+    return min(apart, timedelta(days=1) - apart)
 
 
 def _way_text(item: WakeUp) -> str:

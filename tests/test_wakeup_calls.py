@@ -518,6 +518,28 @@ def test_what_comes_after_a_call_never_sets_another(world):
     assert world.calls.action("2026-12-25 07:30")[0]  # you, afterwards
 
 
+def test_cancelling_the_one_you_mean(world):
+    """The owner, 2026-12-26: "cancel 20:57" with only one at 20:58: "There's no ... like that"."""
+    world.store.add(at=SEVEN + timedelta(minutes=1))
+    world.store.add(at=SEVEN + timedelta(hours=2))
+    assert world.calls.action("cancel | 07:00") == (True, "")
+    assert not world.calls.action("cancel | 08:00")[0] and len(world.store.all()) == 1
+    world.at(SEVEN + timedelta(hours=2))
+    world.store.add(at=SEVEN + timedelta(hours=5))
+    assert world.calls.action("cancel | it") == (True, "") and not world.calls.calling()
+
+
+def test_cancelling_it_while_it_calls(world):
+    world.store.add(at=SEVEN, then=["play music"])
+    world.store.add(at=SEVEN + timedelta(hours=1))
+    world.at(SEVEN)
+    assert "at 8 AM is cancelled" in world.say("cancel my wake-up call at 8")
+    assert world.calls.calling() and len(world.store.all()) == 1
+    world.store.add(at=SEVEN + timedelta(hours=1))
+    assert world.say("cancel my wake-up call") == "Okay, I stopped."
+    assert not world.calls.calling() and len(world.store.all()) == 1
+
+
 def test_the_usual_way_can_be_changed_in_words(world):
     world.store.usual = []
     world.say("wake me up at 7")
