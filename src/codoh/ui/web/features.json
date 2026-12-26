@@ -123,6 +123,14 @@
   "selector": "#cx-pane-preview",
   "about": "The Preview pane"
  },
+ "copy.bar": {
+  "selector": "#cx-copy",
+  "about": "The bar over the message box while a chat's own copy of the project is made, or when files are missing in it"
+ },
+ "copy.card": {
+  "selector": ".cx-copy",
+  "about": "The card with a copy's work: Bring into my project, Look at the changes, Throw away"
+ },
  "terminal": {
   "selector": "#cx-term",
   "about": "The integrated terminal: a card on the page, or docked under the chat"

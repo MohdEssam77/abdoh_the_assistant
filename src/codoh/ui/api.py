@@ -499,6 +499,26 @@ class CodohApi:
         """One of them: "now", "drop", "at", "text", "auto" or "wake"."""
         return self._desk.later_do(str(chat_id), str(entry_id or ""), str(op or ""), value)
 
+    def codoh_copy_start(self, chat_id: str) -> dict:
+        """The chat works in its own copy of the project from now on."""
+        return self._desk.copy_start(str(chat_id))
+
+    def codoh_copy_fork(self, chat_id: str, item_id: str = "") -> dict:
+        """A new chat with what was said, which works in its own copy."""
+        return self._desk.copy_fork(str(chat_id), str(item_id or ""))
+
+    def codoh_copy_do(self, chat_id: str, action: str, value=None) -> dict:
+        """A button of the copy: "bring", "undo", "sort", "look", "throw", "files", "install",
+        "skip" or "here"."""
+        return self._desk.copy_do(str(chat_id), str(action or ""), value)
+
+    def codoh_copies(self) -> dict:
+        """Every chat's copy on this computer, with its size."""
+        return self._manager.copies_list()
+
+    def codoh_copies_remove(self, chat_id: str, unsaved: bool = False) -> dict:
+        return self._manager.copies_remove(str(chat_id), bool(unsaved))
+
     def codoh_reroute(self, chat_id: str, item_id: str, route: str) -> dict:
         return self._desk.reroute(str(chat_id or ""), str(item_id or ""), str(route or ""))
 

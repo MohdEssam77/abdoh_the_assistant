@@ -1101,6 +1101,22 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   conversation up to that reply. Claude Code and Codex go on in their own copy of the session
   (from any reply), Antigravity too from the last reply; otherwise the agent starts afresh with
   a summary of what was kept. Not from the end while a reply is running.
+- **A chat in its own copy**: two chats in one project don't get in each other's way when one works
+  in a copy of it. For a new chat: **Here, in its own copy** in the "where it runs" menu by the
+  message box. For one that has begun: **Go on in its own copy**, a fork that works there. When
+  another chat is working in the project, Codoh offers it once.
+  - After each reply a card says what's new: **Bring into my project** puts it in your folder, not
+    committed, with Undo; **Look at the changes**; **Throw away**. The chat goes on in its copy.
+  - You changed the same places? Then nothing is put in, and **Let the chat sort it out** gives
+    the agent both versions. Bring it in afterwards.
+  - Files that aren't in Git (`.env`) are offered once, and so is installing the packages, with the
+    project's own command (`npm ci`, `uv sync`...).
+  - The copy starts from your folder as it is, unsaved work too, on a branch `codoh/copy-…` that's
+    never pushed. It's in `%LOCALAPPDATA%\Codoh\copies`; Settings → General lists every copy with its
+    size. A deleted chat's copy stays as long as the chat can be brought back.
+  - It needs a Git project with a commit in it, and a chat on this computer. In a copy, a chat can't go
+    to the cloud or to another computer until you throw the copy away.
+  - On the phone: a chip in **New chat**, the chat's menu, and the same card.
 - **How full the context is**: a small ring by the send button fills as the chat's context
   does (amber from 70%, red from 90%); hover it for "38k of 1M tokens (4%)". Click it (or type
   `/context`) for the **Context** panel: what fills it (for Claude Code: system prompt, tools,

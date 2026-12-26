@@ -85,6 +85,7 @@
     { id: "custom:midnight-mint", name: "Midnight Mint", dark: true, custom: true, bg: "#0d1514", accent: "#3ee6b5", css: "", chat: { id: "demo-1", updated: Date.now() / 1000 - 7200 } },
     { id: "custom:paper", name: "Paper", dark: false, custom: true, bg: "#fbf6ec", accent: "#a11d33", text: "#2b2118", css: "" },
   ];
+  let demoCopies = [{ chat: "c1", title: "Dark mode", project: "weather-app", bytes: 48200000, deleted: false }, { chat: "c2", title: "Try another chart", project: "weather-app", bytes: 312000000, deleted: true }];
   let demoDictation = 0;  // the demo's dictation: two more words each time it's asked
   const DEMO_SAID = "add unit tests for the forecast helper. Like for the empty days and the hottest day and also the night temperatures which are wrong sometimes";
   const DEMO_TIDY = "Add unit tests for the forecast helper, for:\n- the empty days\n- the hottest day\n- the night temperatures (they're wrong sometimes)";
@@ -204,6 +205,22 @@
   }
   // A chat in the cloud (?chat=demo-cloud&cloud=running|ready|brought|asks|needs|asked): "asks" is
   // Antigravity's question as a card here, "needs" what only its page can show, "asked" an answer with a question
+  // Epic 27: a chat that works in its own copy (?chat=demo-copy&copy=ready, meets, brought, making, failed or files)
+  const COPY_FILES = ["src/chart/DarkMode.tsx", "src/chart/HourlyChart.tsx", "src/settings/Appearance.tsx", "src/styles/theme.css", "src/App.tsx", "tests/darkmode.test.ts"];
+  const copyCard = (state = "ready", more = {}) => item("copy", { by: BY.opus, state, files: 6, added: 148, removed: 23, names: COPY_FILES, view: "demo", head: "demo", ...more });
+  const madeCopy = (chat, more = {}) => { chat.project = chat.project || chat.folder; chat.folder = `C:\\Users\\you\\AppData\\Local\\Codoh\\copies\\4f1c9a\\${chat.project.split("\\").pop()}`; chat.copy = { state: "ready", error: "", offer: {}, open: [], branch: "codoh/copy-4f1c9a", ...more }; };
+  if (params.get("chat") === "demo-copy") {
+    const view = params.get("copy") || "ready", early = ["making", "failed"].includes(view);
+    const chat = codoh.chats["demo-copy"] = { id: "demo-copy", title: "Dark mode", title_by: "ai", folder: WEATHER, agent: "claude", account: "claude", model: "opus", mode: "auto_edit", effort: "", created: now - 900, updated: now - 30, running: false, status: "", started: 0,
+      items: early ? [] : [
+        item("user", { text: "Add a dark mode, with a switch in the settings" }),
+        item("assistant", { by: BY.opus, text: "Dark mode is in, with a switch in **Settings → Appearance**. It follows Windows until you choose." }),
+        item("done", { seconds: 212 }),
+        copyCard(view === "files" ? "ready" : view, view === "meets" ? { meets: ["src/App.tsx", "src/styles/theme.css"] } : {}),
+      ] };
+    if (early) Object.assign(chat, { project: WEATHER, copy: { state: view, error: view === "failed" ? "There isn't enough space on the disk." : "", offer: {}, open: [] }, queue: [{ id: "q-copy", text: "Add a dark mode, with a switch in the settings" }] });
+    else madeCopy(chat, view === "files" ? { offer: { files: [".env", "config.local.json", "server.key"], packages: "npm ci" } } : {});
+  }
   if (params.get("chat") === "demo-cloud") {
     const cloudView = params.get("cloud") || "ready";
     const waits = ["asks", "needs"].includes(cloudView);
@@ -362,7 +379,7 @@
     return out;
   };
   const projectOf = (c) => c.project || c.folder;
-  const summaryOf = (c) => ({ muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, project: c.project, copy: c.copy, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
+  const summaryOf = (c) => ({ muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, project: c.project || null, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -669,7 +686,7 @@ function demoRoute(chat, text, route) {
       for (const end = Date.now() + (wait || 0) * 1000; now() === seen && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
       return { ok: true, mark: now(), chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
         running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0, context: demoContext(chat),
-        later: chat.later || [], queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
+        copy: chat.copy || null, later: chat.later || [], queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
     },
     codoh_send: async (id, text, attachments, target, route) => {
       const chat = codoh.chats[id];
@@ -740,6 +757,44 @@ function demoRoute(chat, text, route) {
       codoh.chats[fork.id] = fork;
       return { ok: true, chat: summaryOf(fork) };
     },
+    codoh_copy_start: async (id) => {
+      const chat = codoh.chats[id];
+      chat.project = chat.folder;
+      chat.copy = { state: "making", error: "", offer: {}, open: [] };
+      setTimeout(() => { madeCopy(chat, { offer: { files: [".env", "config.local.json", "server.key"], packages: "npm ci" } }); chat.updated = Date.now() / 1000; }, 1500);
+      return { ok: true, chat: summaryOf(chat) };
+    },
+    codoh_copy_fork: async (id) => {
+      const made = await api.codoh_fork(id, "");
+      await api.codoh_copy_start(made.chat.id);
+      return made;
+    },
+    codoh_copy_do: async (id, action, value) => {
+      const chat = codoh.chats[id], card = [...chat.items].reverse().find((i) => i.kind === "copy" && i.state !== "old");
+      const next = (state, more) => { if (card) touch(chat, Object.assign(card, { state: "old" })); chat.items.push(touch(chat, copyCard(state, more))); };
+      if (action === "bring" && card && card.state === "meets") return { ok: false, meets: card.meets, error: "You changed the same places in your project, so nothing was put in. The chat can sort it out." };
+      if (action === "bring") { next("brought"); return { ok: true, files: 6 }; }
+      if (action === "undo") { next("ready"); return { ok: true }; }
+      if (action === "sort") { if (card) touch(chat, Object.assign(card, { state: "old" })); chat.items.push(item("user", { text: "My project changed in the same places as your work, so I merged it into your copy. Please sort these out." })); demoReply(chat, "sort"); return { ok: true, sorting: 2 }; }
+      if (action === "look") return { ok: true, files: 6, names: COPY_FILES, view: "demo" };
+      if (action === "throw" && !value && card && card.state !== "brought") return { ok: false, unsaved: 6, names: COPY_FILES, error: "Its work isn't in your project yet." };
+      if (action === "throw" || action === "here") {
+        if (card) touch(chat, Object.assign(card, { state: "old" }));
+        Object.assign(chat, { folder: chat.project, project: null, copy: null, queue: [] });
+        if (action === "throw") chat.items.push(item("note", { text: "Its own copy is gone. This chat goes on in your project." }));
+        return { ok: true, chat: summaryOf(chat) };
+      }
+      const offer = { ...chat.copy.offer };
+      delete offer[action === "files" ? "files" : action === "install" ? "packages" : value];
+      chat.copy = { ...chat.copy, offer };
+      return action === "install" ? { ok: true, term_id: "t1" } : { ok: true, files: 3 };
+    },
+    codoh_copies: async () => ({ ok: true, copies: demoCopies }),
+    codoh_copies_remove: async (id, unsaved) => {
+      if (!unsaved && id === "c1") return { ok: false, unsaved: 6, error: "Its work isn't in your project yet." };
+      demoCopies = demoCopies.filter((c) => c.chat !== id);
+      return { ok: true };
+    },
     codoh_clear: async (id) => {
       const chat = codoh.chats[id];
       if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));
@@ -805,7 +860,7 @@ function demoRoute(chat, text, route) {
       if (changes.where !== undefined) chat.where = changes.where;
       return { ok: true, chat: summaryOf(chat) };
     },
-    codoh_where: async (id) => ({ where: codoh.chats[id].where || "local", why_not: "", agent: "claude", setup: "Sign in there once, and install Claude's app on GitHub (github.com/apps/claude)." }),
+    codoh_where: async (id) => ({ where: codoh.chats[id].where || "local", copy_why_not: "", why_not: "", agent: "claude", setup: "Sign in there once, and install Claude's app on GitHub (github.com/apps/claude)." }),
     codoh_where_hint: async (id, text) => (/migrate|every (page|file)|whole project/i.test(text) ? { where: "cloud", reason: "This looks like a long job: in the cloud it goes on without your computer." } : {}),
     codoh_cloud: async (id, what) => {
       const card = codoh.chats[id].items.find((i) => i.kind === "cloud");
