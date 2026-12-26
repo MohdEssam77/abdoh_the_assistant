@@ -202,6 +202,30 @@ def test_a_mumble_or_the_television_is_no_answer(said):
     assert meant(said)[0] == UNSURE
 
 
+@pytest.mark.parametrize("said", [
+    "I I'm up.", "I I am up, I'm up, stop that, I'm up.", "I’m up, don't call me again",
+    "Oh my God, I told you already, I said I am up, stop calling me and don't make another one.",
+    "stop calling me", "Enough!", "leave me alone, please", "No, I'm up.", "ten more min... I'm up",
+])  # fmt: skip
+def test_im_up_in_more_words(said):
+    assert meant(said)[0] == UP
+
+
+@pytest.mark.parametrize("said", [
+    "the president said stop, and then everyone in the room went quiet, later, in ten minutes",
+    "that's good enough for us", "well, he told them to stop it, but they went on and on anyway",
+])  # fmt: skip
+def test_many_words_of_the_television_arent_an_answer(said):
+    assert meant(said)[0] == UNSURE
+
+
+def test_what_counts_when_an_answer_says_two_things():
+    assert meant("ten more minutes, stop it") == (LATER, 10)
+    assert meant("I'm so tired, please, I was up all night, just five more minutes") == (LATER, 5)
+    assert meant("please don't stop calling me")[0] == NOT_UP
+    assert meant("I'm finished", task=True)[0] == UP and meant("I'm finished")[0] == UNSURE
+
+
 def test_yes_counts_only_after_are_you_up():
     assert meant("yes", asked=True)[0] == UP and meant("ja", asked=True)[0] == UP
     assert meant("no", asked=True)[0] == NOT_UP and meant("not yet")[0] == NOT_UP

@@ -16,7 +16,9 @@ from abdoh.wakeup import MUSIC, NAME, RING, SING, SNOOZE_MINUTES, WakeUpError
 _UP = (
     "im up", "i am up", "im awake", "i am awake", "im already up", "im already awake",
     "im out of bed", "stop", "stop calling", "stop it", "stop ringing", "turn it off",
-    "im getting up", "i got up", "ich bin wach", "bin wach", "ich bin auf",
+    "im getting up", "i got up", "i woke up", "im standing", "stop calling me", "thats enough",
+    "leave me alone", "shut up", "be quiet", "go away", "knock it off",
+    "ich bin wach", "bin wach", "ich bin auf",
     "ich bin aufgestanden", "ich stehe auf", "stopp", "hör auf", "je suis réveillé",
     "je suis réveillée", "je suis debout", "je me lève", "arrête", "estoy despierto",
     "estoy despierta", "ya estoy despierto", "ya estoy despierta", "estoy levantado",
@@ -33,6 +35,12 @@ _UP = (
     "我起床了", "醒了", "起来了", "停", "起きた", "起きたよ", "起きました", "起きてる",
     "起きています", "止めて", "ストップ", "일어났어", "일어났어요", "깼어", "깼어요", "그만",
 )  # fmt: skip
+# These only alone: "good enough" isn't an answer.
+_UP_ALONE = ("enough", "quiet", "silence", "cancel", "genug", "ruhe", "assez", "ya basta")
+# What asks for quiet says less than "I'm up": the television says it too, and in "ten more
+# minutes, stop it" it's the minutes that count.
+_ONLY_STOPS = ("stop it", "turn it off", "shut up", "be quiet", "go away", "knock it off",
+               "thats enough", "leave me alone", "hör auf", "hou op", "para ya")  # fmt: skip
 _YES = (
     "yes", "yeah", "yep", "yes i am", "i am", "ja", "oui", "sí", "si", "sì", "sim", "evet",
     "да", "ya", "نعم", "أيوه", "ايوه", "أيوا", "جی", "ہاں", "हाँ", "हां", "是", "是的",
@@ -54,7 +62,8 @@ _LATER = (
 )  # fmt: skip
 _DONE = (
     "done", "okay", "ok", "okay done", "got it", "i did", "i did it", "its done", "i took them",
-    "i took it", "im on it", "erledigt", "fertig", "gemacht", "cest fait", "fait", "hecho",
+    "i took it", "im on it", "finished", "im finished", "ive finished", "im done", "i am done",
+    "erledigt", "fertig", "gemacht", "cest fait", "fait", "hecho",
     "listo", "fatto", "feito", "pronto", "tamam", "yaptım", "klaar", "gedaan", "готово",
     "сделано", "selesai", "تم", "خلص", "عملتها", "ہو گیا", "हो गया", "好了", "完成", "できた",
     "終わった", "했어", "다 했어",
@@ -66,7 +75,8 @@ _MINUTES = (
 )
 _MINUTE_WORD = f"(?:{'|'.join(normalize(w) for w in _MINUTES.split())})"
 _AROUND = frozenset(
-    "more another snooze for me give in just only call again wait a noch weitere encore otros "
+    "more another snooze for me give in just only call wake up back again wait a "
+    "noch weitere encore otros "
     "mas más altri ancora mais daha nog meer ещё еще lagi sleep "
     "كمان بعد اور और 再 あと 더 後 후".split()
 )
@@ -95,9 +105,11 @@ def _said(phrases) -> tuple[str, ...]:
     return tuple(dict.fromkeys(p for p in (normalize(x) for x in phrases) if p))
 
 
-_UP_SAID, _YES_SAID, _NOT_SAID, _LATER_SAID, _DONE_SAID = map(
-    _said, (_UP, _YES, _NOT_UP, _LATER, _DONE)
+_UP_SAID, _YES_SAID, _NOT_SAID, _LATER_SAID, _DONE_SAID, _ALONE_SAID, _STOPS_SAID = map(
+    _said, (_UP, _YES, _NOT_UP, _LATER, _DONE, _UP_ALONE, _ONLY_STOPS)
 )
+_CLAUSES = re.compile(r"[.,;:!?…\n،؛؟。、，！？]+")
+_NOT = re.compile(r"\b(?:not|dont|never|nicht|pas|нет)\b")
 
 
 def _minutes(core: str) -> float:
@@ -118,27 +130,50 @@ def _minutes(core: str) -> float:
 def meant(text: str, asked: bool = False, task: bool = False) -> tuple[str, float]:
     """What an answer to the call means: (UP, 0), (LATER, minutes), (NOT_UP, 0) or (UNSURE, 0).
     `asked`: Abdoh just asked "Are you up?", so a plain yes counts too. `task`: it
-    called for something else than getting up ("take your pills"): "done" ends it."""
-    said = normalize(text)
+    called for something else than getting up ("take your pills"): "done" ends it.
+
+    Each part of it is looked at ("I said I'm up, stop calling me, and don't start again"): the
+    last one that says something counts. In more than a few words only the plain ones do."""
+    text = text.replace("’", "'")
+    long = len(normalize(text).split()) > MOST_WORDS
+    found: tuple[str, float] = (UNSURE, 0)
+    for part in _CLAUSES.split(text):
+        this, plain = _part(normalize(part), asked, task)
+        if this[0] == UNSURE or (long and not plain):
+            continue
+        if this[0] == UP and not plain and found[0] == LATER:
+            continue  # "ten more minutes, stop it"
+        found = this
+    if found[0] == UNSURE and not long:  # "yes, I am": only together
+        found, _ = _part(normalize(text), asked, task)
+    return found
+
+
+def _part(said: str, asked: bool, task: bool) -> tuple[tuple[str, float], bool]:
+    """What one part of an answer means, and whether it says so plainly: words that count in the
+    middle of many others too ("stop" may be the television)."""
     if not said or len(said.split()) > MOST_WORDS:
-        return UNSURE, 0
+        return (UNSURE, 0), False
     core = _FILLER.sub("", _FILLER.sub("", said)).strip()
     if any(said == p or core == p for p in _NOT_SAID):
-        return NOT_UP, 0
+        return (NOT_UP, 0), " " in core
     if minutes := _minutes(core):
-        return LATER, minutes
-    if any(core == p or (" " in p and (core.startswith(p) or core.endswith(p)))
-           for p in _LATER_SAID):  # fmt: skip
-        return LATER, next((n for w in core.split() if (n := _NUMBER.get(w))), SNOOZE_MINUTES)
-    if core in _UP_SAID or any(
-        core.startswith(f"{p} ") or core.endswith(f" {p}") for p in _UP_SAID if len(p) > 3
-    ):
-        return (NOT_UP, 0) if re.search(r"\b(?:not|dont|nicht|pas|нет)\b", core) else (UP, 0)
-    if task and (said in _DONE_SAID or core in _DONE_SAID):
-        return UP, 0
+        return (LATER, minutes), any(" " in p and p in core for p in _LATER_SAID)
+    for p in _LATER_SAID:
+        if core == p or (" " in p and (core.startswith(p) or core.endswith(p))):
+            minutes = next((n for w in core.split() if (n := _NUMBER.get(w))), SNOOZE_MINUTES)
+            return (LATER, minutes), " " in p
+    for p in _UP_SAID:
+        if core == p or (len(p) > 3 and (core.startswith(f"{p} ") or core.endswith(f" {p}"))):
+            before = "" if core.startswith(p) else core[: -len(p)]
+            if _NOT.search(before):  # "don't stop calling"
+                return (NOT_UP, 0), False
+            return (UP, 0), " " in p and p not in _STOPS_SAID
+    if core in _ALONE_SAID or (task and (said in _DONE_SAID or core in _DONE_SAID)):
+        return (UP, 0), False
     if asked and (said in _YES_SAID or core in _YES_SAID):
-        return UP, 0
-    return UNSURE, 0
+        return (UP, 0), False
+    return (UNSURE, 0), False
 
 
 # ----- setting one -----
