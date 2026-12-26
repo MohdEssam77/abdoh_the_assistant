@@ -565,6 +565,7 @@ class Router:
         self._yes_asked: _Asked | None = None
         # ... and one whose answer wasn't a plain yes or no, for this request's AI (ASKED_NOTE)
         self._unanswered: _Asked | None = None
+        self.answer_words = ""  # what was said last, with its commas (WakeCalls' questions)
         self._unclear_at: float | None = None  # when Abdoh last heard you but got no words
         self.watch = None  # abdoh.watch.Watch, made when Claude first watches the screen
         # A watch began (True) or ended (False): the daemon looks and listens, the window shows
@@ -706,6 +707,7 @@ class Router:
         if told is not None:
             return told
         self._unanswered = None
+        self.answer_words = remove_wake_words(text, self.wake_words) or request
         answered = self._answer_to_asked(request)
         if answered is not None:
             return answered

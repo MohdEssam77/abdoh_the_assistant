@@ -390,6 +390,19 @@ def test_the_plan_reuses_apart_session_and_rotates_on_model_change(tmp_path):
     plan.brain.close()
 
 
+def test_the_plan_is_told_today_when_it_starts_over_within_a_request(tmp_path):
+    asked = []
+    fake = FakeAgy(lambda server, params: (asked.append(str(params["prompt"])), server.say("ok")))
+    brain = Plan(tmp_path, fake).brain
+    brain.catch_up = lambda: "TODAY so far. "
+    for text in ("one", "two"):
+        "".join(brain.stream(text))
+    brain._main_turns = brain.MAX_TURNS
+    "".join(brain.stream("three"))
+    assert ["TODAY" in a for a in asked] == [True, False, True]
+    brain.close()
+
+
 def test_the_plan_says_when_it_starts_a_new_conversation(tmp_path):
     """It started over after 25 quiet minutes or 20 requests without saying so, so nobody told
     it what you had talked about today."""

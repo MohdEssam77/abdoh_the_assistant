@@ -912,7 +912,9 @@ const STATUS = {
     : App.watch
       ? "Just talk: no “Hey Abdoh” needed while I watch"
       : App.listening && App.listening.now
-        ? "Just talk: no “Hey Abdoh” needed in this lesson"
+        ? $("#wake-call").hidden
+          ? "Just talk: no “Hey Abdoh” needed in this lesson"
+          : "I keep listening until you answer the call"
         : "")],
   "Paused": ["idle", "Paused", () => "Not listening for the wake word. The hotkey still works."],
   "Hotkey only": ["listening", "Hotkey only", () => `The wake word couldn't start. Press ${hotkeyText(App.settings.hotkey)} to talk.`],
@@ -1243,6 +1245,7 @@ function renderWakeCall(event) {
   const box = $("#wake-call");
   const was = box.hidden;
   box.hidden = !event;
+  if (App.status === "Listening") setStatus(App.status);
   if (!event) return;
   $("#wake-call-title").textContent = event.check ? "Still up?" : event.title === "Wake-up call" ? "Time to get up" : event.title;
   $("#wake-call-text").textContent = event.text;

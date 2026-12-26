@@ -876,6 +876,30 @@ def test_a_deleted_conversation_starts_over(tmp_path):
     brain.close()
 
 
+def test_one_that_starts_over_within_a_request_is_told_today(tmp_path):
+    """The owner, 2026-12-26: round 40 looked something up on GitHub; its result went to a new
+    conversation that knew nothing, and Abdoh said it never checked the repo it had checked."""
+    popen = FakePopen(*(turn(f"{n}.") for n in range(5)))
+    brain = make_brain(tmp_path, popen)
+    brain.MAX_TURNS = 2
+    brain.catch_up = lambda: "TODAY: you checked the repo\n"
+    sent = []
+    send = brain._send
+    brain._send = lambda session, prompt, image=None: (
+        sent.append(prompt), send(session, prompt, image))  # fmt: skip
+    ask = lambda text: "".join(brain.stream(text))  # noqa: E731
+    ask("TODAY: you checked the repo\nfirst")  # the router told it already
+    ask("look up")
+    ask("(what was found)")  # the same request goes on, in a new conversation
+    ask("next")
+    assert [p.count("TODAY") for p in sent] == [1, 0, 1, 0]
+    assert sent[2].endswith("(what was found)") and len(popen.calls) == 2
+    with brain.apart(5):
+        ask("a check of its own")
+    assert "TODAY" not in sent[-1]
+    brain.close()
+
+
 def test_it_says_when_the_next_request_starts_a_new_conversation(tmp_path):
     """A fresh Claude Code is told today's conversation (story 209): it forgot it after ten
     quiet minutes."""
