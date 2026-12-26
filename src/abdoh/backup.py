@@ -6,6 +6,7 @@ put somewhere before it can be in anyone's backup.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -177,6 +178,7 @@ def parts(app_dir: Path, book, routines: Callable[[], object] | None = None) -> 
         items_part("modes", "Modes", ModesStore(app_dir / "modes.yaml"), parse_mode,
                    warn=lambda d: starting("modes", d)),
         items_part("roles", "Act as", RoleStore(app_dir / "roles.yaml"), parse_role),
+        _starts_part(app_dir),
         layout_part(layout, places),
         shortcuts_part(book, config),
     ]  # fmt: skip
@@ -186,6 +188,49 @@ def parts(app_dir: Path, book, routines: Callable[[], object] | None = None) -> 
                       kept_files(memory.path), save_ticked=False, load_ticked=False,
                       note="What Abdoh remembers about you: private."))  # fmt: skip
     return found
+
+
+def _starts_part(app_dir: Path) -> Part:
+    """What starts by itself. The times go to another computer as they are; its apps, screens and
+    headphones may have other names, so those come in switched off."""
+    from abdoh.starts import TIME, StartError, StartStore, parse
+
+    store = StartStore.of(app_dir)
+
+    def load(data, replace: bool) -> int:
+        kept = [] if replace else store.all()
+        there = {(s.kind, s.name.casefold(), str(s.when)) for s in kept}
+        new = []
+        for item in data if isinstance(data, list) else []:
+            try:
+                one = parse(item)
+            except StartError:
+                continue
+            if (one.kind, one.name.casefold(), str(one.when)) not in there:
+                new.append(dataclasses.replace(one, on=one.on and one.when["kind"] == TIME))
+        store.put([*kept, *new])
+        return len(new)
+
+    return Part("starts", "What starts by itself", lambda: [s.as_item() for s in store.all()], load,
+                kept_files(store.path, then=store.read_again), warn=_started,
+                call=_start_called)  # fmt: skip
+
+
+def _start_called(item) -> str:
+    from abdoh.starts import StartError, in_words, parse
+
+    try:
+        start = parse(item)
+    except StartError:
+        return ""
+    return f"{start.what}, {in_words(start.when)}"
+
+
+def _started(data) -> str:
+    timed = [i for i in data if isinstance(i, dict) and (i.get("when") or {}).get("kind") == "time"
+             and i.get("on") is not False] if isinstance(data, list) else []  # fmt: skip
+    names = sorted({str((i.get("do") or {}).get("name")) for i in timed})
+    return f"These start by themselves at their time: {', '.join(names)}." if names else ""
 
 
 def _called(key: str) -> str:

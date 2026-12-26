@@ -1058,8 +1058,9 @@ class Router:
         except ActionError as e:
             return str(e)
 
-    def run_command(self, name: str) -> str:
-        """One of your commands by its name (Ctrl+K, its keys), whatever is asked right now."""
+    def run_command(self, name: str, alone: bool = False) -> str:
+        """One of your commands by its name (Ctrl+K, its keys), whatever is asked right now.
+        `alone`: it started by itself, so nobody is there to answer a question."""
         self.registry.refresh()
         command = next((c for c in self.registry.commands if c.name == name), None)
         if command is None:
@@ -1070,10 +1071,25 @@ class Router:
         log.info("Command %r, by its name", name)
         self._requests += 1
         self._done.clear()
+        self._open_turn = []
+        if alone:
+            return self._run_alone(command)
         if self.computer is not None:
             self.computer.open_check = []  # an app already open is asked about (story 193)
-        self._open_turn = []
         return self._then_ask_open(self._run_yours(command))
+
+    def _run_alone(self, command) -> Reply:
+        """What's already open is opened as usual, and a mode takes the screens there are."""
+        modes = getattr(self.computer, "modes", None)
+        if self.computer is not None:
+            self.computer.open_check = None
+        if modes is not None:
+            modes.alone = True
+        try:
+            return self._run_yours(command)
+        finally:
+            if modes is not None:
+                modes.alone = False
 
     # ----- several things at once -----
 

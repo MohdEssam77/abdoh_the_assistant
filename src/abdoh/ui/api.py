@@ -437,10 +437,15 @@ class AppApi:
         return store.view()
 
     def _renamed(self, place: str, old, new: str) -> None:
-        """A command, mode or role was saved, maybe under a new name: its place and its keys go
-        along."""
+        """A command, mode or role was saved, maybe under a new name: its place, its keys and
+        when it starts by itself go along."""
         if old:
             self._layout().rename(place, str(old), new)
+            if place in ("list.commands", "list.modes"):
+                from abdoh.starts import COMMAND, MODE, StartStore
+
+                kind = COMMAND if place == "list.commands" else MODE
+                StartStore.of(self._cfg.app_dir).rename(kind, str(old), new)
         self._keys_of(place, str(old or new), new)
 
     def _keys_of(self, place: str, old: str = "", new: str = "") -> None:
