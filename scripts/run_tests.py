@@ -72,6 +72,7 @@ def run(files: list[str], room: Path, n: int) -> tuple[int, str, dict[str, float
 
 
 def main() -> int:
+    sys.stdout.reconfigure(errors="replace")  # a failure may show any letter
     asked = sys.argv[1:]
     parts = int(asked.pop(0)) if asked and asked[0].isdigit() else PARTS
     files = [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "tests").rglob("test_*.py"))]

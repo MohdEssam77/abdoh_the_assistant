@@ -8,6 +8,8 @@ from abdoh_core.shortcuts import Shortcut, ShortcutBook
 CHAT, FILES = "The open chat", "Files"
 SHORTCUTS = (
     Shortcut("palette", "Codoh", "Search everything", ("ctrl+k",), words=("search", "palette")),
+    Shortcut("new", "Codoh", "New chat in this project", ("ctrl+n",)),
+    Shortcut("next", "Codoh", "The next chat that needs you", ("ctrl+j",), words=("waits",)),
     Shortcut("side", "Codoh", "Show or hide the chats", ("ctrl+b",), words=("sidebar", "chats")),
     Shortcut("panel", "Codoh", "Show or hide the side panel", ("ctrl+alt+b",)),
     Shortcut("terminal", "Codoh", "Show or hide the terminal", ("ctrl+`",)),

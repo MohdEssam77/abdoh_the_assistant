@@ -294,7 +294,7 @@ def test_codohs_settings_themes_layout_and_shortcuts(tmp_path):
                         "code_path": "C:\\x\\claude.exe"})  # fmt: skip
     a.layout.save("head", {"hidden": ["run"]})
     a.layout.save("projects", {"order": ["C:\\secret\\project"]})
-    a.book.set("terminal", "ctrl+j")
+    a.book.set("terminal", "ctrl+shift+j")
     a.prompts.save({"name": "Review", "text": "Look at {what}."})
     path = tmp_path / "c.zip"
     a.desk.save(path, ["prompts", "themes", "settings", "trust", "layout", "shortcuts"])
@@ -305,7 +305,9 @@ def test_codohs_settings_themes_layout_and_shortcuts(tmp_path):
     assert not got["problems"] and [p["name"] for p in b.prompts.all()] == ["Review"]
     assert (b.cfg.theme, b.cfg.tts_rate, b.cfg.default_mode) == (theme["id"], 220, "ask")
     assert custom_themes.load(b.dir, slug)["css"].startswith(".x")
-    assert b.layout.place("head") == {"hidden": ["run"]} and b.book.keys("terminal") == ("ctrl+j",)
+    assert b.layout.place("head") == {"hidden": ["run"]} and b.book.keys("terminal") == (
+        "ctrl+shift+j",
+    )
     assert b.desk.undos.undo(got["undo"])["ok"]
     assert b.cfg.theme == "system" and not custom_themes.all_themes(b.dir)
     assert b.layout.places() == {} and b.book.store.own() == {} and not b.prompts.all()

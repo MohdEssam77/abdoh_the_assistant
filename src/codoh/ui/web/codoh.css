@@ -126,6 +126,11 @@
 .cx-chat.active { background: var(--bg); box-shadow: var(--shadow-sm); font-weight: 500; }
 .cx-chat-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-chat small { color: var(--faint); font-size: 11.5px; }
+.cx-need-you { align-self: start; margin: 0 0 4px; padding: 5px 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--warn, #b45309) 15%, transparent); color: var(--warn, #92580a); font: inherit; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.cx-need-you:hover { background: color-mix(in srgb, var(--warn, #b45309) 24%, transparent); }
+.cx-need-you[hidden] { display: none; }
+.cx-need-you.in-head { flex: none; align-self: center; margin: 0; }
+.codoh:not(.side-hidden) .cx-need-you.in-head { display: none; }
 .cx-archived { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .cx-archived:hover, .cx-archived:focus-visible { background: var(--hover); color: var(--text); }
 .cx-archive { display: grid; gap: 2px; max-height: 60vh; overflow-y: auto; }

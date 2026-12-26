@@ -1480,6 +1480,7 @@
     page.classList.toggle("inspector-open", C.changesOpen && !!C.chat);
     if (C.chat && C.changesOpen) renderInspectorTab();
     placeTerminal();
+    drawNeeds();
     if (C.chat && C.termOpen) syncTerminal(false);
   }
 
@@ -1874,7 +1875,33 @@
     if (C.find && node) C.find.within(node);
   }
 
+  /* ---------- the chats that need you (ABDOH_EPIC_27.md) ---------- */
+
+  /* Those that wait for you first, then the ones that finished since you looked. */
+  function wanted() {
+    const chats = ((C.state || {}).chats || []).filter((c) => c.kind !== "theme" && !c.offline), of = (mark) => chats.filter((c) => chatMark(c) === mark);
+    return [...of("needs"), ...of("done")];
+  }
+
+  function nextWanted() {
+    const all = wanted(), next = all[(all.findIndex((c) => c.id === C.chatId) + 1) % all.length];
+    if (next && next.id !== C.chatId) openChat(next.id); else toast(next ? "Only this chat needs you." : "Nothing needs you.");
+  }
+
+  const needButton = (cls = "") => el("button", { class: `cx-need-you ${cls}`, type: "button", hidden: true, title: "Go to the next one (Ctrl+J)", onclick: nextWanted });
+
+  /* "2 need you", over the list and in the top bar while the list is hidden: only when it's so. */
+  function drawNeeds() {
+    const n = ((C.state || {}).chats || []).filter((c) => chatMark(c) === "needs" && c.id !== C.chatId && c.kind !== "theme" && !c.offline).length;
+    for (const node of document.querySelectorAll(".cx-need-you")) {
+      node.hidden = !n;
+      const said = n === 1 ? "1 needs you" : `${n} need you`;
+      if (n && node.textContent !== said) node.textContent = said;
+    }
+  }
+
   function drawList() {
+    drawNeeds();
     const list = $(".cx-projects");
     if (!list || C.arrangingList) return;
     const next = projects();
@@ -2011,6 +2038,7 @@
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
       el("div", { class: "cx-find-row" }, el("label", { class: "cx-find" }, icon("search"), search),
         el("button", { class: "cx-icon-btn", id: "cx-list-arrange", type: "button", title: "Pin and reorder projects", "aria-label": "Pin and reorder projects", onclick: arrangeList }, icon("arrange"))),
+      needButton(),
       withFound(projects()),
       el("button", { class: "cx-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder…"));
   }
@@ -2308,6 +2336,7 @@
         onclick: (e) => openRuns(e.currentTarget) }, icon("play"), "Run"),
       gitChips(git),
       el("span", { class: "spacer" }),
+      needButton("in-head"),
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
       el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
@@ -6654,6 +6683,7 @@
     const sideNode = $(".cx-side");
     if (sideNode) sideNode.replaceWith(side());
     if (!C.chat && $(".cx-main")) $(".cx-main").replaceWith(main());
+    drawNeeds();
   }
 
   /* A plan's agent (Codex for ChatGPT, Antigravity for Gemini): get it / sign it in, then
@@ -7542,6 +7572,8 @@
   const inPanel = () => inChat() && C.changesOpen && Boolean(document.activeElement && document.activeElement.closest && document.activeElement.closest("#cx-changes"));
   Keys.add(
     { id: "palette", group: "Codoh", label: "Search everything", keys: "ctrl+k", when: () => C.visible && noDialog(), run: () => openPalette() },
+    { id: "new", group: "Codoh", label: "New chat in this project", keys: "ctrl+n", when: () => C.visible && noDialog(), run: () => newChat() },
+    { id: "next", group: "Codoh", label: "The next chat that needs you", keys: "ctrl+j", when: () => C.visible && noDialog(), run: () => nextWanted() },
     { id: "side", group: "Codoh", label: "Show or hide the chats", keys: "ctrl+b", when: inChat, run: () => toggleSide() },
     { id: "panel", group: "Codoh", label: "Show or hide the side panel", keys: "ctrl+alt+b", when: inChat,
       run: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); } },

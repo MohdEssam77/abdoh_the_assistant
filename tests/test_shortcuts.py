@@ -220,11 +220,15 @@ def test_codohs_by_voice(tmp_path):
     from codoh.shortcuts import book
 
     codoh = SimpleNamespace(shortcuts=book(tmp_path))
-    assert voice._shortcut(codoh, ["terminal", "ctrl+j"]).done.endswith("Ctrl+J.")
+    assert voice._shortcut(codoh, ["terminal", "ctrl+shift+j"]).done.endswith("Ctrl+Shift+J.")
     asked = voice._shortcut(codoh, ["side", "ctrl+k"]).said
     assert asked.endswith("shortcut | side | ctrl+k | yes")
     assert voice._shortcut(codoh, ["side", "ctrl+k", "yes"]).done
-    assert codoh.shortcuts.store.own() == {"terminal": "ctrl+j", "side": "ctrl+k", "palette": ""}
+    assert codoh.shortcuts.store.own() == {
+        "terminal": "ctrl+shift+j",
+        "side": "ctrl+k",
+        "palette": "",
+    }
     assert voice._shortcut(codoh, ["side", "enter"]).said
     assert "terminal (" in voice.shortcuts.for_ai()
 

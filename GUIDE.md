@@ -1055,6 +1055,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   time, each shows when it answers. With very many chats it stops after a moment and offers
   **Search older ones**. Nothing is indexed or sent anywhere. On the phone: the same field above
   the chats.
+- **The next chat that needs you**: **Ctrl+J** goes to the next chat that waits for you, then to the
+  ones that finished since you looked. While others wait, "2 need you" is over the list (and in the
+  top bar when the list is hidden); a click does the same. **Ctrl+N** starts a chat in this project.
 - **Archive**: **Archive** in a chat's menu takes it out of the list (with Undo), so the list stays
   short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
   a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones

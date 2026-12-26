@@ -4,6 +4,7 @@
 import asyncio
 
 from check_arranging import fresh
+from playwright.async_api import TimeoutError as TooLate
 
 SHOWN = """(s) => [...document.querySelectorAll(s)].some((n) => {
   const r = n.getBoundingClientRect();
@@ -286,8 +287,8 @@ async def check_shortcuts(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
         rows = await page.locator(".keys-list .row").count()
         if rows != len(CODOHS):
             found.append(f"Codoh's list of shortcuts has {rows} rows")
-        if said := await change(page, "Codoh", "terminal", "Control+j"):
-            found.append(f"Codoh: Ctrl+J for the terminal says {said}")
+        if said := await change(page, "Codoh", "terminal", "Control+Shift+j"):
+            found.append(f"Codoh: Ctrl+Shift+J for the terminal says {said}")
         if "is for text" not in await change(page, "Codoh", "side", "Control+c"):
             found.append("Codoh: Ctrl+C can be a shortcut")
         if "Search everything" not in await change(page, "Codoh", "side", "Control+k"):
@@ -306,7 +307,7 @@ async def check_shortcuts(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
         await page.keyboard.press("Escape")
         await page.wait_for_timeout(200)
         await page.click("#cx-input")
-        for keys, there in (("Control+Backquote", False), ("Control+j", True)):
+        for keys, there in (("Control+Backquote", False), ("Control+Shift+j", True)):
             await page.keyboard.press(keys)
             await page.wait_for_timeout(250)
             if await page.evaluate(SHOWN, ".cx-term") is not there:
@@ -476,8 +477,10 @@ async def check_quick_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
         await page.goto(f"{url}?demo", wait_until="networkidle")
         if await page.evaluate("document.activeElement.id") != "text":
             wrong("the cursor isn't in it")
-        if await page.evaluate("getComputedStyle(document.documentElement)"
-                               ".getPropertyValue('--accent').trim()") != worn:  # fmt: skip
+        colour = "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"
+        try:
+            await page.wait_for_function(f"(worn) => {colour} === worn", arg=worn, timeout=3000)
+        except TooLate:
             wrong("it doesn't wear Abdoh's colours")
         await page.evaluate("""() => { window.seen = [];
           const said = document.querySelector("#said"), look = () => seen.push(said.textContent);
@@ -639,15 +642,25 @@ async def check_messages(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         mine = page.locator(".msg.you").last
         his = page.locator(".msg.abdoh:not(.chat-card):not(.typing)").last
         tall = await mine.evaluate("(m) => m.offsetHeight")
-        await his.hover()
-        await page.click(".msg-bar [title='Say it again']")
+
+        async def press(message, title: str) -> None:
+            """The button of a message: pointed at again when the page moved meanwhile."""
+            for left in range(5, -1, -1):
+                await message.hover()
+                try:
+                    return await page.click(f".msg-bar [title^='{title}']", timeout=1500)
+                except TooLate:
+                    if not left:
+                        raise
+
+        await press(his, "Say it again")
         await mine.hover()
         if await page.locator(".msg-bar").count() != 1:
             found.append("Message buttons: not one bar")
         if await mine.evaluate("(m) => m.offsetHeight") != tall:
             found.append("Message buttons: the message moves")
-        await page.click(".msg-bar [title='Ask again']")
-        await page.click(".msg-bar [title^='Edit']")
+        await press(mine, "Ask again")
+        await press(mine, "Edit")
         if await page.locator("#prompt").input_value() != "open Slack and be quiet.":
             found.append("Message buttons: Edit doesn't fill the box")
         if await page.evaluate("did") != [["say_again", "It is ten."],
@@ -1132,7 +1145,37 @@ async def check_archive(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
     return found
 
 
+async def check_needs_you(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Ctrl+J and "2 need you": the chats that wait, then the finished ones; Ctrl+N."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Needs you: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        shown = "document.querySelector('#cx-input')?.dataset.chat"
+        needs = page.locator(".cx-side .cx-need-you")
+        if await needs.inner_text() != "1 needs you":
+            wrong(f"over the list it says {await needs.inner_text()!r}")
+        if await page.locator(".cx-need-you.in-head").is_visible():
+            wrong("it's in the top bar too while the list shows")
+        await page.keyboard.press("Control+b")
+        await page.locator(".cx-need-you.in-head").click()
+        await page.wait_for_function(f"{shown} === 'demo-busy'")
+        await page.wait_for_function(
+            "[...document.querySelectorAll('.cx-need-you')].every((n) => n.hidden)"
+        )
+        await page.keyboard.press("Control+j")
+        await page.locator(".toast", has_text="Only this chat needs you.").wait_for()
+        await page.keyboard.press("Control+n")
+        await page.wait_for_function(f"!['demo-busy', undefined].includes({shown})")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_needs_you,
     check_archive,
     check_search_places,
     check_search,
