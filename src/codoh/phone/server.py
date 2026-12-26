@@ -31,6 +31,7 @@ from abdoh_core.phone.tailscale import Tailscale
 from abdoh_core.web import SHARED_WEB_DIR
 from codoh import custom_themes
 from codoh.engine.calls import CallBrain
+from codoh.engine.export import KINDS
 from codoh.machines import Machines, unmark
 from codoh.phone import views as desk
 from codoh.phone.door import ROOT, Door
@@ -44,8 +45,9 @@ PORT_TAKEN = (
 )
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-SHARED = ("markdown.js", "mentions.js", "replies.js", "graph.js", "logos.js", "themes.js",
-          "spending.js", "kept_page.js", "back.js", "arrange.js")  # fmt: skip
+SHARED = ("markdown.js", "mentions.js", "replies.js", "prompts.js", "chatsearch.js", "later.js",
+          "find.js", "graph.js", "logos.js", "themes.js", "spending.js", "kept_page.js", "back.js",
+          "arrange.js")  # fmt: skip
 
 NOT_PAIRED = "This phone isn't paired with Codoh. Scan the code in Settings → Phone App again."
 OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone App."
@@ -175,7 +177,9 @@ class CodohPhoneApp(PhoneHTTPBase):
 
     def _raw(self, query: dict) -> Response:
         """A project file as it is, every byte of it: the phone saves it. `side`: a picture to
-        look at, as big as the phone's screen shows it."""
+        look at, as big as the phone's screen shows it. `export`: a chat as a document."""
+        if query.get("export"):
+            return self._export(query)
         folder = desk.known_folder(self.desk, str(query.get("folder") or ""))
         machine, there = unmark(folder)
         if machine:
@@ -203,14 +207,32 @@ class CodohPhoneApp(PhoneHTTPBase):
         except LookupError:
             path.unlink(missing_ok=True)
             raise
-        gone = threading.Timer(600, lambda: path.unlink(missing_ok=True))
-        gone.daemon = True
-        gone.start()
+        self._gone_soon(path)
         extra = {**MEDIA_SECURITY, "Cache-Control": "no-store"}
         if told.get("content-disposition"):
             extra["Content-Disposition"] = told["content-disposition"]
         kind = told.get("content-type") or "application/octet-stream"
         return Response(200, b"", kind, extra, path=path, size=path.stat().st_size)
+
+    @staticmethod
+    def _gone_soon(path: Path) -> None:
+        gone = threading.Timer(600, lambda: path.unlink(missing_ok=True))
+        gone.daemon = True
+        gone.start()
+
+    def _export(self, query: dict) -> Response:
+        """A chat of this computer, or of another one, for the phone's share menu."""
+        room, kind = self.machines.moves.room, str(query["export"])
+        room.mkdir(parents=True, exist_ok=True)
+        path = room / f"{secrets.token_hex(8)}.file"
+        chat = str(query.get("chat") or "")
+        got = self.desk.export_chat(chat, kind, bool(query.get("steps")), path)
+        if not got["ok"]:
+            return error(404, got["error"])
+        self._gone_soon(path)
+        how = f"attachment; filename*=UTF-8''{quote(got['name'])}"
+        extra = {**MEDIA_SECURITY, "Content-Disposition": how, "Cache-Control": "no-store"}
+        return Response(200, b"", KINDS[kind], extra, path=path, size=path.stat().st_size)
 
     def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
         if self.manager is None:

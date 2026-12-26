@@ -468,3 +468,7 @@ select.input { padding-right: 28px; }
 .brand-mark svg { width: 18px; height: 18px; display: block; }
 
 .row .input.st-code-in { flex: none; width: 150px; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.06em; }
+
+/* Quiet times: room for "11:00 PM" and its clock. */
+.time-range { flex: none; }
+.time-range .time-range-times input { width: 134px; }

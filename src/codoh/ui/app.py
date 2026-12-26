@@ -243,6 +243,13 @@ class CodohWindow:
             return ask_where_to_save(self._webview, self.window, save_as)
         return ask_for_zip(self._webview, self.window)
 
+    def pick_document(self, name: str) -> str:
+        """Where to save a chat as a document with that name; "" when closed."""
+        page = name.endswith(".html")
+        kind = "Web page (*.html)" if page else "Markdown (*.md)"
+        types = (kind, "All files (*.*)")
+        return ask_where_to_save(self._webview, self.window, name, types)
+
     def pick_files(self, directory: str = "", allow_multiple: bool = True) -> list[str]:
         dialogs = getattr(self._webview, "FileDialog", None)
         kind = dialogs.OPEN if dialogs else self._webview.OPEN_DIALOG
@@ -252,6 +259,14 @@ class CodohWindow:
             allow_multiple=bool(allow_multiple),
         )
         return [str(p) for p in (chosen or []) if p]
+
+    def _open_project(self, folder: str) -> None:
+        """The project's latest chat on the page, or a new one."""
+        done = self.manager.latest_or_new(folder)
+        if done.get("ok"):
+            self.state.feed("codoh_open", done["chat"]["id"])
+        else:
+            log.warning("Codoh couldn't open %s: %s", folder, done.get("error"))
 
     # ----- event routing -----
 
@@ -278,6 +293,9 @@ class CodohWindow:
         elif kind == "codoh_open":
             self.show()
             self.state.feed("codoh_open", str(value or ""))
+        elif kind == "open_folder":  # Explorer's "Open in Codoh"
+            self.show()
+            threading.Thread(target=self._open_project, args=(str(value),), daemon=True).start()
         elif kind == "quit":
             self._end()
             self.window.destroy()

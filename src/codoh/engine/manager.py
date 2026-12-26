@@ -54,9 +54,13 @@ from codoh.engine import side as codoh_side
 from codoh.engine import spending as spending_module
 from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
+from codoh.engine.later import SendLater
 from codoh.engine.orchestrator import OrchestratorBrain
+from codoh.engine.prompts import SavedPrompts
+from codoh.engine.quiet import Quiet
+from codoh.engine.search import ChatSearch, TextSearch
 from codoh.engine.spending import Spending
-from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, last_reply, new_id
+from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, folder_key, last_reply, new_id
 
 log = logging.getLogger(__name__)
 
@@ -148,6 +152,8 @@ NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a nam
 # A used-up limit, and no other plan ready: the chat goes on by itself when it resets.
 RESET_SLACK = 60.0  # limits reset on the minute: a little after it
 RESET_BY_ITSELF = 12 * 3600.0  # one further away (a weekly limit) is offered, not just done
+# What a linked computer can ask this one for (an older Codoh there can't all of it).
+CAN = ("undelete", "defaults", "search", "archive", "later", "mute", "export")
 RESET_LATE = 12 * 3600.0  # Codoh was closed or the computer asleep: it still goes on this late
 RESET_TRIES = 3  # times in a row it may hit the limit again at once
 GO_ON = "(The limit of my plan has reset. Go on with what I asked you, from where you stopped.)"
@@ -477,7 +483,8 @@ class Chat:
         out = {k: self.data.get(k) for k in ("id", "title", "title_by", "folder", "agent",
                                               "account", "model", "mode", "effort", "where",
                                               "where_note", "created", "updated",
-                                              "goes_on_at", "moved")}  # fmt: skip
+                                              "goes_on_at", "moved", "archived",
+                                              "later_at", "muted")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
         if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
             out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
@@ -645,6 +652,11 @@ class Codoh:
         self.home: Path | None = None  # where the agents' own folders are (tests change it)
         self._steps = whose.Steps()  # what each chat does, to tell its changes from the rest
         self._undos = Undos()  # deleted chats and removed projects, to put back
+        self.later = SendLater(self)
+        self.quiet = Quiet(self)
+        self.prompts = SavedPrompts(self.store.root / "prompts.json", self._undos)
+        self._chat_search = ChatSearch(self.store, self._open_items)
+        self._text_search = TextSearch()
         self._trash_looked = 0.0  # when the trash was last looked through
         self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end
@@ -1321,16 +1333,22 @@ class Codoh:
 
     def state(self) -> dict:
         """Everything the page needs to draw its side: folders, chats, plans."""
-        folders = []
+        folders, defaults = [], self.store.defaults()
         for f in self.store.folders():
             path = Path(f["path"])
             if self._is_themes_folder(path):
                 continue  # theme chats open from Settings → Themes, never as a project
-            folders.append({**f, "exists": path.is_dir()})
+            own = defaults.get(folder_key(f["path"]))
+            folders.append({**f, "exists": path.is_dir(), **({"defaults": own} if own else {})})
         chats = self.store.chats()
         for c in chats:
             if self._is_themes_folder(Path(str(c.get("folder") or ""))):
                 c["kind"] = "theme"
+        archived: dict[str, int] = {}  # folder -> how many: the page asks for them when it's opened
+        for c in chats:
+            if c.get("archived"):
+                archived[c["folder"]] = archived.get(c["folder"], 0) + 1
+        chats = [c for c in chats if not c.get("archived")]
         with self._lock:
             for chat in self._chats.values():
                 if chat.running:
@@ -1340,10 +1358,11 @@ class Codoh:
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
         return {
-            "can": ["undelete"],  # for a linked computer: what an older Codoh doesn't know
+            "can": list(CAN),
             "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
+            "archived": archived,
             "accounts": self.accounts(),
             "default_account": self.default_account(),
             "limited_until": limited["until"] if limited else 0,
@@ -1407,6 +1426,21 @@ class Codoh:
             return {"ok": False, "error": "That folder doesn't exist."}
         entry = self.store.add_folder(folder.resolve())
         return {"ok": True, "folder": entry, "git": self._folder_git(folder)}
+
+    def latest_or_new(self, path: str) -> dict:
+        """The folder in the list, and its chat to go on with: the latest one, else a new one."""
+        opened = self.open_folder(path)
+        if not opened["ok"]:
+            return opened
+        folder = opened["folder"]["path"]
+        chats = [
+            c for c in self.store.chats()
+            if self._same_folder(c.get("folder"), folder)
+            and not (c.get("archived") or c.get("moved") or c.get("theme"))
+        ]  # fmt: skip
+        if chats:
+            return {"ok": True, "chat": max(chats, key=lambda c: c.get("updated") or 0)}
+        return self.new_chat(folder)
 
     def folder_info(self, path: str) -> dict:
         folder = Path(path)
@@ -1615,6 +1649,27 @@ class Codoh:
         statuses = self._git_statuses(root) if root.is_dir() else {}
         return workspace.find_files(root, query, limit=limit, statuses=statuses)
 
+    # ----- search in every chat, and in the files (engine/search.py) -----
+
+    def _open_items(self, chat_id: str) -> list | None:
+        with self._lock:
+            chat = self._chats.get(chat_id)
+        if chat is None:
+            return None
+        with chat.lock:
+            return list(chat.items)
+
+    def search_chats(self, typed: str, before: float = 0.0) -> dict:
+        found = self._chat_search.find(typed, float(before or 0))
+        theme = lambda c: self._is_themes_folder(Path(c["folder"]))  # noqa: E731
+        return {**found, "chats": [c for c in found["chats"] if not theme(c)]}
+
+    def search_text(self, folder: str, typed: str) -> dict:
+        root = Path(str(folder or ""))
+        if not root.is_dir():
+            return {"ok": False, "error": "That folder doesn't exist."}
+        return self._text_search.find(root, typed, lambda: self.paths(str(root)).get("files", []))
+
     def paths(self, folder: str) -> dict:
         """The project's files and folders for the @ picker, with git's states; kept 10 s
         (the picker asks as you type)."""
@@ -1631,6 +1686,59 @@ class Codoh:
             found["states"] = self._git_statuses(root) if root.is_dir() else {}
             self._paths_cache[key] = (now, found)
         return found
+
+    def _to_save(self, chat_id: str) -> tuple[dict, list[dict]] | None:
+        """A chat and its messages, to write down: one that isn't open is read only for this."""
+        items = self._open_items(chat_id)
+        if items is not None:
+            return dict(self._chat(chat_id).data), items
+        data = self.store.load(chat_id)
+        return (data, data.get("items") or []) if data is not None else None
+
+    def export_chat(self, chat_id: str, kind: str, steps: bool, target: Path) -> dict:
+        """The chat as a document in `target`: "md", or "html" with its pictures inside. {ok,
+        name}. An older file there is only replaced when the new one is whole."""
+        from codoh.engine import attachments, export, workspace
+
+        found = self._to_save(chat_id)
+        if found is None or kind not in export.KINDS:
+            return {"ok": False, "error": "That chat is gone."}
+        chat, items = found
+        folder = Path(str(chat.get("folder") or ""))
+        by = lambda one: who(one, plan=False)  # noqa: E731
+
+        def attached(item: dict):
+            files = item.get("attachments")
+            for file in attachments.located(self.store.root, chat_id, folder, files):
+                path = Path(str(file.get("path") or ""))
+                url = file.get("kind") == "image" and workspace.inside_page(path.parent, path)
+                if url:
+                    yield str(file.get("name") or path.name), url
+
+        if kind == "md":
+            parts = export.as_markdown(chat, items, steps, by)
+        else:
+            shown = lambda path: workspace.inside_page(folder, path)  # noqa: E731
+            parts = export.as_page(chat, items, steps, by, shown, attached)
+        part = target.with_name(f"{target.name}.part")
+        try:
+            with open(part, "w", encoding="utf-8", newline="\n") as file:
+                file.writelines(parts)
+            os.replace(part, target)
+        except OSError as e:
+            part.unlink(missing_ok=True)
+            return {"ok": False, "error": f"Couldn't save it: {e.strerror or e}"}
+        return {"ok": True, "name": export.file_name(chat.get("title") or "", kind)}
+
+    def export_text(self, chat_id: str, steps: bool = False) -> dict:
+        """The same as Markdown, to copy."""
+        from codoh.engine import export
+
+        found = self._to_save(chat_id)
+        if found is None:
+            return {"ok": False, "error": "That chat is gone."}
+        parts = export.as_markdown(*found, steps, lambda one: who(one, plan=False))
+        return {"ok": True, "text": "".join(parts)}
 
     def read_document(self, folder: str, path: str, outside: bool = False) -> dict:
         from codoh.engine import workspace
@@ -1791,6 +1899,34 @@ class Codoh:
 
     # ----- chats -----
 
+    def project_defaults(self, folder: str, chosen: dict | None) -> dict:
+        """What new chats in a folder start with: {account, model, name, mode, effort, where},
+        each only when it's chosen; {} goes back to the usual ones."""
+        raw = chosen if isinstance(chosen, dict) else {}
+        kept: dict = {}
+        if raw.get("account") in ACCOUNTS:
+            kept["account"], kept["model"] = raw["account"], str(raw.get("model") or "")
+            kept["name"] = str(raw.get("name") or kept["model"])[:80]
+        for key, known in (("mode", MODES), ("effort", ("", *EFFORTS)), ("where", where.CHOICES)):
+            if raw.get(key) in known:  # effort "": the model's own
+                kept[key] = raw[key]
+        self.store.save_defaults(folder, kept)
+        return {"ok": True, "defaults": kept}
+
+    def _default_model(self, own: dict) -> tuple[str, str, str]:
+        """(account, model, "") of a project's defaults, or the usual ones and why."""
+        account, model = own["account"], own.get("model", "")
+        name = own.get("name") or model
+        group = next(g for g in self.models()["accounts"] if g["account"] == account)
+        if not group["ready"]:
+            said = f"{group['name']} isn't ready, so this chat has the usual model."
+            return self.default_account(), "", said
+        # Claude's list is only a guess until Claude Code said it
+        known = self.claude_models if account == "claude" else group["models"]
+        if model and known and not any(model in (m["id"], *(m.get("ids") or ())) for m in known):
+            return account, "", f"{name} isn't there any more, so this chat has the usual model."
+        return account, model, ""
+
     def new_chat(
         self,
         folder: str,
@@ -1816,7 +1952,14 @@ class Codoh:
                 remote_repo=exec_target.remote_repo,
                 worktree=exec_target.worktree,
             )
+        own, note = self.store.defaults().get(folder_key(folder), {}), ""
+        effort = own.get("effort", _cfg_default_effort(self.cfg))
+        if account not in ACCOUNTS and not model and own.get("account"):
+            account, model, note = self._default_model(own)
+            if note:  # the usual model may not have that effort
+                effort = _cfg_default_effort(self.cfg)
         account = account if account in ACCOUNTS else self.default_account()
+        mode = mode if mode in MODES else own.get("mode", _cfg_default_mode(self.cfg))
         now = self._now()
         data = {
             "id": new_id(),
@@ -1826,9 +1969,9 @@ class Codoh:
             "agent": agent_for(account, model),
             "account": account,
             "model": model,
-            "mode": mode if mode in MODES else _cfg_default_mode(self.cfg),
-            "effort": _cfg_default_effort(self.cfg),
-            "where": where.choice(getattr(self.cfg, "run_where", where.DEFAULT)),
+            "mode": mode,
+            "effort": effort,
+            "where": own.get("where") or where.choice(getattr(self.cfg, "run_where", "")),
             "created": now,
             "updated": now,
             "sessions": {},
@@ -1839,7 +1982,8 @@ class Codoh:
             self.store.add_folder(Path(folder))
         with self._lock:
             self._chats[data["id"]] = Chat(data, self._chat_changed)
-        return {"ok": True, "chat": self._chats[data["id"]].summary()}
+        made = {"ok": True, "chat": self._chats[data["id"]].summary()}
+        return {**made, "note": note} if note else made
 
     def _chat(self, chat_id: str) -> Chat | None:
         with self._lock:
@@ -1872,7 +2016,19 @@ class Codoh:
     def list_mark(self) -> str:
         """Another one when the list of chats shows something else: a chat that works, waits for
         the user, is done, or has another name."""
-        keys = ("id", "title", "folder", "agent", "goes_on_at", "unread", "moved")
+        keys = (
+            "id",
+            "title",
+            "folder",
+            "agent",
+            "goes_on_at",
+            "unread",
+            "moved",
+            "archived",
+            "later_at",
+            "muted",
+            "waiting",
+        )
         with self._lock:
             live = [(i, c.status == "Waiting for you") for i, c in self._chats.items() if c.running]
         rows = [[c.get(key) for key in keys] for c in self.store.chats()]
@@ -1942,6 +2098,7 @@ class Codoh:
                 "status": chat.status,
                 "queued": [q["text"] for q in chat.queue],
                 "paused": chat.paused and bool(chat.queue),
+                "later": self.later.shown(chat),
                 "queue_items": [
                     {
                         "id": q["id"],
@@ -2116,6 +2273,99 @@ class Codoh:
             self.store.delete(chat_id)
             return False
         return self.store.trash(chat_id)  # its checkpoints stay until it goes from there
+
+    # ----- the archive (ABDOH_EPIC_27.md) -----
+
+    def _why_not_archived(self, row: dict) -> str:
+        """Why a chat stays in the list: something of it still goes on ("": it can go)."""
+        with self._lock:
+            chat = self._chats.get(row["id"])
+        if chat is not None and chat.running:
+            waits = chat.status == "Waiting for you"
+            return "It waits for you: answer it first." if waits else "It's working: stop it first."
+        if chat is not None and chat.elsewhere() and not chat.data.get("moved"):
+            return chat.elsewhere()
+        if row.get("goes_on_at"):
+            return "It goes on by itself when the limit resets."
+        data = chat.data if chat is not None else self.store.load(row["id"]) or {}
+        if data.get("later"):
+            return "It has a message for later."
+        queue = chat.queue if chat is not None else data.get("queue")
+        return "It still has a message to send." if queue else ""
+
+    def _set_archived(self, chat_id: str, on: bool) -> None:
+        """Without a trace in the chat's time: it comes back where it was."""
+        self._put(chat_id, {"archived": self._now() if on else None}, read=on)
+
+    def _put(self, chat_id: str, fields: dict, read: bool = False) -> None:
+        """Write `fields` into a chat without touching its time (`read`: it isn't news now)."""
+        with self._lock:
+            chat = self._chats.get(chat_id)
+        if chat is not None:
+            with chat.lock:
+                chat.data.update(fields)
+                if read:
+                    chat.data.pop("unread", None)
+                self._save(chat, touch=False)
+        elif (data := self.store.load(chat_id)) is not None:  # not open: it needn't be for this
+            data.update(fields)
+            if read:
+                data.pop("unread", None)
+            self.store.save(data)
+
+    def mute(self, chat_id: str, on: bool = True) -> dict:
+        """Nothing is said about this chat any more, and the phone doesn't ring for it."""
+        row = next((c for c in self.store.chats() if c["id"] == chat_id), None)
+        if row is None:
+            return {"ok": False, "error": "That chat is gone."}
+        if bool(row.get("muted")) != bool(on):
+            self._put(chat_id, {"muted": bool(on)})
+            self._chat_changed()
+        return {"ok": True}
+
+    def archive(self, chat_id: str, on: bool = True) -> dict:
+        """Out of the chats list, or back into it. A message to it brings it back too."""
+        row = next((c for c in self.store.chats() if c["id"] == chat_id), None)
+        if row is None:
+            return {"ok": False, "error": "That chat is gone."}
+        if on and (why := self._why_not_archived(row)):
+            return {"ok": False, "error": why}
+        if bool(row.get("archived")) != bool(on):
+            self._set_archived(chat_id, bool(on))
+            self._chat_changed()
+        return {"ok": True}
+
+    def archive_older(self, folder: str, days: int = 30, do: bool = False) -> dict:
+        """A project's chats that weren't used for `days`: how many there are, and with `do`
+        they go into the archive. The ones that still have something to do, or whose last
+        answer waits for the user, stay."""
+        before = self._now() - max(int(days or 0), 1) * 86400
+        ids = [
+            c["id"]
+            for c in self.store.chats()
+            if (c.get("updated") or 0) < before
+            and not c.get("archived")
+            and not c.get("waiting")
+            and self._same_folder(c.get("folder"), folder)
+            and not self._why_not_archived(c)
+        ]
+        if not do or not ids:
+            return {"ok": True, "count": len(ids)}
+        for chat_id in ids:
+            self._set_archived(chat_id, True)
+        self._chat_changed()
+        log.info("Codoh: %d older chats went into the archive", len(ids))
+
+        def back() -> None:
+            for chat_id in ids:
+                self._set_archived(chat_id, False)
+            self._chat_changed()
+
+        return {"ok": True, "count": len(ids), "undo": self._undos.keep(back)}
+
+    def archived(self) -> dict:
+        """What's in the archive, the latest first."""
+        return {"ok": True, "chats": [c for c in self.store.chats() if c.get("archived")]}
 
     # ----- deleted chats (ABDOH_EPIC_27.md) -----
 
@@ -2728,12 +2978,15 @@ class Codoh:
         attachments: list[dict] | None = None,
         target: str = "",
         route: str = "",
+        once: bool = False,
+        by_itself: bool = False,
     ) -> dict:
         """A message for the chat: typed on the page, or told to Abdoh (`by_voice`: Abdoh then
         says when the chat needs the user and when it's done), or from the phone (`by_phone`:
         the phone is told instead). `attachments`: attached files/images; `target`: optional
         `account:model` for model-targeted queueing while the chat is busy. `route`: where a
-        message written while it works goes (codoh/triage.py; "" or "auto": Codoh picks)."""
+        message written while it works goes (codoh/triage.py; "" or "auto": Codoh picks). `once`:
+        what `auto_once` allows is for this one. `by_itself`: Codoh sends it, not the user now."""
         from codoh.engine import attachments as codoh_attachments
 
         text = whole(str(text or "")).strip()
@@ -2745,9 +2998,13 @@ class Codoh:
         )
         if not text and not attached:
             return {"ok": False, "error": "Nothing to send."}
+        if not by_itself:
+            self.quiet.wrote(chat_id)
         if not text and attached:
             text = "Please inspect the attached file(s)."
         route = route if route in triage.ROUTES else ""
+        if chat.data.get("mode_back") and not once:
+            self._mode_back(chat)
         if chat.running and not route and not attached and triage.rules(text) == "stop":
             return self.stop(chat_id)  # the word alone: there's nothing to tell the agent
         decided = ""  # Auto, decided before the lock (the voice waits for where it went)
@@ -2818,6 +3075,7 @@ class Codoh:
             chat.voice, chat.phone = by_voice, by_phone
             if not Path(chat.data["folder"]).is_dir():
                 return {"ok": False, "error": FOLDER_GONE}
+            chat.data.pop("archived", None)
             said = text
             if match is not None:  # "@sonnet add the tests": that model does it
                 self._use(chat, match)
@@ -3276,6 +3534,8 @@ class Codoh:
         """A queued message sent, to the model it was queued for. One that can't go (its
         folder is gone, ...) waits in the queue again: never lost."""
         match, before = entry.get("match"), len(chat.items)
+        if entry.get("auto"):
+            self.auto_once(chat)
         result = self.send(
             chat.data["id"],
             entry["text"],
@@ -3283,6 +3543,8 @@ class Codoh:
             by_phone=entry.get("by_phone", False),
             attachments=entry.get("attachments"),
             target=f"{match['account']}:{match['model']}" if match else "",
+            once=bool(entry.get("auto")),
+            by_itself=True,
         )
         if not result.get("ok") and len(chat.items) == before:
             with chat.lock:
@@ -3984,6 +4246,7 @@ class Codoh:
         chat = self._chat(chat_id)
         if chat is None:
             return {"ok": False}
+        self.quiet.wrote(chat_id)
         with chat.lock:
             item = chat.by_id.get(item_id)
             if item is None or item.get("kind") != "approval" or item.get("state") != "waiting":
@@ -5352,6 +5615,7 @@ class Codoh:
                 if changes.get("mode") in MODES:
                     new_mode = changes["mode"]
                     data["mode"] = new_mode
+                    data.pop("mode_back", None)
                     if chat.proc is not None:
                         chat.proc.set_mode(new_mode)
                     if active_run:
@@ -5948,11 +6212,50 @@ class Codoh:
                 self._move(chat, other, "", note=self._moved_text(account, other))
             return self._run(chat, plan["text"], attachments=plan.get("files"))
 
+    def auto_once(self, chat: Chat) -> None:
+        """The next message may change files without asking, and only that one: `_mode_back`."""
+        with chat.lock:
+            before = chat.data.get("mode")
+            if before != "ask":
+                return
+        self.configure(chat.data["id"], {"mode": "auto_edit"})
+        with chat.lock:
+            chat.data["mode_back"] = before
+            self._save(chat, touch=False)
+
+    def _mode_back(self, chat: Chat) -> None:
+        """What `auto_once` allowed ends with its reply (or its steps; one that a used-up limit
+        stopped still goes on with it)."""
+        with chat.lock:
+            run = chat.run
+            if chat.running or chat.data.get("goes_on_at") or (run and run["state"] == "running"):
+                return
+            before = chat.data.get("mode_back")
+        if before:
+            self.configure(chat.data["id"], {"mode": before})  # and forgets it
+
+    def send_later(self, chat_id: str, text: str, at: float, attachments=None, target: str = "",
+                   by_phone: bool = False) -> dict:  # fmt: skip
+        """A message that goes at a time (codoh/engine/later.py)."""
+        return self.later.add(chat_id, text, at, attachments, target, by_phone)
+
+    def later_times(self, chat_id: str) -> dict:
+        return self.later.times(chat_id)
+
+    def later_do(self, chat_id: str, entry_id: str, op: str, value=None) -> dict:
+        return self.later.do(chat_id, entry_id, op, value)
+
     def go_on_due(self) -> None:
         """The chats whose limit has reset go on (tidy looks every half minute). One whose
-        time came long ago, while Codoh was closed, only offers it."""
-        now = self._now()
-        for entry in self.store.chats():
+        time came long ago, while Codoh was closed, only offers it. And messages for now."""
+        now, rows = self._now(), self.store.chats()
+        with self._lock:
+            lent = [c for c in self._chats.values() if c.data.get("mode_back")]
+        for chat in lent:
+            self._mode_back(chat)
+        self.later.due(rows)
+        self.quiet.tell_after(rows)
+        for entry in rows:
             at = float(entry.get("goes_on_at") or 0)
             if at and now >= at:
                 late = now - at > RESET_LATE
@@ -6034,6 +6337,8 @@ class Codoh:
         whole sentences."""
         from codoh.engine import voice as codoh_voice
 
+        if self.quiet.holds(chat):
+            return  # before the AI sums it up: nobody would hear that
         if not said.startswith("Codoh is done:") or self.ask_ai is None:
             self._tell(said, chat=chat)
             return
@@ -6065,6 +6370,8 @@ class Codoh:
         """Codoh says it when Abdoh isn't talking, if `still()` is still true then (it still
         waits for that OK), and hears what you answer (CodohVoiceService.speak_notice). A chat
         the phone sent to: the phone is told instead, and nothing is said here."""
+        if self.quiet.holds(chat):
+            return
         phone = self.on_phone_notice
         if chat is not None and still is not None and text:
             self.asked_aloud = chat.data.get("id", "")

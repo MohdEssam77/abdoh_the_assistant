@@ -5,7 +5,8 @@
    Palette.open({ placeholder, kinds: { chat: "Chat", ... }, order: ["chat", ...], icon, entries,
    later, last }): an entry is {kind, title, line, also, when, run, typed}. `also`: more words it's
    found by; `when`: newer ones first; `typed`: only shown once something is typed. `later(add)`
-   brings more entries as they come; `last(text)` is the line that's always at the end. */
+   brings more entries as they come; `last(text)` is the line that's always at the end;
+   `search(typed, give)` looks elsewhere for what's typed and gives what it found, after the rest. */
 "use strict";
 
 const Palette = (() => {
@@ -18,7 +19,7 @@ const Palette = (() => {
   };
   const LENS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 
-  function open({ placeholder, kinds, order, icon, entries, later = null, last = null }) {
+  function open({ placeholder, kinds, order, icon, entries, later = null, last = null, search = null }) {
     const there = document.querySelector(".cx-palette-box");
     if (there) { there.focus(); return; }
     const box = make("input", "cx-palette-box", { type: "search", placeholder, "aria-label": "Search everything", spellcheck: "false", autocomplete: "off",
@@ -32,7 +33,7 @@ const Palette = (() => {
     const before = document.activeElement;
     const shut = () => { back.remove(); if (before && before.isConnected && before.focus) before.focus(); };
     back.addEventListener("mousedown", (e) => { if (e.target === back) shut(); });
-    let all = [...entries], shown = [], at = 0;
+    let all = [...entries], shown = [], at = 0, found = [];
 
     const mark = () => list.querySelectorAll(".cx-palette-row").forEach((n, i) => {
       n.classList.toggle("on", i === at);
@@ -49,6 +50,7 @@ const Palette = (() => {
       node.onclick = () => go(i);
       return node;
     }
+    const give = (more) => { if (back.isConnected) { found = more; draw(); } };
     function draw() {
       const typed = box.value.trim();
       const rank = (e) => order.indexOf(e.kind);
@@ -57,12 +59,13 @@ const Palette = (() => {
         .filter((x) => x.s > 0)
         .sort((a, b) => b.s - a.s || rank(a.e) - rank(b.e) || (b.e.when || 0) - (a.e.when || 0))
         .slice(0, typed ? 40 : 14).map((x) => x.e);
+      if (typed) shown.push(...found);
       if (last && typed) shown.push(last(typed));
       at = Math.min(at, Math.max(0, shown.length - 1));
       list.replaceChildren(...shown.map(row), ...(shown.length ? [] : [make("p", "cx-palette-empty", {}, "Nothing found.")]));
       mark();
     }
-    box.addEventListener("input", () => { at = 0; draw(); });
+    box.addEventListener("input", () => { at = 0; draw(); if (search) search(box.value.trim(), give); });
     box.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
       const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];

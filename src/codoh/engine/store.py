@@ -27,7 +27,7 @@ TRASH_DAYS = 14
 # What the chats list needs of each chat (the rest stays in its own file).
 SUMMARY = ("id", "title", "title_by", "folder", "agent", "account", "model", "mode", "effort",
            "where", "cloud_running", "created", "updated", "theme", "goes_on_at",
-           "unread", "moved")  # fmt: skip
+           "unread", "moved", "archived", "later_at", "muted")  # fmt: skip
 
 
 def migrate(chat: dict) -> dict:
@@ -76,10 +76,12 @@ def _row(chat: dict) -> dict:
     row = {**{key: chat.get(key) for key in SUMMARY}, "last": last_reply(items)}
     if any(i.get("by_text") and i.get("state") == "waiting" for i in items[-30:]):
         row["waiting"] = True  # its last answer ended with a question: it needs you
+    if any(x.get("missed") for x in chat.get("later") or []):
+        row["waiting"] = True  # a message's time went by: send it now?
     return row
 
 
-def _folder_key(folder: str | Path) -> str:
+def folder_key(folder: str | Path) -> str:
     """One key for a folder however it's written (case and slashes on Windows)."""
     return str(Path(str(folder or ""))).replace("\\", "/").rstrip("/").lower()
 
@@ -118,7 +120,7 @@ class CodohStore:
 
     def runs(self, folder: str | Path) -> list[dict]:
         found = read_saved(self.root / "runs.json", {})
-        kept = found.get(_folder_key(folder)) if isinstance(found, dict) else None
+        kept = found.get(folder_key(folder)) if isinstance(found, dict) else None
         return [r for r in kept or [] if isinstance(r, dict) and r.get("name")]
 
     def save_runs(self, folder: str | Path, runs: list[dict]) -> None:
@@ -126,10 +128,26 @@ class CodohStore:
             found = read_saved(self.root / "runs.json", {})
             found = found if isinstance(found, dict) else {}
             if runs:
-                found[_folder_key(folder)] = runs
+                found[folder_key(folder)] = runs
             else:
-                found.pop(_folder_key(folder), None)
+                found.pop(folder_key(folder), None)
             _write(self.root / "runs.json", found)
+
+    # ----- what a project's new chats start with (ABDOH_EPIC_27.md) -----
+
+    def defaults(self) -> dict[str, dict]:
+        """{folder's key: {account, model, name, mode, effort, where}}, only what was chosen."""
+        found = read_saved(self.root / "defaults.json", {})
+        found = found if isinstance(found, dict) else {}
+        return {k: v for k, v in found.items() if isinstance(v, dict) and v}
+
+    def save_defaults(self, folder: str | Path, chosen: dict) -> None:
+        with self._index_lock:
+            found = self.defaults()
+            found.pop(folder_key(folder), None)
+            if chosen:
+                found[folder_key(folder)] = chosen
+            _write(self.root / "defaults.json", found)
 
     # ----- the cloud -----
 
@@ -146,7 +164,7 @@ class CodohStore:
 
     # ----- chats -----
 
-    def _chat_path(self, chat_id: str) -> Path:
+    def chat_path(self, chat_id: str) -> Path:
         safe = "".join(c for c in str(chat_id) if c.isalnum() or c in "-_")
         return self.root / "chats" / f"{safe}.json"
 
@@ -181,24 +199,24 @@ class CodohStore:
         return sorted(found, key=lambda c: c.get("updated", 0), reverse=True)
 
     def load(self, chat_id: str) -> dict | None:
-        data = read_saved(self._chat_path(chat_id), None)
+        data = read_saved(self.chat_path(chat_id), None)
         return migrate(data) if isinstance(data, dict) and data.get("id") == chat_id else None
 
     def save(self, chat: dict) -> None:
         if chat["id"] in self._gone:
             return
         chat["updated"] = chat.get("updated") or self._clock()
-        _write(self._chat_path(chat["id"]), chat)
+        _write(self.chat_path(chat["id"]), chat)
         with self._index_lock:
             if chat["id"] in self._gone:  # deleted while this was written
-                self._chat_path(chat["id"]).unlink(missing_ok=True)
+                self.chat_path(chat["id"]).unlink(missing_ok=True)
                 return
             index = self._index()
             index[chat["id"]] = _row(chat)
             _write(self.root / "index.json", index)
 
     def delete(self, chat_id: str) -> None:
-        self._chat_path(chat_id).unlink(missing_ok=True)
+        self.chat_path(chat_id).unlink(missing_ok=True)
         with self._index_lock:
             index = self._index()
             if index.pop(chat_id, None) is not None:
@@ -207,12 +225,12 @@ class CodohStore:
     # ----- deleted chats: kept a while (ABDOH_EPIC_27.md) -----
 
     def _trash_dir(self, chat_id: str) -> Path:
-        return self.root / "trash" / self._chat_path(chat_id).stem
+        return self.root / "trash" / self.chat_path(chat_id).stem
 
     def trash(self, chat_id: str) -> bool:
         """Take a chat out of the list; its file and attachments only move, so it's as quick
         for a big one. False: there was no such chat."""
-        path, kept = self._chat_path(chat_id), self._trash_dir(chat_id)
+        path, kept = self.chat_path(chat_id), self._trash_dir(chat_id)
         with self._index_lock:
             index = self._index()
             row = index.pop(chat_id, None)
@@ -236,7 +254,7 @@ class CodohStore:
 
     def restore(self, chat_id: str) -> bool:
         """A deleted chat is back as it was. False: it isn't there any more."""
-        path, kept = self._chat_path(chat_id), self._trash_dir(chat_id)
+        path, kept = self.chat_path(chat_id), self._trash_dir(chat_id)
         with self._index_lock:
             if not (kept / "chat.json").exists() or path.exists():
                 return False
@@ -267,8 +285,8 @@ class CodohStore:
     def forget(self, chat_id: str) -> None:
         """A deleted chat goes for good."""
         shutil.rmtree(self._trash_dir(chat_id), ignore_errors=True)
-        files = self.root / "attachments" / self._chat_path(chat_id).stem
-        if files.is_dir() and not self._chat_path(chat_id).exists():
+        files = self.root / "attachments" / self.chat_path(chat_id).stem
+        if files.is_dir() and not self.chat_path(chat_id).exists():
             shutil.rmtree(files, ignore_errors=True)
 
 

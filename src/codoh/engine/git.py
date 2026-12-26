@@ -53,6 +53,21 @@ def quiet_env() -> dict:
     return {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
 
 
+def start(folder: Path, *args: str) -> subprocess.Popen | None:
+    """A look at a repository whose output is read as it comes. None: git isn't there."""
+    exe = shutil.which("git")
+    if exe is None:
+        return None
+    try:
+        return subprocess.Popen(
+            [exe, *SETTINGS, "-C", str(folder), *args], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=quiet_env(),
+            creationflags=NO_WINDOW,
+        )  # fmt: skip
+    except OSError:
+        return None
+
+
 def _git(folder: Path, *args: str, run=subprocess.run) -> str | None:
     """git's output, or None when git isn't there, the folder isn't a repository, or it
     failed."""

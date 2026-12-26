@@ -35,7 +35,7 @@ from abdoh_core.page_feed import PageFeed
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.undo import Undos
 from abdoh_core.webview_util import zoom_step
-from codoh import __version__, backup, custom_themes
+from codoh import __version__, backup, custom_themes, explorer_menu
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
@@ -146,6 +146,7 @@ class CodohApi:
         open_path: Callable[[Path], None] = _default_open_path,
         check_for_update: Callable | None = None,
         autostart_mod=core_autostart,
+        explorer=explorer_menu,
         popen=subprocess.Popen,
         devices=windows_snapshot,
     ) -> None:
@@ -172,6 +173,7 @@ class CodohApi:
         self._open_path = open_path
         self._check_for_update = check_for_update
         self._autostart = autostart_mod
+        self._explorer = explorer
         self._popen = popen
         self._snapshot = devices  # the microphones Windows has now
         self._updater = None
@@ -304,7 +306,7 @@ class CodohApi:
     def _backup(self) -> BackupDesk:
         def parts():
             book, layout = self._manager.shortcuts, self._layout()
-            return backup.parts(self._cfg, self.save_settings, book, layout)
+            return backup.parts(self._cfg, self.save_settings, book, layout, self._manager.prompts)
 
         return BackupDesk("Codoh", __version__, self._cfg.app_dir, parts, Undos(),
                           lambda: self._state.feed("settings"))  # fmt: skip
@@ -484,6 +486,19 @@ class CodohApi:
             route=str(route or ""),
         )
 
+    def codoh_send_later(self, chat_id: str, text: str, at: float, attachments=None,
+                         target: str = "") -> dict:  # fmt: skip
+        """A message that goes at a time (seconds since 1970)."""
+        return self._desk.send_later(str(chat_id), str(text or ""), float(at or 0),
+                                     list(attachments or []), str(target or ""))  # fmt: skip
+
+    def codoh_later_times(self, chat_id: str) -> dict:
+        return self._desk.later_times(str(chat_id))
+
+    def codoh_later_do(self, chat_id: str, entry_id: str, op: str, value=None) -> dict:
+        """One of them: "now", "drop", "at", "text", "auto" or "wake"."""
+        return self._desk.later_do(str(chat_id), str(entry_id or ""), str(op or ""), value)
+
     def codoh_reroute(self, chat_id: str, item_id: str, route: str) -> dict:
         return self._desk.reroute(str(chat_id or ""), str(item_id or ""), str(route or ""))
 
@@ -615,6 +630,28 @@ class CodohApi:
     def codoh_run_delete(self, chat_id: str, name: str) -> dict:
         return self._desk.run_delete(str(chat_id), str(name))
 
+    def codoh_search(self, typed: str, before: float = 0, machine: str = "") -> dict:
+        """The chats of a computer ("": this one) with a message that has these words."""
+        more = (str(machine),) if machine else ()  # without links the desk is the manager itself
+        return self._desk.search_chats(str(typed), before, *more)
+
+    def codoh_search_text(self, folder: str, typed: str) -> dict:
+        return self._desk.search_text(str(folder), str(typed))
+
+    def codoh_project_defaults(self, folder: str, chosen: dict) -> dict:
+        return self._desk.project_defaults(str(folder), chosen)
+
+    # ----- your saved prompts (engine/prompts.py) -----
+
+    def codoh_prompts(self) -> list[dict]:
+        return self._manager.prompts.all()
+
+    def codoh_prompt_save(self, prompt: dict) -> dict:
+        return self._manager.prompts.save(prompt)
+
+    def codoh_prompt_delete(self, prompt_id: str) -> dict:
+        return self._manager.prompts.delete(str(prompt_id))
+
     def codoh_run_start(self, chat_id: str, key: str) -> dict:
         return self._desk.run_start(str(chat_id), str(key))
 
@@ -656,6 +693,35 @@ class CodohApi:
 
     def codoh_delete(self, chat_id: str) -> dict:
         return self._desk.delete(str(chat_id))
+
+    def codoh_archive(self, chat_id: str, on: bool = True) -> dict:
+        return self._desk.archive(str(chat_id), bool(on))
+
+    def codoh_export(self, chat_id: str, kind: str, steps: bool = False, title: str = "") -> dict:
+        """A chat as a document, where you choose. {"ok": False} without an error: closed."""
+        from codoh.engine import export
+
+        kind = "html" if kind == "html" else "md"
+        if self._window is None or not hasattr(self._window, "pick_document"):
+            return {"ok": False}
+        path = self._window.pick_document(export.file_name(title, kind))
+        if not path:
+            return {"ok": False}
+        done = self._desk.export_chat(str(chat_id), kind, bool(steps), Path(path))
+        return {**done, "path": path} if done["ok"] else done
+
+    def codoh_export_text(self, chat_id: str, steps: bool = False) -> dict:
+        return self._desk.export_text(str(chat_id), bool(steps))
+
+    def codoh_mute(self, chat_id: str, on: bool = True) -> dict:
+        return self._desk.mute(str(chat_id), bool(on))
+
+    def codoh_archive_older(self, folder: str, days: int = 30, do: bool = False) -> dict:
+        """A project's older chats: how many, and with `do` they go into the archive."""
+        return self._desk.archive_older(str(folder), int(days or 30), bool(do))
+
+    def codoh_archived(self, machine: str = "") -> dict:
+        return self._desk.archived(str(machine or ""))
 
     def codoh_undelete(self, undo_id: str) -> dict:
         """The Undo after deleting a chat or removing a project."""
@@ -898,6 +964,7 @@ class CodohApi:
             data["autostart"] = bool(self._autostart.is_installed(self._autostart_cfg()))
         except Exception:
             data["autostart"] = False
+        data["explorer_menu"] = self._explorer.is_on()  # None: not on Windows
         return data
 
     def save_settings(self, patch) -> dict:
@@ -954,6 +1021,8 @@ class CodohApi:
         shows it when it's open."""
         if "autostart" in patch:
             done = self.autostart_set(bool(patch["autostart"]))
+        elif "explorer_menu" in patch:
+            done = self.explorer_menu_set(bool(patch["explorer_menu"]))
         else:
             done = self.save_settings(patch)
         self._state.feed("settings")
@@ -1350,6 +1419,15 @@ class CodohApi:
         except Exception as e:
             log.exception("Couldn't change Codoh autostart")
             return {"ok": False, "error": str(e)}
+
+    def explorer_menu_set(self, on: bool) -> dict:
+        """ "Open in Codoh" in Explorer's menu of a folder."""
+        try:
+            self._explorer.switch(bool(on))
+            return {"ok": True}
+        except OSError as e:
+            log.exception("Couldn't change Explorer's menu")
+            return {"ok": False, "error": f"Couldn't change Explorer's menu: {e.strerror or e}"}
 
     def restart_app(self) -> dict:
         if self._window is not None:

@@ -151,8 +151,9 @@ const Find = (() => {
   const has = (text, typed) => { const t = plain(text); return wordsOf(typed).every((w) => t.includes(w)); };
 
   /* Called each time the list was drawn. `rows()`: its nodes; `groups()`: what's hidden when
-     nothing in it fits; `place(box)`: puts the field on the page; `drawn(typed)`: what else changes. */
-  function box(name, { label, rows: list, place, groups = () => [], least = LEAST, drawn = () => {} }) {
+     nothing in it fits; `more()`: nodes that show only when they're searched for; `place(box)`:
+     puts the field on the page; `drawn(typed)`: what else changes. */
+  function box(name, { label, rows: list, place, groups = () => [], more = () => [], least = LEAST, drawn = () => {} }) {
     let own = boxes.get(name);
     if (!own) {
       const node = document.createElement("label"), input = document.createElement("input"), none = document.createElement("small");
@@ -178,6 +179,7 @@ const Find = (() => {
       own.node.hidden = all.length < least && !typed;
       let some = false;
       for (const n of all) { const fits = !typed || has(n.textContent, typed); show(n, fits); some = some || fits; }
+      for (const n of more()) { n.hidden = !typed || !has(n.textContent, typed); some = some || !n.hidden; }
       for (const g of groups()) show(g, !typed || all.some((n) => g.contains(n) && !n.hidden));
       own.none.textContent = typed && !some ? "Nothing found" : "";
       drawn(typed);
@@ -199,8 +201,8 @@ const Find = (() => {
   let open = null;
 
   /* `root()`: where it looks, but not in `skip` (a selector); `host()`: the part of the window the
-     bar sits in the corner of; `closed(back, query)`: `back`, when you closed it yourself. */
-  function bar({ label, query = "", root, host, skip = "", closed = () => {} }) {
+     bar sits in the corner of; `exactly`: look for `query`, whatever is selected; `closed(back, query)`: `back`, when you closed it yourself. */
+  function bar({ label, query = "", exactly = false, root, host, skip = "", closed = () => {} }) {
     if (open) open.close(false);
     const picked = String((window.getSelection && window.getSelection()) || "");
     const button = (title, path, run, cls = "") => {
@@ -214,7 +216,7 @@ const Find = (() => {
     Object.assign(node, { className: "cx-findbar", id: "cx-find", innerHTML: `<span class="cx-ico small">${GLASS}</span>` });
     node.setAttribute("role", "search");
     Object.assign(input, { className: "cx-find-input", type: "text", spellcheck: false, placeholder: label, enterKeyHint: "search",
-      value: picked && !picked.includes("\n") && picked.length < 80 ? picked : query });
+      value: !exactly && picked && !picked.includes("\n") && picked.length < 80 ? picked : query });
     input.setAttribute("aria-label", label);
     count.className = "cx-find-count";
     count.setAttribute("aria-live", "polite");
@@ -243,6 +245,16 @@ const Find = (() => {
           range.setEnd(nodes[b], i + words.length - starts[b]);
           ranges.push(range);
         }
+        if (!ranges.length && /\s/.test(words)) {  // not together: each word by itself
+          const each = new RegExp(words.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+          for (const m of text.matchAll(each)) {
+            if (ranges.length >= 5000) break;
+            const a = part(m.index), b = part(m.index + m[0].length - 1), range = new Range();
+            range.setStart(nodes[a], m.index - starts[a]);
+            range.setEnd(nodes[b], m.index + m[0].length - starts[b]);
+            ranges.push(range);
+          }
+        }
       }
       if (at >= ranges.length) at = Math.max(0, ranges.length - 1);
       paint(go);
@@ -262,6 +274,8 @@ const Find = (() => {
     const me = {
       query: () => input.value,
       step(by) { if (ranges.length) { at = (at + by + ranges.length) % ranges.length; paint(true); } },
+      /* To the first match in a part of what shows (a message). */
+      within(place) { const i = ranges.findIndex((r) => place.contains(r.startContainer)); if (i >= 0) { at = i; paint(true); } },
       again() { if (input.value.trim()) look(false); },  // what's there changed: at the same place
       place() {
         const there = host();

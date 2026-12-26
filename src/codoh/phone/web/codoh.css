@@ -487,6 +487,11 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-queued { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 14px; border-radius: 16px; background: var(--panel); font-size: 14px; }
 .pc-queued > small { color: var(--accent-text); font-weight: 700; min-width: 22px; }
 .pc-queued > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-later > .pc-i { flex: none; width: 17px; height: 17px; color: var(--muted); }
+.pc-later > span { display: grid; white-space: normal; padding: 3px 0; }
+.pc-later > span b { font-size: 13px; }
+.pc-later > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.pc-later.missed { background: var(--accent-soft); }
 .pc-mentions { display: flex; flex-direction: column; max-height: 36vh; overflow-y: auto; border-radius: 20px; background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--shadow); }
 .pc-mention { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; }
 .pc-mention span { font-weight: 600; font-size: 14.5px; }
@@ -670,6 +675,17 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-place > span:not(.pc-i) { flex: 1; min-width: 0; }
 .pc-place .pc-i { flex: none; width: 18px; height: 18px; color: var(--accent-text); }
 .pc-move p { margin: 0 0 10px; line-height: 1.45; }
+.pc-archived { margin-top: 14px; }
+.pc-found { margin: 0 0 12px; }
+.pc-found-title { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; }
+.pc-found-title b { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-found-title small { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.pc-found-title small:last-child { margin-left: auto; }
+.pc-found-hit { display: block; width: 100%; padding: 10px 12px; margin: 0 0 6px; border: 0; border-radius: 12px; background: var(--field); color: var(--text); font: inherit; font-size: 14px; line-height: 1.4; text-align: left; overflow-wrap: anywhere; }
+.pc-found-hit mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 3px; }
+.pc-fill { display: grid; gap: 12px; }
+.pc-fill label:not(.pc-tick) { display: grid; gap: 5px; }
+.pc-fill label > span:first-child { font-size: 13.5px; color: var(--muted); }
 .pc-tick { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px; }
 .pc-tick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .pc-tick span { min-width: 0; overflow-wrap: anywhere; }

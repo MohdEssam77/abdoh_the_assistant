@@ -38,7 +38,7 @@ IN_CLOUD = "It's working in the cloud. Bring its work back first, then move it."
 # The rest of a chat belongs to the computer it ran on (checkpoints are refs in that repository).
 KEEP = ("title", "title_by", "agent", "account", "model", "mode", "effort", "where", "created",
         "items", "run", "queue", "fresh_at", "asks_taught", "goes_on", "goes_on_at", "context",
-        "handoff")  # fmt: skip
+        "handoff", "later", "later_at", "mode_back", "muted")  # fmt: skip
 STEPS = ("look", "hold", "known", "pack", "job", "unpack", "finish", "release")
 _SESSION = re.compile(r"[0-9a-fA-F-]{8,64}")
 MOVED_NOTE = (
@@ -261,6 +261,7 @@ class Moves:
                                   "at": time.time(), **held.get("left", {})}  # fmt: skip
             chat.data["goes_on_at"] = 0.0  # it goes on by itself there
             chat.data.pop("goes_on", None)
+            chat.data.update(later=[], later_at=0.0)
             chat.queue = []
             chat.moving = None
             proc, chat.proc = chat.proc, None
@@ -371,6 +372,8 @@ class Moves:
         files = attachments.attachments_dir(store.root, chat_id)
         parcel._take_out(box, "attached/", files, True)
         for entry in data.get("queue") or []:
+            entry["attachments"] = self._found_again(chat_id, folder, entry.get("attachments"))
+        for entry in data.get("later") or []:
             entry["attachments"] = self._found_again(chat_id, folder, entry.get("attachments"))
         if isinstance(data.get("goes_on"), dict):
             plan = data["goes_on"] = dict(data["goes_on"])

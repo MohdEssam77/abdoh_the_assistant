@@ -4,6 +4,7 @@
 import asyncio
 
 from check_arranging import fresh
+from playwright.async_api import TimeoutError as TooLate
 
 SHOWN = """(s) => [...document.querySelectorAll(s)].some((n) => {
   const r = n.getBoundingClientRect();
@@ -286,8 +287,8 @@ async def check_shortcuts(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
         rows = await page.locator(".keys-list .row").count()
         if rows != len(CODOHS):
             found.append(f"Codoh's list of shortcuts has {rows} rows")
-        if said := await change(page, "Codoh", "terminal", "Control+j"):
-            found.append(f"Codoh: Ctrl+J for the terminal says {said}")
+        if said := await change(page, "Codoh", "terminal", "Control+Shift+j"):
+            found.append(f"Codoh: Ctrl+Shift+J for the terminal says {said}")
         if "is for text" not in await change(page, "Codoh", "side", "Control+c"):
             found.append("Codoh: Ctrl+C can be a shortcut")
         if "Search everything" not in await change(page, "Codoh", "side", "Control+k"):
@@ -299,14 +300,14 @@ async def check_shortcuts(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
         await page.wait_for_timeout(120)
         if "Ctrl" not in await side.inner_text():
             found.append("Codoh: Esc while pressing keys changed something")
-        await page.locator(".keys-search").fill("terminal")
+        await page.locator(".keys-search").fill("hide terminal")
         if await page.locator(".keys-list .row:visible").count() != 1:
             found.append("Codoh: the search in the shortcuts finds something else")
         await page.keyboard.press("Escape")
         await page.keyboard.press("Escape")
         await page.wait_for_timeout(200)
         await page.click("#cx-input")
-        for keys, there in (("Control+Backquote", False), ("Control+j", True)):
+        for keys, there in (("Control+Backquote", False), ("Control+Shift+j", True)):
             await page.keyboard.press(keys)
             await page.wait_for_timeout(250)
             if await page.evaluate(SHOWN, ".cx-term") is not there:
@@ -476,8 +477,10 @@ async def check_quick_box(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
         await page.goto(f"{url}?demo", wait_until="networkidle")
         if await page.evaluate("document.activeElement.id") != "text":
             wrong("the cursor isn't in it")
-        if await page.evaluate("getComputedStyle(document.documentElement)"
-                               ".getPropertyValue('--accent').trim()") != worn:  # fmt: skip
+        colour = "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()"
+        try:
+            await page.wait_for_function(f"(worn) => {colour} === worn", arg=worn, timeout=3000)
+        except TooLate:
             wrong("it doesn't wear Abdoh's colours")
         await page.evaluate("""() => { window.seen = [];
           const said = document.querySelector("#said"), look = () => seen.push(said.textContent);
@@ -633,19 +636,31 @@ async def check_messages(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             App.api[what] = async (...a) => { did.push([what, ...a]); return true; };
           addHistory('Abdoh: It is ten.'); addHistory('You: open Slack and be quiet.'); }""")
         await page.wait_for_function("""() => { const c = document.querySelector('#chat');
-          return c.scrollTop + c.clientHeight > c.scrollHeight - 2; }""")  # scrolled: it stays put
+          const down = c.scrollTop + c.clientHeight > c.scrollHeight - 2, at = performance.now();
+          if (!down || c.scrollTop !== window.was) { window.was = c.scrollTop; window.since = at; }
+          return down && at - window.since > 300; }""")  # scrolled down, and it stays there
         mine = page.locator(".msg.you").last
         his = page.locator(".msg.abdoh:not(.chat-card):not(.typing)").last
         tall = await mine.evaluate("(m) => m.offsetHeight")
-        await his.hover()
-        await page.click(".msg-bar [title='Say it again']")
+
+        async def press(message, title: str) -> None:
+            """The button of a message: pointed at again when the page moved meanwhile."""
+            for left in range(5, -1, -1):
+                await message.hover()
+                try:
+                    return await page.click(f".msg-bar [title^='{title}']", timeout=1500)
+                except TooLate:
+                    if not left:
+                        raise
+
+        await press(his, "Say it again")
         await mine.hover()
         if await page.locator(".msg-bar").count() != 1:
             found.append("Message buttons: not one bar")
         if await mine.evaluate("(m) => m.offsetHeight") != tall:
             found.append("Message buttons: the message moves")
-        await page.click(".msg-bar [title='Ask again']")
-        await page.click(".msg-bar [title^='Edit']")
+        await press(mine, "Ask again")
+        await press(mine, "Edit")
         if await page.locator("#prompt").input_value() != "open Slack and be quiet.":
             found.append("Message buttons: Edit doesn't fill the box")
         if await page.evaluate("did") != [["say_again", "It is ten."],
@@ -822,7 +837,497 @@ async def check_lists(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return found
 
 
+async def check_prompts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's saved prompts: the / menu, their blanks, saving, changing and undoing; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Saved prompts: {what}")
+
+    async with gate:
+        context, page = await fresh(
+            browser, f"{at['codoh']}?demo&chat=demo-4&steps=done", found, "Codoh"
+        )
+        box = page.locator("#cx-input")
+        picked = "(b => b.value.slice(b.selectionStart, b.selectionEnd))(document.activeElement)"
+        await box.click()
+        await box.press("/")
+        yours = page.locator(".cx-slash", has_text="New forecast source")
+        await yours.wait_for()
+        if await page.locator("#cx-mentions .cx-menu-title").first.inner_text() != "Yours":
+            wrong("yours don't come first")
+        await box.type("forec")
+        await box.press("Enter")
+        if await page.evaluate(picked) != "{source}":
+            wrong(f"after picking one, {await page.evaluate(picked)!r} is selected")
+        await page.keyboard.type("DWD")
+        await box.press("Tab")
+        if await page.evaluate(picked) != "{address}":
+            wrong("Tab doesn't go to the next blank")
+        await page.keyboard.type("dwd.de")
+        value = await box.input_value()
+        if not value.startswith("Add DWD as a forecast") or "address: dwd.de\n" not in value:
+            wrong(f"filled in, it says {value!r}")
+        await box.press("Tab")
+        if await page.evaluate("document.activeElement.id") == "cx-input":
+            wrong("Tab is caught when nothing is left to fill in")
+        await box.fill("")  # typed whole, a command comes before a prompt that starts like it
+        await box.type("/review")
+        await box.press("Enter")
+        if await box.input_value() != "/review ":
+            wrong(f"/review and Enter gave {await box.input_value()!r}")
+        await box.fill("")
+
+        message = page.locator(".cx-msg.user").last
+        await message.hover()
+        await message.get_by_role("button", name="Save as a prompt").click()
+        form = page.locator(".modal")
+        await form.locator("input[type=text]").fill("From a message")
+        await form.locator("input[type=checkbox]").check()
+        await form.get_by_role("button", name="Save").click()
+        await page.locator(".toast", has_text="is saved").wait_for()
+        await page.click("#cx-box-more")
+        await page.locator(".cx-menu-item", has_text="Your prompts").click()
+        row = page.locator(".cx-prompt", has_text="From a message")
+        if "Only in weather-app" not in await row.inner_text():
+            wrong("one for this project doesn't say so")
+        await row.get_by_role("button", name="Delete").click()
+        await page.locator(".toast", has_text="is deleted").get_by_role("button").click()
+        await row.wait_for()
+        await page.locator(".cx-prompt-use", has_text="Explain it simply").click()
+        if await page.evaluate(picked) != "{what}":
+            wrong("one from the list isn't put in the box")
+        await context.close()
+
+        context, page = await fresh(
+            browser, f"{at['codoh_phone']}?demo&chat=c2", found, "Phone", (390, 844)
+        )
+        box = page.locator("#pc-input")
+        await box.click()
+        await box.type("/exp")
+        await page.locator(".pc-slash", has_text="Explain it simply").click()
+        await page.get_by_label("what", exact=True).fill("the form")
+        await page.get_by_role("button", name="Put it in").click()
+        if not (await box.input_value()).startswith("Explain the form as if"):
+            wrong(f"the phone's message says {await box.input_value()!r}")
+        await context.close()
+    return found
+
+
+async def check_defaults(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What a project's new chats start with: chosen, taken from the chat, worn, and as usual."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Project defaults: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        project = page.locator(".cx-project", has_text="weather-app").first
+
+        async def dialog():
+            await project.hover()
+            await project.locator(".cx-project-head").get_by_role("button", name="More").click()
+            await page.locator(".cx-menu-item", has_text="New chats here").click()
+            await page.locator(".cx-defaults").wait_for()
+
+        await dialog()
+        pick = page.locator(".modal")
+        await pick.get_by_label("Model").select_option(label="GPT-6.2 mini")
+        await pick.get_by_label("Access").select_option(label="Full access")
+        if "without asking" not in await pick.locator(".cx-default-warn").inner_text():
+            wrong("Full access has no warning")
+        await pick.get_by_role("button", name="Save").click()
+        await page.locator(".toast", has_text="GPT-6.2 mini · Full access").wait_for()
+        before = await page.evaluate("document.querySelector('#cx-input').dataset.chat")
+        await page.locator(".cx-new").click()
+        await page.wait_for_function(
+            "(b) => document.querySelector('#cx-input').dataset.chat !== b", arg=before
+        )
+        pills = [await page.locator(p).inner_text() for p in ("#cx-model-pill", "#cx-mode-pill")]
+        if "GPT-6.2 mini" not in pills[0] or "Full" not in pills[1]:
+            wrong(f"a new chat has {pills}")
+        await dialog()
+        if await pick.get_by_label("Access").input_value() != "full":
+            wrong("the dialog doesn't show what's chosen")
+        await pick.get_by_label("Effort").select_option(label="Low")
+        await pick.get_by_role("button", name="Same as this chat").click()
+        if await pick.get_by_label("Effort").input_value() != "":
+            wrong("“Same as this chat” doesn't take the chat's effort")
+        await pick.get_by_role("button", name="All as usual").click()
+        await page.locator(".toast", has_text="start as usual").wait_for()
+        await context.close()
+    return found
+
+
+async def check_search(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Words inside every chat: in the list, in Ctrl+K, from one to its message; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Search in chats: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-2", found, "Codoh")
+        box = page.get_by_label("Search chats")
+        await box.fill("no")
+        await page.wait_for_timeout(300)
+        if await page.locator(".cx-found-head").count():
+            wrong("two letters are searched for already")
+        await box.fill("temperature spread")
+        hit = page.locator(".cx-found-hit").first
+        await hit.wait_for()
+        await box.dispatch_event("input")  # the list again, and nothing in it changed
+        if not await hit.is_visible():
+            wrong("what was found is gone when the list is looked at again")
+        if "No titles match." not in await page.locator(".cx-projects").inner_text():
+            wrong("no word about the titles")
+        await hit.click()
+        bar = page.locator(".cx-find-input")
+        await bar.wait_for()
+        if await bar.input_value() != "temperature spread":
+            wrong(f"Ctrl+F's bar has {await bar.input_value()!r}")
+        marks = "[...(CSS.highlights.get('cx-find-now') || [])].map(String).join()"
+        if (await page.evaluate(marks)).lower() not in ("spread", "temperature"):
+            wrong(f"what's marked in the message is {await page.evaluate(marks)!r}")
+        if await page.get_by_label("Search chats").input_value() != "temperature spread":
+            wrong("the search is gone after opening a message")
+        await box.press("Escape")
+        await hit.wait_for(state="detached")
+        await box.fill("nothing like this anywhere")
+        await page.get_by_text("Nothing in the messages.").wait_for()
+        await box.fill("")
+        await page.keyboard.press("Control+k")
+        await page.locator(".cx-palette-box").fill("hourly data")
+        message = page.get_by_text("Message", exact=True)
+        row = page.locator("[role=option]", has=message).first
+        await row.wait_for()
+        await row.click()
+        words = "document.querySelector('.cx-find-input')?.value === 'hourly data'"
+        await page.wait_for_function(words)  # Ctrl+K's message opens with its words
+        await context.close()
+
+        context, page = await fresh(
+            browser, f"{at['codoh_phone']}?demo", found, "Phone", (390, 844)
+        )
+        await page.get_by_label("Search chats").fill("regression test")
+        await page.locator(".pc-found-hit").first.click()
+        await page.locator("#pc-input").wait_for()
+        await context.close()
+    return found
+
+
+async def check_search_places(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Inside the project's files, the changed ones, branches, skills and the terminal."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Search in lists: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-1&change=many"
+        context, page = await fresh(browser, address, found, "Codoh")
+        await page.keyboard.press("Control+Alt+b")
+        await page.locator(".cx-insp-tab", has_text="Files").click()
+        await page.get_by_role("button", name="In the text").click()
+        await page.get_by_label("Find words in the files").fill("math.max")
+        line = page.locator(".cx-text-line").first
+        await line.wait_for()
+        if await line.locator("mark").inner_text() != "Math.max":
+            wrong("the words aren't marked in a file's line")
+        await line.click()
+        await page.locator("#cx-pane-preview .cx-prev-body").wait_for()
+
+        await page.locator(".cx-insp-tab", has_text="Changes").click()
+        shown = page.locator(".cx-scm-file:visible")
+        everything = page.locator("#cx-changes-list .cx-scm-ghead [title^='Discard all']")
+        await everything.wait_for()
+        await page.locator(".cx-scm-ghead", has_text="Changes").click()  # folded
+        await page.get_by_label("Search changed files").fill("chart")
+        await page.wait_for_function(
+            "document.querySelectorAll('.cx-scm-file:not([hidden])').length === 3"
+        )
+        if await everything.is_visible():
+            wrong("“Discard all” shows while only some of the files do")
+        await page.get_by_label("Search changed files").press("Escape")
+        await page.wait_for_function("!document.querySelector('.cx-changes-list.looking')")
+        await page.locator(".cx-scm-ghead", has_text="Changes").click()
+        await shown.nth(7).wait_for()
+
+        await page.locator(".cx-scm-branch").click()
+        await page.get_by_label("Search branches").fill("week")
+        rows = page.locator(".cx-menu-item:visible", has_text="feature/")
+        if await rows.count() != 1:
+            wrong(f"{await rows.count()} branches fit “week”")
+        await page.get_by_label("Search branches").press("Enter")
+        await page.locator(".toast", has_text="feature/week-view").wait_for()
+
+        await page.locator("#cx-input").click()
+        await page.keyboard.press("Control+`")
+        await page.locator("#cx-term-in").fill("npm test")
+        await page.locator("#cx-term-in").press("Enter")
+        await page.locator(".cx-term-line").first.wait_for()
+        await page.keyboard.press("Control+f")
+        bar = page.get_by_role("textbox", name="Find in the terminal")
+        await bar.fill("npm")
+        if "of" not in await page.locator(".cx-find-count").inner_text():
+            wrong("Ctrl+F finds nothing in the terminal")
+        await bar.press("Escape")
+        if not await page.evaluate("document.activeElement.id === 'cx-term-in'"):
+            wrong("Escape doesn't go back to the terminal")
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.get_by_role("tab", name="Files").click()
+        await page.get_by_label("Find a file").fill("useState")
+        await page.locator(".pc-entry", has_text="useTheme.ts:").first.click()
+        await page.locator(".pc-viewer").wait_for()
+        await context.close()
+    return found
+
+
+async def check_later(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A message for later: chosen on the send button, changed, dropped, missed; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Send later: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-1&late"
+        context, page = await fresh(browser, address, found, "Codoh")
+        box, send = page.locator("#cx-input"), page.locator("#cx-send")
+        await box.fill("Then run the long tests")
+        await send.click(button="right")
+        await page.get_by_role("menuitem", name="Tonight at 2 AM").click()
+        waits = page.locator(".cx-later-item", has_text="Goes")
+        await waits.wait_for()
+        if "2 AM" not in await waits.inner_text() or await box.input_value():
+            wrong(f"after choosing: {await waits.inner_text()!r}, {await box.input_value()!r}")
+        await page.locator(
+            ".cx-chat-row.active .cx-goes-on, .cx-chat-row .cx-goes-on"
+        ).first.wait_for()
+        await waits.get_by_text("Wake it up for this").click()
+        await page.wait_for_function(
+            "document.querySelectorAll('.cx-later-tick input')[0].checked === true"
+        )
+
+        await waits.get_by_role("button", name="Change").click()
+        form = page.locator(".modal")
+        await form.get_by_label("The message").fill("Run every test")
+        await form.get_by_label("When").fill("2031-03-04T09:30")
+        await form.get_by_role("button", name="Save").click()
+        await page.locator(".cx-later-item", has_text="Goes on Mar 4 at 9:30 AM").wait_for()
+        if "Run every test" not in await waits.inner_text():
+            wrong(f"the words weren't changed: {await waits.inner_text()!r}")
+        await waits.get_by_role("button", name="Don't send it").click()
+        await waits.wait_for(state="detached")
+        await page.locator(".toast", has_text="won't be sent").get_by_role("button").click()
+        await waits.wait_for()
+
+        missed = page.locator(".cx-later-item.missed")
+        if "Send it now?" not in await missed.inner_text():
+            wrong("one that was missed doesn't ask")
+        await missed.get_by_role("button", name="Send now").click()
+        await missed.wait_for(state="detached")
+
+        # Holding the button is the same as a right-click, and doesn't send.
+        await box.fill("One more")
+        await send.hover()
+        await page.mouse.down()
+        await page.get_by_role("menuitem", name="In an hour").wait_for()
+        await page.mouse.up()
+        if await box.input_value() != "One more":
+            wrong("holding the send button sent it")
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.locator("#pc-input").fill("Then the long tests")
+        await page.locator("#pc-send").hover()
+        await page.mouse.down()
+        choice = page.locator(".pc-choice", has_text="Tonight at 2 AM")
+        await choice.wait_for()
+        await page.mouse.up()
+        await choice.click()
+        waits = page.locator(".pc-later")
+        await waits.wait_for()
+        if "Goes" not in await waits.inner_text() or await page.locator("#pc-input").input_value():
+            wrong(f"on the phone: {await waits.inner_text()!r}")
+        await waits.get_by_role("button", name="Options").click()
+        await page.locator(".pc-choice", has_text="Don't send it").click()
+        await waits.wait_for(state="detached")
+        await context.close()
+    return found
+
+
+async def check_save(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A chat saved as a document from its menu, or copied; into the phone's share menu."""
+    found: list[str] = []
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        await context.grant_permissions(["clipboard-read", "clipboard-write"])
+        row = page.locator(".cx-chat-row", has_text="Add a dark mode toggle")
+        for button, said in (("Copy all", "Copied as Markdown"), ("Save…", "dark mode toggle.md")):
+            await row.click(button="right")
+            await page.get_by_role("menuitem", name="Save as a document").click()
+            await page.locator(".modal").get_by_text("Markdown", exact=True).click()
+            await page.locator(".modal").get_by_role("button", name=button).click()
+            await page.locator(".toast", has_text=said).wait_for()
+            await page.locator(".modal").wait_for(state="detached")
+        await page.locator(".toast").get_by_role("button", name="Show in folder").click()
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.evaluate("""() => {
+            navigator.canShare = () => true;
+            navigator.share = async (it) => { window.shared = it.files[0].name; };
+        }""")
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Save or share").click()
+        await page.locator(".pc-choice", has_text="Web page").first.click()
+        await page.wait_for_function("window.shared === 'Fix the contact form.html'")
+        await context.close()
+    return found
+
+
+async def check_mute(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Quiet times in the settings, and a chat that's muted and speaks up again; the phone."""
+    found: list[str] = []
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        row = page.locator(".cx-chat-row", has_text="Add a dark mode toggle")
+        for item, marks in (("Mute", 1), ("Unmute", 0)):
+            await row.click(button="right")
+            await page.get_by_role("menuitem", name=item, exact=False).first.click()
+            await page.wait_for_function(
+                f"document.querySelectorAll('.cx-muted-mark').length === {marks}"
+            )
+        await context.close()
+
+        context, page = await fresh(browser, f"{at['codoh']}?demo&settings=voice", found, "Codoh")
+        times = page.locator(".time-range")
+        switch, start = times.get_by_role("checkbox"), times.get_by_label("Quiet times: from")
+        await switch.wait_for()
+        if await switch.is_checked() or await start.is_enabled():
+            found.append("Quiet times: they're on before you switch them on")
+        await switch.click()
+        await start.fill("22:00")
+        await start.press("Enter")
+        kept = "call('get_settings').then((s) => s.quiet_on && s.quiet_hours === '22:00-07:30')"
+        await page.wait_for_function(kept)
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Mute").click()
+        await page.locator("#toast", has_text="Muted").wait_for()
+        await context.close()
+    return found
+
+
+async def check_archive(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A chat into the archive and back: by Undo, from the list, with a message; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Archive: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-1&archive"
+        context, page = await fresh(browser, address, found, "Codoh")
+
+        async def archive(title: str) -> None:
+            row = page.locator(".cx-chat-row", has_text=title)
+            await row.click(button="right")
+            await page.get_by_role("menuitem", name="Archive").click()
+            await row.wait_for(state="detached")
+
+        await archive("Add a dark mode toggle")
+        stored = page.locator(".cx-archived")
+        if await stored.inner_text() != "Archived (1)":
+            wrong(f"the list says {await stored.inner_text()!r}")
+        await page.locator(".toast", has_text="in the archive").get_by_role("button").click()
+        await page.locator(".cx-chat-row", has_text="Add a dark mode toggle").wait_for()
+        if await stored.count():
+            wrong("it's still counted after Undo")
+
+        project = page.locator(".cx-project", has_text="weather-app").first
+        await project.hover()
+        await project.locator(".cx-project-head").get_by_role("button", name="More").click()
+        await page.get_by_role("menuitem", name="Archive older chats").click()
+        asked = page.locator(".modal")
+        if "2 chats in weather-app" not in await asked.inner_text():
+            wrong("it doesn't say how many are older")
+        await asked.get_by_role("button", name="Archive").click()
+        await stored.click()
+        await page.locator(".cx-archive-open", has_text="Set up the blog").click()
+        note = page.locator("#cx-place", has_text="This chat is archived")
+        await note.wait_for()
+        await page.locator("#cx-input").fill("Is it still needed?")
+        await page.locator("#cx-input").press("Enter")
+        await page.locator(".cx-chat-row", has_text="Set up the blog").wait_for()
+        await note.wait_for(state="hidden")
+        await stored.click()
+        await page.locator(".cx-archive-row").get_by_role("button", name="Bring back").click()
+        await page.locator(".cx-chat-row", has_text="Compress the pictures").wait_for()
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Archive").click()
+        await page.get_by_role("button", name="Archived (1)").click()
+        await page.locator(".pc-choice", has_text="Fix the contact form").click()
+        await page.locator("#pc-input").wait_for()
+        await context.close()
+    return found
+
+
+async def check_needs_you(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Ctrl+J and "2 need you": the chats that wait, then the finished ones; Ctrl+N."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Needs you: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        shown = "document.querySelector('#cx-input')?.dataset.chat"
+        needs = page.locator(".cx-side .cx-need-you")
+        if await needs.inner_text() != "1 needs you":
+            wrong(f"over the list it says {await needs.inner_text()!r}")
+        if await page.locator(".cx-need-you.in-head").is_visible():
+            wrong("it's in the top bar too while the list shows")
+        await page.keyboard.press("Control+b")
+        await page.locator(".cx-need-you.in-head").click()
+        await page.wait_for_function(f"{shown} === 'demo-busy'")
+        await page.wait_for_function(
+            "[...document.querySelectorAll('.cx-need-you')].every((n) => n.hidden)"
+        )
+        await page.keyboard.press("Control+j")
+        await page.locator(".toast", has_text="Only this chat needs you.").wait_for()
+        await page.keyboard.press("Control+n")
+        await page.wait_for_function(f"!['demo-busy', undefined].includes({shown})")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_save,
+    check_mute,
+    check_later,
+    check_needs_you,
+    check_archive,
+    check_search_places,
+    check_search,
+    check_defaults,
+    check_prompts,
     check_lists,
     check_own_keys,
     check_messages,

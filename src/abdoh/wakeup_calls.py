@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 
-from abdoh import awake, song, wakeup_words
+from abdoh import song, wakeup_words
 from abdoh.commands.actions import ActionError
 from abdoh.system_skills import Question, is_no
 from abdoh.wakeup import (
@@ -26,6 +26,7 @@ from abdoh.wakeup import (
     WakeUps,
     checked,
 )
+from abdoh_core import awake
 
 log = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ class WakeCalls:
     def __init__(self, daemon, path=None, now=datetime.now, power=None, sleep=awake) -> None:
         self.daemon = daemon
         self._now = now
-        self._sleep = sleep  # when this computer sleeps (abdoh.awake, or a fake)
+        self._sleep = sleep  # when this computer sleeps (abdoh_core.awake, or a fake)
         self.store = WakeUps(
             path or daemon.cfg.app_dir / FILE,
             self.ring,

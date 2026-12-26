@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from abdoh_core.backup import Part, layout_part, shortcuts_part
+from abdoh_core.backup import Part, kept_files, layout_part, shortcuts_part
 from codoh import custom_themes
 from codoh.config import CodohConfig
 from codoh.self_layout import PLACES
@@ -18,8 +18,9 @@ from codoh.self_layout import PLACES
 SETTINGS = (
     "theme", "ai_order", "fallback", "orchestrator_account", "orchestrator_model",
     "default_effort", "go_on_after_limit", "command_limit_minutes", "update_agents",
-    "plan_prices", "voice_notify", "listen_after_notice", "media_while_talking", "run_where",
-    "call_barge_in", "call_agent", "tidy_dictation", "tts_engine", "piper_voice_en",
+    "plan_prices", "voice_notify", "quiet_on", "quiet_hours", "listen_after_notice",
+    "media_while_talking", "run_where", "call_barge_in", "call_agent", "tidy_dictation",
+    "tts_engine", "piper_voice_en",
     "piper_voice_de", "piper_voice_ar", "tts_rate", "tts_voice", "languages", "speech_engine",
     "arabic_speech", "whisper_model", "speech_model", "use_gpu", "check_updates",
 )  # fmt: skip
@@ -58,7 +59,8 @@ def freer(cfg: CodohConfig, data) -> str:
     return f"Agents may then do more: {', and '.join(more)}." if more else ""
 
 
-def parts(cfg: CodohConfig, save: Callable[[dict], dict], book, layout) -> list[Part]:
+def parts(cfg: CodohConfig, save: Callable[[dict], dict], book, layout,
+          prompts) -> list[Part]:  # fmt: skip
     """`save(patch)`: Codoh's settings, checked and used at once (ui/api.py save_settings)."""
     app_dir = Path(cfg.app_dir)
 
@@ -94,6 +96,8 @@ def parts(cfg: CodohConfig, save: Callable[[dict], dict], book, layout) -> list[
 
     places = {p.id for p in PLACES}
     return [
+        Part("prompts", "Your saved prompts", prompts.for_backup, prompts.load,
+             kept_files(prompts.path)),
         Part("themes", "Your themes", lambda: custom_themes.for_backup(app_dir), load_themes,
              keep_themes),
         setting_part("settings", "Settings", SETTINGS),

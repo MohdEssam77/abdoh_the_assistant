@@ -739,6 +739,17 @@ effort picks the nearest one and tells you.
 **Context**, **Compact now**, **Skills**, **Commands** (the `/` menu) and **Start afresh** (`/clear`).
 The chat's ⋯ (top right) is about the chat; the ⋯ by Codoh's name about the app.
 
+**New chats here…** (a project's ⋯): what a new chat in it starts with: model, access, effort and where it
+runs. It counts everywhere, also on the phone, by voice and from Abdoh. **Same as this chat** takes over
+the open chat's. Without it, a new chat goes on like the open one. A model that isn't there any more is
+replaced by the usual one, and Codoh says so. They stay on this PC, out of the backup.
+
+**Saved prompts:** a text you use often. Save one with the bookmark on one of your messages, or in the
+box's ⋯ (**Save as a prompt**, or **Your prompts** to change and delete them). They come first in the
+`/` menu, as "Yours", and in Ctrl+K; picking one puts its text in the box, not sent yet. `{words in
+braces}` are places to fill in: the first is selected, **Tab** goes to the next (the phone asks for
+them). A prompt is for every project, or only for one. They're in `prompts.json`, and in a backup.
+
 **Agents** (in the box, next to the context ring): once the agent calls a subagent (Claude
 Code's Task, to search the web or look through the code), an **Agents** button shows with how
 many there are; it isn't there before (on a narrow window it's in the box's ⋯). It opens the
@@ -1033,9 +1044,48 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   were typing waits in each chat's box, with the photos and files you picked, when you switch
   chats and even after a restart; on the phone too.
 - **Ctrl+K** searches everything at once: chats (their titles and last replies), projects, the
-  open project's files, its Run scripts, Codoh's commands and the settings pages. An exact
+  open project's files, its Run scripts, Codoh's commands and the settings pages, and from three
+  letters on the messages of every chat ("Message"). An exact
   title comes first; ↑↓ to choose, Enter opens it (a chat, a file in Preview, a run in the
   terminal, a settings page), Esc closes.
+- **Search in every chat**: type in **Search chats** above the list. The titles that match come
+  first, and from three letters on **In the messages** shows the chats where one message (yours,
+  a reply or a plan) has all the words, the latest first, with the words marked. A click opens the
+  chat at that message, with Ctrl+F's bar on the same words. Linked computers are asked at the same
+  time, each shows when it answers. With very many chats it stops after a moment and offers
+  **Search older ones**. Nothing is indexed or sent anywhere. On the phone: the same field above
+  the chats.
+- **The next chat that needs you**: **Ctrl+J** goes to the next chat that waits for you, then to the
+  ones that finished since you looked. While others wait, "2 need you" is over the list (and in the
+  top bar when the list is hidden); a click does the same. **Ctrl+N** starts a chat in this project.
+- **Send later**: hold or right-click the send button: in an hour, tonight, tomorrow morning, when
+  the limit resets, or a time you pick. **Goes at 2 AM** waits over the box, where you can send it
+  now, change it or drop it, and the chats list shows the time. If the computer sleeps by then, tick
+  **Wake it up for this**; if the chat asks before it changes files, let it go ahead for this message
+  only. A message whose time passed while Codoh was closed isn't sent by itself after an hour: it
+  asks. On the phone, hold the send button.
+- **Quiet times** (Settings → Voice; off until you switch them on): nothing is said and the phone
+  doesn't ring, while the list still shows everything. A chat you write to in that time still tells
+  you, and afterwards you hear one sentence: "While it was quiet, 3 chats finished and 1 needs you."
+  **Mute** in a chat's menu (also on the phone) does it for one chat, until you unmute it. By voice:
+  "mute this chat", "Codoh quiet from 10 to 7".
+- **Open in Codoh** on a folder in Explorer (Settings → General; off until you switch it on, or tick it
+  in the installer): the project opens with its latest chat, or a new one. Windows 11 shows it under
+  **Show more options**. From a terminal: `Codoh.exe open "C:\my\project"`.
+- **Save as a document** (a chat's menu): one web page with its pictures inside, that opens anywhere
+  and prints well, or Markdown; with the steps too if you want them. **Copy all** copies the Markdown.
+  On the phone, **Save or share** puts it into the phone's own share menu. Look through it before you
+  share it: it has everything that was said.
+- **Archive**: **Archive** in a chat's menu takes it out of the list (with Undo), so the list stays
+  short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
+  a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones
+  not used for a month; it says how many first. A chat that works, waits for you or still has a
+  message to send stays. On the phone: the same in the chat's menu and at the end of the list.
+- **Search in the project's files**: **In the text** next to the Files panel's search field looks
+  inside the files (not in what git ignores), at most 200 lines; a click opens the file at that
+  line. On the phone, the Files tab shows them under the names. The changed files (from 8 on), the
+  branches (from 10 on) and the skills have a search field too, and Ctrl+F finds words in the
+  terminal when you're in it.
 - **Run**: the **Run** pill in the chat's top bar lists the project's scripts: `package.json`
   scripts (with npm, pnpm, yarn or bun, by the lock file), `pyproject.toml` scripts, `Makefile`
   targets and Django's `manage.py runserver`. **Add a command** keeps one of your own (a name,

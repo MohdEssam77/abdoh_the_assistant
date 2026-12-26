@@ -219,6 +219,24 @@ def test_files_picked_here_go_to_the_chat_there(pair, tmp_path):
     assert Path(got["attachments"][0]["path"]).is_relative_to(there.tmp_path)
 
 
+def test_a_chat_there_is_saved_here(pair, tmp_path):
+    here, there = pair
+    cid = there.new_chat()
+    there.reply(cid, "Räume gezählt.")
+    there.codoh.rename(cid, "Räume zählen")
+    shown, target = mark(there.id, cid), tmp_path / "saved.html"
+    done = here.desk.export_chat(shown, "html", False, target)
+    assert done == {"ok": True, "name": "Räume zählen.html"}
+    assert "Räume gezählt." in target.read_text(encoding="utf-8")
+    assert "Räume gezählt." in here.desk.export_text(shown)["text"]
+    assert not here.desk.export_chat(mark(there.id, "nope"), "md", False, target)["ok"]
+    assert target.exists() and not list(tmp_path.glob("*.part"))  # the one from before stays
+
+    got = here.server.app._raw({"export": "md", "chat": shown})  # the phone's share menu
+    assert got.headers["Content-Disposition"].endswith("R%C3%A4ume%20z%C3%A4hlen.md")
+    assert "Räume gezählt." in got.path.read_text(encoding="utf-8")
+
+
 def test_the_window_and_the_phone_use_the_same_list(pair):
     here, there = pair
     cid = there.new_chat()
@@ -251,7 +269,9 @@ def test_the_phone_moves_a_chat_too(pair):
     chat = here.new_chat()
     here.reply(chat, "hello", answer="Hi")
     home = views.home(here.desk)
-    assert home["machines"] == [{"id": there.id, "name": "Desktop", "online": True}]
+    assert home["machines"] == [
+        {"id": there.id, "name": "Desktop", "online": True, "search": True, "archive": True}
+    ]
     assert home["here"] == "Laptop"
     ask_ = {"id": chat, "to": there.id}
     assert views.get(here.desk, "/api/codoh/move_look", ask_, False)["ok"]
@@ -475,6 +495,7 @@ def test_a_chat_deleted_there_is_back_with_undo(pair):
     project(there)
     cid = there.new_chat()
     there.reply(cid, "hi")
+    until(lambda: "undelete" in here.desk.state()["machines"][0]["can"])  # the page offers it
     gone = here.desk.delete(mark(there.id, cid))
     assert there.codoh.store.load(cid) is None and unmark(gone["undo"])[0] == there.id
     assert here.desk.undelete(gone["undo"]) == {"ok": True}
@@ -492,6 +513,21 @@ def test_undo_of_a_moved_chat_brings_back_its_mark_here_too(pair):
     assert here.codoh.store.load(cid) is None
     assert here.desk.undelete(gone["undo"])["ok"]
     assert here.codoh.store.load(cid)["moved"] and there.codoh.store.load(unmark(job["new"])[1])
+
+
+@needs_git
+def test_the_archive_there(pair):
+    here, there = pair
+    folder = project(there)
+    cid = there.new_chat()
+    there.reply(cid, "hi")
+    until(lambda: len(here.desk.state()["chats"]) == 1)
+    assert here.desk.archive(mark(there.id, cid)) == {"ok": True}
+    until(lambda: here.desk.state()["chats"] == [])
+    assert here.desk.state()["archived"] == {mark(there.id, str(folder)): 1}
+    assert [c["id"] for c in here.desk.archived(there.id)["chats"]] == [mark(there.id, cid)]
+    assert here.desk.archived()["chats"] == []
+    assert here.desk.archive_older(mark(there.id, str(folder)))["count"] == 0
 
 
 def test_an_older_codoh_there_gives_no_undo():

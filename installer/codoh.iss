@@ -36,6 +36,7 @@ RestartApplications=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "startup"; Description: "Start Codoh when I sign in to Windows"
+Name: "explorermenu"; Description: "Add ""Open in Codoh"" to the right-click menu of folders"; Flags: unchecked
 
 [InstallDelete]
 ; Clear the previous _internal bundle so moved/updated libraries never leave stale files behind.
@@ -52,6 +53,18 @@ Name: "{autodesktop}\Codoh"; Filename: "{app}\Codoh.exe"; Parameters: "run --sho
 [Registry]
 ; Matches Codoh's own "Start at sign-in" setting (codoh.ui.autostart_config) so it can toggle cleanly.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Codoh"; ValueData: """{app}\Codoh.exe"" run --minimized"; Flags: uninsdeletevalue; Tasks: startup
+; "Open in Codoh" on folders: the same entries as Settings, General (codoh/explorer_menu.py). An update
+; from inside Codoh is silent and leaves them as they are; uninstalling removes them either way.
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Codoh"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Codoh"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Codoh"; ValueType: string; ValueData: "Open in Codoh"; Tasks: explorermenu; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Codoh"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: explorermenu; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Codoh"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\Codoh.exe"",0"; Tasks: explorermenu; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Codoh\command"; ValueType: string; ValueData: """{app}\Codoh.exe"" open ""%V"""; Tasks: explorermenu; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Codoh"; ValueType: string; ValueData: "Open in Codoh"; Tasks: explorermenu; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Codoh"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: explorermenu; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Codoh"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\Codoh.exe"",0"; Tasks: explorermenu; Check: not WizardSilent
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Codoh\command"; ValueType: string; ValueData: """{app}\Codoh.exe"" open ""%V"""; Tasks: explorermenu; Check: not WizardSilent
 
 [Run]
 Filename: "{app}\Codoh.exe"; Parameters: "run --show"; Description: "Start Codoh now"; Flags: nowait postinstall skipifsilent

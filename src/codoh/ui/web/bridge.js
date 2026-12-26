@@ -46,7 +46,7 @@
     steps_at_once: false,
     default_mode: "ask",
     default_effort: "",
-    voice_notify: true,
+    voice_notify: true, quiet_on: false, quiet_hours: "23:00-07:30",
     call_barge_in: true,
     call_agent: true,
     command_limit_minutes: 10,
@@ -65,7 +65,7 @@
     has_openrouter_key: false,
     has_gemini_key: false,
     has_munsit_key: false,
-    autostart: false,
+    autostart: false, explorer_menu: false,
     app_dir: "~/.codoh",
     version: "0.24.1",
   };
@@ -155,7 +155,11 @@
   };
   const second = { id: "demo-2", title: "Add a dark mode toggle", folder: WEATHER, agent: "codex", account: "chatgpt", model: "gpt-6.2", mode: "auto_edit", effort: "high", created: now - 86400, updated: now - 7200, items: [] };
   const third = { id: "demo-3", title: "Explain the project layout", folder: "C:\\Users\\you\\code\\portfolio", agent: "claude", account: "claude", model: "", mode: "plan", effort: "", created: now - 86400 * 2, updated: now - 86400 * 2, items: [] };
+  if (new URLSearchParams(location.search).has("archive")) for (const days of [40, 75]) {  // ?archive: two chats nobody used for a month
+    codoh.chats[`demo-old${days}`] = { ...third, id: `demo-old${days}`, title: days === 40 ? "Compress the pictures" : "Set up the blog", folder: WEATHER, updated: now - 86400 * days, running: false, status: "", started: 0 };
+  }
   for (const chat of [first, second, third]) codoh.chats[chat.id] = { ...chat, running: false, status: "", started: 0 };
+  if (new URLSearchParams(location.search).has("late")) codoh.chats["demo-1"].later = [{ id: "late", at: now - 6 * 3600, text: "Then run the long tests", files: 0, missed: true }];  // ?late
   // Story 240: a chat that works while the user writes to it (?chat=demo-busy): what each
   // message did (added, answered on the side, noted, queued), and a note on an approval.
   {
@@ -357,7 +361,7 @@
     if (card) out.cloud_task = { agent: card.agent, state: card.state, url: card.url, stoppable: card.agent === "antigravity", site: { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" }[card.agent], takes: CLOUD_TAKES[card.agent] || [] };
     return out;
   };
-  const summaryOf = (c) => ({ last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
+  const summaryOf = (c) => ({ muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -419,6 +423,10 @@
       { name: "Messages", tokens: rest, kind: "used" }, { name: "Autocompact buffer", tokens: 33000, kind: "buffer" }] };
   };
 
+  let demoPrompts = [
+    { id: "p1", name: "Explain it simply", text: "Explain {what} as if I were new here, with one example.", project: "" },
+    { id: "p2", name: "Review my changes", text: "Look through the changes I haven't committed yet. Tell me about bugs and unclear names, most important first. Don't change anything yet.", project: "" },
+    { id: "p3", name: "New forecast source", text: "Add {source} as a forecast source, like the ones in src/sources.\nIts address: {address}\nWrite tests with a saved answer, never with the network.", project: WEATHER }];
   // The / menu's Claude Code commands and skills (story 306)
   const DEMO_COMMANDS = [
     { name: "init", about: "Initialize a new CLAUDE.md file with codebase documentation", hint: "", group: "Built in", insert: "/init " },
@@ -533,7 +541,8 @@ function demoRoute(chat, text, route) {
     },
     codoh_state: async () => ({
       folders: codoh.folders,
-      chats: Object.values(codoh.chats).map(summaryOf).sort((a, b) => b.updated - a.updated),
+      chats: Object.values(codoh.chats).filter((c) => !c.archived).map(summaryOf).sort((a, b) => b.updated - a.updated),
+      archived: Object.values(codoh.chats).filter((c) => c.archived).reduce((n, c) => ({ ...n, [c.folder]: (n[c.folder] || 0) + 1 }), {}),
       accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: { ready: true, plan: "Plus", why: "", setup: "ready" }, gemini: { ready: true, plan: "", why: "", setup: "ready" },
         openrouter: { ready: demoOpenRouter, plan: demoOpenRouter ? "your key" : "", why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", setup: "ready" } },
       default_account: codoh.limited ? "chatgpt" : "claude",
@@ -639,9 +648,17 @@ function demoRoute(chat, text, route) {
       codoh.folders = codoh.folders.filter((f) => f.path !== path);
       return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length, undo: undoable(() => { codoh.folders = folders; for (const c of gone) codoh.chats[c.id] = c; }) };
     },
+    codoh_project_defaults: async (path, chosen) => {
+      const folder = codoh.folders.find((f) => f.path === path);
+      if (Object.keys(chosen).length) folder.defaults = chosen; else delete folder.defaults;
+      return { ok: true, defaults: chosen };
+    },
     codoh_new_chat: async (folder, account, model, mode) => {
       const id = `demo-${Date.now()}`;
-      codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: "", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
+      const own = (codoh.folders.find((f) => f.path === folder) || {}).defaults || {};
+      if (!account && own.account) { account = own.account; model = own.model; }
+      mode = mode || own.mode;
+      codoh.chats[id] = { id, title: "New chat", folder, agent: account === "chatgpt" ? "codex" : "claude", account: account || "claude", model: model || "", mode: mode || "ask", effort: own.effort || "", where: own.where || "local", created: Date.now() / 1000, updated: Date.now() / 1000, items: [], running: false, status: "" };
       return { ok: true, chat: summaryOf(codoh.chats[id]) };
     },
     codoh_chat: async (id, since, wait, seen) => {
@@ -651,10 +668,11 @@ function demoRoute(chat, text, route) {
       for (const end = Date.now() + (wait || 0) * 1000; now() === seen && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
       return { ok: true, mark: now(), chat: summaryOf(chat), rev: codoh.rev, items: chat.items.filter((i) => !since || i.rev > since).map((i) => ({ ...i })),
         running: chat.running, status: chat.status, seconds: chat.running ? Date.now() / 1000 - chat.started : 0, context: demoContext(chat),
-        queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
+        later: chat.later || [], queued: (chat.queue || []).map((q) => q.text), queue_items: (chat.queue || []).map((q) => ({ attachments: [], target: null, ...q })), paused: Boolean(chat.paused && (chat.queue || []).length) };
     },
     codoh_send: async (id, text, attachments, target, route) => {
       const chat = codoh.chats[id];
+      chat.archived = null;
       const said = text;
       const at = /^\s*@(gpt|gpt-6\.2 sol|gpt-6\.2 mini|opus 5\.5|opus|sonnet 5\.5|sonnet|fable 5\.2|fable|haiku 5\.5|haiku)(?=\s|$)/i.exec(text);
       if (/^\s*@gpt(\s|$)/i.test(text)) {
@@ -725,6 +743,18 @@ function demoRoute(chat, text, route) {
       const chat = codoh.chats[id];
       if (chat) chat.items.push(item("note", { text: "A fresh start: Claude doesn't see the messages above any more (/clear)." }));
       return { ok: true };
+    },
+    codoh_prompts: async () => demoPrompts.map((p) => ({ ...p })),
+    codoh_prompt_save: async (p) => {
+      if (!p.text.trim()) return { ok: false, error: "Write what the prompt says first." };
+      const prompt = { ...p, id: p.id || `p${Date.now()}`, name: p.name.trim() || p.text.trim().split(/\s+/).slice(0, 5).join(" ") };
+      demoPrompts = [...demoPrompts.filter((x) => x.id !== prompt.id), prompt].sort((a, b) => a.name.localeCompare(b.name));
+      return { ok: true, prompt, prompts: demoPrompts };
+    },
+    codoh_prompt_delete: async (id) => {
+      const had = demoPrompts;
+      demoPrompts = demoPrompts.filter((p) => p.id !== id);
+      return { ok: true, prompts: demoPrompts, undo: undoable(() => { demoPrompts = had; }) };
     },
     codoh_commands: async () => ({ agent: "claude", known: true, loading: false, items: DEMO_COMMANDS }),
     codoh_answer: async (id, itemId, decision, answers) => {
@@ -812,6 +842,36 @@ function demoRoute(chat, text, route) {
       chat.title = demoName(first); chat.title_by = "ai";
       return { ok: true, title: chat.title };
     },
+    codoh_later_times: async () => ({ ok: true, reset: codoh.limited ? now + 5400 : 0 }),
+    codoh_send_later: async (id, text, at, files) => {
+      const chat = codoh.chats[id];
+      chat.later = [...(chat.later || []), { id: `l${codoh.rev += 1}`, at, text, files: (files || []).length, sleeps: at - now > 1800 }].sort((a, b) => a.at - b.at);
+      return { ok: true };
+    },
+    codoh_later_do: async (id, entry, op, value) => {
+      const chat = codoh.chats[id], m = (chat.later || []).find((x) => x.id === entry), kept = chat.later;
+      if (!m) return { ok: false, error: "That one was sent already." };
+      if (op === "now" || op === "drop") chat.later = kept.filter((x) => x !== m); else m[op] = value;
+      if (op === "at") m.missed = false;
+      if (op === "now") return api.codoh_send(id, m.text, []);
+      return { ok: true, ...(op === "drop" ? { undo: undoable(() => { chat.later = kept; }) } : {}) };
+    },
+    codoh_export: async (id, kind) => ({ ok: true, path: `C:\\Users\\you\\Documents\\${codoh.chats[id].title}.${kind}` }),
+    codoh_export_text: async (id) => ({ ok: true, text: `# ${codoh.chats[id].title}\n` }),
+    codoh_mute: async (id, on = true) => { codoh.chats[id].muted = on; return { ok: true }; },
+    codoh_archive: async (id, on = true) => {
+      const chat = codoh.chats[id];
+      if (on && chat.running) return { ok: false, error: "It's working: stop it first." };
+      chat.archived = on ? now : null;
+      return { ok: true };
+    },
+    codoh_archived: async (machine = "") => ({ ok: true, chats: Object.values(codoh.chats).filter((c) => c.archived && (window.CodohMachines.idOf(c.id) || "") === machine).map(summaryOf) }),
+    codoh_archive_older: async (folder, days, doIt) => {
+      const old = Object.values(codoh.chats).filter((c) => c.folder === folder && !c.archived && !c.running && c.updated < now - days * 86400);
+      if (!doIt) return { ok: true, count: old.length };
+      for (const c of old) c.archived = now;
+      return { ok: true, count: old.length, undo: undoable(() => { for (const c of old) c.archived = null; }) };
+    },
     codoh_delete: async (id) => {
       const chat = codoh.chats[id];
       delete codoh.chats[id];
@@ -833,6 +893,9 @@ function demoRoute(chat, text, route) {
           unstaged: [{ path: "docs/forecast.png", state: "changed", code: "M", added: 0, removed: 0, orig: "" }], untracked: [{ path: "docs/new.png", state: "new", code: "U", added: 0, removed: 0 }] } : {}),
         stashes: [{ ref: "stash@{0}", message: "On main: try a weekly view", time: Date.now() / 1000 - 86400 * 3 }],
         branches: ["fix/forecast-nan", "main", "feature/dark-mode"], kept: {},
+        ...(params.get("change") === "many" ? {  // ?change=many: enough of both to search
+          unstaged: ["api/forecastCache", "api/stations", "chart/HourlyChart", "chart/DayView", "chart/WeekView", "forecast", "units", "App"].map((n) => ({ path: `src/${n}.ts`, state: "changed", code: "M", added: 4, removed: 1, orig: "" })),
+          branches: ["fix/forecast-nan", "main", "feature/dark-mode", ...["rain-radar", "week-view", "units", "alerts", "offline", "wind", "widgets", "stations"].map((n) => `feature/${n}`)] } : {}),
       });
       const out = () => ({ ok: true, ...g, seen: `${demoGit.edits}`, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length, changed: g.staged.length + g.unstaged.length + g.untracked.length + g.conflicts.length });
       const take = (list, paths) => { const keep = []; const took = []; for (const f of list) (paths.includes(f.path) ? took : keep).push(f); list.splice(0, list.length, ...keep); return took; };
@@ -896,6 +959,24 @@ function demoRoute(chat, text, route) {
       return { ok: true, dirs };
     },
     codoh_tree_stamps: async (folder, rels = [""], file = "") => ({ ok: true, dirs: Object.fromEntries(rels.map((r) => [r, "demo"])), file: file ? "demo" : "" }),
+    codoh_search: async (typed, before, machine = "") => {
+      const words = typed.toLowerCase().split(/\s+/).filter(Boolean), chats = [];
+      await new Promise((r) => setTimeout(r, machine ? 400 : 60));
+      for (const c of Object.values(codoh.chats).filter((x) => (window.CodohMachines.idOf(x.id) || "") === machine).sort((a, b) => b.updated - a.updated)) {
+        const hits = c.items.filter((i) => ["user", "assistant"].includes(i.kind) && words.every((w) => String(i.text).toLowerCase().includes(w))).reverse().slice(0, 3)
+          .map((i) => { const at = Math.max(0, i.text.toLowerCase().indexOf(words[0]) - 50); return { item: i.id, kind: i.kind, text: `${at ? "…" : ""}${i.text.slice(at, at + 170).replace(/\*\*|`|#{1,6} /g, "").replace(/\s+/g, " ")}` }; });
+        if (hits.length) chats.push({ chat: c.id, title: c.title, folder: c.folder, agent: c.agent, updated: c.updated, hits, archived: Boolean(c.archived) });
+      }
+      return { ok: true, chats, older: 0 };
+    },
+    codoh_search_text: async (folder, typed) => {
+      const files = ["src/forecast.ts", "README.md"], lines = [];
+      for (const path of files) {
+        const got = path === "README.md" ? (await api.codoh_read_doc(folder, path)).text.split("\n") : (await api.codoh_read_file(folder, path)).lines;
+        got.forEach((text, i) => { if (text.toLowerCase().includes(typed.toLowerCase())) lines.push({ path, line: i + 1, text: text.trim() }); });
+      }
+      return { ok: true, lines, more: false };
+    },
     codoh_find_files: async (folder, query = "") => ({
       ok: true, query,
       files: [
@@ -1208,6 +1289,7 @@ function demoRoute(chat, text, route) {
       return { state: "downloading", version: "9.9.9", percent: 0 };
     },
     async update_status() { return { state: "idle" }; },
+    async explorer_menu_set(on) { settings.explorer_menu = Boolean(on); return { ok: true }; },
     async autostart_set(on) { settings.autostart = Boolean(on); return { ok: true, enabled: settings.autostart }; },
     async restart_app() { return { ok: true }; },
     async quit_app() { return { ok: true }; },

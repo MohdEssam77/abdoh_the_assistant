@@ -1266,6 +1266,7 @@ FEATURES: list[dict] = [
             "Yes, allow it",
             "Give Codoh full access and switch it to Opus with high effort",
             "Turn off Codoh's spoken notices",
+            "Codoh quiet from 10 to 7",
             "What is Codoh doing?",
         ],
         "steps": [
@@ -1280,7 +1281,7 @@ FEATURES: list[dict] = [
             "Codoh says out loud when it's done or needs your OK, and hears what you answer: just "
             "say “yes, allow it” or “now add tests”, without its window or a call.",
             "Ask Abdoh “what is Codoh doing?” or “what's left?” any time, even from your phone.",
-            "Abdoh can change a chat's model, mode or effort, open or rename a chat, and change "
+            "Abdoh can change a chat's model, mode or effort, open, rename or mute a chat, and change "
             "Codoh's own settings: just say it.",
             "Removing a project deletes its chats after asking; the folder and its files stay.",
         ],

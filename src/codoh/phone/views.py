@@ -120,7 +120,8 @@ def chats(state: dict, first: list[str] = ()) -> dict:
     """Codoh's chats (running first, then most recently updated) and known project folders.
     `first`: the pinned ones, which are always among them."""
     names = {m["id"]: m["name"] for m in state.get("machines") or []}
-    undo = {m["id"] for m in state.get("machines") or [] if "undelete" in (m.get("can") or [])}
+    can = {m["id"]: m.get("can") or [] for m in state.get("machines") or []}  # an older Codoh: less
+    stored = state.get("archived") or {}
     found = sorted(
         [c for c in state.get("chats") or [] if c.get("kind") != "theme"],
         key=lambda c: (c["id"] not in first, not c.get("running"), -(c.get("updated") or 0)),
@@ -141,9 +142,13 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "waiting": bool(c.get("waiting")),
                 "unread": bool(c.get("unread")),
                 "goes_on_at": c.get("goes_on_at") or 0,
+                "later_at": c.get("later_at") or 0,
+                "muted": bool(c.get("muted")),
+                "export": not c.get("machine") or "export" in can.get(c["machine"], []),
+                "mute": not c.get("machine") or "mute" in can.get(c["machine"], []),
                 "title_by": c.get("title_by", ""),
-                # deleting it can be taken back (not on a computer with an older Codoh)
-                "undo": not c.get("machine") or c["machine"] in undo,
+                "undo": not c.get("machine") or "undelete" in can.get(c["machine"], []),
+                "archive": not c.get("machine") or "archive" in can.get(c["machine"], []),
                 **({"on": names.get(c["machine"], "")} if c.get("machine") else {}),
                 **({"offline": True} if c.get("offline") else {}),
                 **({"moved": c["moved"].get("name", "")} if c.get("moved") else {}),
@@ -158,6 +163,8 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                     1 for c in state.get("chats") or [] if c.get("folder") == f.get("path")
                 ),
                 **({"on": names.get(f["machine"], "")} if f.get("machine") else {}),
+                **({"defaults": f["defaults"]} if f.get("defaults") else {}),
+                **({"archived": stored[f["path"]]} if stored.get(f.get("path")) else {}),
             }
             for f in state.get("folders") or []
             if f.get("exists", True)
@@ -168,12 +175,15 @@ def chats(state: dict, first: list[str] = ()) -> dict:
         },
         "default_account": state.get("default_account", ""),
         "limited": state.get("limited_text", ""),
+        "archived": sum(stored.values()),
         **({"machines": _machines(state), "here": state.get("machine_name", "")} if names else {}),
     }
 
 
 def _machines(state: dict) -> list[dict]:
-    return [{k: m[k] for k in ("id", "name", "online")} for m in state["machines"]]
+    return [{**{k: m[k] for k in ("id", "name", "online")}, "search": "search" in m.get("can", []),
+             "archive": "archive" in m.get("can", [])}
+            for m in state["machines"]]  # fmt: skip
 
 
 def home(codoh) -> dict:
@@ -200,11 +210,13 @@ def pulse(home_data: dict) -> str:
     """Fingerprint of home state changes for long-poll invalidation."""
     parts = [
         f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['unread']}:{c['goes_on_at']}"
+        f":{c['later_at']}:{c['muted']}"
         f":{c['title']}:{c.get('offline')}:{c.get('pinned')}"
         for c in home_data.get("chats") or []
     ]
     parts += [f"{x['id']}:{x['status']}:{len(x['needs'])}" for x in home_data.get("live") or []]
     parts += [f"{f.get('path', '')}:{f.get('pinned')}" for f in home_data.get("folders") or []]
+    parts.append(str(home_data.get("archived")))
     parts += [f"{m['id']}:{m['name']}:{m['online']}" for m in home_data.get("machines") or []]
     return str(hash("|".join(parts)))
 
@@ -292,7 +304,7 @@ def new_chat(
         sent = codoh.send(chat_id, text, by_phone=True)
         if not sent.get("ok"):
             return {**sent, "chat": chat_id}
-    return {"ok": True, "chat": chat_id}
+    return {"ok": True, "chat": chat_id, "note": made.get("note", "")}
 
 
 # ----- route helpers (server.py dispatches /api/codoh/* here) -----
@@ -305,6 +317,11 @@ GETS = (
     "/api/codoh/usage",
     "/api/codoh/spending",
     "/api/codoh/commands",
+    "/api/codoh/prompts",
+    "/api/codoh/search",
+    "/api/codoh/search_text",
+    "/api/codoh/archived",
+    "/api/codoh/later",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -369,6 +386,17 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return {"ok": True, **codoh.spending_report(str(q("start") or ""), str(q("end") or ""))}
     if route == "/api/codoh/commands":  # the / menu (story 306)
         return {"ok": True, **codoh.commands(str(q("id") or ""))}
+    if route == "/api/codoh/later":  # when a message can go
+        return codoh.later_times(str(q("id") or ""))
+    if route == "/api/codoh/archived":  # one computer's archive
+        got = codoh.archived(*((str(q("machine")),) if q("machine") else ()))
+        keys = ("id", "title", "folder", "agent", "updated")
+        return {**got, "chats": [{k: c.get(k) for k in keys} for c in got.get("chats") or []]}
+    if route == "/api/codoh/search":  # in every chat's messages, of one computer
+        machine = (str(q("machine")),) if q("machine") else ()
+        return codoh.search_chats(str(q("q") or ""), _float(q("before")), *machine)
+    if route == "/api/codoh/prompts":
+        return {"ok": True, "prompts": codoh.prompts.all()}
     if route.startswith("/api/codoh/term/"):
         if not terminal_allowed:
             raise PermissionError(NO_TERMINAL)
@@ -386,6 +414,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         if q("all"):
             return codoh.paths(folder)
         return codoh.find_files(folder, str(q("q") or ""), min(_int(q("limit"), 40), 120))
+    if route == "/api/codoh/search_text":
+        return codoh.search_text(folder, str(q("q") or ""))
     if route == "/api/codoh/changes":
         return codoh.git_op(folder, repo, "status", {})
     if route == "/api/codoh/diff":
@@ -455,6 +485,20 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.name_with_ai(chat_id)
     if route == "/api/codoh/delete":
         return codoh.delete(chat_id)
+    if route == "/api/codoh/later":  # a message for later, or something about one that waits
+        if d("entry"):
+            return codoh.later_do(chat_id, str(d("entry")), str(d("op") or ""), d("value"))
+        files = [a for a in d("attachments") or [] if isinstance(a, dict)]
+        return codoh.send_later(chat_id, str(d("text") or ""), _float(d("at")), files,
+                                by_phone=True)  # fmt: skip
+    if route == "/api/codoh/mute":
+        return codoh.mute(chat_id, d("on") is not False)
+    if route == "/api/codoh/archive":
+        return codoh.archive(chat_id, d("on") is not False)
+    if route == "/api/codoh/prompt":  # save one, or delete it (its id)
+        if d("delete"):
+            return codoh.prompts.delete(str(d("delete")))
+        return codoh.prompts.save(d("prompt"))
     if route == "/api/codoh/undelete":
         return codoh.undelete(str(d("undo") or ""))
     if route == "/api/codoh/remove_project":

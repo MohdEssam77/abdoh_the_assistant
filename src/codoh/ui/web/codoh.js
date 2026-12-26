@@ -97,6 +97,7 @@
     external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
     quote: '<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>',
     steps: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    bookmark: '<path d="M6 4h12v17l-6-4.5L6 21z"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
     call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
     monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
@@ -140,7 +141,7 @@
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), reply: null, tidies: new Set(),
-    lost: false, treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
+    lost: false, treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeText: false, treeResults: null,
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
@@ -876,7 +877,9 @@
             : el("div", { class: "cx-msg-tools" }, el("button", { class: "cx-icon-btn", type: "button", title: "Edit from here: change this message and go on from it",
               "aria-label": "Edit from here", onclick: () => editFromHere(item) }, icon("pencil", "small")),
               el("button", { class: "cx-icon-btn", type: "button", title: "Fork from here: a new chat with the conversation up to this message's reply",
-                "aria-label": "Fork from here", onclick: () => forkChat(item.id) }, icon("branch", "small"))));
+                "aria-label": "Fork from here", onclick: () => forkChat(item.id) }, icon("branch", "small")),
+              String(item.text || "").trim() ? el("button", { class: "cx-icon-btn", type: "button", title: "Save as a prompt: it's in the / menu from then on",
+                "aria-label": "Save as a prompt", onclick: () => promptForm({ text: item.text }) }, icon("bookmark", "small")) : null));
       case "side":  // drawn under its question (sideCards), or here when that's gone
         return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
@@ -1439,16 +1442,18 @@
   const CAN_FIND = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
 
   function findRoot(scope) {
+    if (scope === "term") return C.termOpen ? $("#cx-term-out") : null;
     return scope === "preview" ? ($("#cx-pane-preview .cx-pv-group.focused .cx-prev-body") || $("#cx-pane-preview .cx-prev-body")) : $("#cx-thread");
   }
 
-  function openFind(scope) {
-    if (scope === "preview" && !findRoot("preview")) scope = "chat";
-    const query = C.find ? C.find.query() : C.lastFind || "";
+  function openFind(scope, exactly = false) {
+    if (scope !== "chat" && !findRoot(scope)) scope = "chat";
+    const query = C.find && !exactly ? C.find.query() : C.lastFind || "";
     closeFind(false);
-    C.find = Find.bar({ label: scope === "preview" ? "Find in this file" : "Find in this chat", query, skip: ".cx-msg-hidden, button.cx-icon-btn",
-      root: () => findRoot(scope), host: () => $(scope === "preview" ? "#cx-pane-preview" : "#cx-scroll"),
-      closed: (back, words) => { C.lastFind = words; C.find = null; if (back && scope === "chat") focusComposer(); } });
+    C.lastFind = query;
+    C.find = Find.bar({ exactly, query, label: { preview: "Find in this file", term: "Find in the terminal" }[scope] || "Find in this chat", skip: ".cx-msg-hidden, button.cx-icon-btn",
+      root: () => findRoot(scope), host: () => $({ preview: "#cx-pane-preview", term: "#cx-term-out" }[scope] || "#cx-scroll"),
+      closed: (back, words) => { C.lastFind = words; C.find = null; if (back && scope === "chat") focusComposer(); if (back && scope === "term" && $("#cx-term-in")) $("#cx-term-in").focus(); } });
     if (C.find) C.find.scope = scope;
   }
 
@@ -1475,6 +1480,7 @@
     page.classList.toggle("inspector-open", C.changesOpen && !!C.chat);
     if (C.chat && C.changesOpen) renderInspectorTab();
     placeTerminal();
+    drawNeeds();
     if (C.chat && C.termOpen) syncTerminal(false);
   }
 
@@ -1600,6 +1606,9 @@
       agents.length ? { label: "Agent map", icon: "agents", run: () => openAgents(anchor),
         line: `${agents.length} agent${agents.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` } : null,
       ...names.map((name) => line[name]),
+      typedMessage().trim() ? { label: "Send later…", icon: "clock", line: "Or right-click the send button", run: () => laterMenu(anchor) } : null,
+      typedMessage().trim() ? { label: "Save as a prompt", icon: "bookmark", line: "What's in the box, to use again", run: () => promptForm({ text: typedMessage() }) } : null,
+      { label: "Your prompts", icon: "bookmark", line: "Texts you use often: change them, or save a new one", run: () => openPrompts() },
       { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open("box") },
     ] }], "up");
   }
@@ -1832,13 +1841,76 @@
 
   /* The list's projects and chats, drawn again only when they'd look different: it stays where it
      was scrolled to, and the search box above it keeps its words. */
+  /* ---------- in the messages of every chat (ABDOH_EPIC_27.md) ---------- */
+
+  const searchPlaces = () => ((C.state || {}).machines || []).filter((m) => m.online && (m.can || []).includes("search")).map((m) => m.id);
+  const messageSearch = (show) => window.CodohChatSearch.make({ ask: (typed, before, machine) => call("codoh_search", typed, before, machine), machines: searchPlaces, show });
+  const inMessages = messageSearch(() => drawFound());
+  const foundBox = el("div", { class: "cx-found", role: "group", "aria-label": "In the messages" });
+  const folderOf = (path) => CM.plain(path).split(/[\\/]/).filter(Boolean).pop() || "";
+
+  const withFound = (list) => { list.append(foundBox); return list; };
+
+  function drawFound() {
+    const look = inMessages, row = (chat, hit) => el("button", { class: "cx-found-hit", type: "button", title: "Open the chat here", onclick: () => goToMessage(chat.chat, hit.item, look.typed) },
+      el("span", {}, el("b", {}, hit.kind === "user" ? "You: " : ""), ...Find.mark(hit.text, look.typed)));
+    foundBox.replaceChildren(...(!look.on() ? [] : [
+      el("div", { class: "cx-found-head" }, "In the messages", look.busy ? el("span", { class: "cx-spin" }) : null),
+      ...look.chats.map((c) => el("div", { class: "cx-found-chat" },
+        el("div", { class: "cx-found-title" }, el("span", { class: `cx-dot ${c.agent}` }), el("b", {}, c.title || "New chat"),
+          c.archived ? el("small", { class: "cx-found-archived" }, "Archived") : null, el("small", {}, folderOf(c.folder))),
+        ...c.hits.map((hit) => row(c, hit)))),
+      !look.busy && !look.chats.length ? el("p", { class: "cx-side-empty" }, "Nothing in the messages.") : null,
+      !look.busy && look.older() ? el("button", { class: "btn small", type: "button", onclick: () => { look.more(); drawFound(); } }, "Search older ones") : null,
+    ].filter(Boolean)));
+  }
+
+  /* The chat at that message, with Ctrl+F's marks on the words. */
+  async function goToMessage(chatId, item, words) {
+    await openChat(chatId);
+    if (C.chatId !== chatId || !C.chat) return;
+    showItem(item);
+    C.lastFind = words;
+    openFind("chat", true);
+    const node = C.nodes.get(item);
+    if (C.find && node) C.find.within(node);
+  }
+
+  /* ---------- the chats that need you (ABDOH_EPIC_27.md) ---------- */
+
+  /* Those that wait for you first, then the ones that finished since you looked. */
+  function wanted() {
+    const chats = ((C.state || {}).chats || []).filter((c) => c.kind !== "theme" && !c.offline), of = (mark) => chats.filter((c) => chatMark(c) === mark);
+    return [...of("needs"), ...of("done")];
+  }
+
+  function nextWanted() {
+    const all = wanted(), next = all[(all.findIndex((c) => c.id === C.chatId) + 1) % all.length];
+    if (next && next.id !== C.chatId) openChat(next.id); else toast(next ? "Only this chat needs you." : "Nothing needs you.");
+  }
+
+  const needButton = (cls = "") => el("button", { class: `cx-need-you ${cls}`, type: "button", hidden: true, title: "Go to the next one (Ctrl+J)", onclick: nextWanted });
+
+  /* "2 need you", over the list and in the top bar while the list is hidden: only when it's so. */
+  function drawNeeds() {
+    const n = ((C.state || {}).chats || []).filter((c) => chatMark(c) === "needs" && c.id !== C.chatId && c.kind !== "theme" && !c.offline).length;
+    for (const node of document.querySelectorAll(".cx-need-you")) {
+      node.hidden = !n;
+      const said = n === 1 ? "1 needs you" : `${n} need you`;
+      if (n && node.textContent !== said) node.textContent = said;
+    }
+  }
+
   function drawList() {
+    drawNeeds();
     const list = $(".cx-projects");
     if (!list || C.arrangingList) return;
     const next = projects();
     if (next.dataset.key === list.dataset.key) return;
     const top = list.scrollTop, held = list.contains(document.activeElement) && document.activeElement.dataset.chat;
-    list.replaceWith(next);
+    const found = foundBox.contains(document.activeElement) ? document.activeElement : null;
+    list.replaceWith(withFound(next));
+    if (found) found.focus({ preventScroll: true });
     next.scrollTop = top;
     if (held) { const row = [...next.querySelectorAll(".cx-chat")].find((b) => b.dataset.chat === held); if (row) row.focus(); }
   }
@@ -1880,9 +1952,11 @@
     const zones = projectZones(all.map((g) => g.folder));
     const groups = [...zones.pinned, ...zones.rest].map((path) => by.get(path)).filter((g) => g.chats.length || !filter);
     C.unsent = drafts.chats();
-    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id)])]);
-    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter]) }, groups.length ? groups.map(projectGroup)
-      : el("p", { class: "cx-side-empty" }, filter ? "No chats match." : "Open a folder to start your first chat."));
+    const stored = filter ? 0 : archivedIn();
+    const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id), Boolean(c.muted)])]);
+    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter, stored]) }, groups.length ? groups.map(projectGroup)
+      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : "Open a folder to start your first chat."),
+    stored ? el("button", { class: "cx-archived", type: "button", onclick: openArchive }, icon("box", "small"), `Archived (${stored})`) : null);
   }
 
   /* ---------- pinned projects and chats, and your order (story 343; codoh/pins.py for the phone) ---------- */
@@ -1945,12 +2019,16 @@
     if (chat.running) return "running";
     if (chat.unread && chat.id !== C.chatId) return "done";
     if (goesOnAt(chat)) return `at ${goesOnAt(chat)}`;
+    if (chat.later_at) return `later ${CodohLater.when(chat.later_at)}`;
     return C.unsent.has(chat.id) && chat.id !== C.chatId ? "draft" : "";
   }
 
   function side() {
     const search = el("input", { placeholder: "Search chats", "aria-label": "Search chats", value: C.filter });
-    search.addEventListener("input", () => { C.filter = search.value; drawList(); });
+    search.addEventListener("input", () => { C.filter = search.value; inMessages.type(C.filter); drawList(); });
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && search.value) { e.preventDefault(); search.value = ""; search.dispatchEvent(new Event("input")); }
+    });
     return el("aside", { class: "cx-side" },
       el("div", { class: "cx-brand" },
         el("span", { class: "cx-logo" }, icon("codoh")),
@@ -1962,7 +2040,8 @@
       el("button", { class: "cx-new", type: "button", onclick: () => newChat() }, icon("plus"), "New chat"),
       el("div", { class: "cx-find-row" }, el("label", { class: "cx-find" }, icon("search"), search),
         el("button", { class: "cx-icon-btn", id: "cx-list-arrange", type: "button", title: "Pin and reorder projects", "aria-label": "Pin and reorder projects", onclick: arrangeList }, icon("arrange"))),
-      projects(),
+      needButton(),
+      withFound(projects()),
       el("button", { class: "cx-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder…"));
   }
 
@@ -1972,10 +2051,12 @@
       e.stopPropagation();
       popover(e.currentTarget, [{ title: short(folder.path), options: [
         { label: "New chat here", icon: "plus", run: () => newChat(folder.path) },
+        there && !knows(folder.path, "defaults") ? null : { label: "New chats here…", icon: "sliders", line: defaultsLine(folder.defaults), run: () => projectDefaults(folder) },
         pinItem("projects", folder.path, "project"),
         { label: "Reorder projects", icon: "arrange", run: arrangeList },
         there ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
         there ? null : { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
+        there && !knows(folder.path, "archive") ? null : { label: "Archive older chats…", icon: "box", run: () => archiveOlder(folder) },
         { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
       ] }], "down");
     };
@@ -1996,14 +2077,79 @@
           }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
             : el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
           pins("chats").includes(chat.id) ? el("span", { class: "cx-pinned", title: "Pinned" }, icon("pin", "small")) : null,
+          chat.muted ? el("span", { class: "cx-pinned cx-muted-mark", title: "Muted: nothing is said about it" }, icon("mute", "small")) : null,
           el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title),
           mark === "moved" ? el("small", { class: "cx-chat-moved", title: `It's on ${chat.moved.name || "your other computer"} now` }, "Moved")
             : mark === "needs" ? el("small", { class: "cx-chat-needs" }, "Needs you")
             : mark === "done" ? el("small", { class: "cx-chat-done", title: "It finished since you last looked" }, "Done")
               : mark.startsWith("at ") ? el("small", { class: "cx-goes-on", title: `Goes on by itself when the limit resets: ${goesOnAt(chat)}` }, icon("clock", "small"), goesOnAt(chat))
+                : mark.startsWith("later ") ? el("small", { class: "cx-goes-on", title: `A message goes ${CodohLater.said(chat.later_at)}` }, icon("clock", "small"), mark.slice(6))
                 : mark === "draft" ? el("small", { class: "cx-chat-draft", title: "A message you haven't sent yet" }, "Draft")
                   : el("small", { "data-at": chat.updated }, ago(chat.updated))), more);
       }));
+  }
+
+  /* ---------- the archive (ABDOH_EPIC_27.md): chats out of the way, still found ---------- */
+
+  /* How many are archived, of one project or of all. */
+  const archivedIn = (folder = "") => Object.entries((C.state || {}).archived || {}).reduce((n, [path, m]) => n + (!folder || path === folder ? m : 0), 0);
+
+  /* "Mute": nothing is said about a chat, and the phone doesn't ring for it. */
+  const muteItem = (chat) => (isThemeChat(chat) || chat.moved || (CM.idOf(chat.id) && !knows(chat.id, "mute")) ? null
+    : chat.muted ? { label: "Unmute", icon: "volume", run: () => muteChat(chat, false) }
+      : { label: "Mute", line: "Nothing is said about it; the list still shows it", icon: "mute", run: () => muteChat(chat, true) });
+
+  async function muteChat(chat, on) {
+    const done = await call("codoh_mute", chat.id, on);
+    if (!done || !done.ok) { toast((done && done.error) || "That didn't work.", true); return; }
+    if (C.chatId === chat.id && C.chat) C.chat = { ...C.chat, muted: on };
+    toast(on ? `“${chat.title}” is muted.` : `“${chat.title}” speaks up again.`);
+    refreshState();
+  }
+
+  const archiveItem = (chat) => (isThemeChat(chat) || chat.moved || (CM.idOf(chat.id) && !knows(chat.id, "archive")) ? null
+    : chat.archived ? { label: "Bring back from the archive", icon: "box", run: () => archiveChat(chat, false) }
+      : { label: "Archive", line: "Out of the list; search still finds it", icon: "box", run: () => archiveChat(chat) });
+
+  async function archiveChat(chat, on = true) {
+    const result = await call("codoh_archive", chat.id, on);
+    if (!result || !result.ok) { toast((result && result.error) || (on ? "Couldn't archive it." : "Couldn't bring it back."), true); return false; }
+    if (C.chatId === chat.id && C.chat) { C.chat = { ...C.chat, archived: on ? Date.now() / 1000 : null }; drawPlace(); }
+    await refreshState();
+    if (on) undoToast(`“${chat.title}” is in the archive.`, () => archiveChat(chat, false)); else toast(`“${chat.title}” is back in the list.`);
+    return true;
+  }
+
+  /* A project's chats nobody used for a month: says how many there are first. */
+  async function archiveOlder(folder) {
+    const found = await call("codoh_archive_older", folder.path, 30, false);
+    if (!found || !found.ok) { toast((found && found.error) || "Couldn't look.", true); return; }
+    if (!found.count) { toast(`No chat in ${folder.name} is older than a month.`); return; }
+    const them = plural(found.count, "chat");
+    if (!(await confirmBox(`${them} in ${folder.name} ${found.count === 1 ? "wasn't" : "weren't"} used for a month. Archive ${found.count === 1 ? "it" : "them"}? Search still finds ${found.count === 1 ? "it" : "them"}, and a new message brings a chat back.`, "Archive"))) return;
+    const done = await call("codoh_archive_older", folder.path, 30, true);
+    if (!done || !done.ok) { toast((done && done.error) || "Couldn't archive them.", true); return; }
+    await refreshState();
+    if (done.undo) undoToast(`${plural(done.count, "chat")} went into the archive.`, () => undelete(done.undo));
+  }
+
+  function openArchive() {
+    const chats = [], list = el("div", { class: "cx-archive" }), at = el("span", {});
+    const dialog = openModal({ title: "Archived chats", body: el("div", {}, el("p", { class: "cx-use-note" }, "A new message brings a chat back into the list."), at, list), wide: true });
+    const draw = (busy) => {
+      chats.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      list.replaceChildren(...chats.map((c) => el("div", { class: "cx-archive-row" },
+        el("button", { class: "cx-archive-open", type: "button", onclick: () => { dialog.close(); openChat(c.id); } }, el("span", { class: `cx-dot ${c.agent}` }), el("b", {}, c.title || "New chat"),
+          el("small", {}, `${folderOf(c.folder)}${CM.idOf(c.id) ? ` · ${CM.nameOf(CM.idOf(c.id))}` : ""} · ${ago(c.updated)}`)),
+        el("button", { class: "btn small", type: "button", onclick: async () => { if (await archiveChat(c, false)) { chats.splice(chats.indexOf(c), 1); if (chats.length) draw(); else dialog.close(); } } }, "Bring back"))),
+      ...(chats.length ? [] : [el("p", { class: "cx-side-empty" }, busy ? "Looking…" : "Nothing is archived.")]));
+      Find.box("archive", { label: "Search titles and projects", rows: () => [...list.querySelectorAll(".cx-archive-row")], place: (node) => at.replaceWith(node) });
+    };
+    Find.clear("archive");
+    draw(true);
+    const places = ["", ...((C.state || {}).machines || []).filter((m) => m.online && (m.can || []).includes("archive")).map((m) => m.id)];
+    let left = places.length;
+    for (const machine of places) call("codoh_archived", machine).then((got) => { left -= 1; if (got && got.ok) chats.push(...got.chats); if (list.isConnected) draw(left > 0); });
   }
 
   /* "Move to Studio PC", for each computer it isn't on (more is in "Where it runs"). */
@@ -2032,6 +2178,10 @@
       ...(chat.moved || (chat.offline && CM.idOf(chat.id)) ? [] : moveItems(chat)),
       CM.idOf(chat.id) ? null : { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
       CM.idOf(chat.id) ? null : { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
+      muteItem(chat),
+      isThemeChat(chat) || (CM.idOf(chat.id) && !knows(chat.id, "export")) ? null
+        : { label: "Save as a document…", icon: "file", run: () => need("save.js").then(() => SaveChat.open(chat)) },
+      archiveItem(chat),
       { label: "Delete this chat", icon: "x", danger: true, run: () => removeChat(chat) },
     ] }], "down");
   }
@@ -2071,9 +2221,9 @@
      files stay. */
   function removeProject(folder) {
     const chats = ((C.state || {}).chats || []).filter((c) => c.folder === folder.path);
-    const running = chats.filter((c) => c.running).length;
+    const running = chats.filter((c) => c.running).length, all = chats.length + archivedIn(folder.path);
     const lines = [];
-    if (chats.length) lines.push(el("p", {}, `Its ${plural(chats.length, "chat")} ${chats.length === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
+    if (all) lines.push(el("p", {}, `Its ${plural(all, "chat")}${all > chats.length ? ` (${all - chats.length} archived)` : ""} ${all === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
     lines.push(el("p", { class: "cx-muted" }, "Your files on disk stay as they are."));
     const dialog = openModal({
       title: `Remove “${folder.name}” from Codoh${CM.idOf(folder.path) ? ` on ${CM.nameOf(CM.idOf(folder.path))}` : ""}?`, body: el("div", { class: "cx-remove-body" }, lines),
@@ -2089,7 +2239,7 @@
           render();
           const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
           if (result.undo) undoToast(said, async () => { if (await undelete(result.undo)) render(); }); else toast(said);
-        } }, chats.length ? "Remove project and chats" : "Remove project")],
+        } }, all ? "Remove project and chats" : "Remove project")],
     });
   }
 
@@ -2206,6 +2356,7 @@
         onclick: (e) => openRuns(e.currentTarget) }, icon("play"), "Run"),
       gitChips(git),
       el("span", { class: "spacer" }),
+      needButton("in-head"),
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
       el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
@@ -2216,7 +2367,7 @@
     const jump = el("button", { class: "cx-jump", id: "cx-jump", type: "button", hidden: true, title: "Go to the latest",
       "aria-label": "Scroll to the latest message", onclick: jumpToLatest }, icon("down"));
     return [head, scroll, el("div", { class: "cx-jump-row" }, jump), el("div", { class: "cx-term-dock", id: "cx-term-dock" }),
-      el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), el("div", { class: "cx-place", id: "cx-place", hidden: true }), composer()];
+      el("div", { class: "cx-later", id: "cx-later", hidden: true }), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), el("div", { class: "cx-place", id: "cx-place", hidden: true }), composer()];
   }
 
   /* Scrolled up: an arrow over the message box takes you to the latest; it shows a dot when
@@ -2566,6 +2717,7 @@
     box.addEventListener("keydown", (e) => {
       if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
+      if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && nextBlank(box)) { e.preventDefault(); return; }
       if (recall.key(e)) return;
       if (!C.dictating && C.reply.key(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && wordsComing()) {
@@ -2612,6 +2764,7 @@
           if (wordsComing()) { sendWhenIn(); return; }
           if (C.running && !typedWords() && !C.attachments.length) stop(); else sendTyped(C.running ? C.route : "");
         } }, icon("send"))));
+    holdFor(wrap.querySelector("#cx-send"), laterMenu);
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
     wrap.addEventListener("dragleave", () => wrap.classList.remove("drop-over"));
     wrap.addEventListener("drop", (e) => {
@@ -2830,7 +2983,7 @@
       : there ? `Codoh can't stop ${agentName(there.agent)}'s cloud task: stop it on ${there.site || "its page"}`
       : stopping ? "Stop (Esc)"
       : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter)${stuckInCloud() ? "" : " · Esc to stop"}`
-      : "Send (Enter) · Shift+Enter for a new line";
+      : "Send (Enter) · Shift+Enter for a new line · right-click or hold: later";
     button.setAttribute("aria-label", there ? `Stop on ${there.site || "its page"}` : stopping ? "Stop" : "Send");
     button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(there ? "external" : stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
     button.disabled = !C.running && !typed;
@@ -3080,8 +3233,8 @@
     ["phone", "Phone App", "Codoh on your phone"], ["computers", "Computers", "Your laptop's and PC's chats, and moving one"],
     ["themes", "Themes", "Colours and themes"], ["general", "General", "Start-up, notifications, updates"],
     ["abdoh", "Abdoh", "The link with Abdoh"]];
-  const PAL_KINDS = { chat: "Chat", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
-  const PAL_ORDER = ["chat", "command", "project", "run", "setting", "file"];
+  const PAL_KINDS = { chat: "Chat", message: "Message", prompt: "Prompt", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
+  const PAL_ORDER = ["chat", "prompt", "command", "project", "run", "setting", "file"];
 
   function palEntries() {
     const st = C.state || {};
@@ -3094,26 +3247,31 @@
       if (latest) openChat(latest.id); else newChat(f.path);
     } }));
     const commands = [
-      { kind: "command", title: "New chat", line: "In this project, with this model", run: () => newChat() },
+      { kind: "command", title: "New chat", line: "In this project", run: () => newChat() },
       { kind: "command", title: "Open a folder…", line: "Start in another project", run: () => openFolder() },
       { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },
       ...(C.chat ? TERM_SIZES.map(([size, name, line]) => ({ kind: "command", title: `Terminal: ${name}`, line, run: () => { if (!C.termOpen) toggleTerminal(); sizeTerminal(size); } })) : []),
       { kind: "command", title: "Files", line: "The project's files", run: () => openInspector("files") },
+      ...(C.chat ? [{ kind: "command", title: "Your prompts", line: "Texts you use often", run: () => openPrompts() }] : []),
       ...(C.chat ? CODOH_COMMANDS.map((c) => ({ kind: "command", title: `/${c.name}`, line: c.about, run: () => c.run() })) : []),
     ];
     const settings = SETTINGS_PAGES.map(([id, title, line]) => ({ kind: "setting", title, line, run: () => window.openCodohSettings(id) }));
     return [...chats, ...commands, ...projects, ...settings];
   }
 
-  const PAL_ICONS = { chat: "bubble", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" };
+  const PAL_ICONS = { chat: "bubble", message: "bubble", prompt: "bookmark", project: "folder", file: "file", run: "play", command: "command", setting: "sliders" };
 
   function openPalette() {
     closeMenu();
+    let give = () => {};
+    const look = messageSearch(() => give(look.chats.slice(0, 12).map((c) => ({ kind: "message", title: c.title || "New chat", line: c.hits[0].text, run: () => goToMessage(c.chat, c.hits[0].item, look.typed) }))));
     need("palette.js").then(() => Palette.open({
       placeholder: "Search chats, files, commands, settings…", kinds: PAL_KINDS, order: PAL_ORDER, entries: palEntries(),
       icon: (kind) => icon(PAL_ICONS[kind] || "dots", "small"),
+      search: (typed, show) => { give = show; look.type(typed); },
       later: (add) => {  // the open project's files and Run scripts, as they come
         if (!C.chat) return;
+        myPrompts().then((all) => add(all.map((p) => ({ kind: "prompt", title: p.name, line: p.text.split("\n")[0], also: p.text, run: () => usePrompt(p) }))));
         loadPaths().then((p) => {
           if (p) add(p.entries.filter((x) => x.kind === "file").map((x) => ({ kind: "file", title: x.path.split("/").pop(), line: x.path, also: x.path, typed: true, run: () => openFilePreview(x.path, 1) })));
         });
@@ -3273,12 +3431,106 @@
     return C.cmds.data;
   }
 
+  /* ---------- your saved prompts (ABDOH_EPIC_27.md) ---------- */
+
+  const PR = window.CodohPrompts;
+  const promptsHere = () => PR.forFolder(C.prompts || [], C.chat && C.chat.folder);
+
+  /* The ones for this chat's project. Asked for each time the / menu opens: the phone may have
+     saved one meanwhile. */
+  async function myPrompts() {
+    const all = await call("codoh_prompts");
+    if (Array.isArray(all)) C.prompts = all;
+    return promptsHere();
+  }
+
+  /* A prompt's text in the box, instead of what's from `start` to `end`: its first blank is
+     selected, Tab goes on to the next. */
+  function putPrompt(box, prompt, start, end) {
+    box.focus();
+    box.setRangeText(prompt.text, start, end, "end");
+    C.blanks = PR.blanks(prompt.text);
+    box.dispatchEvent(new Event("input"));
+    closeMentions();
+    nextBlank(box, start);
+  }
+
+  function nextBlank(box, from = box.selectionEnd) {
+    const at = C.blanks && C.blanks.length ? PR.next(box.value, C.blanks, from) : null;
+    if (at) box.setSelectionRange(at.start, at.end);
+    return Boolean(at);
+  }
+
+  /* From the list or Ctrl+K: after what's in the box. */
+  function usePrompt(prompt) {
+    const box = $("#cx-input");
+    if (!box) return;
+    if (box.value.trim()) box.value = `${box.value.trimEnd()}\n\n`;
+    else box.value = "";
+    putPrompt(box, prompt, box.value.length, box.value.length);
+  }
+
+  function promptForm(prompt, saved = () => {}) {
+    const here = C.chat && C.chat.folder, other = prompt.project && !PR.forFolder([prompt], here).length;
+    const project = other ? prompt.project : here;
+    const name = el("input", { type: "text", class: "cx-input-line", maxlength: "60", placeholder: "Review my changes", value: prompt.name || "" });
+    const text = el("textarea", { class: "cx-input-line cx-prompt-text", rows: "7", placeholder: "Review {what} and look for bugs. Don't change anything yet." });
+    text.value = prompt.text || "";
+    const only = el("input", { type: "checkbox", checked: Boolean(prompt.project) });
+    const save = async () => {
+      const res = await call("codoh_prompt_save", { id: prompt.id || "", name: name.value, text: text.value, project: only.checked ? project : "" });
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't save it.", true); return; }
+      C.prompts = res.prompts;
+      dialog.close();
+      toast(`“${res.prompt.name}” is saved. Type / to use it.`);
+      saved();
+    };
+    const body = el("div", { class: "cx-run-form" },
+      el("label", {}, el("span", {}, "Name"), name),
+      el("label", {}, el("span", {}, "Text"), text),
+      project ? el("label", { class: "cx-prompt-only" }, only, `Only in ${CM.plain(project).split(/[\\/]/).filter(Boolean).pop()}`) : null,
+      el("p", { class: "cx-use-note" }, "{Words in braces} are places to fill in: Tab goes from one to the next."));
+    const dialog = openModal({ title: prompt.id ? "Change this prompt" : "Save a prompt", body, actions: [
+      el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
+      el("button", { class: "btn primary", type: "button", onclick: save }, "Save")] });
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); save(); } });
+  }
+
+  async function openPrompts() {
+    const list = el("div", { class: "cx-prompts" });
+    const dialog = openModal({ title: "Your prompts", body: list, actions: [
+      el("button", { class: "btn primary", type: "button", onclick: () => promptForm({}, draw) }, "New prompt")] });
+    const remove = async (p) => {
+      const res = await call("codoh_prompt_delete", p.id);
+      if (!res || !res.ok) { toast((res && res.error) || "Couldn't delete it.", true); return; }
+      C.prompts = res.prompts;
+      draw();
+      undoToast(`“${p.name}” is deleted.`, async () => { if (await undelete(res.undo)) { await myPrompts(); draw(); } });
+    };
+    function draw() {
+      if (!list.isConnected) return;
+      const all = C.prompts || [];
+      const rows = all.map((p) => el("div", { class: "cx-prompt" },
+        el("button", { class: "cx-prompt-use", type: "button", title: "Put it in the box", onclick: () => { dialog.close(); usePrompt(p); } },
+          el("b", {}, p.name), el("small", {}, p.text.split("\n")[0]),
+          p.project ? el("small", { class: "cx-prompt-where" }, `Only in ${CM.plain(p.project).split(/[\\/]/).filter(Boolean).pop()}`) : null),
+        el("button", { class: "cx-icon-btn", type: "button", title: `Change ${p.name}`, "aria-label": `Change ${p.name}`, onclick: () => promptForm(p, draw) }, icon("pencil", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: `Delete ${p.name}`, "aria-label": `Delete ${p.name}`, onclick: () => remove(p) }, icon("trash", "small"))));
+      const at = el("div");
+      list.replaceChildren(at, ...(rows.length ? rows : [el("p", { class: "cx-use-note" }, "None yet. Save a text you use often here, or with the bookmark on one of your messages. Then type / in the box to use it.")]));
+      Find.box("prompts", { label: "Search your prompts", rows: () => rows, place: (node) => at.replaceWith(node) });
+    }
+    draw();
+    await myPrompts();
+    draw();
+  }
+
   /* "/" at the start of the box or of a line, up to the caret. */
   function slashToken(box) {
     const caret = box.selectionStart;
-    const m = /(^|\n)\/([\w:.-]*)$/.exec(box.value.slice(0, caret));
+    const m = /(^|\n)\/([\p{L}\p{N}_:.-]*)$/u.exec(box.value.slice(0, caret));
     if (!m) return null;
-    const after = /^[\w:.-]*/.exec(box.value.slice(caret))[0];
+    const after = /^[\p{L}\p{N}_:.-]*/u.exec(box.value.slice(caret))[0];
     return { start: m.index + m[1].length, end: caret + after.length, query: m[2].toLowerCase() };
   }
 
@@ -3296,14 +3548,18 @@
     const list = $("#cx-mentions");
     if (!list) return false;
     const data = agentCommands();
+    if (!C.slash) myPrompts().then(() => { if (C.slash && $("#cx-input") === box) slashList(box); });
     const who = agentName(C.chat.agent);
     const found = [
+      ...slashMatches(promptsHere().map((p) => ({ name: p.name, about: p.text.split("\n")[0], prompt: p })), tok.query).map((c) => ({ ...c, group: "Yours" })),
       ...slashMatches(CODOH_COMMANDS, tok.query).map((c) => ({ ...c, codoh: true, group: "Codoh" })),
       ...slashMatches(data.items || [], tok.query).map((c) => ({ ...c, group: `${who} · ${c.group}` })),
     ];
     const same = C.slash && C.slash.tok.query === tok.query;
     C.mention = null;
-    C.slash = { found, at: same ? Math.min(C.slash.at, Math.max(0, found.length - 1)) : 0, tok, data, who };
+    // the one whose whole name is typed, else the first
+    const exact = Math.max(0, found.findIndex((c) => c.name.toLowerCase() === tok.query));
+    C.slash = { found, at: same && C.slash.moved ? Math.min(C.slash.at, Math.max(0, found.length - 1)) : exact, moved: Boolean(same && C.slash.moved), tok, data, who };
     drawSlash(box);
     return true;
   }
@@ -3320,7 +3576,7 @@
       rows.push(el("button", {
         class: `cx-mention cx-slash${i === s.at ? " on" : ""}`, type: "button", role: "option", "aria-selected": String(i === s.at),
         title: c.about || "", onmousedown: (e) => { e.preventDefault(); s.at = i; pickSlash(box); },
-      }, el("b", {}, `${c.insert && c.insert.startsWith("$") ? "$" : "/"}${c.name}`),
+      }, el("b", {}, c.prompt ? c.name : `${c.insert && c.insert.startsWith("$") ? "$" : "/"}${c.name}`),
       c.hint ? el("span", { class: "cx-slash-hint" }, c.hint) : null,
       c.about ? el("small", { class: "cx-slash-about" }, c.about) : null));
     });
@@ -3340,6 +3596,7 @@
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       s.at = (s.at + (e.key === "ArrowDown" ? 1 : s.found.length - 1)) % s.found.length;
+      s.moved = true;
       drawSlash(box);
       return true;
     }
@@ -3352,6 +3609,7 @@
     const s = C.slash;
     const c = s && s.found[s.at];
     if (!c) return;
+    if (c.prompt) { putPrompt(box, c.prompt, s.tok.start, s.tok.end); return; }
     const before = box.value.slice(0, s.tok.start), after = box.value.slice(s.tok.end);
     closeMentions();
     if (c.codoh) {
@@ -3507,13 +3765,13 @@
         el("div", { class: "cx-skill-text" }, el("b", {}, `${prefix}${name}`), about ? el("small", {}, about) : null,
           file ? el("code", { title: file.path }, `${SKILL_SCOPES[file.scope] || ""} · ${file.path}`) : null),
         file ? el("button", { class: "btn small", type: "button", onclick: () => { dialog.close(); openFilePreview(file.path); } }, "Open") : null);
-      const sections = [];
+      const sections = [], part = (...nodes) => sections.push(el("div", { class: "cx-skill-group" }, ...nodes));
       if (waiting.length) {
-        sections.push(el("h3", {}, "Added, not loaded yet"), el("p", { class: "cx-use-note" }, `${who} picks these up when it starts afresh (Codoh does that between replies).`),
+        part(el("h3", {}, "Added, not loaded yet"), el("p", { class: "cx-use-note" }, `${who} picks these up when it starts afresh (Codoh does that between replies).`),
           ...waiting.map((f) => row(f.name, f.about, f, "")));
       }
       for (const [group, list] of groups) {
-        sections.push(el("h3", {}, group), ...list.map((c) => row(c.name, c.about, byName.get(c.name.toLowerCase()), (c.insert || "").startsWith("$") ? "$" : "/")));
+        part(el("h3", {}, group), ...list.map((c) => row(c.name, c.about, byName.get(c.name.toLowerCase()), (c.insert || "").startsWith("$") ? "$" : "/")));
       }
       if (!cmds.length && !waiting.length) {
         sections.push(el("p", { class: "cx-use-note" }, data.commands && data.commands.loading ? `Asking ${who}…` : `${who} hasn't listed any yet: it does once the chat has started.`));
@@ -3521,11 +3779,14 @@
       const places = (data.places || []).map((p) => el("div", { class: "cx-skill-place" },
         el("span", {}, el("b", {}, SKILL_SCOPES[p.scope] || p.scope), el("code", {}, p.path)),
         p.exists ? el("button", { class: "btn small", type: "button", onclick: () => call("codoh_reveal", p.path) }, icon("folder", "small"), "Open the folder") : el("small", {}, "Not made yet")));
-      body.replaceChildren(addSkillForm(chatId, data, () => dialog.close()), ...sections,
+      const search = el("span", {});
+      body.replaceChildren(addSkillForm(chatId, data, () => dialog.close()), search, ...sections,
         places.length ? el("h3", {}, "Where they live") : null, ...places,
         el("p", { class: "cx-use-note" }, "To remove one, delete its folder: Codoh never deletes skills."));
+      Find.box("skills", { label: "Search skills", rows: () => [...body.querySelectorAll(".cx-skill")], groups: () => [...body.querySelectorAll(".cx-skill-group")], place: (node) => search.replaceWith(node) });
       if (data.commands && data.commands.loading) setTimeout(draw, 1500);
     };
+    Find.clear("skills");
     draw();
   }
 
@@ -3972,13 +4233,14 @@
     const box = $(".cx-composer");
     if (box) box.hidden = Boolean(moved);
     const button = (label, run, cls = "") => el("button", { class: `btn small ${cls}`, type: "button", onclick: run }, label);
-    const key = JSON.stringify([job && [job.id, job.state], moved, off && CM.nameOf(away())]);
+    const kept = !job && !moved && !off && Boolean(chat.archived);
+    const key = JSON.stringify([job && [job.id, job.state], moved, off && CM.nameOf(away()), kept]);
     if (bar.dataset.key === key) {  // only how far it is changed
       if (job) { bar.querySelector(".cx-place-text").textContent = CM.words(job); paintMove(bar, job); }
       return;
     }
     bar.dataset.key = key;
-    bar.hidden = !(job || moved || off);
+    bar.hidden = !(job || moved || off || kept);
     if (job) {
       bar.replaceChildren(icon("monitor"), el("span", { class: "cx-place-text", role: "status" }, CM.words(job)),
         job.state === "waiting" ? button("Don't move", () => { call("codoh_move_cancel", job.id); }) : null, el("i", { class: "cx-place-bar" }));
@@ -3996,6 +4258,8 @@
         }), there ? button("Open it", () => openChat(id), "primary") : null);
     } else if (off) {
       bar.replaceChildren(icon("monitor"), el("span", { class: "cx-place-text", role: "status" }, `${CM.nameOf(away())} can't be reached. Is it on, with Codoh open? Codoh keeps trying.`));
+    } else if (kept) {
+      bar.replaceChildren(icon("box"), el("span", { class: "cx-place-text" }, "This chat is archived. A new message brings it back into the list."), button("Bring it back", () => archiveChat(chat, false)));
     } else bar.replaceChildren();
   }
 
@@ -4092,7 +4356,14 @@
       class: `cx-insp-tab${C.inspectorTab === id ? " on" : ""}`, "data-tab": id, type: "button",
       onclick: () => openInspector(id),
     }, label);
-    const search = el("input", { id: "cx-tree-search", type: "search", placeholder: "Find files in project…", value: C.treeFilter, "aria-label": "Find files" });
+    const search = el("input", { id: "cx-tree-search", type: "search", value: C.treeFilter });
+    const inText = el("button", { class: "cx-tree-text", type: "button", title: "Search inside the files, not their names", onclick: () => { C.treeText = !C.treeText; how(); search.focus(); if (C.treeFilter.trim()) loadTreeSearch(); } }, "In the text");
+    const how = () => {
+      search.placeholder = C.treeText ? "Find words in the files…" : "Find files in project…";
+      search.setAttribute("aria-label", C.treeText ? "Find words in the files" : "Find files");
+      inText.setAttribute("aria-pressed", String(C.treeText));
+    };
+    how();
     search.addEventListener("input", () => {
       C.treeFilter = search.value;
       clearTimeout(C.treeSearchTimer);
@@ -4107,7 +4378,7 @@
         el("button", { class: "cx-icon-btn", id: "cx-insp-expand", type: "button", title: "Use the whole page", onclick: () => toggleExpand() }, icon(C.inspMax ? "shrink" : "expand")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Close (Ctrl+Alt+B)", onclick: closeInspector }, icon("x"))),
       el("div", { class: "cx-insp-pane", id: "cx-pane-files", hidden: C.inspectorTab !== "files" },
-        el("div", { class: "cx-tree-search" }, search),
+        el("div", { class: "cx-tree-search" }, search, inText),
         el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
       el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
       el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
@@ -4351,16 +4622,47 @@
     if (!C.chat) return;
     const q = C.treeFilter.trim();
     if (!q) { C.treeResults = null; loadTree(""); return; }
-    const result = await call("codoh_find_files", C.chat.folder, q);
-    if (!result || !result.ok) return;
-    C.treeResults = result.files || [];
+    const { folder } = C.chat, text = C.treeText;
+    if (text && (!C.treeResults || !C.treeResults.lines)) $("#cx-tree-list").replaceChildren(el("p", { class: "cx-side-empty" }, "Looking…"));
+    const result = await call(text ? "codoh_search_text" : "codoh_find_files", folder, q);
+    if (!C.chat || C.chat.folder !== folder || C.treeFilter.trim() !== q || C.treeText !== text) return;  // you typed on
+    if (!result || !result.ok) {
+      if (text) $("#cx-tree-list").replaceChildren(el("p", { class: "cx-side-empty" }, (result && result.error) || "Couldn't look in the files."));
+      return;
+    }
+    C.treeResults = text ? { lines: result.lines, more: result.more, typed: q } : result.files || [];
     drawTree();
+  }
+
+  /* Lines with the words, under the file they're in (ABDOH_EPIC_27.md). */
+  function textRows({ lines, more, typed }) {
+    if (!lines.length) return [el("p", { class: "cx-side-empty" }, "Not in any file here.")];
+    const files = new Map();
+    for (const x of lines) files.set(x.path, [...(files.get(x.path) || []), x]);
+    return [...[...files].map(([path, found]) => {
+      const cut = path.lastIndexOf("/");
+      return el("div", { class: "cx-text-file" },
+        el("div", { class: "cx-text-name", title: path }, icon("file", "small"), el("b", {}, path.slice(cut + 1)), cut > 0 ? el("small", {}, path.slice(0, cut)) : null, el("span", {}, String(found.length))),
+        ...found.map((x) => el("button", { class: "cx-text-line", type: "button", title: `Line ${x.line}`, onclick: () => openFilePreview(path, x.line) },
+          el("small", {}, String(x.line)), el("code", {}, ...markText(x.text, typed)))));
+    }), more ? el("p", { class: "cx-side-empty" }, `The first ${lines.length} lines. Type more to find fewer.`) : null].filter(Boolean);
+  }
+
+  /* `typed` as it stands, marked in a line. */
+  function markText(text, typed) {
+    const low = text.toLowerCase(), look = typed.toLowerCase(), out = [];
+    let at = 0;
+    if (low.length === text.length) {
+      for (let i = low.indexOf(look); i >= 0; i = low.indexOf(look, at)) { out.push(text.slice(at, i), el("mark", {}, text.slice(i, i + look.length))); at = i + look.length; }
+    }
+    return [...out, text.slice(at)];
   }
 
   function drawTree() {
     const list = $("#cx-tree-list");
     if (!list || !C.chat) return;
     if (C.treeFilter.trim() && C.treeResults) {
+      if (C.treeResults.lines) { list.replaceChildren(...textRows(C.treeResults)); return; }
       if (!C.treeResults.length) {
         list.replaceChildren(el("p", { class: "cx-side-empty" }, "No files match that filter."));
         return;
@@ -5249,6 +5551,7 @@
       C.repoTreeClosed.clear();
       C.reposCollapsed = false;
       C.scmSel = null;
+      Find.clear("changes");
     }
     if (repo !== null) C.activeRepo = String(repo || "");
     const asked = C.activeRepo, status = gitDo("status", {}, true);  // at the same time: it's most often this one
@@ -5336,6 +5639,21 @@
     drawScm();
   }
 
+  /* The field over the changed files (from 8 on). The buttons for all of a group are away while
+     you search: they'd also take the files that don't show. */
+  function changesSearch() {
+    const list = $("#cx-changes-list"), { staged, unstaged, untracked, conflicts } = C.scm;
+    const files = staged.length + unstaged.length + untracked.length + conflicts.length;  // folded ones too
+    Find.box("changes", { label: "Search changed files", least: files < 8 ? Infinity : 0, rows: () => [...list.querySelectorAll(".cx-scm-file:not(.cx-scm-stash)")],
+      groups: () => [...list.querySelectorAll(".cx-scm-group")], place: (node) => list.before(node),
+      drawn: (typed) => {
+        const was = C.scmLooking;
+        C.scmLooking = Boolean(typed);
+        list.classList.toggle("looking", C.scmLooking);
+        if (C.scmLooking !== Boolean(was) && C.scmClosed && C.scmClosed.size) queueMicrotask(drawScm);  // a folded group opens
+      } });
+  }
+
   function drawScm() {
     const st = C.scm;
     const box = $("#cx-scm");
@@ -5390,7 +5708,7 @@
     const groupsOut = [];
     const group = (key, title, files, actions, staged) => {
       if (!files.length) return;
-      const closed = (C.scmClosed || (C.scmClosed = new Set())).has(key);
+      const closed = (C.scmClosed || (C.scmClosed = new Set())).has(key) && !Find.typed("changes");
       groupsOut.push(el("div", { class: `cx-scm-group${closed ? " closed" : ""}` },
         el("div", { class: "cx-scm-ghead", onclick: () => { closed ? C.scmClosed.delete(key) : C.scmClosed.add(key); drawScm(); } },
           icon("chev", "small cx-tree-chev"), el("b", {}, title), el("span", { class: "cx-scm-count" }, String(files.length)),
@@ -5419,9 +5737,12 @@
     if (!groupsOut.length) {
       list.replaceChildren(el("p", { class: "cx-side-empty" }, C.activeRepo ? `Nothing changed in ${C.activeRepo} since the last commit.` : "Nothing changed since the last commit."));
       $("#cx-changes-diff").replaceChildren();
+      Find.clear("changes");
+      changesSearch();
       return;
     }
     list.replaceChildren(...groupsOut);
+    changesSearch();
     const all = [...st.conflicts.map((f) => [f, false]), ...st.staged.map((f) => [f, true]), ...changed.map((f) => [f, false])];
     const sel = C.scmSel && all.find(([f, staged]) => f.path === C.scmSel.path && staged === C.scmSel.staged);
     const pick = sel || all[0];
@@ -5570,10 +5891,10 @@
     const r = await gitDo("branches", {}, true);
     if (!r || !r.ok) return;
     const local = r.local.map((b) => ({
-      label: b.name, icon: "branch", selected: b.current, line: `${b.subject ? b.subject.slice(0, 48) : ""}${b.time ? ` · ${ago(b.time)}` : ""}`,
+      label: b.name, icon: "branch", selected: b.current, line: [b.subject && b.subject.slice(0, 48), b.time && ago(b.time)].filter(Boolean).join(" · "),
       run: async () => { if (b.current) return; const s = await scmOp("switch", { name: b.name }); if (s && s.ok) toast(`On ${b.name} now.`); },
     }));
-    const remote = r.remote.filter((b) => !b.tracked).slice(0, 12).map((b) => ({
+    const remote = r.remote.filter((b) => !b.tracked).slice(0, 300).map((b) => ({
       label: b.name, icon: "branch", line: "a remote branch: switch to a local copy",
       run: async () => { const s = await scmOp("switch", { name: b.name }); if (s && s.ok) toast(`On ${s.branch} now (tracks ${b.name}).`); },
     }));
@@ -5593,6 +5914,23 @@
         if (d && d.ok) toast(`Deleted ${b.name}.`);
       } })) }] : []),
     ], "down");
+    const { menu } = C.menu, rows = (title) => {
+      const all = [...menu.children], from = all.findIndex((n) => n.matches(".cx-menu-title") && n.textContent === title);
+      const next = all.findIndex((n, i) => i > from && n.matches(".cx-menu-title"));
+      return from < 0 ? [] : all.slice(from + 1, next < 0 ? undefined : next);
+    };
+    const mine = rows("Branches"), theirs = rows("Remote"), rest = theirs.splice(12), titles = [...menu.querySelectorAll(".cx-menu-title")];
+    for (const n of rest) n.hidden = true;  // shown when they're searched for
+    Find.clear("branches");
+    const box = Find.box("branches", { label: "Search branches", least: 10, rows: () => [...mine, ...theirs], more: () => rest, place: (node) => menu.prepend(node),
+      drawn: (typed) => {  // while you search: only the branches to switch to
+        const fits = { Branches: mine.some((n) => !n.hidden), Remote: [...theirs, ...rest].some((n) => !n.hidden) };
+        for (const t of titles) t.hidden = Boolean(typed) && !fits[t.textContent];
+        for (const n of rows("Delete")) n.hidden = Boolean(typed);
+      } });
+    const field = box.querySelector("input");
+    field.onkeydown = (e) => { if (e.key === "Enter" && field.value.trim()) { const first = [...mine, ...theirs, ...rest].find((n) => !n.hidden); if (first) first.click(); } };
+    if (!box.hidden) field.focus();
   }
 
   /* The header's branch chip: the History tab, the commit graph (story 239). */
@@ -6039,6 +6377,7 @@
         el("span", { class: "cx-spin", id: "cx-term-spin", hidden: !C.termRunning }),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Find in the terminal (Ctrl+F)", "aria-label": "Find in the terminal", onclick: () => openFind("term") }, icon("search", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-term-place", type: "button", title: "Size and place", "aria-label": "Size and place", "aria-haspopup": "menu",
@@ -6304,6 +6643,7 @@
           out.append(renderTerminalLine(line));
         }
         if (atEnd) out.scrollTop = out.scrollHeight;
+        findAgain("term");
       }
     } catch (e) { /* next poll retries */ }
     const anyRunning = C.termRunning || C.termTabs.some((t) => t.running);
@@ -6364,6 +6704,7 @@
     const sideNode = $(".cx-side");
     if (sideNode) sideNode.replaceWith(side());
     if (!C.chat && $(".cx-main")) $(".cx-main").replaceWith(main());
+    drawNeeds();
   }
 
   /* A plan's agent (Codex for ChatGPT, Antigravity for Gemini): get it / sign it in, then
@@ -6424,16 +6765,89 @@
     else s.scrollTop = saved.top;
   }
 
+  /* Can the computer a folder is on do this? An older Codoh there may not. */
+  const knows = (path, what) => ((((C.state || {}).machines || []).find((m) => m.id === CM.idOf(path)) || {}).can || []).includes(what);
+
+  /* ---------- what a project's new chats start with (ABDOH_EPIC_27.md) ---------- */
+
+  function defaultsLine(d) {
+    if (!d) return "Pick their model, access, effort and place";
+    const name = (list, id) => (list.find((x) => x[0] === id) || [])[1];
+    return [d.account && (d.name || (groupOf(d.account).name || d.account)), d.mode && name(MODES, d.mode), d.effort !== undefined && (d.effort ? EFFORT_LABEL[d.effort] || d.effort : "Auto effort"), d.where && name(WHERE, d.where)].filter(Boolean).join(" · ");
+  }
+
+  async function projectDefaults(folder) {
+    const models = (await call("codoh_models", false, folder.path)) || C.models || {};
+    const d = folder.defaults || {}, usual = "usual";
+    const pick = (label, options, now) => {
+      const node = el("select", { class: "input", "aria-label": label });
+      const add = (host, [value, text]) => host.append(el("option", { value }, text));
+      add(node, [usual, "As usual"]);
+      for (const o of options) {
+        if (!o.group) { add(node, o); continue; }
+        const g = el("optgroup", { label: o.group });
+        o.options.forEach((x) => add(g, x));
+        node.append(g);
+      }
+      node.set = (value, text) => {
+        const at = value === undefined ? usual : value;
+        if (![...node.options].some((o) => o.value === at)) add(node, [at, `${text || value} (not there now)`]);
+        node.value = at;
+      };
+      node.set(...now);
+      return node;
+    };
+    const plans = (models.accounts || []).filter((g) => g.ready && (g.models || []).length)
+      .map((g) => ({ group: g.name, options: g.models.map((m) => [`${g.account}:${g.account === "claude" && m.id === "default" ? "" : m.id}`, m.name]) }));
+    const modelOf = (x) => [x.account ? `${x.account}:${x.model || ""}` : undefined, x.name || x.model];
+    const model = pick("Model", plans, modelOf(d));
+    const mode = pick("Access", MODES.map(([id, name]) => [id, name]), [d.mode]);
+    const effort = pick("Effort", [["", "Auto"], ...Object.entries(EFFORT_LABEL)], [d.effort]);
+    const where = pick("Where it runs", WHERE.map(([id, name]) => [id, name]), [d.where]);
+    const warn = el("p", { class: "cx-default-warn", role: "status" });
+    const look = () => { warn.textContent = mode.value === "full" ? "Every new chat here then changes files and runs commands without asking." : ""; };
+    mode.addEventListener("change", look);
+    look();
+    const chat = C.chat && C.chat.folder === folder.path ? C.chat : null;
+    const row = (label, node) => el("label", {}, el("span", {}, label), node);
+    const save = async (chosen) => {
+      const r = await call("codoh_project_defaults", folder.path, chosen);
+      if (!r || !r.ok) { toast((r && r.error) || "Couldn't save it.", true); return; }
+      dialog.close();
+      await refreshState();
+      toast(Object.keys(r.defaults).length ? `New chats in ${folder.name}: ${defaultsLine(r.defaults)}.` : `New chats in ${folder.name} start as usual.`);
+    };
+    const chosen = () => {
+      const value = (node) => (node.value === usual ? undefined : node.value);
+      const [account, ...rest] = (value(model) || "").split(":");
+      return { ...(account ? { account, model: rest.join(":"), name: model.selectedOptions[0].textContent.replace(/ \(not there now\)$/, "") } : {}),
+        ...(value(mode) ? { mode: mode.value } : {}), ...(value(effort) !== undefined ? { effort: effort.value } : {}), ...(value(where) ? { where: where.value } : {}) };
+    };
+    const body = el("div", { class: "cx-run-form cx-defaults" },
+      el("p", { class: "cx-use-note" }, `What a new chat in ${folder.name} starts with, also from the phone or by voice. You can change it in each chat. “As usual”: like the open chat, or your settings.`),
+      row("Model", model), row("Access", mode), warn, row("Effort", effort), row("Where it runs", where));
+    const dialog = openModal({ title: "New chats here", body, actions: [
+      chat ? el("button", { class: "btn", type: "button", onclick: () => {
+        model.set(...modelOf({ ...chat, name: modelName(chat) })); mode.set(chat.mode); effort.set(chat.effort || ""); where.set(chat.where || "local"); look();
+      } }, "Same as this chat") : null,
+      folder.defaults ? el("button", { class: "btn", type: "button", onclick: () => save({}) }, "All as usual") : null,
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn primary", type: "button", onclick: () => save(chosen()) }, "Save")].filter(Boolean) });
+  }
+
   async function newChat(folder) {
     if (!folder) {
       const chosen = C.chat ? C.chat.folder : ((C.state && C.state.folders[0]) || {}).path;
       if (!chosen) { openFolder(); return; }
       folder = chosen;
     }
-    const like = C.chat && CM.idOf(folder) === away() ? C.chat : {};  // it goes on with the same model
-    const result = await call("codoh_new_chat", folder, like.account || "", like.model || "", (C.chat || {}).mode || "");
+    // the project's own defaults (the engine knows them), else it goes on like the open chat
+    const own = (((C.state || {}).folders || []).find((f) => f.path === folder) || {}).defaults || {};
+    const like = C.chat && CM.idOf(folder) === away() && !own.account ? C.chat : {};
+    const result = await call("codoh_new_chat", folder, like.account || "", like.model || "", own.mode ? "" : (C.chat || {}).mode || "");
     if (!result) return;
     if (!result.ok) { toast(result.error, true); return; }
+    if (result.note) toast(result.note);
     await refreshState();
     openChat(result.chat.id);
   }
@@ -6746,6 +7160,7 @@
     drawLanes(thread);
     C.paused = Boolean(result.paused);
     queueStrip(result.queue_items || result.queued || []);
+    laterStrip(result.later || []);
     if (wasRunning !== C.running) {
       if (!C.running) C.route = "auto";  // the pill's choice lasts one reply
       if (!C.running && C.queueTarget) {
@@ -6781,6 +7196,109 @@
     if (!fresh || key !== C.modelsKey) return;
     C.models = fresh;
     fillPills();
+  }
+
+  /* ---------- messages for later (ABDOH_EPIC_27.md) ---------- */
+
+  /* A right-click on a button, or holding it: `run`, and no click then. */
+  function holdFor(button, run) {
+    let timer = 0, held = false;
+    const off = () => clearTimeout(timer);
+    button.addEventListener("pointerdown", (e) => { held = false; off(); if (e.button === 0) timer = setTimeout(() => { held = true; run(button); }, 550); });
+    for (const over of ["pointerup", "pointerleave", "pointercancel"]) button.addEventListener(over, off);
+    button.addEventListener("click", (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    button.addEventListener("contextmenu", (e) => { e.preventDefault(); off(); if (!held) run(button); });
+  }
+
+  /* Right-click or hold Send: when the message in the box goes. */
+  async function laterMenu(anchor) {
+    const chatId = C.chatId;
+    if (!chatId || (!typedWords() && !C.attachments.length)) return;
+    if (away() && !knows(C.chat.folder, "later")) { toast(`Update Codoh on ${CM.nameOf(away())} for this.`, true); return; }
+    const got = await call("codoh_later_times", chatId);
+    if (C.chatId !== chatId || !anchor.isConnected) return;
+    popover(anchor, [{ title: "Send later", options: [
+      ...CodohLater.times((got && got.reset) || 0).map((t) => ({ label: t.label, line: t.line, icon: "clock", run: () => sendAt(t.at) })),
+      { label: "Pick a time…", icon: "pencil", run: async () => { const pick = await askTime("Send it at", Date.now() / 1000 + 3600); if (pick) sendAt(pick.at); } },
+    ] }], "up", "later");
+  }
+
+  /* A day and a time (and, for one that waits, its words). */
+  function askTime(title, at, text = null) {
+    return new Promise((resolve) => {
+      const time = el("input", { class: "input", type: "datetime-local", value: CodohLater.field(at), min: CodohLater.field(Date.now() / 1000), "aria-label": "When" });
+      const words = text === null ? null : el("textarea", { class: "input", rows: 4, "aria-label": "The message" });
+      if (words) words.value = text;
+      let done = false;
+      const finish = (value) => { if (!done) { done = true; resolve(value); dialog.close(); } };
+      const dialog = openModal({ title, body: el("div", { class: "cx-later-form" }, words, time), onClose: () => finish(null),
+        actions: [el("div", { class: "spacer" }), el("button", { class: "btn", type: "button", onclick: () => finish(null) }, "Cancel"),
+          el("button", { class: "btn primary", type: "button", onclick: () => { if (time.value) finish({ at: CodohLater.read(time.value), text: words && words.value.trim() }); else time.focus(); } }, words ? "Save" : "Send then")] });
+      time.focus();
+    });
+  }
+
+  async function sendAt(at) {
+    const chatId = C.chatId, text = typedMessage().trim(), files = [...C.attachments];
+    if (!chatId || (!text && !files.length)) return;
+    const target = C.running && C.queueTarget ? `${C.queueTarget.account}:${C.queueTarget.model}` : "";
+    C.reply.clear();
+    C.attachments = [];
+    renderAttachments();
+    updateSend();
+    keepDraft();
+    const done = await call("codoh_send_later", chatId, text, at, files, target);
+    if (!done || !done.ok) {
+      toast((done && done.error) || "Couldn't keep it for later.", true);
+      if (C.chatId !== chatId) { drafts.back(chatId, text, files); return; }  // it waits in its own chat
+      C.reply.set(RP.before(text, typedMessage()), true);
+      C.attachments = [...files, ...C.attachments].slice(0, RP.FILES);
+      renderAttachments();
+      updateSend();
+      return;
+    }
+    if (C.chatId === chatId) poll(true);
+    refreshState();
+  }
+
+  /* Over the box: "Goes at 2 AM", and what's worth knowing about it. */
+  function laterStrip(list) {
+    const strip = $("#cx-later"), chatId = C.chatId;
+    if (!strip) return;
+    const asks = Boolean(C.chat && C.chat.mode === "ask"), key = JSON.stringify([list, asks]);
+    if (strip.dataset.key === key) return;
+    strip.dataset.key = key;
+    strip.hidden = !list.length;
+    const act = async (m, op, value = null) => {
+      const done = await call("codoh_later_do", chatId, m.id, op, value);
+      if (!done || !done.ok) toast((done && done.error) || "That didn't work.", true);
+      if (C.chatId === chatId) poll(true);
+      if (["now", "at", "drop"].includes(op)) refreshState();
+      return done || {};
+    };
+    const tick = (m, op, words) => el("label", { class: "cx-later-tick" }, el("input", { type: "checkbox", checked: Boolean(m[op]), onchange: (e) => act(m, op, e.currentTarget.checked) }), words);
+    const button = (label, run, cls = "") => el("button", { class: `btn small ${cls}`, type: "button", onclick: run }, label);
+    strip.replaceChildren(...list.map((m) => {
+      return el("div", { class: `cx-later-item${m.missed ? " missed" : ""}` },
+        el("div", { class: "cx-later-row" }, icon("clock", "small"),
+          el("b", {}, m.why ? "It couldn't go." : m.missed ? CodohLater.wasFor(m.at) : `Goes ${CodohLater.said(m.at)}`),
+          el("span", { class: "cx-queue-text", title: m.text }, ...queueWords(m.text)),
+          m.files ? el("small", {}, `+${plural(m.files, "file")}`) : null,
+          button(m.missed ? "Send now" : "Now", () => act(m, "now"), m.missed ? "primary" : ""),
+          button("Change", async () => {
+            const pick = await askTime("Change it", Math.max(m.at, Date.now() / 1000 + 3600 * (m.missed ? 1 : 0)), m.text);
+            if (!pick) return;
+            if (pick.text && pick.text !== m.text) await act(m, "text", pick.text);
+            if (CodohLater.field(pick.at) !== CodohLater.field(m.at)) await act(m, "at", pick.at);
+          }),
+          el("button", { class: "cx-icon-btn", type: "button", title: "Don't send it", "aria-label": "Don't send it", onclick: async () => {
+            const done = await act(m, "drop");
+            if (done.undo) undoToast("It won't be sent.", async () => { if (await undelete(done.undo) && C.chatId === chatId) poll(true); });
+          } }, icon("x", "small"))),
+        m.why ? el("div", { class: "cx-later-note" }, m.why) : null,
+        !m.missed && (m.sleeps || m.wake) ? el("div", { class: "cx-later-note" }, "Your computer may sleep by then. ", tick(m, "wake", "Wake it up for this")) : null,
+        !m.missed && asks ? el("div", { class: "cx-later-note" }, "It may wait for your OK. ", tick(m, "auto", "Let it change files by itself, for this message")) : null);
+    }));
   }
 
   /* Messages sent while Codoh works: they wait here, numbered. Each can be edited (double-click),
@@ -7170,21 +7688,24 @@
   document.addEventListener("keyup", (e) => { if (e.shiftKey) selectionChanged(); });
   document.addEventListener("scroll", hideReplyButton, true);
   document.addEventListener("mousedown", (e) => {
-    if (C.visible) C.area = e.target.closest && e.target.closest("#cx-pane-preview") ? "preview" : e.target.closest && e.target.closest("#cx-find") ? C.area : "chat";
+    if (C.visible) C.area = e.target.closest && e.target.closest("#cx-pane-preview") ? "preview" : e.target.closest && e.target.closest("#cx-term") ? "term" : e.target.closest && e.target.closest("#cx-find") ? C.area : "chat";
   }, true);
   const noDialog = () => !document.querySelector(".modal");
   const inChat = () => C.visible && Boolean(C.chat);
+  const inTerminal = () => C.termOpen && (document.activeElement && document.activeElement !== document.body ? Boolean(document.activeElement.closest("#cx-term")) : C.area === "term");
   const inPreview = () => inChat() && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && Boolean(C.pv);
   const inPanel = () => inChat() && C.changesOpen && Boolean(document.activeElement && document.activeElement.closest && document.activeElement.closest("#cx-changes"));
   Keys.add(
     { id: "palette", group: "Codoh", label: "Search everything", keys: "ctrl+k", when: () => C.visible && noDialog(), run: () => openPalette() },
+    { id: "new", group: "Codoh", label: "New chat in this project", keys: "ctrl+n", when: () => C.visible && noDialog(), run: () => newChat() },
+    { id: "next", group: "Codoh", label: "The next chat that needs you", keys: "ctrl+j", when: () => C.visible && noDialog(), run: () => nextWanted() },
     { id: "side", group: "Codoh", label: "Show or hide the chats", keys: "ctrl+b", when: inChat, run: () => toggleSide() },
     { id: "panel", group: "Codoh", label: "Show or hide the side panel", keys: "ctrl+alt+b", when: inChat,
       run: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); } },
     { id: "terminal", group: "Codoh", label: "Show or hide the terminal", keys: "ctrl+`", when: inChat, run: () => toggleTerminal() },
     { id: "quote", group: "The open chat", label: "Add what's selected to your message", keys: "ctrl+l", when: inChat, run: () => addSelected() },
-    { id: "find", group: "The open chat", label: "Find in the chat, or in the open file", keys: "ctrl+f", when: () => inChat() && noDialog(),
-      run: () => openFind(C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" ? "preview" : "chat") },
+    { id: "find", group: "The open chat", label: "Find in the chat, the open file or the terminal", keys: "ctrl+f", when: () => inChat() && noDialog(),
+      run: () => openFind(C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" ? "preview" : inTerminal() ? "term" : "chat") },
     { id: "find.next", group: "The open chat", label: "Next match", keys: "f3", when: () => inChat() && Boolean(C.find), run: () => findStep(1) },
     { id: "find.back", group: "The open chat", label: "Match before", keys: "shift+f3", when: () => inChat() && Boolean(C.find), run: () => findStep(-1) },
     { id: "tab.next", group: "Files", label: "Next open file", keys: "ctrl+tab", when: inPreview, run: () => pvMove(1) },

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from abdoh_core import quiet
 from abdoh_core.env import (
     ANTHROPIC_KEY,  # noqa: F401
     GEMINI_KEY,
@@ -119,6 +120,8 @@ class CodohConfig:
 
     # Voice & Dictation
     voice_notify: bool = True
+    quiet_on: bool = False  # nothing is said, and the phone doesn't ring, in quiet_hours
+    quiet_hours: str = quiet.USUAL
     listen_after_notice: str = "always"  # always | questions | off: hears your answer to a notice
     media_while_talking: str = "pause"  # pause | duck | nothing: music during a notice, when
     # Abdoh isn't there to do it its own way
@@ -234,6 +237,10 @@ def _validate(cfg: CodohConfig) -> CodohConfig:
         cfg.command_limit_minutes = max(0, min(240, int(cfg.command_limit_minutes)))
     except (TypeError, ValueError):
         cfg.command_limit_minutes = 10
+    try:
+        cfg.quiet_hours = quiet.quiet_range(cfg.quiet_hours)
+    except ValueError:
+        cfg.quiet_hours = quiet.USUAL
     if cfg.run_where not in ("local", "cloud", "auto"):
         log.warning("Unknown run_where %r; using 'local'", cfg.run_where)
         cfg.run_where = "local"

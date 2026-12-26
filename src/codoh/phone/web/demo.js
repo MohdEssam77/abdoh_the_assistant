@@ -14,6 +14,10 @@
     { id: "c2", title: "Fix the contact form", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "sonnet", mode: "auto_edit", updated: now - 7200, running: false, unread: true },
   ];
 
+  let prompts = [
+    { id: "p1", name: "Explain it simply", text: "Explain {what} as if I were new here, with one example.", project: "" },
+    { id: "p2", name: "Review my changes", text: "Look through the changes I haven't committed yet. Tell me about bugs, most important first.", project: "" }];
+
   // ?computers: a second computer's project and chats (codoh/machines.py)
   const PC = "~3f9a01bc~", API = `${PC}D:/work/notes-api`;
   const withPc = new URLSearchParams(location.search).has("computers");
@@ -169,7 +173,8 @@ export function useTheme() {
     if (p === "/api/codoh") {
       return {
         ok: true,
-        chats: CHATS,
+        chats: CHATS.filter((c) => !c.archived).map((c) => ({ ...c, archive: true, mute: true, export: true })),
+        archived: CHATS.filter((c) => c.archived).length,
         live: CHATS.filter((c) => c.running).map(slim),
         pulse: String(pulse),
         limited: "",
@@ -186,7 +191,7 @@ export function useTheme() {
       if (!c) return { ok: false, error: "That chat is gone." };
       const d = chatOf(c.id);
       const since = Number(arg("since") || 0);
-      return { ok: true, chat: c, rev: d.rev, running: d.running, status: d.status, seconds: (Date.now() - d.started) / 1000, queue_items: d.queue, paused: d.paused, items: d.items.filter((i) => i.rev > since) };
+      return { ok: true, chat: c, rev: d.rev, running: d.running, status: d.status, seconds: (Date.now() - d.started) / 1000, queue_items: d.queue, paused: d.paused, later: d.later || [], items: d.items.filter((i) => i.rev > since) };
     }
     if (p === "/api/codoh/pin") {
       const it = body.id ? CHATS.find((c) => c.id === body.id) : null;
@@ -218,6 +223,29 @@ export function useTheme() {
       const text = String(body.text || "");
       return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };
     }
+    if (p === "/api/codoh/mute") { CHATS.find((c) => c.id === body.id).muted = body.on; pulse += 1; return { ok: true }; }
+    if (p === "/api/codoh/archive") { CHATS.find((c) => c.id === body.id).archived = body.on; pulse += 1; return { ok: true }; }
+    if (p === "/api/codoh/archived") return { ok: true, chats: arg("machine") ? [] : CHATS.filter((c) => c.archived) };
+    if (p === "/api/codoh/search") {
+      const words = arg("q").toLowerCase().split(/\s+/).filter(Boolean), found = [];
+      if (!arg("machine")) {
+        for (const c of CHATS.filter((x) => !x.on)) {
+          const items = (chats.get(c.id) || chatOf(c.id)).items;
+          const hits = items.filter((i) => ["user", "assistant"].includes(i.kind) && words.every((w) => String(i.text).toLowerCase().includes(w))).slice(0, 3).map((i) => ({ item: i.id, kind: i.kind, text: i.text.slice(0, 170) }));
+          if (hits.length) found.push({ chat: c.id, title: c.title, folder: c.folder, agent: c.agent, updated: c.updated, hits });
+        }
+      }
+      return { ok: true, chats: found, older: 0 };
+    }
+    if (p === "/api/codoh/prompts") return { ok: true, prompts: prompts.map((x) => ({ ...x })) };
+    if (p === "/api/codoh/prompt") {
+      if (body.delete) { prompts = prompts.filter((x) => x.id !== body.delete); return { ok: true, prompts, undo: "" }; }
+      const text = String(body.prompt.text || "").trim();
+      if (!text) return { ok: false, error: "Write what the prompt says first." };
+      const prompt = { ...body.prompt, text, id: body.prompt.id || `p${Date.now()}`, name: body.prompt.name.trim() || text.split(/\s+/).slice(0, 5).join(" ") };
+      prompts = [...prompts.filter((x) => x.id !== prompt.id), prompt];
+      return { ok: true, prompt, prompts };
+    }
     if (p === "/api/codoh/commands") {
       return { ok: true, agent: "claude", known: true, loading: false, items: [
         { name: "init", about: "Initialize a new CLAUDE.md file with codebase documentation", group: "Built in", insert: "/init " },
@@ -244,10 +272,15 @@ export function useTheme() {
       const words = arg("q").toLowerCase();
       return { ok: true, files: ALL_FILES.filter((f) => f.toLowerCase().includes(words)) };
     }
+    if (p === "/api/codoh/search_text") {
+      const words = arg("q").toLowerCase();
+      return { ok: true, more: false, lines: Object.entries({ ...DIFFS, "src/hooks/useTheme.ts": HOOK }).flatMap(([path, text]) => text.split("\n").map((t, i) => ({ path, line: i + 1, text: t.trim() }))).filter((x) => x.text.toLowerCase().includes(words)) };
+    }
     if (p === "/api/codoh/tree") {
       const rel = arg("rel");
       return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };
     }
+    if (p === "/api/codoh/raw" && arg("export")) return new Blob(["# The chat"], { type: arg("export") === "html" ? "text/html" : "text/markdown" });
     if (p === "/api/codoh/raw" && /\.(png|svg)$/.test(arg("path"))) return new Blob([PICTURE], { type: "image/svg+xml" });
     if (p === "/api/codoh/raw") return new Blob([/useTheme/.test(arg("path")) ? HOOK : DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
     if (p === "/api/codoh/file") {
@@ -280,6 +313,20 @@ export function useTheme() {
       const row = CHATS.find((c) => c.id === body.id);
       if (row) row.waiting = false;
       return { ok: true };
+    }
+    if (p === "/api/codoh/later") {
+      if (method === "GET") return { ok: true, reset: 0 };
+      const d = chatOf(body.id), row = CHATS.find((c) => c.id === body.id);
+      let undo = "";
+      if (!body.entry) d.later = [...(d.later || []), { id: `l${Date.now()}`, at: body.at, text: body.text, files: body.attachments.length, sleeps: true }];
+      else if (body.op === "now" || body.op === "drop") {
+        const m = d.later.find((x) => x.id === body.entry);
+        d.later = d.later.filter((x) => x !== m);
+        if (body.op === "drop") undo = "demo"; else change(body.id, { id: `u${d.rev + 1}`, kind: "user", text: m.text });
+      } else d.later = d.later.map((x) => (x.id === body.entry ? { ...x, [body.op]: body.value } : x));
+      row.later_at = Math.min(...d.later.map((x) => x.at), 1e12) % 1e12;
+      pulse += 1;
+      return { ok: true, undo };
     }
     if (p === "/api/codoh/send") {
       const d = chatOf(body.id);
