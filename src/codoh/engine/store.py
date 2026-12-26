@@ -288,6 +288,10 @@ class CodohStore:
                 found.append({"id": gone["id"], "at": gone.get("at") or 0, **about})
         return sorted(found, key=lambda one: one["at"], reverse=True)
 
+    def trashed_chat(self, chat_id: str) -> dict | None:
+        data = read_saved(self._trash_dir(chat_id) / "chat.json", None)
+        return data if isinstance(data, dict) else None
+
     def forget(self, chat_id: str) -> None:
         """A deleted chat goes for good."""
         shutil.rmtree(self._trash_dir(chat_id), ignore_errors=True)

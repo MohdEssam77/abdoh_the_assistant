@@ -56,7 +56,7 @@ CHAT_CALLS = frozenset(
     rewind_preview rewind
     rewind_undo fork runs run_save run_delete run_start clear steps_edit steps_action answer
     configure rename name_with_ai delete undelete archive mute export_text send_later
-    later_times later_do term_list term_new term_close term_run
+    later_times later_do copy_start copy_fork copy_do term_list term_new term_close term_run
     term_poll term_stop term_clear""".split()
 )
 # ... and about a project's folder.

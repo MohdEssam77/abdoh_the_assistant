@@ -24,7 +24,7 @@ import time
 import uuid
 from pathlib import Path
 
-from codoh.engine import git, gitops, parcel
+from codoh.engine import checkpoints, git, gitops, parcel
 from codoh.engine.checkpoints import WHO
 from codoh.engine.gitops import GitFailed
 
@@ -101,23 +101,32 @@ def as_it_is(folder: Path, words: str, **how) -> str:
         raise CopyError(str(e)) from e
 
 
-def make(folder: str | Path, room: Path) -> tuple[dict, Path]:
-    """A copy of the project in `folder`, and where the chat works in it (the same subfolder)."""
+def make(
+    folder: str | Path, room: Path, begun=lambda copy: None, like: dict | None = None
+) -> tuple[dict, Path]:
+    """A copy of the project in `folder`, and where the chat works in it (the same subfolder).
+    `begun`: called with the copy before anything is on the disk. `like`: another copy of it,
+    whose work the new one starts with."""
     folder = Path(folder)
     if cant := why_not(folder):
         raise CopyError(cant)
     root = parcel.top(folder)
     sub = Path(parcel._under(folder, root))
-    base, head = as_it_is(root, "the project as it was"), _out(root, "rev-parse", "HEAD").strip()
-    if _tree(root, base) == _tree(root, head):
-        base = head  # nothing unsaved: it starts from your last commit itself
+    if like:
+        base, start = since(like), as_it_is(Path(like["path"]), "a chat's work", private=True)
+    else:
+        base, head = as_it_is(root, "the project as it was"), _out(root, "rev-parse", "HEAD")
+        if _tree(root, base) == _tree(root, head.strip()):
+            base = head.strip()  # nothing unsaved: it starts from your last commit itself
+        start = base
     one = uuid.uuid4().hex[:6]
     path = Path(room) / one / (root.name or "project")
-    path.parent.mkdir(parents=True, exist_ok=False)
     copy = {"id": one, "root": str(root), "path": str(path), "branch": f"{BRANCH}{one}",
             "base": base, "brought": ""}  # fmt: skip
+    begun(copy)
+    path.parent.mkdir(parents=True, exist_ok=False)
     try:
-        _out(root, "worktree", "add", "-q", "--no-track", "-b", copy["branch"], str(path), base,
+        _out(root, "worktree", "add", "-q", "--no-track", "-b", copy["branch"], str(path), start,
              seconds=SECONDS)  # fmt: skip
         for name in _told_in(root, sub):
             if not (path / name).exists():
@@ -235,14 +244,26 @@ def look(copy: dict) -> dict:
     return {"head": head, "view": view, "files": files, "added": added, "removed": removed}
 
 
-def bring(copy: dict, head: str) -> dict:
+def bring(copy: dict, head: str, ref: str = "") -> dict:
     """Put what's new, up to `head`, into the project's folder, uncommitted: all of it or none.
-    What changes in the chat's `copy`. CopyError with `files` when the same places changed."""
-    path, start = Path(copy["path"]), since(copy)
+    What changes in the chat's `copy`. CopyError with `files` when the same places changed.
+    `ref`: where the project as it is before is kept, as a checkpoint."""
+    root, path, start = Path(copy["root"]), Path(copy["path"]), since(copy)
     try:
-        gitops.put_in(Path(copy["root"]), start, head)
+        before = checkpoints.snapshot(root, ref)
+    except checkpoints.CheckpointError as e:
+        raise CopyError(str(e)) from e
+    try:
+        gitops.put_in(root, start, head)
     except GitFailed as e:
-        raise CopyError(str(e), e.files if e.code == "meets" else None) from e
+        if e.code == "meets":
+            raise CopyError(str(e), e.files) from e
+        names = _out(root, "diff", "--name-only", "-z", "--no-renames", start, head).split("\0")
+        try:  # a file was in use halfway: back to how it was
+            checkpoints.restore_files(root, {n: before for n in names if n}, "")
+        except checkpoints.CheckpointError:
+            log.exception("Codoh: couldn't put the project's files back")
+        raise CopyError(f"Nothing was put in. {e}") from e
     _move_on(path, head)
     return {"brought": head}
 

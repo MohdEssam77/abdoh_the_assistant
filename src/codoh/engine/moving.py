@@ -24,6 +24,7 @@ import zipfile
 from pathlib import Path
 
 from codoh.engine import attachments, parcel
+from codoh.engine.own_copy import NOT_AWAY
 from codoh.engine.parcel import ParcelError
 from codoh.engine.store import new_id
 
@@ -149,6 +150,8 @@ class Moves:
         busy = getattr(chat.proc, "place", "") == "cloud" and chat.running
         if busy or task.get("state") in ("running", "ready"):
             return {"ok": True, "running": True, "private": [], "why_not": IN_CLOUD}
+        if chat.data.get("copy"):
+            return {"ok": True, "running": chat.running, "private": [], "why_not": NOT_AWAY}
         found = parcel.look(Path(chat.data["folder"]))
         return {"ok": True, "running": chat.running, "title": chat.data.get("title") or "",
                 **found}  # fmt: skip
