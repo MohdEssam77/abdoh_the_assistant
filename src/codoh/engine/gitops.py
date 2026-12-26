@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -39,6 +40,10 @@ SECONDS = 20  # local operations
 # Push, pull, fetch, and what runs the project's own hooks (a commit that first checks and tests
 # everything): minutes are normal, and so is a sign-in window waiting for you.
 LONG_SECONDS = 900
+# Private files: never in a commit of ours, also when .gitignore forgot them.
+SECRETS = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
+           "credentials.json", "secrets.json", ".npmrc", ".pypirc", ".netrc")  # fmt: skip
+LAUNCH_FOLDER = ".codoh-cloud-"  # a chat's, while it starts in the cloud (see cloud.py)
 KEEP_DISCARDS = 20
 MAX_LISTED = 500
 ARGS_CHARS = 24_000  # file names in one command: Windows takes a line of 32,767 characters
@@ -52,6 +57,7 @@ class GitFailed(Exception):
     def __init__(self, error: str, hint: str = "", code: str = ""):
         super().__init__(error)
         self.error, self.hint, self.code = error, hint, code
+        self.files: list[str] = []  # the ones it's about
 
 
 # git's words -> what to do next (and a code the page acts on)
@@ -237,6 +243,72 @@ def check_branch(folder: Path, name: str) -> str:
 
 def _has_head(folder: Path) -> bool:
     return _run(folder, "rev-parse", "--verify", "-q", "HEAD", check=False).returncode == 0
+
+
+# ----- the folder as it is, and changes put in -----
+
+
+def commit_as_is(
+    folder: Path, message: str, *, private: bool = False, parents=(), env: dict | None = None
+) -> str:
+    """A commit of the whole repository as it is now (new and changed files; not what .gitignore
+    names), on top of HEAD. Your branch, index and files stay as they are.
+
+    SECRETS never come along; one that git has stays as it was committed, or with `private` as it
+    is now. `parents`: more of them. `env`: whose commit it is, for one that stays here."""
+    root = Path(_out(folder, "rev-parse", "--show-toplevel").strip())
+    kept = root / _out(root, "rev-parse", "--git-path", "index").strip()
+    index = kept.with_name(f"codoh-{uuid.uuid4().hex[:8]}.index")
+    mine = {"GIT_INDEX_FILE": str(index)}
+    secret = [f":(top,glob,icase)**/{name}" for name in SECRETS]
+    others = f":(top,exclude,glob){LAUNCH_FOLDER}*"  # another chat's, starting right now
+    try:
+        try:  # your index knows which files didn't change: git reads only the others
+            shutil.copy2(kept, index)
+        except OSError:  # none yet
+            index.unlink(missing_ok=True)
+            _run(root, "read-tree", "HEAD", env=mine)
+        _run(root, "add", "--all", "--", ":/", others, env=mine, names=False, seconds=300)
+        _run(root, "reset", "-q", "HEAD", "--", *secret, env=mine, names=False)
+        has = private and _out(root, "ls-files", "-z", "--", *secret, env=mine, names=False)
+        if has:
+            _run(root, "add", "--update", "--", *has.split("\0")[:-1], env=mine)
+        tree = _out(root, "write-tree", env=mine).strip()
+    finally:
+        index.unlink(missing_ok=True)
+        Path(f"{index}.lock").unlink(missing_ok=True)
+    more = [word for parent in parents for word in ("-p", parent)]
+    return _out(root, "commit-tree", tree, "-p", "HEAD", *more, "-m", message, env=env).strip()
+
+
+def put_in(root: Path, since: str, head: str) -> str:
+    """Put what changed between two commits into the folder, uncommitted; "3 files changed, ...".
+    All of it or none: where the folder has something else in the same places it's a GitFailed
+    with the code "meets" and those files in `files`."""
+    with tempfile.TemporaryDirectory(prefix="codoh-") as temp:
+        patch = Path(temp) / "changes.patch"
+        _run(root, "diff", "--binary", *EXACT, f"--output={patch}", since, head, seconds=120)
+        if patch.stat().st_size:
+            fits = _run(root, "apply", "--check", str(patch), check=False, seconds=120)
+            if fits.returncode != 0:
+                log.info("Codoh: the changes don't fit: %s", fits.stderr.strip())
+                error = GitFailed("The same places changed in both.", code="meets")
+                error.files = _unfit(fits.stderr)
+                raise error
+            _run(root, "apply", "--whitespace=nowarn", str(patch), seconds=120)
+    return _out(root, "diff", "--shortstat", since, head).strip()
+
+
+def _unfit(said: str) -> list[str]:
+    """The files `git apply --check` named: "error: patch failed: app.py:3", "error: app.py:
+    already exists in working directory"."""
+    names = []
+    for line in said.splitlines():
+        if line.startswith("error: patch failed: "):
+            names.append(line[len("error: patch failed: ") :].rpartition(":")[0])
+        elif line.startswith("error: "):
+            names.append(line[len("error: ") :].rpartition(": ")[0])
+    return [name for name in dict.fromkeys(names) if name]
 
 
 # ----- status -----
