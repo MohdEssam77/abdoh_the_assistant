@@ -62,7 +62,7 @@
 .cx-ico.faint { color: var(--faint); }
 .mono { font-family: var(--mono); }
 .cx-icon-btn {
-  display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 10px;
+  display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 10px;
   background: transparent; color: var(--muted); cursor: pointer; flex: none;
 }
 .cx-icon-btn:hover { background: var(--hover); color: var(--text); }
