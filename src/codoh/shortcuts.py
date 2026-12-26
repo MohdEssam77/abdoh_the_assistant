@@ -17,7 +17,7 @@ SHORTCUTS = (
     Shortcut("text.smaller", "Codoh", "Smaller text", ("ctrl+-",)),
     Shortcut("text.usual", "Codoh", "The usual text size", ("ctrl+0",)),
     Shortcut("quote", CHAT, "Add what's selected to your message", ("ctrl+l",)),
-    Shortcut("find", CHAT, "Find in the chat, or in the open file", ("ctrl+f",)),
+    Shortcut("find", CHAT, "Find in the chat, the open file or the terminal", ("ctrl+f",)),
     Shortcut("find.next", CHAT, "Next match", ("f3",)),
     Shortcut("find.back", CHAT, "Match before", ("shift+f3",)),
     Shortcut("tab.next", FILES, "Next open file", ("ctrl+tab",)),

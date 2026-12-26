@@ -268,6 +268,10 @@ export function useTheme() {
       const words = arg("q").toLowerCase();
       return { ok: true, files: ALL_FILES.filter((f) => f.toLowerCase().includes(words)) };
     }
+    if (p === "/api/codoh/search_text") {
+      const words = arg("q").toLowerCase();
+      return { ok: true, more: false, lines: Object.entries({ ...DIFFS, "src/hooks/useTheme.ts": HOOK }).flatMap(([path, text]) => text.split("\n").map((t, i) => ({ path, line: i + 1, text: t.trim() }))).filter((x) => x.text.toLowerCase().includes(words)) };
+    }
     if (p === "/api/codoh/tree") {
       const rel = arg("rel");
       return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };

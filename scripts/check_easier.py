@@ -299,7 +299,7 @@ async def check_shortcuts(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
         await page.wait_for_timeout(120)
         if "Ctrl" not in await side.inner_text():
             found.append("Codoh: Esc while pressing keys changed something")
-        await page.locator(".keys-search").fill("terminal")
+        await page.locator(".keys-search").fill("hide terminal")
         if await page.locator(".keys-list .row:visible").count() != 1:
             found.append("Codoh: the search in the shortcuts finds something else")
         await page.keyboard.press("Escape")
@@ -999,7 +999,78 @@ async def check_search(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return found
 
 
+async def check_search_places(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Inside the project's files, the changed ones, branches, skills and the terminal."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Search in lists: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-1&change=many"
+        context, page = await fresh(browser, address, found, "Codoh")
+        await page.keyboard.press("Control+Alt+b")
+        await page.locator(".cx-insp-tab", has_text="Files").click()
+        await page.get_by_role("button", name="In the text").click()
+        await page.get_by_label("Find words in the files").fill("math.max")
+        line = page.locator(".cx-text-line").first
+        await line.wait_for()
+        if await line.locator("mark").inner_text() != "Math.max":
+            wrong("the words aren't marked in a file's line")
+        await line.click()
+        await page.locator("#cx-pane-preview .cx-prev-body").wait_for()
+
+        await page.locator(".cx-insp-tab", has_text="Changes").click()
+        shown = page.locator(".cx-scm-file:visible")
+        everything = page.locator("#cx-changes-list .cx-scm-ghead [title^='Discard all']")
+        await everything.wait_for()
+        await page.locator(".cx-scm-ghead", has_text="Changes").click()  # folded
+        await page.get_by_label("Search changed files").fill("chart")
+        await page.wait_for_function(
+            "document.querySelectorAll('.cx-scm-file:not([hidden])').length === 3"
+        )
+        if await everything.is_visible():
+            wrong("“Discard all” shows while only some of the files do")
+        await page.get_by_label("Search changed files").press("Escape")
+        await page.wait_for_function("!document.querySelector('.cx-changes-list.looking')")
+        await page.locator(".cx-scm-ghead", has_text="Changes").click()
+        await shown.nth(7).wait_for()
+
+        await page.locator(".cx-scm-branch").click()
+        await page.get_by_label("Search branches").fill("week")
+        rows = page.locator(".cx-menu-item:visible", has_text="feature/")
+        if await rows.count() != 1:
+            wrong(f"{await rows.count()} branches fit “week”")
+        await page.get_by_label("Search branches").press("Enter")
+        await page.locator(".toast", has_text="feature/week-view").wait_for()
+
+        await page.locator("#cx-input").click()
+        await page.keyboard.press("Control+`")
+        await page.locator("#cx-term-in").fill("npm test")
+        await page.locator("#cx-term-in").press("Enter")
+        await page.locator(".cx-term-line").first.wait_for()
+        await page.keyboard.press("Control+f")
+        bar = page.get_by_role("textbox", name="Find in the terminal")
+        await bar.fill("npm")
+        if "of" not in await page.locator(".cx-find-count").inner_text():
+            wrong("Ctrl+F finds nothing in the terminal")
+        await bar.press("Escape")
+        if not await page.evaluate("document.activeElement.id === 'cx-term-in'"):
+            wrong("Escape doesn't go back to the terminal")
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.get_by_role("tab", name="Files").click()
+        await page.get_by_label("Find a file").fill("useState")
+        await page.locator(".pc-entry", has_text="useTheme.ts:").first.click()
+        await page.locator(".pc-viewer").wait_for()
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_search_places,
     check_search,
     check_defaults,
     check_prompts,

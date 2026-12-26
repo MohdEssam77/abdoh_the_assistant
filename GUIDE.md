@@ -1055,6 +1055,11 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   time, each shows when it answers. With very many chats it stops after a moment and offers
   **Search older ones**. Nothing is indexed or sent anywhere. On the phone: the same field above
   the chats.
+- **Search in the project's files**: **In the text** next to the Files panel's search field looks
+  inside the files (not in what git ignores), at most 200 lines; a click opens the file at that
+  line. On the phone, the Files tab shows them under the names. The changed files (from 8 on), the
+  branches (from 10 on) and the skills have a search field too, and Ctrl+F finds words in the
+  terminal when you're in it.
 - **Run**: the **Run** pill in the chat's top bar lists the project's scripts: `package.json`
   scripts (with npm, pnpm, yarn or bun, by the lock file), `pyproject.toml` scripts, `Makefile`
   targets and Django's `manage.py runserver`. **Add a command** keeps one of your own (a name,

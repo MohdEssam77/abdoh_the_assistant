@@ -857,6 +857,9 @@ function demoRoute(chat, text, route) {
           unstaged: [{ path: "docs/forecast.png", state: "changed", code: "M", added: 0, removed: 0, orig: "" }], untracked: [{ path: "docs/new.png", state: "new", code: "U", added: 0, removed: 0 }] } : {}),
         stashes: [{ ref: "stash@{0}", message: "On main: try a weekly view", time: Date.now() / 1000 - 86400 * 3 }],
         branches: ["fix/forecast-nan", "main", "feature/dark-mode"], kept: {},
+        ...(params.get("change") === "many" ? {  // ?change=many: enough of both to search
+          unstaged: ["api/forecastCache", "api/stations", "chart/HourlyChart", "chart/DayView", "chart/WeekView", "forecast", "units", "App"].map((n) => ({ path: `src/${n}.ts`, state: "changed", code: "M", added: 4, removed: 1, orig: "" })),
+          branches: ["fix/forecast-nan", "main", "feature/dark-mode", ...["rain-radar", "week-view", "units", "alerts", "offline", "wind", "widgets", "stations"].map((n) => `feature/${n}`)] } : {}),
       });
       const out = () => ({ ok: true, ...g, seen: `${demoGit.edits}`, staged_total: g.staged.length, unstaged_total: g.unstaged.length, untracked_total: g.untracked.length, conflicts_total: g.conflicts.length, changed: g.staged.length + g.unstaged.length + g.untracked.length + g.conflicts.length });
       const take = (list, paths) => { const keep = []; const took = []; for (const f of list) (paths.includes(f.path) ? took : keep).push(f); list.splice(0, list.length, ...keep); return took; };
@@ -929,6 +932,14 @@ function demoRoute(chat, text, route) {
         if (hits.length) chats.push({ chat: c.id, title: c.title, folder: c.folder, agent: c.agent, updated: c.updated, hits });
       }
       return { ok: true, chats, older: 0 };
+    },
+    codoh_search_text: async (folder, typed) => {
+      const files = ["src/forecast.ts", "README.md"], lines = [];
+      for (const path of files) {
+        const got = path === "README.md" ? (await api.codoh_read_doc(folder, path)).text.split("\n") : (await api.codoh_read_file(folder, path)).lines;
+        got.forEach((text, i) => { if (text.toLowerCase().includes(typed.toLowerCase())) lines.push({ path, line: i + 1, text: text.trim() }); });
+      }
+      return { ok: true, lines, more: false };
     },
     codoh_find_files: async (folder, query = "") => ({
       ok: true, query,

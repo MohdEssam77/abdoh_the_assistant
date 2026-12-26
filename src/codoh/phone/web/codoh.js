@@ -2438,6 +2438,11 @@ window.PhoneCodoh = (() => {
           const r = await call("GET", `/api/codoh/find?${q({ folder: P.chat.folder, q: words, limit: 60 })}`);
           const found = (r && (r.files || r.results)) || [];
           list.replaceChildren(...(found.length ? found.map((f) => { const path = typeof f === "string" ? f : f.path; return entryRow({ name: short(path), path, kind: "file" }, path); }) : [empty("No file is called that.")]));
+          if (words.length < window.CodohChatSearch.LEAST) return;
+          const text = await call("GET", `/api/codoh/search_text?${q({ folder: P.chat.folder, q: words })}`);
+          if (search.value.trim() !== words || !list.isConnected || !text || !text.ok || !text.lines.length) return;
+          list.append(el("h4", { class: "pc-section" }, "In the text"), ...text.lines.slice(0, 80).map((x) => el("button", { class: "pc-entry", type: "button", onclick: () => openFile(x.path, x.line) },
+            icon("file"), el("span", {}, el("b", {}, `${short(x.path)}:${x.line}`), el("small", {}, x.text)))));
           return;
         }
         const r = await call("GET", `/api/codoh/tree?${q({ folder: P.chat.folder, rel })}`);

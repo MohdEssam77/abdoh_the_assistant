@@ -151,8 +151,9 @@ const Find = (() => {
   const has = (text, typed) => { const t = plain(text); return wordsOf(typed).every((w) => t.includes(w)); };
 
   /* Called each time the list was drawn. `rows()`: its nodes; `groups()`: what's hidden when
-     nothing in it fits; `place(box)`: puts the field on the page; `drawn(typed)`: what else changes. */
-  function box(name, { label, rows: list, place, groups = () => [], least = LEAST, drawn = () => {} }) {
+     nothing in it fits; `more()`: nodes that show only when they're searched for; `place(box)`:
+     puts the field on the page; `drawn(typed)`: what else changes. */
+  function box(name, { label, rows: list, place, groups = () => [], more = () => [], least = LEAST, drawn = () => {} }) {
     let own = boxes.get(name);
     if (!own) {
       const node = document.createElement("label"), input = document.createElement("input"), none = document.createElement("small");
@@ -178,6 +179,7 @@ const Find = (() => {
       own.node.hidden = all.length < least && !typed;
       let some = false;
       for (const n of all) { const fits = !typed || has(n.textContent, typed); show(n, fits); some = some || fits; }
+      for (const n of more()) { n.hidden = !typed || !has(n.textContent, typed); some = some || !n.hidden; }
       for (const g of groups()) show(g, !typed || all.some((n) => g.contains(n) && !n.hidden));
       own.none.textContent = typed && !some ? "Nothing found" : "";
       drawn(typed);

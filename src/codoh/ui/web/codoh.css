@@ -668,6 +668,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 /* Skills (story 308) */
 .cx-skills { display: flex; flex-direction: column; gap: 6px; min-width: min(720px, 80vw); }
 .cx-skills h3 { margin: 12px 0 2px; font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.cx-skill-group:not([hidden]) { display: contents; }
 .cx-skill { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; }
 .cx-skill:hover { background: var(--accent-soft); }
 .cx-skill-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -717,7 +718,15 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-run-form .cx-prompt-only { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .cx-prompt-text { min-height: 130px; resize: vertical; line-height: 1.5; }
 .cx-prompts { display: grid; gap: 2px; min-width: min(520px, 80vw); }
+.find-box { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 12px; background: var(--field); color: var(--muted); }
+.find-box[hidden] { display: none; }
+.find-box:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.find-box svg { flex: none; width: 15px; height: 15px; }
+.find-box input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 13px; }
 .cx-prompts .find-box { margin-bottom: 8px; }
+.cx-insp-pane .find-box { flex: none; margin: 0 10px 8px; }
+.cx-menu .find-box { position: sticky; top: 0; z-index: 1; margin: 0 0 6px; background: color-mix(in srgb, var(--text) 7%, var(--panel)); }
+.cx-changes-list.looking .cx-scm-ghead .cx-icon-btn { display: none; }
 .cx-prompt { display: flex; align-items: center; gap: 4px; border-radius: 10px; padding-right: 6px; }
 .cx-prompt[hidden] { display: none; }
 .cx-prompt:hover, .cx-prompt:focus-within { background: var(--hover); }
@@ -782,12 +791,25 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-insp-tab.on { background: var(--accent); color: var(--on-accent); }
 .cx-insp-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .cx-insp-pane[hidden] { display: none; }
-.cx-tree-search { padding: 4px 10px 8px; }
+.cx-tree-search { display: flex; gap: 6px; padding: 4px 10px 8px; }
 .cx-tree-search input {
   width: 100%; height: 34px; padding: 0 13px; border: 1px solid transparent; border-radius: 12px;
   background: var(--field); color: var(--text); font: inherit; font-size: 12.5px; outline: 0;
 }
 .cx-tree-search input:focus { border-color: var(--accent); }
+.cx-tree-text { flex: none; height: 34px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--field); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.cx-tree-text:hover { color: var(--text); }
+.cx-tree-text[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.cx-text-file { margin: 0 0 8px; }
+.cx-text-name { display: flex; align-items: center; gap: 6px; padding: 4px 6px; font-size: 12.5px; }
+.cx-text-name b { font-weight: 600; white-space: nowrap; }
+.cx-text-name small { color: var(--faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-text-name span:last-child { margin-left: auto; color: var(--faint); font-size: 11.5px; }
+.cx-text-line { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 6px; border: 0; border-radius: 7px; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.cx-text-line:hover, .cx-text-line:focus-visible { background: var(--hover); }
+.cx-text-line small { flex: none; width: 34px; text-align: right; color: var(--faint); font-size: 11px; }
+.cx-text-line code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-size: 12px; background: none; padding: 0; }
+.cx-text-line mark { background: none; color: var(--accent-text); font-weight: 700; }
 .cx-tree-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; }
 .cx-tree-row {
   display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; border: 0; border-radius: 7px;

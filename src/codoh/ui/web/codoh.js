@@ -141,7 +141,7 @@
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), reply: null, tidies: new Set(),
-    lost: false, treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeResults: null,
+    lost: false, treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeText: false, treeResults: null,
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
     termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
@@ -1442,17 +1442,18 @@
   const CAN_FIND = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
 
   function findRoot(scope) {
+    if (scope === "term") return C.termOpen ? $("#cx-term-out") : null;
     return scope === "preview" ? ($("#cx-pane-preview .cx-pv-group.focused .cx-prev-body") || $("#cx-pane-preview .cx-prev-body")) : $("#cx-thread");
   }
 
   function openFind(scope, exactly = false) {
-    if (scope === "preview" && !findRoot("preview")) scope = "chat";
+    if (scope !== "chat" && !findRoot(scope)) scope = "chat";
     const query = C.find && !exactly ? C.find.query() : C.lastFind || "";
     closeFind(false);
     C.lastFind = query;
-    C.find = Find.bar({ exactly, query, label: scope === "preview" ? "Find in this file" : "Find in this chat", skip: ".cx-msg-hidden, button.cx-icon-btn",
-      root: () => findRoot(scope), host: () => $(scope === "preview" ? "#cx-pane-preview" : "#cx-scroll"),
-      closed: (back, words) => { C.lastFind = words; C.find = null; if (back && scope === "chat") focusComposer(); } });
+    C.find = Find.bar({ exactly, query, label: { preview: "Find in this file", term: "Find in the terminal" }[scope] || "Find in this chat", skip: ".cx-msg-hidden, button.cx-icon-btn",
+      root: () => findRoot(scope), host: () => $({ preview: "#cx-pane-preview", term: "#cx-term-out" }[scope] || "#cx-scroll"),
+      closed: (back, words) => { C.lastFind = words; C.find = null; if (back && scope === "chat") focusComposer(); if (back && scope === "term" && $("#cx-term-in")) $("#cx-term-in").focus(); } });
     if (C.find) C.find.scope = scope;
   }
 
@@ -3656,13 +3657,13 @@
         el("div", { class: "cx-skill-text" }, el("b", {}, `${prefix}${name}`), about ? el("small", {}, about) : null,
           file ? el("code", { title: file.path }, `${SKILL_SCOPES[file.scope] || ""} · ${file.path}`) : null),
         file ? el("button", { class: "btn small", type: "button", onclick: () => { dialog.close(); openFilePreview(file.path); } }, "Open") : null);
-      const sections = [];
+      const sections = [], part = (...nodes) => sections.push(el("div", { class: "cx-skill-group" }, ...nodes));
       if (waiting.length) {
-        sections.push(el("h3", {}, "Added, not loaded yet"), el("p", { class: "cx-use-note" }, `${who} picks these up when it starts afresh (Codoh does that between replies).`),
+        part(el("h3", {}, "Added, not loaded yet"), el("p", { class: "cx-use-note" }, `${who} picks these up when it starts afresh (Codoh does that between replies).`),
           ...waiting.map((f) => row(f.name, f.about, f, "")));
       }
       for (const [group, list] of groups) {
-        sections.push(el("h3", {}, group), ...list.map((c) => row(c.name, c.about, byName.get(c.name.toLowerCase()), (c.insert || "").startsWith("$") ? "$" : "/")));
+        part(el("h3", {}, group), ...list.map((c) => row(c.name, c.about, byName.get(c.name.toLowerCase()), (c.insert || "").startsWith("$") ? "$" : "/")));
       }
       if (!cmds.length && !waiting.length) {
         sections.push(el("p", { class: "cx-use-note" }, data.commands && data.commands.loading ? `Asking ${who}…` : `${who} hasn't listed any yet: it does once the chat has started.`));
@@ -3670,11 +3671,14 @@
       const places = (data.places || []).map((p) => el("div", { class: "cx-skill-place" },
         el("span", {}, el("b", {}, SKILL_SCOPES[p.scope] || p.scope), el("code", {}, p.path)),
         p.exists ? el("button", { class: "btn small", type: "button", onclick: () => call("codoh_reveal", p.path) }, icon("folder", "small"), "Open the folder") : el("small", {}, "Not made yet")));
-      body.replaceChildren(addSkillForm(chatId, data, () => dialog.close()), ...sections,
+      const search = el("span", {});
+      body.replaceChildren(addSkillForm(chatId, data, () => dialog.close()), search, ...sections,
         places.length ? el("h3", {}, "Where they live") : null, ...places,
         el("p", { class: "cx-use-note" }, "To remove one, delete its folder: Codoh never deletes skills."));
+      Find.box("skills", { label: "Search skills", rows: () => [...body.querySelectorAll(".cx-skill")], groups: () => [...body.querySelectorAll(".cx-skill-group")], place: (node) => search.replaceWith(node) });
       if (data.commands && data.commands.loading) setTimeout(draw, 1500);
     };
+    Find.clear("skills");
     draw();
   }
 
@@ -4241,7 +4245,14 @@
       class: `cx-insp-tab${C.inspectorTab === id ? " on" : ""}`, "data-tab": id, type: "button",
       onclick: () => openInspector(id),
     }, label);
-    const search = el("input", { id: "cx-tree-search", type: "search", placeholder: "Find files in project…", value: C.treeFilter, "aria-label": "Find files" });
+    const search = el("input", { id: "cx-tree-search", type: "search", value: C.treeFilter });
+    const inText = el("button", { class: "cx-tree-text", type: "button", title: "Search inside the files, not their names", onclick: () => { C.treeText = !C.treeText; how(); search.focus(); if (C.treeFilter.trim()) loadTreeSearch(); } }, "In the text");
+    const how = () => {
+      search.placeholder = C.treeText ? "Find words in the files…" : "Find files in project…";
+      search.setAttribute("aria-label", C.treeText ? "Find words in the files" : "Find files");
+      inText.setAttribute("aria-pressed", String(C.treeText));
+    };
+    how();
     search.addEventListener("input", () => {
       C.treeFilter = search.value;
       clearTimeout(C.treeSearchTimer);
@@ -4256,7 +4267,7 @@
         el("button", { class: "cx-icon-btn", id: "cx-insp-expand", type: "button", title: "Use the whole page", onclick: () => toggleExpand() }, icon(C.inspMax ? "shrink" : "expand")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Close (Ctrl+Alt+B)", onclick: closeInspector }, icon("x"))),
       el("div", { class: "cx-insp-pane", id: "cx-pane-files", hidden: C.inspectorTab !== "files" },
-        el("div", { class: "cx-tree-search" }, search),
+        el("div", { class: "cx-tree-search" }, search, inText),
         el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
       el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
       el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
@@ -4500,16 +4511,47 @@
     if (!C.chat) return;
     const q = C.treeFilter.trim();
     if (!q) { C.treeResults = null; loadTree(""); return; }
-    const result = await call("codoh_find_files", C.chat.folder, q);
-    if (!result || !result.ok) return;
-    C.treeResults = result.files || [];
+    const { folder } = C.chat, text = C.treeText;
+    if (text && (!C.treeResults || !C.treeResults.lines)) $("#cx-tree-list").replaceChildren(el("p", { class: "cx-side-empty" }, "Looking…"));
+    const result = await call(text ? "codoh_search_text" : "codoh_find_files", folder, q);
+    if (!C.chat || C.chat.folder !== folder || C.treeFilter.trim() !== q || C.treeText !== text) return;  // you typed on
+    if (!result || !result.ok) {
+      if (text) $("#cx-tree-list").replaceChildren(el("p", { class: "cx-side-empty" }, (result && result.error) || "Couldn't look in the files."));
+      return;
+    }
+    C.treeResults = text ? { lines: result.lines, more: result.more, typed: q } : result.files || [];
     drawTree();
+  }
+
+  /* Lines with the words, under the file they're in (ABDOH_EPIC_27.md). */
+  function textRows({ lines, more, typed }) {
+    if (!lines.length) return [el("p", { class: "cx-side-empty" }, "Not in any file here.")];
+    const files = new Map();
+    for (const x of lines) files.set(x.path, [...(files.get(x.path) || []), x]);
+    return [...[...files].map(([path, found]) => {
+      const cut = path.lastIndexOf("/");
+      return el("div", { class: "cx-text-file" },
+        el("div", { class: "cx-text-name", title: path }, icon("file", "small"), el("b", {}, path.slice(cut + 1)), cut > 0 ? el("small", {}, path.slice(0, cut)) : null, el("span", {}, String(found.length))),
+        ...found.map((x) => el("button", { class: "cx-text-line", type: "button", title: `Line ${x.line}`, onclick: () => openFilePreview(path, x.line) },
+          el("small", {}, String(x.line)), el("code", {}, ...markText(x.text, typed)))));
+    }), more ? el("p", { class: "cx-side-empty" }, `The first ${lines.length} lines. Type more to find fewer.`) : null].filter(Boolean);
+  }
+
+  /* `typed` as it stands, marked in a line. */
+  function markText(text, typed) {
+    const low = text.toLowerCase(), look = typed.toLowerCase(), out = [];
+    let at = 0;
+    if (low.length === text.length) {
+      for (let i = low.indexOf(look); i >= 0; i = low.indexOf(look, at)) { out.push(text.slice(at, i), el("mark", {}, text.slice(i, i + look.length))); at = i + look.length; }
+    }
+    return [...out, text.slice(at)];
   }
 
   function drawTree() {
     const list = $("#cx-tree-list");
     if (!list || !C.chat) return;
     if (C.treeFilter.trim() && C.treeResults) {
+      if (C.treeResults.lines) { list.replaceChildren(...textRows(C.treeResults)); return; }
       if (!C.treeResults.length) {
         list.replaceChildren(el("p", { class: "cx-side-empty" }, "No files match that filter."));
         return;
@@ -5398,6 +5440,7 @@
       C.repoTreeClosed.clear();
       C.reposCollapsed = false;
       C.scmSel = null;
+      Find.clear("changes");
     }
     if (repo !== null) C.activeRepo = String(repo || "");
     const asked = C.activeRepo, status = gitDo("status", {}, true);  // at the same time: it's most often this one
@@ -5485,6 +5528,21 @@
     drawScm();
   }
 
+  /* The field over the changed files (from 8 on). The buttons for all of a group are away while
+     you search: they'd also take the files that don't show. */
+  function changesSearch() {
+    const list = $("#cx-changes-list"), { staged, unstaged, untracked, conflicts } = C.scm;
+    const files = staged.length + unstaged.length + untracked.length + conflicts.length;  // folded ones too
+    Find.box("changes", { label: "Search changed files", least: files < 8 ? Infinity : 0, rows: () => [...list.querySelectorAll(".cx-scm-file:not(.cx-scm-stash)")],
+      groups: () => [...list.querySelectorAll(".cx-scm-group")], place: (node) => list.before(node),
+      drawn: (typed) => {
+        const was = C.scmLooking;
+        C.scmLooking = Boolean(typed);
+        list.classList.toggle("looking", C.scmLooking);
+        if (C.scmLooking !== Boolean(was) && C.scmClosed && C.scmClosed.size) queueMicrotask(drawScm);  // a folded group opens
+      } });
+  }
+
   function drawScm() {
     const st = C.scm;
     const box = $("#cx-scm");
@@ -5539,7 +5597,7 @@
     const groupsOut = [];
     const group = (key, title, files, actions, staged) => {
       if (!files.length) return;
-      const closed = (C.scmClosed || (C.scmClosed = new Set())).has(key);
+      const closed = (C.scmClosed || (C.scmClosed = new Set())).has(key) && !Find.typed("changes");
       groupsOut.push(el("div", { class: `cx-scm-group${closed ? " closed" : ""}` },
         el("div", { class: "cx-scm-ghead", onclick: () => { closed ? C.scmClosed.delete(key) : C.scmClosed.add(key); drawScm(); } },
           icon("chev", "small cx-tree-chev"), el("b", {}, title), el("span", { class: "cx-scm-count" }, String(files.length)),
@@ -5568,9 +5626,12 @@
     if (!groupsOut.length) {
       list.replaceChildren(el("p", { class: "cx-side-empty" }, C.activeRepo ? `Nothing changed in ${C.activeRepo} since the last commit.` : "Nothing changed since the last commit."));
       $("#cx-changes-diff").replaceChildren();
+      Find.clear("changes");
+      changesSearch();
       return;
     }
     list.replaceChildren(...groupsOut);
+    changesSearch();
     const all = [...st.conflicts.map((f) => [f, false]), ...st.staged.map((f) => [f, true]), ...changed.map((f) => [f, false])];
     const sel = C.scmSel && all.find(([f, staged]) => f.path === C.scmSel.path && staged === C.scmSel.staged);
     const pick = sel || all[0];
@@ -5719,10 +5780,10 @@
     const r = await gitDo("branches", {}, true);
     if (!r || !r.ok) return;
     const local = r.local.map((b) => ({
-      label: b.name, icon: "branch", selected: b.current, line: `${b.subject ? b.subject.slice(0, 48) : ""}${b.time ? ` · ${ago(b.time)}` : ""}`,
+      label: b.name, icon: "branch", selected: b.current, line: [b.subject && b.subject.slice(0, 48), b.time && ago(b.time)].filter(Boolean).join(" · "),
       run: async () => { if (b.current) return; const s = await scmOp("switch", { name: b.name }); if (s && s.ok) toast(`On ${b.name} now.`); },
     }));
-    const remote = r.remote.filter((b) => !b.tracked).slice(0, 12).map((b) => ({
+    const remote = r.remote.filter((b) => !b.tracked).slice(0, 300).map((b) => ({
       label: b.name, icon: "branch", line: "a remote branch: switch to a local copy",
       run: async () => { const s = await scmOp("switch", { name: b.name }); if (s && s.ok) toast(`On ${s.branch} now (tracks ${b.name}).`); },
     }));
@@ -5742,6 +5803,23 @@
         if (d && d.ok) toast(`Deleted ${b.name}.`);
       } })) }] : []),
     ], "down");
+    const { menu } = C.menu, rows = (title) => {
+      const all = [...menu.children], from = all.findIndex((n) => n.matches(".cx-menu-title") && n.textContent === title);
+      const next = all.findIndex((n, i) => i > from && n.matches(".cx-menu-title"));
+      return from < 0 ? [] : all.slice(from + 1, next < 0 ? undefined : next);
+    };
+    const mine = rows("Branches"), theirs = rows("Remote"), rest = theirs.splice(12), titles = [...menu.querySelectorAll(".cx-menu-title")];
+    for (const n of rest) n.hidden = true;  // shown when they're searched for
+    Find.clear("branches");
+    const box = Find.box("branches", { label: "Search branches", least: 10, rows: () => [...mine, ...theirs], more: () => rest, place: (node) => menu.prepend(node),
+      drawn: (typed) => {  // while you search: only the branches to switch to
+        const fits = { Branches: mine.some((n) => !n.hidden), Remote: [...theirs, ...rest].some((n) => !n.hidden) };
+        for (const t of titles) t.hidden = Boolean(typed) && !fits[t.textContent];
+        for (const n of rows("Delete")) n.hidden = Boolean(typed);
+      } });
+    const field = box.querySelector("input");
+    field.onkeydown = (e) => { if (e.key === "Enter" && field.value.trim()) { const first = [...mine, ...theirs, ...rest].find((n) => !n.hidden); if (first) first.click(); } };
+    if (!box.hidden) field.focus();
   }
 
   /* The header's branch chip: the History tab, the commit graph (story 239). */
@@ -6188,6 +6266,7 @@
         el("span", { class: "cx-spin", id: "cx-term-spin", hidden: !C.termRunning }),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Find in the terminal (Ctrl+F)", "aria-label": "Find in the terminal", onclick: () => openFind("term") }, icon("search", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
         el("button", { class: "cx-icon-btn", id: "cx-term-place", type: "button", title: "Size and place", "aria-label": "Size and place", "aria-haspopup": "menu",
@@ -6453,6 +6532,7 @@
           out.append(renderTerminalLine(line));
         }
         if (atEnd) out.scrollTop = out.scrollHeight;
+        findAgain("term");
       }
     } catch (e) { /* next poll retries */ }
     const anyRunning = C.termRunning || C.termTabs.some((t) => t.running);
@@ -7392,10 +7472,11 @@
   document.addEventListener("keyup", (e) => { if (e.shiftKey) selectionChanged(); });
   document.addEventListener("scroll", hideReplyButton, true);
   document.addEventListener("mousedown", (e) => {
-    if (C.visible) C.area = e.target.closest && e.target.closest("#cx-pane-preview") ? "preview" : e.target.closest && e.target.closest("#cx-find") ? C.area : "chat";
+    if (C.visible) C.area = e.target.closest && e.target.closest("#cx-pane-preview") ? "preview" : e.target.closest && e.target.closest("#cx-term") ? "term" : e.target.closest && e.target.closest("#cx-find") ? C.area : "chat";
   }, true);
   const noDialog = () => !document.querySelector(".modal");
   const inChat = () => C.visible && Boolean(C.chat);
+  const inTerminal = () => C.termOpen && (document.activeElement && document.activeElement !== document.body ? Boolean(document.activeElement.closest("#cx-term")) : C.area === "term");
   const inPreview = () => inChat() && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && Boolean(C.pv);
   const inPanel = () => inChat() && C.changesOpen && Boolean(document.activeElement && document.activeElement.closest && document.activeElement.closest("#cx-changes"));
   Keys.add(
@@ -7405,8 +7486,8 @@
       run: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); } },
     { id: "terminal", group: "Codoh", label: "Show or hide the terminal", keys: "ctrl+`", when: inChat, run: () => toggleTerminal() },
     { id: "quote", group: "The open chat", label: "Add what's selected to your message", keys: "ctrl+l", when: inChat, run: () => addSelected() },
-    { id: "find", group: "The open chat", label: "Find in the chat, or in the open file", keys: "ctrl+f", when: () => inChat() && noDialog(),
-      run: () => openFind(C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" ? "preview" : "chat") },
+    { id: "find", group: "The open chat", label: "Find in the chat, the open file or the terminal", keys: "ctrl+f", when: () => inChat() && noDialog(),
+      run: () => openFind(C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" ? "preview" : inTerminal() ? "term" : "chat") },
     { id: "find.next", group: "The open chat", label: "Next match", keys: "f3", when: () => inChat() && Boolean(C.find), run: () => findStep(1) },
     { id: "find.back", group: "The open chat", label: "Match before", keys: "shift+f3", when: () => inChat() && Boolean(C.find), run: () => findStep(-1) },
     { id: "tab.next", group: "Files", label: "Next open file", keys: "ctrl+tab", when: inPreview, run: () => pvMove(1) },
