@@ -1925,7 +1925,7 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-move-choice b { display: block; font-weight: 600; font-size: 13.5px; }
 .cx-move-choice small { display: block; color: var(--muted); font-size: 12.5px; }
 /* its buttons take the computer's place only when you point at it */
-.cx-project-head:has(.cx-on) .cx-icon-btn { width: 0; min-width: 0; padding: 0; margin: 0 -3px; overflow: hidden; }
+.cx-project-head:has(.cx-on) .cx-icon-btn { width: 0; min-width: 0; padding: 0; margin: 0 -1px; overflow: hidden; }
 .cx-project:hover .cx-project-head:has(.cx-on) .cx-icon-btn, .cx-project-head:has(.cx-on):focus-within .cx-icon-btn { width: 24px; margin: 0; }
 .cx-project:hover .cx-on, .cx-project-head:focus-within .cx-on { display: none; }
 /* arranging: the window behind stays clear, every change shows there at once */

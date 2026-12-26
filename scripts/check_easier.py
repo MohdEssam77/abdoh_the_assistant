@@ -1400,6 +1400,10 @@ async def check_copy_phone(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+OVER = """(tag) => tag.getBoundingClientRect().right
+  > tag.closest('.cx-project').getBoundingClientRect().right - 4"""
+
+
 async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Projects fold and stay so; one is hidden, searched, and shown again; the phone."""
     found: list[str] = []
@@ -1446,6 +1450,11 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await rows.first.wait_for()
         if await page.locator(".modal").count():
             wrong("the empty list of hidden ones stays open")
+        await page.goto(f"{at['codoh']}?demo&computers")
+        tag = page.locator(".cx-project .cx-on", has_text="Studio PC")
+        await tag.wait_for()
+        if await tag.evaluate(OVER):
+            wrong("the other computer's name sticks out of the card")
         await context.close()
 
         context, page = await fresh(
