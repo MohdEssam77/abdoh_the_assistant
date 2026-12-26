@@ -9,7 +9,7 @@ import logging
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from abdoh import song, wakeup_words
 from abdoh.audio.echo_text import own_words
@@ -33,6 +33,8 @@ log = logging.getLogger(__name__)
 
 LOUDNESS = 40  # percent: a round is never quieter than this ...
 LOUDER = 10  # ... and each one is this much louder than the one before
+AGAIN_SECONDS = 180.0  # a call set again this soon after another ...
+NEARLY = timedelta(minutes=2)  # ... for about the same time is that one, corrected
 ASKED_SECONDS = 60.0  # a plain "yes" answers "Are you up?" this long
 OVERHEARD_SECONDS = 25.0  # ... and this long when it may be anybody's
 FULL = 100
@@ -112,6 +114,8 @@ class WakeCalls:
             power=power,
         )
         self._asked = float("-inf")  # when "Are you up?" was asked last
+        self._set_last = ("", float("-inf"))  # the call set last in words, and when
+        self._doing_then = False  # what you wanted once you're up is being done
         self._asked_in: tuple | None = None  # the round it was asked in: once is enough
         self._rings_here = ""  # the call that rings (also) on this computer: it listens for it
         self._ringing = False  # this computer is making itself heard right now
@@ -208,6 +212,8 @@ class WakeCalls:
 
     def set(self, fields: dict) -> str:
         """Set one: what to say, with the few questions there are the first time."""
+        if self._doing_then:  # or it would call again and again
+            raise WakeUpError("What I do once you're up can't set another wake-up call.")
         fields = self._named(fields)
         way = "how" in fields or bool(fields.get("text"))
         ask_way = not way and self.store.way is None
@@ -230,6 +236,7 @@ class WakeCalls:
         except WakeUpError:
             self.store.cancel(item.id)
             raise
+        before = self._instead_of(item)
         if known and "then" in fields and not item.text:
             self.store.remember_usual(item.then)
         if way and not item.text:
@@ -238,6 +245,8 @@ class WakeCalls:
                 + (f": {item.text}." if item.text else ".")]  # fmt: skip
         if item.then:
             said.append(f"Once you're up: {'; '.join(item.then)}.")
+        if before:
+            said.append(before)
         said += asks + notes
         if self.store.tell_once("emergencies"):
             said.append(NOT_EMERGENCIES)
@@ -245,6 +254,19 @@ class WakeCalls:
         questions = ([self._ask_awake] * sleeps + [self._ask_way] * ask_way
                      + [self._ask_name] * ask_name + [self._ask_then] * ask_then)  # fmt: skip
         return self._ask_next(" ".join(said), item.id, questions)
+
+    def _instead_of(self, item: WakeUp) -> str:
+        """One set a moment ago for about the same time was this one: it goes. What to say."""
+        key, at = self._set_last
+        self._set_last = (item.id, time.monotonic())
+        last = next((i for i in self.store.all() if i.id == key), None)
+        if last is None or time.monotonic() - at > AGAIN_SECONDS:
+            return ""
+        if (last.days, last.text) != (item.days, item.text) or abs(last.when - item.when) > NEARLY:
+            return ""
+        when = self._when(last)
+        self.store.cancel(last.id)
+        return "" if when == self._when(item) else f"That's instead of the one {when}."
 
     def _named(self, fields: dict) -> dict:
         """Without the name in it: that's kept for every call."""
@@ -986,16 +1008,21 @@ class WakeCalls:
                 self.daemon.say(words)
         self._settled.wait(MUSIC_SECONDS)  # its music, still loading, isn't to stop what's next
         for step in steps:
+            if wakeup_words.is_nothing(step):  # kept from an answer it didn't understand once
+                continue
             said = wakeup_words.normalize(step)
             if _TALK.fullmatch(said):
                 step = TALK
             elif _DAY.fullmatch(said):
                 step = "Tell me the weather and what's on my calendar today"
             try:
+                self._doing_then = True
                 self._do_step(step, phone)
             except Exception:  # the others have their turn
                 log.exception("Couldn't do %r after the wake-up call", step)
                 self.daemon.say_later(f"I couldn't do this: {step}.")
+            finally:
+                self._doing_then = False
 
     def _do_step(self, step: str, phone: str) -> None:
         hub = getattr(self.daemon.phone, "hub", None)

@@ -494,6 +494,30 @@ def test_no_more_questions_means_none(world):
     assert not isinstance(world.say("wake me up at 9"), Question)  # nor the next time
 
 
+def test_set_again_a_moment_later_is_the_same_call(world):
+    """The owner, 2026-12-26: two calls, 40 seconds apart, from one request."""
+    world.store.usual = []
+    world.calls.action("2026-12-24 22:10")
+    done, said = world.calls.action("2026-12-24 22:11 | wake by: name | name: Mo")
+    assert done and "instead of the one" in said
+    assert [i.when.minute for i in world.store.all()] == [11]
+    world.calls.action("2026-12-24 22:11 | for: take the bread out")  # another reason
+    world.calls.action("2026-12-24 22:40")
+    assert len(world.store.all()) == 3
+
+
+def test_what_comes_after_a_call_never_sets_another(world):
+    """The owner, 2026-12-26: what it did once they were up set a third call, by itself."""
+    world.store.usual, told = [], []
+    world.calls._do_step = lambda step, phone: told.append(world.calls.action("2026-12-25 07:03"))
+    world.store.add(at=SEVEN, then=["Nothing, I'm good", "call me until I reply"])
+    world.at(SEVEN)
+    world.say("I'm up")
+    world.waits(lambda: told and not world.calls._doing_then)
+    assert len(told) == 1 and not told[0][0] and world.store.all() == []
+    assert world.calls.action("2026-12-25 07:30")[0]  # you, afterwards
+
+
 def test_the_usual_way_can_be_changed_in_words(world):
     world.store.usual = []
     world.say("wake me up at 7")

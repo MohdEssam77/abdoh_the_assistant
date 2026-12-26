@@ -1540,7 +1540,7 @@ python -m abdoh test-command "good morning abdoh"
 ### Wake-up calls
 
 "Wake me up at 7 and don't stop until I'm up." Abdoh rings and speaks, waits for your answer, and
-calls again a minute later, a little louder each time. Set one by voice or text, with **Wake-up** at
+calls again a minute later, a little louder each time, until you do. Set one by voice or text, with **Wake-up** at
 the top of Home, or on the phone in Controls → **Wake-up calls**.
 
 - **How it wakes you**, for each one: it **rings**, **calls your name**, **plays music** (a song, an artist
@@ -1554,20 +1554,25 @@ the top of Home, or on the phone in Controls → **Wake-up calls**.
   - It sings "Are you sleeping?" with your name, or your own words, in its own voice, again and
     again. A cloud voice or the Windows voice can't sing: then it rings.
   - The phone rings and speaks; the music and the song are only on the computer.
-- **What stops it**: "I'm up", "I'm awake" or "okay, stop" in any language Abdoh listens to, the
-  **I'm up** button in the window or on the phone, the hotkey, Stop, or answering the call on the
-  phone and talking. A mumble or the television doesn't: Abdoh asks "Are you up?". Answered in one
-  place, it stops in all.
+- **What stops it**: "I'm up", "I'm awake", "okay, stop" or "stop calling me" in any language Abdoh
+  listens to, also in a longer sentence, the **I'm up** button in the window or on the phone, the
+  hotkey, Stop, or answering the call on the phone and talking. Answered in one place, it stops in all.
+- **It listens until you answer**, also between two calls and while listening is paused, without "Hey
+  Abdoh". A mumble right after a call makes it ask "Are you up?", once. The television or talk in the
+  room does nothing: it's turned into words on this computer and let go. While your wake-up music
+  plays you may have to say it louder, or wait until the music makes room.
 - **Once you're up** it does what you chose: "play some music", "the weather and my day", "work mode",
   "just talk", anything you could ask for, several with "and then". The first time it asks; the answer
   becomes the usual one. What can't work (a mode that doesn't exist) it says when you set it. What
-  needs your yes, like sending a message, still asks for it in the morning.
+  needs your yes, like sending a message, still asks for it in the morning. "Nothing" and "don't ask more
+  questions" are answers too. It can't set another wake-up call.
 - **Snooze**: "ten more minutes", or a button, unless you said "no snooze".
 - **"Make sure I'm up"**: five minutes later it asks once more, and starts again without an answer.
 - **Reminders can hold on too**: "remind me to take my pills at 9, and don't let go".
 - **Change it**: "don't wake me up tomorrow" (one that repeats is skipped once), "cancel my wake-up
   call at 8", "what wake-up calls are set?". The pause between two calls, when it gives up (30 minutes,
-  then it says so in the chat) and where it calls are under **More** in the form.
+  then it says so in the chat) and where it calls are under **More** in the form. One set again within three minutes, for about the
+  same time, takes the place of the first.
 - **The computer has to be on.** When you set one, Abdoh says if it's on battery, would go to sleep
   before then, or has its sound off, and offers to keep it awake (leave the lid open). It also asks
   Windows to wake the computer, but many laptops have that switched off (Power Options → Sleep →
