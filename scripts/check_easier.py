@@ -1317,6 +1317,192 @@ async def check_needs_you(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return found
 
 
+async def check_one_chat(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The page in a frame with ?pane=: only that chat, with the window's connection to Codoh."""
+    found: list[str] = []
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        await page.evaluate(
+            """() => {
+              window.asked = [];
+              const nothing = () => {};
+              window.CodohBeside = { inMain: (...a) => asked.push(a), shown: (id) => [[id], id],
+                close: nothing, chatsChanged: nothing, event: nothing, use: nothing, fit: nothing,
+                has: () => false, on: () => true, id: () => "demo-2", front: () => "",
+                pageFor: () => Codoh };
+              const f = document.createElement("iframe");
+              f.id = "one"; f.src = "index.html?pane=demo-2"; f.style.cssText =
+                "position:fixed;z-index:99;inset:0 0 0 auto;width:520px;height:100%";
+              document.body.append(f);
+            }"""
+        )
+        one = page.frame_locator("#one")
+        await one.locator("#cx-input").wait_for()
+        if await one.locator(".cx-side, .cx-changes, #cx-term, .cx-split").count():
+            found.append("One chat: it has more than its chat")
+        await one.locator("#cx-input").fill("to the second one")
+        await one.locator("#cx-input").press("Enter")
+        await one.locator(".cx-thread").get_by_text("to the second one").first.wait_for()
+        if await page.locator(".cx-main .cx-thread").get_by_text("to the second one").count():
+            found.append("One chat: the message went to the open chat")
+        await one.locator("#cx-chip-changes").click()
+        if await page.evaluate("JSON.stringify(asked)") != '[["openInspector",["changes"]]]':
+            found.append(f"One chat: it asked for {await page.evaluate('asked')}")
+        if await page.evaluate("localStorage.getItem('abdoh.codoh.chat')") != "demo-1":
+            found.append("One chat: another chat opens at the start now")
+        await context.close()
+    return found
+
+
+async def check_beside(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Two chats side by side: opened from the list, keys and new chats go to the one in use, its
+    side panel comes with it, swapped, closed, and one at a time in a small window."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Side by side: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        await page.set_viewport_size({"width": 1500, "height": 900})
+        beside = page.frame_locator(".cx-beside-frame")
+        chats = (
+            "[Codoh.known().chat, CodohBeside.id(), Codoh.chatId(), "
+            "localStorage.getItem('abdoh.codoh.chat')].join(' ')"
+        )
+
+        async def now(want: str, what: str) -> None:
+            try:
+                await page.wait_for_function(f"{chats} === '{want}'", timeout=4000)
+            except Exception:
+                wrong(f"{what}: {await page.evaluate(chats)}, not {want}")
+
+        async def row(chat: str, **how) -> None:
+            await page.locator(f".cx-chat[data-chat='{chat}']").click(**how)
+
+        if await page.evaluate("typeof window.CodohBeside") != "undefined":
+            wrong("its script is loaded before it's used")
+        await page.fill("#cx-input", "left words")
+        await row("demo-busy", modifiers=["Control"])
+        await beside.locator("#cx-input").wait_for()
+        await now("demo-1 demo-busy demo-busy demo-1", "opened")
+        for part in ("#cx-chip-files", "#cx-chip-term", ".cx-side", "#cx-side-toggle"):
+            if await beside.locator(part).locator("visible=true").count():
+                wrong(f"the second one has {part}")
+
+        # keys: what the window has once is done over both, the rest where you are
+        await beside.locator("#cx-input").click()
+        await page.keyboard.type("right words")
+        await page.keyboard.press("Control+f")
+        await beside.locator("#cx-find").wait_for()
+        if await page.locator("#cx-find").count():
+            wrong("Ctrl+F looks in both")
+        await page.keyboard.press("Escape")
+        await beside.locator("#cx-input").click()
+        await page.keyboard.press("Control+k")
+        await page.locator(".cx-palette-box").wait_for()
+        await page.keyboard.press("Escape")
+        await page.keyboard.press("Control+,")
+        await page.locator(".modal, .settings").first.wait_for()
+        await page.keyboard.press("Escape")
+
+        # a chat opens in the one you use; one that's on screen is only gone to
+        await beside.locator("#cx-input").click()
+        await row("demo-2")
+        await now("demo-1 demo-2 demo-2 demo-1", "a click with the second one in use")
+        await row("demo-1")
+        await now("demo-1 demo-2 demo-1 demo-1", "a click on the main one")
+        await row("demo-busy", modifiers=["Control"])
+        await now("demo-1 demo-busy demo-busy demo-1", "another one beside")
+
+        # swapped: each keeps what was typed
+        await beside.locator("#cx-beside-swap").click()
+        await now("demo-busy demo-1 demo-busy demo-busy", "swapped")
+        typed = [await page.input_value("#cx-input")]
+        typed.append(await beside.locator("#cx-input").input_value())
+        if typed != ["right words", "left words"]:
+            wrong(f"after the swap the boxes have {typed}")
+        await beside.locator("#cx-chip-changes").click()
+        await now("demo-1 demo-busy demo-1 demo-1", "its changes")
+        await page.locator(".codoh.inspector-open #cx-pane-changes:not([hidden])").wait_for()
+        chat, other = await page.evaluate(
+            "['.cx-main', '.cx-beside'].map((s) => document.querySelector(s).offsetWidth)"
+        )
+        if abs(chat - other) > 20 or await page.evaluate(
+            "(({ scrollWidth, clientWidth }) => scrollWidth > clientWidth + 1)"
+            "(document.querySelector('.cx-main .cx-head'))"
+        ):
+            wrong(f"with the side panel the chats have {chat} and {other} px, or the bar is cut")
+        await page.locator("#cx-chip-changes").click()
+
+        # a small window: one of them, and tabs
+        await page.set_viewport_size({"width": 1000, "height": 800})
+        await page.locator(".cx-two-tab", has_text="7-day").click()
+        await beside.locator("#cx-input").wait_for()
+        if await page.locator("#cx-input").is_visible():
+            wrong("both show in a small window")
+        await page.locator(".cx-two-tab").first.click()
+        await page.locator("#cx-input").wait_for()
+        await page.set_viewport_size({"width": 1500, "height": 900})
+
+        # the border between them: dragged, and a double-click makes them the same size
+        wide = "document.querySelector('.cx-beside').offsetWidth"
+        half = await page.evaluate(wide)
+        grip = await page.locator(".cx-split-beside").bounding_box()
+        await page.mouse.move(grip["x"] + 4, 400)
+        await page.mouse.down()
+        await page.mouse.move(grip["x"] + 104, 400, steps=4)
+        await page.mouse.up()
+        if (await page.evaluate(wide)) != half - 100:
+            wrong(f"dragged by 100 px it went from {half} to {await page.evaluate(wide)} px")
+        await page.mouse.dblclick(grip["x"] + 104, 400)
+        if (await page.evaluate(wide)) != half:
+            wrong(f"a double-click made it {await page.evaluate(wide)} px, not {half}")
+
+        # closed and back; deleting the main one leaves the other
+        await page.keyboard.press("Control+Backslash")
+        await page.locator(".cx-beside").wait_for(state="detached")
+        await page.keyboard.press("Control+Backslash")
+        await beside.locator("#cx-input").wait_for()
+        await page.evaluate("Codoh.beside('close')")
+        await page.locator(".cx-beside").wait_for(state="detached")
+        await page.evaluate("Codoh.beside('demo-2')")
+        await beside.locator("#cx-input").wait_for()
+        await page.locator("#cx-chat-more").click()
+        await page.locator(".cx-menu").get_by_text("Delete this chat").click()
+        await page.locator(".cx-beside").wait_for(state="detached")
+        await page.wait_for_function("Codoh.known().chat === 'demo-2'")
+        await context.close()
+    return found
+
+
+async def check_names(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Every switch, field and list in both apps' settings has a name for a screen reader."""
+    found: list[str] = []
+    nameless = """() => [...document.querySelectorAll(
+        ".st-content :is(input, select, textarea), #settings-content :is(input, select, textarea)")]
+      .filter((n) => n.type !== "hidden" && !(n.labels.length || n.title || n.placeholder
+        || (n.getAttribute("aria-label") && n.getAttribute("aria-label") !== "On or off")))
+      .map((n) => n.closest(".row, .card")?.innerText.slice(0, 40))"""
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        for tab in ("ai", "voice", "phone", "computers", "themes", "general", "abdoh"):
+            await page.evaluate(f"openCodohSettings('{tab}')")
+            await page.locator(".st-content .card, .st-content .row").first.wait_for()
+            for row in await page.evaluate(nameless):
+                found.append(f"Codoh's settings, {tab}: no name in {row!r}")
+        await context.close()
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
+        await page.evaluate("showPage('settings')")
+        await page.locator("#settings-content .card").first.wait_for()
+        for row in await page.evaluate(nameless):
+            found.append(f"Abdoh's settings: no name in {row!r}")
+        await context.close()
+    return found
+
+
 async def check_copies(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A chat in its own copy: started, offered, brought into the project and taken out again,
     sorted out, thrown away; the list in the settings."""
@@ -1530,7 +1716,55 @@ async def check_spread(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return found
 
 
+async def check_starts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What starts by itself: added in both editors, on the card, stopped from the note."""
+    found: list[str] = []
+    async with gate:
+        for kind, rows in (("mode", "#mode-list"), ("command", "#cmd-list")):
+            url = f"{at['abdoh']}?demo&page={kind}s"
+            context, page = await fresh(browser, url, found, "Abdoh")
+            cards = page.locator(f"{rows} .cmd")
+            name = "Work" if kind == "mode" else "Good morning"
+            card = cards.filter(has=page.get_by_text(name, exact=True))
+            await card.locator(".cmd-name").click()
+            box = page.locator(".modal .starts")
+            await box.get_by_role("button", name="Add").click()
+            await box.get_by_label("When", exact=True).select_option("app")
+            await box.get_by_label("Which app").fill("Spotify")
+            await page.keyboard.press("Enter")
+            await box.locator(".starts-row", has_text="When Spotify opens").wait_for()
+            await box.locator(".starts-row").first.get_by_role("button", name="Remove").click()
+            await page.locator(".modal .btn", has_text="Save").last.click()
+            await card.get_by_text("By itself when Spotify opens").wait_for()
+            if await card.get_by_text("By itself").count() != 1:
+                found.append(f"Starts of a {kind}: the removed one is still there")
+            await card.locator(".cmd-name").click()
+            await box.get_by_role("button", name="Try it").click()
+            note = page.locator(".toast", has_text="started by itself")
+            await note.get_by_role("button", name="Turn off").click()
+            await page.locator(".toast", has_text="It won't start by itself any more").wait_for()
+            if await note.count():
+                found.append(f"Starts of a {kind}: the note stays")
+            if kind == "command":
+                await page.locator(".modal .btn", has_text="Cancel").last.click()
+                await cards.filter(has_text="YouTube search").locator(".cmd-name").click()
+                await box.get_by_role("button", name="Add").click()
+                await box.get_by_text("It needs your words ({query})").wait_for()
+            await context.close()
+        context, page = await fresh(
+            browser, f"{at['abdoh_phone']}?demo", found, "Phone", (390, 844)
+        )
+        await page.evaluate("openControls()")
+        row = page.locator("#starts .alarm-row", has_text="Good morning")
+        await row.locator(".switch").click()
+        if not await row.locator(".switch").is_checked():
+            found.append("Starts on the phone: the switch goes back")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_starts,
     check_chats_know,
     check_spread,
     check_projects,
@@ -1540,6 +1774,9 @@ CHECKS = [
     check_mute,
     check_later,
     check_needs_you,
+    check_one_chat,
+    check_names,
+    check_beside,
     check_archive,
     check_search_places,
     check_search,

@@ -456,6 +456,13 @@ def test_codoh_window_closes_to_tray_and_serves_shared_assets(tmp_path: Path):
         events = win.api.poll()
         assert ["codoh_open", "chat-42"] in events
 
+        # "open the login chat beside this one": the same
+        win._on_closing()
+        mgr.on_beside("chat-43")
+        win.route("codoh_beside", "chat-43")
+        assert win.is_open() is True
+        assert ["codoh_beside", "chat-43"] in win.api.poll()
+
         # pywebview's entry for each answer is let go of (it was 30 to 60 MB a day)
         win.window._callbacks = {"waits": print, **{f"answered{n}": None for n in range(500)}}
 

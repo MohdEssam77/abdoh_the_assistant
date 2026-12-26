@@ -79,7 +79,7 @@ def test_prompt_without_any_actions():
     kept += ("ACTION codoh:", "ACTION codoh_state:")  # Codoh works in its own page
     kept += ("ACTION show_screen:", "ACTION send_file:")  # to the owner's own phone
     kept += ("ACTION setting:",)  # Abdoh's own settings (never permissions)
-    kept += ("ACTION layout:", "ACTION shortcut:")  # its own window
+    kept += ("ACTION layout:", "ACTION shortcut:", "ACTION start:")  # its own window
     kept += ("ACTION save_picture:",)  # a copy of Abdoh's own AI picture, like the board's PDF
     kept += ("ACTION background:",)  # how a reply goes on, not something done on the computer
     kept += ("ACTION watch_for:",)  # checks that change nothing (story 191)

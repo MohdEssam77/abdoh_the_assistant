@@ -615,7 +615,8 @@ def test_a_phone_that_hangs_up_is_only_logged(caplog):
 def test_the_controls_list_the_modes():
     bus, hub = make_hub(modes=lambda: ["Work", "Movie night"])
     hub.take("mode", "Work")
-    assert hub.controls() == {"modes": ["Work", "Movie night"], "mode": "Work", "alarms": []}
+    assert hub.controls() == {"modes": ["Work", "Movie night"], "mode": "Work", "alarms": [],
+                              "starts": []}  # fmt: skip
 
     def broken():
         raise RuntimeError("modes.yaml is broken")
@@ -644,7 +645,7 @@ def test_the_controls_through_the_page(tmp_path):
     bus, hub, phones, app = make_app(tmp_path, modes=lambda: ["Work"])
     key = paired(app, phones)
     _, data = call(app, "GET", "/api/controls", key=key)
-    assert data == {"modes": ["Work"], "mode": "", "alarms": []}
+    assert data == {"modes": ["Work"], "mode": "", "alarms": [], "starts": []}
     response, data = call(app, "POST", "/api/control", key=key, body={"kind": "lock"})
     assert data == {"ok": True}
     kind, value = bus.next_request(0)

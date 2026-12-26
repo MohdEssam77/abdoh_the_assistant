@@ -12,6 +12,7 @@ One command line, `<verb> | <folder> | <message>`:
   stop                            its reply stops (or its steps, or their discussion)
   skip                            the step running now (or the one that failed): the next begins
   chat | <its name>               another chat, shown on the page
+  beside | <its name>             that chat beside the open one; or swap, or close
   rename | <a new name>           that chat
   setting | <name> | <value>      one of Codoh's own settings (codoh/engine/app_settings.py)
   layout | hide | <place> | <thing>  how the window is arranged (codoh/self_layout.py)
@@ -86,6 +87,8 @@ skip (only the step running now)
 to | <one agent or model of the chat> | <the message for it>
 limit | wait, no or now (a chat stopped by a used-up limit)
 chat | <another chat's name> (opens it)
+beside | <another chat's name> (opens it next to the one that's open; also beside | swap and \
+beside | close)
 new | <folder> | <what to do there> (a new chat)
 rename | <a new name for this chat>
 setting | <name> | <value> (Codoh's own settings: {settings})
@@ -229,6 +232,8 @@ def act(
             return _customize(codoh, "|".join(parts[1:]).strip())
         if verb == "chat":
             return _open_chat(codoh, " ".join(parts[1:]))
+        if verb == "beside":
+            return _beside(codoh, chat, " ".join(parts[1:]), by_phone)
         if verb == "rename":
             return _rename(codoh, chat, " ".join(parts[1:]))
         if verb == "setting":
@@ -511,6 +516,22 @@ def _open_chat(codoh, name: str) -> Result:
         return Result(f"I couldn't find a Codoh chat called {name}.")
     codoh.viewing = best["id"]
     return Result(chat=best["id"], show=True, done=f'Now on "{best["title"]}".')
+
+
+def _beside(codoh, chat: str, said: str, by_phone: bool = False) -> Result:
+    """beside | <a chat's name>, beside | swap, beside | close: two chats in Codoh's window."""
+    if codoh.on_beside is None or by_phone:
+        return Result("Two chats side by side only work in Codoh's window on the computer.")
+    if said.lower() in ("swap", "close"):
+        codoh.on_beside(said.lower())
+        return Result(done="Swapped." if said.lower() == "swap" else "Closed it; the chat goes on.")
+    which = _named(codoh, "", said)
+    if not which:
+        return Result(f"I couldn't find a Codoh chat called {said or 'that'}.")
+    if which == chat:
+        return Result(f"{titled(codoh, which)} is the one that's open.")
+    codoh.on_beside(which)
+    return Result(done=f"{titled(codoh, which)} is beside it now.")
 
 
 def _rename(codoh, chat: str, title: str) -> Result:
@@ -808,6 +829,7 @@ DONE = {
     "cloud": "did it in Codoh's cloud task",
     "customize": "asked Codoh to change itself",
     "chat": "opened that chat in Codoh",
+    "beside": "put two chats side by side in Codoh",
     "rename": "renamed the chat in Codoh",
     "setting": "changed Codoh's settings",
     "layout": "arranged Codoh's window",

@@ -179,6 +179,7 @@ class PhoneHub:
         set_clipboard: Callable[[str], None] | None = None,
         live=None,
         push=None,
+        starts: tuple[Callable[[], list[dict]], Callable[[str, bool], bool]] | None = None,
         alarms: Callable[[], list[dict]] | None = None,
         cancel_alarm: Callable[[str], bool] | None = None,
         more_time: Callable[[str], bool] | None = None,
@@ -200,6 +201,7 @@ class PhoneHub:
         self._screen = screen  # a picture of the screen (JPEG), for "See the screen"
         self.live = live  # the screens, live (phone/live.py)
         self.push = push  # each phone's notifications (phone/push.py), or None
+        self._starts = starts  # what starts by itself: [{id, name, text, on}], and its switch
         self._alarms = alarms  # the timers and reminders: [{id, kind, text, at, phone}]
         self._more_time = more_time  # +5 minutes for a timer, +10 for a reminder, by its id
         self._cancel_alarm = cancel_alarm  # ... and cancelling one by its id
@@ -1150,8 +1152,8 @@ class PhoneHub:
     # ----- the phone's quick controls -----
 
     def controls(self) -> dict:
-        """What the controls show: your modes and the one that's on, and the timers and
-        reminders that are running."""
+        """What the controls show: your modes and the one that's on, the timers and reminders
+        that are running, and what starts by itself."""
         try:
             modes = self._order("list.modes", list(self._modes()) if self._modes else [])
         except Exception:
@@ -1162,12 +1164,22 @@ class PhoneHub:
         except Exception:
             log.exception("Couldn't list the timers and reminders for the phone")
             alarms = []
-        return {"modes": modes, "mode": self._mode, "alarms": alarms}
+        try:
+            starts = self._starts[0]() if self._starts else []
+        except Exception:
+            log.exception("Couldn't list what starts by itself for the phone")
+            starts = []
+        return {"modes": modes, "mode": self._mode, "alarms": alarms, "starts": starts}
 
     def control(self, kind: str, value: str = "", speak: bool = False, phone: str = "") -> None:
         """A mode ("" = normal), a media key (MEDIA), locking the computer, cancelling a
-        timer or reminder, or giving it more time (its id)."""
+        timer or reminder, giving it more time, or switching on or off what starts by itself
+        (its id)."""
         value = str(value or "")
+        if kind in ("start_on", "start_off"):
+            if self._starts is None or not self._starts[1](value, kind == "start_on"):
+                raise PhoneError("That one is gone. Open the controls again.")
+            return
         if kind == "cancel":
             if self._cancel_alarm is None or not self._cancel_alarm(value):
                 raise PhoneError("That one already rang or was cancelled.")

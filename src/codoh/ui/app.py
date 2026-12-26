@@ -293,6 +293,9 @@ class CodohWindow:
         elif kind == "codoh_open":
             self.show()
             self.state.feed("codoh_open", str(value or ""))
+        elif kind == "codoh_beside":  # a chat's id, "swap" or "close"
+            self.show()
+            self.state.feed("codoh_beside", str(value or ""))
         elif kind == "open_folder":  # Explorer's "Open in Codoh"
             self.show()
             threading.Thread(target=self._open_project, args=(str(value),), daemon=True).start()

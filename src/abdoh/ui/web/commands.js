@@ -14,6 +14,7 @@
     state.templates = result.templates || [];
     state.error = result.ok ? null : result.error;
     state.leftOut = result.left_out || [];
+    state.starts = result.starts || [];
     render();
   }
 
@@ -40,6 +41,7 @@
         el("button", { class: "btn small", title: "Run it now", onclick: (e) => { e.stopPropagation(); tryCommand(command); } },
           el("span", { html: svg("play") }), "Try it")),
       el("div", { class: "cmd-says" }, command.triggers.map((t) => el("span", { class: "say-chip" }, "“", phrase(t), "”"))),
+      startsOf(state.starts, command.name).map((s) => el("div", { class: "action-line starts-line" }, el("span", { html: svg("bolt"), style: "display:contents" }), el("span", {}, `By itself ${s.text}`))),
       el("div", { class: "cmd-actions" }, command.actions.slice(0, 3).map((a) =>
         el("div", { class: "action-line" }, el("span", { html: svg(a.type), style: "display:contents" }), el("span", {}, describe(a)))),
       command.actions.length > 3 ? el("div", { class: "faint" }, `and ${command.actions.length - 3} more`) : null));
@@ -99,12 +101,16 @@
     const triggers = chipsInput(start.triggers, "Type a phrase, then press Enter");
     const actions = actionRows(start.actions);
     const keys = keysField("command", editing, (draft || {}).keys);
+    const starts = startsField("command", editing, state.starts, (draft || {}).starts, () => {
+      const gap = actions.values().map((a) => /\{(?!time\}|date\})([^{}]*)\}/.exec(String(a.value || ""))).find(Boolean);
+      return gap ? `It needs your words (${gap[0]}), so it can't start by itself.` : "";
+    });
     const error = el("p", { class: "error-text", hidden: true });
     const save = el("button", { class: "btn primary" }, "Save");
     const read = () => ({ name: name.value, triggers: triggers.values(), actions: actions.values() });
     const body = el("div", {},
       describeBox({ kind: "command", placeholder: "Say it in your words: when I say “work time”, open Slack and set the volume to 30", now: read, ...draft,
-        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left, keys: keys.now() }); } }),
+        fill: (form, said, left) => { dialog.close(); openEditor(form, true, { editing, said, left, keys: keys.now(), starts: starts.now() }); } }),
       el("div", { class: "field" }, el("label", {}, "Name"), name),
       el("div", { class: "field" }, el("label", {}, "When I say"), triggers.box,
         el("small", {}, "Add a few ways you'd say it. Use {name} for a blank, e.g. “search youtube for {query}”. Don't include “Hey Abdoh”.")),
@@ -112,6 +118,7 @@
         el("small", {}, "In texts and links you can use {time}, {date} and your {blanks}.")),
       el("div", { class: "field" }, el("label", {}, "Keys"), keys.box,
         el("small", {}, "Press them in any app, and it runs.")),
+      el("div", { class: "field" }, el("label", {}, "Starts by itself"), starts.box),
       error);
     const foot = [];
     if (editing) {
@@ -141,6 +148,7 @@
       dialog.close();
       toast(`Saved. Now say: “${result.command.triggers[0]}”`);
       await keys.keep(result.command.name);
+      await starts.keep(result.command.name);
       load();
     });
     const dialog = openModal({ title: editing ? "Edit command" : "New command", body, actions: foot, wide: true });

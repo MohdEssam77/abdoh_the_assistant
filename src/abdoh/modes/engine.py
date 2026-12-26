@@ -67,6 +67,7 @@ class ModeEngine:
         self._last_tick = ""  # the minute the schedules were last checked
         self._clock = clock
         self._question: _Question | None = None
+        self.alone = False  # what switches it now started by itself: nobody to ask
         state = self._load()
         self.current: str | None = state.get("current")
         self.remembered: dict = state.get("remembered", {})
@@ -90,7 +91,7 @@ class ModeEngine:
         """For the `mode:` action: a mode's name, or "normal"."""
         if name.strip().lower() in ("normal", "off", "none"):
             return self.deactivate()
-        return self.activate(name)
+        return self.activate(name, adapt=self.alone, tell=self.alone)
 
     def activate(self, name: str, adapt: bool = False, tell: bool = False) -> str:
         """Switch a mode on. When it needs screens or speakers that aren't connected, it asks
@@ -272,8 +273,11 @@ class ModeEngine:
                         return str(e)
         return None
 
-    def run_schedule(self, stop, announce, clock=None, every: float = 20.0) -> None:
-        """Check the schedules until `stop` is set; `announce(text)` says what happened."""
+    def run_schedule(
+        self, stop, announce, clock=None, every: float = 20.0, also: Callable | None = None
+    ) -> None:
+        """Check the schedules until `stop` is set; `announce(text)` says what happened.
+        `also(now)`: what else waits for its time (abdoh/starts.py)."""
         from datetime import datetime
 
         clock = clock or datetime.now
@@ -282,9 +286,14 @@ class ModeEngine:
                 said = self.tick(clock())
             except Exception:
                 log.exception("Mode schedule failed")
-                continue
+                said = None
             if said:
                 announce(said)
+            if also is not None:
+                try:
+                    also(clock())
+                except Exception:
+                    log.exception("Couldn't look at what starts by itself")
 
     def describe(self) -> str:
         if self.current:

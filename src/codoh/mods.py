@@ -32,7 +32,8 @@ WEB_DIR = Path(__file__).resolve().parent / "ui" / "web"  # Codoh's page (codoh/
 FOLDER = "mods"
 REFERENCE = ".reference"
 PAGE_FILES = ("index.html", "codoh.js", "settings.js", "shell.js", "call.js", "machines.js",
-              "customize.js", "save.js", "codoh.css", "app.css", "features.json")  # fmt: skip
+              "customize.js", "beside.js", "save.js", "codoh.css", "app.css",
+              "features.json")  # fmt: skip
 SHARED_FILES = ("themes.js", "markdown.js")
 # Page calls a mod may make (`CodohMods.call`): they read, or do what the user could click.
 CALLS = ("codoh_state", "codoh_chat", "codoh_folder", "codoh_git_stamp", "codoh_send",

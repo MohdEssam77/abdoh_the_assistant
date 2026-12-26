@@ -7,7 +7,7 @@
   // ?chat=demo-1 opens that chat, ?settings=ai a tab of the settings, ?theme=dark|light the look
   // (scripts/take_screenshots.py), ?demo=empty a Codoh with nothing in it yet (scripts/check_pages.py)
   const params = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
-  if (!params.has("demo")) return;
+  if (!params.has("demo") || (params.has("pane") && window.parent !== window)) return;
   const empty = params.get("demo") === "empty";
   const demoPay = { claude: 20 };
   // your layout (abdoh_core/layout.py): ?layout={"place": {...}} starts with one
@@ -924,6 +924,7 @@ function demoRoute(chat, text, route) {
     },
     codoh_export: async (id, kind) => ({ ok: true, path: `C:\\Users\\you\\Documents\\${codoh.chats[id].title}.${kind}` }),
     codoh_export_text: async (id) => ({ ok: true, text: `# ${codoh.chats[id].title}\n` }),
+    codoh_showing: async () => {},
     codoh_mute: async (id, on = true) => { codoh.chats[id].muted = on; return { ok: true }; },
     codoh_archive: async (id, on = true) => {
       const chat = codoh.chats[id];

@@ -25,6 +25,7 @@ KEYS = {
 }  # fmt: skip
 WM_HOTKEY = 0x0312
 WM_CLOSE = 0x0010
+WM_DISPLAYCHANGE = 0x007E
 WM_DESTROY = 0x0002
 WM_JOBS = 0x8000 + 27  # WM_APP: something to do on the window's thread
 CLASS_NAME = "AbdohSuiteEvents"
@@ -291,6 +292,50 @@ class Hotkeys:
             self._on_press(found[0])
 
 
+class Foreground:
+    """Another window came to the front: `on_front(hwnd)`, on the events' thread. Windows says
+    it only while this is started."""
+
+    def __init__(self, on_front: Callable[[int], None], window: EventWindow | None = None) -> None:
+        self._on_front = on_front
+        self._window = window or events()
+        self._hook = 0
+        self._kept = None  # Windows calls it as long as the hook is there
+
+    def start(self) -> bool:
+        def job() -> int:
+            import ctypes
+            from ctypes import wintypes as w
+
+            def told(_hook, _event, hwnd, thing, _child, _thread, _time) -> None:
+                if hwnd and thing == 0:  # the window itself
+                    try:
+                        self._on_front(int(hwnd))
+                    except Exception:
+                        log.exception("Error handling another window in front")
+
+            kind = ctypes.WINFUNCTYPE(
+                None, w.HANDLE, w.DWORD, w.HWND, w.LONG, w.LONG, w.DWORD, w.DWORD
+            )
+            self._kept = kind(told)
+            front, ours = 0x0003, 0x0002  # EVENT_SYSTEM_FOREGROUND; not Abdoh's own windows
+            return _user32().SetWinEventHook(front, front, None, self._kept, 0, 0, ours) or 0
+
+        try:
+            self._hook = self._window.run(job)
+        except OSError as e:
+            log.info("No news about windows here: %s", e)
+        return bool(self._hook)
+
+    def stop(self) -> None:
+        hook, self._hook = self._hook, 0
+        if hook:
+            try:
+                self._window.run(lambda: _user32().UnhookWinEvent(hook))
+            except OSError:
+                log.debug("Couldn't take the news about windows away", exc_info=True)
+
+
 _events: EventWindow | None = None
 _events_lock = threading.Lock()
 
@@ -372,5 +417,10 @@ def _user32():
         user32.DispatchMessageW.restype = ctypes.c_ssize_t
         user32.RegisterHotKey.argtypes = [w.HWND, ctypes.c_int, w.UINT, w.UINT]
         user32.UnregisterHotKey.argtypes = [w.HWND, ctypes.c_int]
+        user32.SetWinEventHook.restype = w.HANDLE
+        user32.SetWinEventHook.argtypes = [
+            w.UINT, w.UINT, w.HMODULE, ctypes.c_void_p, w.DWORD, w.DWORD, w.UINT,
+        ]  # fmt: skip
+        user32.UnhookWinEvent.argtypes = [w.HANDLE]
         _kept["user32"] = user32
     return _kept["user32"]

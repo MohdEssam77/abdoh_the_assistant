@@ -106,6 +106,7 @@
     mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/>',
     clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
+    swap: '<path d="M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4"/>',
     tabs: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v5"/>',
     hide: '<path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/>',
     expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
@@ -137,15 +138,15 @@
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const CL = window.CodohLayout;
   const C = {
-    state: null, models: null, modelsKey: "", chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
+    state: null, models: null, modelsKey: "", chatId: PANE || store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
-    openGroups: new Set(), closedGroups: new Set(), reply: null, tidies: new Set(),
+    openGroups: new Set(), closedGroups: new Set(), unsent: new Set(), reply: null, tidies: new Set(),
     lost: false, treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeText: false, treeResults: null,
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
-    termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
+    termOpen: !PANE && store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
     termEl: null, termCard: savedCard(), termRoom: null,
     termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null, runUrls: {}, runOffer: new Map(),
     termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
@@ -156,6 +157,39 @@
     sideW: Number(store("abdoh.codoh.sideW")) || SIDE_W, inspW: Number(store("abdoh.codoh.inspW")) || INSP_W,
     sideHidden: store("abdoh.codoh.sideHidden") === "1", inspMax: false,
   };
+
+  /* ---------- this page as the chat beside the window's own (beside.js) ---------- */
+
+  /* What only the main chat has (the side panel, the terminal): true when it's done over there. */
+  const inMain = (name, ...args) => Boolean(UP) && (UP.CodohBeside.inMain(name, args), true);
+
+  /* Which chat opens at the start is the main one's to say. */
+  const keepChat = (id) => { if (!UP) store("abdoh.codoh.chat", id); };
+
+  /* The chats and folders, new: this page's, or the one's around it (one question for both). */
+  const askState = () => (UP ? UP.Codoh.refresh().then(() => UP.Codoh.known().state) : call("codoh_state"));
+
+  /* Codoh knows which chats are on screen, and which of them you use: "this chat". */
+  let told = "";
+  function tellShown() {
+    if (UP) { UP.Codoh.tellShown(); return; }
+    const now = window.CodohBeside ? window.CodohBeside.shown(C.chatId) : [[C.chatId].filter(Boolean), C.chatId];
+    if (JSON.stringify(now) === told) return;
+    told = JSON.stringify(now);
+    call("codoh_showing", ...now);
+  }
+
+  /* A chat opens in the one you use; one that's on screen already is only gone to. */
+  const pageFor = (id) => { const two = (UP || window).CodohBeside; return two ? two.pageFor(id) : window.Codoh; };
+  const go = (id) => pageFor(id).show(id);
+
+  /* "Open beside this one", and Ctrl+click. */
+  function openBeside(chat) {
+    if (chat.offline) { toast(`${CM.nameOf(CM.idOf(chat.id))} can't be reached. Is it on, with Codoh open?`, true); return; }
+    if (C.chatId === chat.id) return;
+    if (!C.chat) { openChat(chat.id); return; }
+    need("beside.js").then(() => { window.CodohBeside.open(chat.id); drawList(); });
+  }
 
   /* ---------- small things ---------- */
 
@@ -1172,6 +1206,7 @@
 
   /* The Files tab, with this folder (and the ones above it) open. */
   async function showInTree(path) {
+    if (inMain("showInTree", path)) return;
     const parts = path.replace(/\/$/, "").split("/");
     openInspector("files");
     let acc = "";
@@ -1477,6 +1512,16 @@
   function render() {
     const page = root();
     if (!page) return;
+    tellShown();
+    if (UP) {
+      if (C.chat) page.replaceChildren(main()); else UP.CodohBeside.close();
+      return;
+    }
+    if (!C.chat && window.CodohBeside && window.CodohBeside.on()) {  // the main one is gone: the other takes its place
+      const id = window.CodohBeside.id();
+      window.CodohBeside.close(false);
+      if (id) { openChat(id); return; }
+    }
     if (C.arrangingList) Arrange.stop();
     // the terminal's card stays as it is: what you're typing there, how far you scrolled
     for (const node of [...page.children]) if (node !== C.termEl) node.remove();
@@ -1500,7 +1545,8 @@
      CHAT_MIN px. */
   function applySizes() {
     const page = root();
-    if (!page) return;
+    if (!page || UP) return;
+    if (window.CodohBeside) window.CodohBeside.fit();
     const total = page.clientWidth || window.innerWidth;
     const hidden = C.sideHidden && !!C.chat && !narrow();
     const sideW = hidden ? 0 : Split.clamp(C.sideW, 200, Math.min(480, total - CHAT_MIN));
@@ -1875,6 +1921,8 @@
 
   /* The chat at that message, with Ctrl+F's marks on the words. */
   async function goToMessage(chatId, item, words) {
+    const page = pageFor(chatId);
+    if (page !== window.Codoh) { page.goToMessage(chatId, item, words); return; }
     await openChat(chatId);
     if (C.chatId !== chatId || !C.chat) return;
     showItem(item);
@@ -1893,15 +1941,16 @@
   }
 
   function nextWanted() {
-    const all = wanted(), next = all[(all.findIndex((c) => c.id === C.chatId) + 1) % all.length];
-    if (next && next.id !== C.chatId) openChat(next.id); else toast(next ? "Only this chat needs you." : "Nothing needs you.");
+    const here = window.Codoh.chatId(), all = wanted(), next = all[(all.findIndex((c) => c.id === here) + 1) % all.length];
+    if (next && next.id !== here) go(next.id); else toast(next ? "Only this chat needs you." : "Nothing needs you.");
   }
 
   const needButton = (cls = "") => el("button", { class: `cx-need-you ${cls}`, type: "button", hidden: true, title: "Go to the next one (Ctrl+J)", onclick: nextWanted });
 
   /* "2 need you", over the list and in the top bar while the list is hidden: only when it's so. */
   function drawNeeds() {
-    const n = ((C.state || {}).chats || []).filter((c) => chatMark(c) === "needs" && c.id !== C.chatId && c.kind !== "theme" && !c.offline).length;
+    const here = onScreen();
+    const n = ((C.state || {}).chats || []).filter((c) => chatMark(c) === "needs" && !here.includes(c.id) && c.kind !== "theme" && !c.offline).length;
     for (const node of document.querySelectorAll(".cx-need-you")) {
       node.hidden = !n;
       const said = n === 1 ? "1 needs you" : `${n} need you`;
@@ -1924,8 +1973,8 @@
   }
 
   /* A chat began, waits for you, ended or got another name, in the background or from the phone. */
-  async function chatsChanged() {
-    const state = await call("codoh_state");
+  async function chatsChanged(given = null) {
+    const state = given || await call("codoh_state");
     if (!state) return;
     C.state = state;
     CM.known(state);
@@ -1935,6 +1984,7 @@
     drawPlace();
     // the chat you had open is on another computer, and that one answers now
     if (!C.chat && !C.opening && CM.idOf(C.chatId) && state.chats.some((c) => c.id === C.chatId && !c.offline)) openChat(C.chatId, { force: true });
+    if (window.CodohBeside) window.CodohBeside.chatsChanged(state);
   }
 
   setInterval(() => {  // how long ago goes on
@@ -1964,7 +2014,7 @@
     C.unsent = drafts.chats();
     const stored = filter ? 0 : archivedIn();
     const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), isShut(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id), Boolean(c.muted)])]);
-    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter, stored, out]) }, groups.length ? groups.map(projectGroup)
+    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter, stored, out, window.CodohBeside ? window.CodohBeside.id() : ""]) }, groups.length ? groups.map(projectGroup)
       : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : out ? "Every project is hidden." : "Open a folder to start your first chat."),
     out ? el("button", { class: "cx-archived", type: "button", onclick: openHidden }, icon("unseen", "small"), `Hidden projects (${out})`) : null,
     stored ? el("button", { class: "cx-archived", type: "button", onclick: openArchive }, icon("box", "small"), `Archived (${stored})`) : null);
@@ -2073,14 +2123,16 @@
 
   /* What a chat in the list says about itself: it needs you, works, is done since you looked, goes
      on later, or has a message you didn't send. The open one shows all that itself. */
+  const onScreen = () => (window.CodohBeside ? window.CodohBeside.shown(C.chatId)[0] : [C.chatId]);
+
   function chatMark(chat) {
     if (chat.moved) return "moved";
     if (chat.waiting) return "needs";
     if (chat.running) return "running";
-    if (chat.unread && chat.id !== C.chatId) return "done";
+    if (chat.unread && !onScreen().includes(chat.id)) return "done";
     if (goesOnAt(chat)) return `at ${goesOnAt(chat)}`;
     if (chat.later_at) return `later ${CodohLater.when(chat.later_at)}`;
-    return C.unsent.has(chat.id) && chat.id !== C.chatId ? "draft" : "";
+    return C.unsent.has(chat.id) && !onScreen().includes(chat.id) ? "draft" : "";
   }
 
   function side() {
@@ -2144,8 +2196,8 @@
         const mark = chatMark(chat);
         return el("div", { class: "cx-chat-row", oncontextmenu: (e) => { e.preventDefault(); chatMenu(more, chat); } },
           el("button", {
-            class: `cx-chat${chat.id === C.chatId ? " active" : ""}${mark === "done" ? " done" : ""}`, type: "button", "data-chat": chat.id,
-            onclick: () => openChat(chat.id),
+            class: `cx-chat${chat.id === C.chatId ? " active" : window.CodohBeside && window.CodohBeside.has(chat.id) ? " beside" : ""}${mark === "done" ? " done" : ""}`, type: "button", "data-chat": chat.id,
+            onclick: (e) => { if (e.ctrlKey || e.metaKey) openBeside(chat); else go(chat.id); },
           }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
             : el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
           pins("chats").includes(chat.id) ? el("span", { class: "cx-pinned", title: "Pinned" }, icon("pin", "small")) : null,
@@ -2211,7 +2263,7 @@
     const draw = (busy) => {
       chats.sort((a, b) => (b.updated || 0) - (a.updated || 0));
       list.replaceChildren(...chats.map((c) => el("div", { class: "cx-archive-row" },
-        el("button", { class: "cx-archive-open", type: "button", onclick: () => { dialog.close(); openChat(c.id); } }, el("span", { class: `cx-dot ${c.agent}` }), el("b", {}, c.title || "New chat"),
+        el("button", { class: "cx-archive-open", type: "button", onclick: () => { dialog.close(); go(c.id); } }, el("span", { class: `cx-dot ${c.agent}` }), el("b", {}, c.title || "New chat"),
           el("small", {}, `${folderOf(c.folder)}${CM.idOf(c.id) ? ` · ${CM.nameOf(CM.idOf(c.id))}` : ""} · ${ago(c.updated)}`)),
         el("button", { class: "btn small", type: "button", onclick: async () => { if (await archiveChat(c, false)) { chats.splice(chats.indexOf(c), 1); if (chats.length) draw(); else dialog.close(); } } }, "Bring back"))),
       ...(chats.length ? [] : [el("p", { class: "cx-side-empty" }, busy ? "Looking…" : "Nothing is archived.")]));
@@ -2234,12 +2286,23 @@
     }));
   }
 
+  /* Side by side (beside.js): this chat next to the open one; or, with two, where it goes. */
+  function besideItems(chat) {
+    const two = UP ? UP.CodohBeside : window.CodohBeside;
+    const on = Boolean(two) && two.on(), there = on && two.has(chat.id);
+    if (there) return [{ label: "Make this the main one", line: "With its side panel and terminal", icon: "swap", run: () => two.swap() },
+      { label: "Close it here", line: "The chat goes on", icon: "x", run: () => two.close() }];
+    if (chat.id === C.chatId) return on ? [{ label: "Swap the two chats", icon: "swap", run: () => two.swap() }] : [];
+    return C.chat ? [{ label: "Open beside this one", line: "Two chats at once (Ctrl+click)", icon: "columns", run: () => openBeside(chat) }] : [];
+  }
+
   /* A chat's ⋯ menu: above the open chat, and on every chat in the list. */
   function chatMenu(anchor, chat) {
     C.nextMenu = "chat"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const open = chat.id === C.chatId;
     popover(anchor, [{ options: [
       ...(anchor.id === "cx-chat-more" ? awayInHead(anchor) : []),
+      ...besideItems(chat),
       isThemeChat(chat) ? null : pinItem("chats", chat.id, "chat"),
       { label: "Rename", icon: "pencil", run: () => rename(chat) },
       { label: "Name it with AI", icon: "sparkle", run: () => nameWithAI(chat.id) },
@@ -2306,7 +2369,8 @@
           const result = await call("codoh_remove_project", folder.path);
           dialog.close();
           if (!result || !result.ok) { toast((result && result.error) || "Couldn't remove it.", true); return; }
-          if (C.chat && projectOf(C.chat) === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+          if (window.CodohBeside && chats.some((c) => window.CodohBeside.has(c.id))) window.CodohBeside.close(false);
+          if (C.chat && projectOf(C.chat) === folder.path) { C.chat = null; C.chatId = ""; keepChat(""); }
           await refreshState();
           render();
           const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
@@ -2468,7 +2532,9 @@
       needButton("in-head"),
       title,
       el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
-      el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")));
+      el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")),
+      UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-swap", type: "button", title: "Swap the two chats", "aria-label": "Swap the two chats", onclick: () => UP.CodohBeside.swap() }, icon("swap")) : null,
+      UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-close", type: "button", title: `Close it here (${Keys.words(Keys.of("beside")[0]) || "the chat goes on"})`, "aria-label": "Close it here", onclick: () => UP.CodohBeside.close() }, icon("x")) : null);
     arrangeHead(head);
     const thread = el("div", { class: "cx-thread", id: "cx-thread" });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
@@ -2609,6 +2675,8 @@
     }
     if (C.dictateOpens) return;  // the microphone is being opened: a second click changes nothing
     C.dictateOpens = true;
+    const other = UP ? UP.Codoh : window.CodohBeside && window.CodohBeside.page();
+    if (other) await other.endDictation();  // one microphone: what was said there is written there
     const res = await call("codoh_dictate_start").finally(() => { C.dictateOpens = false; });
     if (!res || !res.ok) {
       toast((res && res.error) || "Couldn't start voice recording.", true);
@@ -3350,10 +3418,10 @@
     const folderName = (f) => String(f || "").split(/[\\/]/).filter(Boolean).pop() || f;
     const plain = (s) => String(s || "").replace(/[`*_#>]/g, "");
     const chats = (st.chats || []).map((c) => ({ kind: "chat", title: c.title || "New chat", line: [CM.idOf(c.id) && CM.nameOf(CM.idOf(c.id)), plain(c.last) || folderName(c.folder)].filter(Boolean).join(" · "), also: plain(c.last),
-      when: c.updated || 0, run: () => openChat(c.id) }));
+      when: c.updated || 0, run: () => go(c.id) }));
     const projects = (st.folders || []).map((f) => ({ kind: "project", title: f.name || folderName(f.path), line: CM.idOf(f.path) ? `${CM.nameOf(CM.idOf(f.path))}: ${CM.plain(f.path)}` : f.path, run: () => {
       const latest = (st.chats || []).filter((c) => projectOf(c) === f.path).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
-      if (latest) openChat(latest.id); else newChat(f.path);
+      if (latest) go(latest.id); else newChat(f.path);
     } }));
     const commands = [
       { kind: "command", title: "New chat", line: "In this project", run: () => newChat() },
@@ -3372,11 +3440,16 @@
 
   function openPalette() {
     closeMenu();
+    const page = window.CodohBeside && window.CodohBeside.front() ? window.CodohBeside.page() : window.Codoh;
+    need("palette.js").then(() => Palette.open({ ...page.palette(), icon: (kind) => icon(PAL_ICONS[kind] || "dots", "small") }));
+  }
+
+  /* What it finds, for the chat of this page. */
+  function paletteOptions() {
     let give = () => {};
     const look = messageSearch(() => give(look.chats.slice(0, 12).map((c) => ({ kind: "message", title: c.title || "New chat", line: c.hits[0].text, run: () => goToMessage(c.chat, c.hits[0].item, look.typed) }))));
-    need("palette.js").then(() => Palette.open({
+    return {
       placeholder: "Search chats, files, commands, settings…", kinds: PAL_KINDS, order: PAL_ORDER, entries: palEntries(),
-      icon: (kind) => icon(PAL_ICONS[kind] || "dots", "small"),
       search: (typed, show) => { give = show; look.type(typed); },
       later: (add) => {  // the open project's files and Run scripts, as they come
         if (!C.chat) return;
@@ -3388,7 +3461,7 @@
           if (r && r.ok) add([...r.found, ...r.own].map((x) => ({ kind: "run", title: `Run ${x.name}`, line: x.command, run: () => (x.running ? showRun(x.term_id) : startRun(x)) })));
         });
       },
-    }));
+    };
   }
 
   /* ---------- Run buttons (story 311) ---------- */
@@ -3407,6 +3480,7 @@
   }
 
   function openWebPreview(url) {
+    if (inMain("openWebPreview", url)) return;
     if (!C.chat) return;
     if (!C.pv) pvLoad();
     C.inspectorTab = "preview";
@@ -3456,6 +3530,7 @@
   }
 
   function showRun(termId) {
+    if (inMain("showRun", termId)) return;
     if (!C.termOpen) toggleTerminal();
     if (termId) selectTerminalTab(termId);
     syncTerminal(false);
@@ -4446,7 +4521,7 @@
     const to = job.to ? job.to_name : "this computer", was = C.chatId === job.chat;
     await refreshState();
     if (was) { await openChat(job.new, { force: true }); toast(`It's on ${to} now.`); }
-    else actionToast(`A chat moved to ${to}.`, "Open", () => openChat(job.new));
+    else if (!UP && !(window.CodohBeside && window.CodohBeside.has(job.chat))) actionToast(`A chat moved to ${to}.`, "Open", () => openChat(job.new));
   }
   CM.on(chatMoved, () => drawPlace());
 
@@ -4601,6 +4676,7 @@
   }
 
   function openInspector(tab) {
+    if (inMain("openInspector", tab)) return;
     C.inspectorTab = tab;
     C.tabAsked = true;
     C.changesOpen = true;
@@ -4905,6 +4981,7 @@
      (story 304). `_limit` is no longer used: Preview always has the whole file (story 302).
      `quiet`: the same file again (it changed on the disk), in place. `side`: in the right half. */
   async function openFilePreview(relPath, line = 1, _limit = 0, end = 0, quiet = false, _keepTop = null, side = false) {
+    if (inMain("openFilePreview", relPath, line, 0, end)) return;
     if (!C.chat) return;
     if (!C.pv) pvLoad();
     const rel = toRelPath(relPath);
@@ -6727,6 +6804,7 @@
   }
 
   function toggleTerminal() {
+    if (inMain("showRun", "")) return;
     const typing = C.termEl && C.termEl.contains(document.activeElement);
     C.termOpen = !C.termOpen;
     store("abdoh.codoh.termOpen", C.termOpen ? "1" : "0");
@@ -6865,7 +6943,7 @@
   /* ---------- talking to Python ---------- */
 
   async function refreshState() {
-    const state = await call("codoh_state");
+    const state = await askState();
     if (!state) return;
     C.state = state;
     CM.known(state);
@@ -7021,7 +7099,7 @@
     if (unseen().includes(folder)) hideProject({ path: folder }, false);
     if (shut().has(folder)) fold([folder], false);
     await refreshState();
-    openChat(result.chat.id);
+    go(result.chat.id);
   }
 
   async function openChat(id, { force = false } = {}) {
@@ -7042,7 +7120,7 @@
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
-    store("abdoh.codoh.chat", id);
+    keepChat(id);
     C.rev = 0;
     C.mark = "";
     C.asked++;  // an answer still on its way isn't for this one
@@ -7793,9 +7871,10 @@
   async function deleteChat(chat) {
     const result = await call("codoh_delete", chat.id);
     if (!result || !result.ok) { toast((result && result.error) || "Couldn't delete it.", true); return; }
+    if (window.CodohBeside && window.CodohBeside.has(chat.id)) window.CodohBeside.close();
     const open = C.chatId === chat.id;
     const draft = setTimeout(() => drafts.keep(chat.id), 10000);  // what you were typing goes when Undo does
-    if (open) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+    if (open) { C.chat = null; C.chatId = ""; keepChat(""); }
     await refreshState();
     if (open) render();
     if (!result.undo) { toast(`“${chat.title}” is deleted.`); return; }
@@ -7814,6 +7893,15 @@
 
   async function show() {
     C.visible = true;
+    if (UP) {  // the page around it has asked already
+      Object.assign(C, UP.Codoh.known());
+      CM.known(C.state);
+      await openChat(C.chatId, { force: true });
+      if (!C.chat) { UP.CodohBeside.close(); return; }
+      watchFiles();
+      CM.follow();
+      return;
+    }
     const [state, models] = await Promise.all([call("codoh_state"), call("codoh_models")]);
     C.state = state || { folders: [], chats: [], accounts: {} };
     C.models = models;
@@ -7875,6 +7963,8 @@
     { id: "palette", group: "Codoh", label: "Search everything", keys: "ctrl+k", when: () => C.visible && noDialog(), run: () => openPalette() },
     { id: "new", group: "Codoh", label: "New chat in this project", keys: "ctrl+n", when: () => C.visible && noDialog(), run: () => newChat() },
     { id: "next", group: "Codoh", label: "The next chat that needs you", keys: "ctrl+j", when: () => C.visible && noDialog(), run: () => nextWanted() },
+    { id: "beside", group: "Codoh", label: "Close the chat beside, or open it again", keys: "ctrl+\\", when: inChat,
+      run: () => { need("beside.js").then(() => window.CodohBeside.toggle()); } },
     { id: "side", group: "Codoh", label: "Show or hide the chats", keys: "ctrl+b", when: inChat, run: () => toggleSide() },
     { id: "panel", group: "Codoh", label: "Show or hide the side panel", keys: "ctrl+alt+b", when: inChat,
       run: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); } },
@@ -7895,11 +7985,50 @@
   );
   window.addEventListener("resize", () => { if (C.visible) applySizes(); });
 
+  /* Two chats side by side: a key goes to the one you use, whichever page has the cursor; what the
+     window has once (the list, Ctrl+K, Settings) is always done by the page around. */
+  const ITS_OWN = new Set(["new", "panel", "terminal", "quote", "find", "find.next", "find.back"]);
+  if (UP) {
+    document.documentElement.classList.add("pane");
+    const mine = (e) => { if (e.isTrusted !== false) UP.CodohBeside.use("beside"); };
+    window.addEventListener("focus", mine);
+    document.addEventListener("pointerdown", mine, true);
+    Keys.share((s) => (ITS_OWN.has(s.id) ? undefined : UP.CodohKeys.run(s.id)));
+  } else {
+    window.CodohKeys = Keys;
+    Keys.share((s) => {
+      const page = ITS_OWN.has(s.id) && window.CodohBeside && window.CodohBeside.front() && window.CodohBeside.page();
+      return page ? page.key(s.id) : undefined;
+    });
+  }
+
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
     chatsChanged,
     refresh: refreshState,
+    tellShown,
+    drawList,
+    /* Two chats side by side, by voice: a chat's id, "swap" or "close". */
+    beside: (what) => {
+      const two = window.CodohBeside;
+      if (what === "swap" || what === "close") { if (two) two[what](); return; }
+      const chat = ((C.state || {}).chats || []).find((c) => c.id === what);
+      if (chat) openBeside(chat);
+    },
+    known: () => ({ state: C.state, models: C.models, modelsKey: C.modelsKey, chat: C.chatId }),
+    /* For the two chats side by side (beside.js): what each page can do for the other. */
+    show: openChat,
+    key: Keys.run,
+    goToMessage,
+    palette: paletteOptions,
+    folder: () => (C.chat || {}).folder || "",
+    sizes: () => ({ side: (C.sideHidden && C.chat) || narrow() ? 0 : C.sideW, panel: C.changesOpen && C.chat && !narrow() ? C.inspW : 0 }),
+    fit: applySizes,
+    focus: () => { const input = $("#cx-input"); if (input) input.focus(); },
+    leave: () => { keepDraft(); hide(); },
+    endDictation: () => finishDictation(false),
+    parts: { openInspector, openFilePreview, openWebPreview, showRun, showInTree },
     icon,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
     layoutChanged() {
@@ -7917,7 +8046,7 @@
       for (const button of document.querySelectorAll(".cx-app-menu")) button.classList.add("has-update");
     },
     /* The open chat (a call is about it: call.js, story 318B). */
-    chatId: () => C.chatId || "",
+    chatId: () => (window.CodohBeside && window.CodohBeside.front()) || C.chatId || "",
     /* A file in Preview (the demo's ?file=path:line, scripts/check_pages.py). */
     preview: (path, line = 1, tries = 0) => {
       if (!C.chat) { if (tries < 40) setTimeout(() => window.Codoh.preview(path, line, tries + 1), 80); return; }
@@ -7928,6 +8057,7 @@
     closeList: closeMenu,
     /* Text waiting in the message box (a theme's chat starts with it): the user goes on typing. */
     draft: (text, chatId = "", tries = 0) => {
+      if (window.CodohBeside && window.CodohBeside.has(chatId)) { window.CodohBeside.page().draft(text, chatId, tries); return; }
       const ready = $("#cx-input") && C.reply && C.chat && (!chatId || (C.chat.id === chatId && C.chatId === chatId));
       if (!ready) { if (tries < 40) setTimeout(() => window.Codoh.draft(text, chatId, tries + 1), 80); return; }
       C.reply.set(text, true);
@@ -7937,13 +8067,13 @@
     /* A part of an answer in the message box, as Reply puts it (the demo, scripts). */
     replyTo,
     open: (id) => {
-      if (id) {
+      if (id && !C.visible) {  // it's still starting: with this one
         C.chatId = id;
-        store("abdoh.codoh.chat", id);
+        keepChat(id);
       }
       if (App.current === "codoh") {
         refreshState();
-        if (id) openChat(id);
+        if (id) go(id);
       } else {
         showPage("codoh");
       }

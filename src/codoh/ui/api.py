@@ -189,6 +189,7 @@ class CodohApi:
         )
         voice.talk = self._call  # a notice is said on the call, or hears what you answer to it
         manager.change_settings = self._settings_by_voice
+        manager.on_beside = lambda what: self._bus.emit("codoh_beside", what)
 
     def _autostart_cfg(self):
         return autostart_config(self._cfg.app_dir)
@@ -466,6 +467,10 @@ class CodohApi:
         if self._state.closed:
             raise SystemExit  # ends this call's thread: the window is gone
         return {**found, "items": [lean(i) for i in found["items"]]} if found["ok"] else found
+
+    def codoh_showing(self, chats: list, front: str = "") -> None:
+        """The chats on the page now (two side by side), and which of them you use."""
+        self._manager.show([str(c) for c in chats or []][:4], str(front or ""))
 
     def codoh_output(self, chat_id: str, item_id: str) -> str:
         return self._desk.output(str(chat_id), str(item_id))

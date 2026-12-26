@@ -195,6 +195,14 @@ ACTION shortcut: <which> | <its new keys, like ctrl+j>
 then: Abdoh says it), or ACTION shortcut: undo. Abdoh asks itself when the keys are taken. Which: \
 {shortcuts}; or the name of one of their commands, or "<name> mode"
 """
+STARTS = """The user's commands and modes can start by themselves ("work mode when I open VS Code"):
+ACTION start: <a command, or "<name> mode"> | app | <the app> | until closed
+(until closed: only for a mode, when they want it off again with the app), or | time | <weekdays \
+07:30> for a command (a mode's times are its schedule, in save_item), or | screen | <its name, \
+or any>, or | sound | <the headphones or speaker>; with | gone behind it: when it's disconnected. \
+Also ACTION start: <which> | off (or on, or remove), ACTION start: undo, and ACTION start: list \
+when they ask what starts by itself. Write no words with these: Abdoh says what it did.
+"""
 SELF_EDIT = """You can make, change and delete the user's own commands, modes and roles (the \
 Commands, Modes and Act as pages) when they ask. Write one line, with the item as JSON on that \
 same line:
@@ -494,6 +502,7 @@ ACTION codoh: shortcut | <what it does, like terminal, side panel or search ever
 <ctrl+j, usual or none> (Codoh's keyboard shortcuts)
 ACTION codoh: pin | this (or a chat's name, or project | <its name>), or unpin: on top of Codoh's \
 list
+ACTION codoh: beside | <a chat's name, swap or close>: two of its chats side by side
 ACTION codoh: mute | this (or a chat's name), or unmute: Codoh says nothing about that chat any more
 ACTION codoh: customize | <what else to change in how Codoh looks: rename something, add a button \
 or menu item for something Codoh already does> (their AI makes it in a chat, in \
@@ -742,6 +751,7 @@ def _self_edit(cfg: Config) -> str:
         + SETTINGS.format(settings=for_claude(cfg))
         + LAYOUT.format(places=layout_places())
         + SHORTCUTS.format(shortcuts=book(cfg).for_ai())
+        + STARTS
     )
 
 

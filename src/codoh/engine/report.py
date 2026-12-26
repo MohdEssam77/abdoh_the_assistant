@@ -108,7 +108,11 @@ def chat_block(number: int, chat, codoh, now: float, first: bool) -> str:
         items = list(chat.items)
         running, status, started = chat.running, chat.status, chat.started
     folder = Path(data.get("folder", ""))
-    shown = " It's the chat currently open in Codoh." if codoh.viewing == data.get("id") else ""
+    shown = ""
+    if codoh.viewing == data.get("id"):
+        shown = " It's the chat currently open in Codoh."
+    elif data.get("id") in codoh.shown:
+        shown = " It's open in Codoh too, beside the other one."
     lines = [
         f'Chat {number}: "{data.get("title", "")}" in the folder {folder.name} ({folder}), with '
         f"{made_by(chat.by)}, mode "

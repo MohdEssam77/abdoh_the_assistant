@@ -1231,7 +1231,7 @@ details.card.collapsible > summary + div:not(.row) { margin-top: 4px; }
 .browser-site-actions select { padding: 5px 8px; border-radius: calc(10px * var(--round)); border: 1px solid transparent; background: var(--field); color: var(--fg); font-size: 12.5px; }
 .browser-badge { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: calc(999px * var(--round)); white-space: nowrap; }
 .browser-badge.ok { background: var(--accent-soft); color: var(--accent-text); }
-.browser-badge.warn { background: rgba(245, 158, 11, 0.16); color: #f59e0b; }
+.browser-badge.warn { background: var(--warn-soft); color: var(--warn); }
 .browser-badge.err { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
 .browser-badge.muted { background: var(--panel); color: var(--muted); box-shadow: var(--shadow-sm); }
 .browser-routine-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
@@ -1556,3 +1556,17 @@ body.customizing .card-body { pointer-events: none; opacity: 0.8; }
 .conv-line:hover, .conv-line:focus-visible { background: var(--accent-soft); }
 .conv-line small { flex: none; }
 .conv-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ----- starts by itself (web/starts.js) ----- */
+.starts { display: flex; flex-direction: column; gap: 8px; }
+.starts-rows { display: flex; flex-direction: column; }
+.starts-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.starts-icon { display: inline-flex; color: var(--muted); }
+.starts-icon svg { width: 17px; height: 17px; }
+.starts-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.starts-text > span::first-letter { text-transform: uppercase; }
+.starts-until { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; font-weight: 400; cursor: pointer; }
+.starts-add, .starts-more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.starts-add .input { max-width: 100%; }
+.starts-line { color: var(--muted); }
+.set-control input[type="time"], .starts-add input[type="time"] { width: auto; flex: none; }

@@ -52,6 +52,7 @@ DONE_WORDS: dict[str, str] = {
     "pin": "pinned it in Codoh",
     "mute": "muted it in Codoh",
     "unmute": "unmuted it in Codoh",
+    "beside": "put two chats side by side in Codoh",
     "unpin": "unpinned it in Codoh",
     "to": "told that agent in Codoh",
     "cloud": "did it in Codoh's cloud task",

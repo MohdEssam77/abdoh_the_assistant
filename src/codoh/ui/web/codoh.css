@@ -190,6 +190,35 @@
 .cx-side-hide { margin-left: auto; opacity: 0.55; }
 .cx-side-hide:hover, .cx-side-hide:focus-visible { opacity: 1; }
 
+/* two chats side by side (beside.js): the second is a page of its own, on a sheet of its own */
+.shell-main.two { display: grid; grid-template-columns: minmax(0, 1fr) var(--cx-beside-w, 50%); grid-template-rows: minmax(0, 1fr); }
+.cx-beside { position: relative; min-width: 0; margin: 8px 8px 8px 0; border-radius: 20px; background: var(--bg); }
+.cx-beside-frame { display: block; width: 100%; height: 100%; border: 0; border-radius: inherit; }
+.cx-resizing .cx-beside-frame { pointer-events: none; }
+.cx-split-beside { left: -9px; }
+.cx-chat.beside { background: var(--hover); }
+.cx-two-tabs { display: none; }
+/* the one you use */
+.two:not(.one)[data-front="main"] .cx-main, .two:not(.one)[data-front="beside"] .cx-beside { box-shadow: 0 0 0 1px var(--accent); }
+/* no room for two: one of them, and tabs over it */
+.shell-main.two.one { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.two.one .cx-two-tabs { display: flex; align-items: center; gap: 4px; padding: 8px 8px 0; min-width: 0; }
+.cx-two-tab {
+  flex: 1 1 0; min-width: 0; height: 32px; padding: 0 12px; border: 0; border-radius: 11px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.cx-two-tab:hover { background: var(--hover); color: var(--text); }
+.cx-two-tab[aria-selected="true"] { background: var(--panel-2); color: var(--text); font-weight: 600; }
+.two.one .page, .two.one .cx-beside { grid-column: 1; grid-row: 2; }
+.two.one .cx-beside { margin-left: 8px; }
+.two.one .cx-split-beside { display: none; }
+.two.one[data-front="main"] .cx-beside, .two.one[data-front="beside"] .page { visibility: hidden; }
+/* the page in the frame: only its chat */
+html.pane .codoh { grid-template-columns: minmax(0, 1fr) !important; }
+html.pane .cx-main { margin: 0; border-radius: 0; }
+html.pane body { background: var(--bg); }
+html.pane :is(.cx-side-toggle, .cx-app-menu-head, .cx-need-you.in-head, #cx-chip-files, #cx-chip-term) { display: none; }
+
 /* the borders between panes: a hairline that lights up, a wider grip to catch */
 .cx-split { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 18; cursor: col-resize; touch-action: none; outline: 0; }
 .cx-split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; border-radius: 3px; transition: background 0.12s, width 0.12s, left 0.12s; }
@@ -1299,6 +1328,15 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   .cx-head .cx-chip { font-size: 0; gap: 0; padding: 0 8px; }
   .cx-head .cx-chip .cx-ico { font-size: 13px; }
   .cx-head #cx-chip-changes.warn { font-size: 12px; gap: 4px; }
+  .cx-head .cx-chip:has(> .cx-chip-name) { flex: none; }  /* only its icon is left: never cut */
+}
+/* side by side the name says which chat it is: the folder and the branch go first */
+@container cxmain (max-width: 560px) {
+  :is(.two, html.pane) .cx-title { display: block; }
+  :is(.two, html.pane) .cx-head :is(.cx-chip:not([data-part]), #cx-chip-branch) { display: none; }
+}
+@container cxmain (max-width: 430px) {
+  .shell-main.two .cx-title, .cx-head :is(.cx-chip:not([data-part]), #cx-chip-branch) { display: none; }
 }
 /* each pane in its own column, so hiding the chats list never shifts the others (wide windows
    only: a small one has a single column, and the list and the changes slide over it) */

@@ -132,6 +132,24 @@ def test_another_chat_is_opened_by_its_name_and_the_page_shows_it(world):
     assert shown == [login]
 
 
+def test_a_chat_opens_beside_the_open_one(world):
+    login, colours = world.new_chat(), world.new_chat()
+    world.codoh.rename(login, "Fix the login page")
+    world.codoh.rename(colours, "New colours")
+    beside = lambda what, **how: voice.act(world.codoh, f"beside | {what}", chat=colours, **how)  # noqa: E731
+    assert "only work in Codoh's window" in beside("login page").said  # no window: headless
+    asked = []
+    world.codoh.on_beside = asked.append
+    assert beside("the login page").done == '"Fix the login page" is beside it now.'
+    assert beside("swap").done == "Swapped."
+    assert "the chat goes on" in beside("Close").done
+    assert asked == [login, "swap", "close"]
+    assert "the one that's open" in beside("new colours").said
+    assert "couldn't find" in beside("payments").said
+    assert "only work in Codoh's window" in beside("login page", by_phone=True).said
+    assert len(asked) == 3
+
+
 def test_the_open_chat_gets_a_new_name(world):
     cid = world.new_chat()
     done = voice.act(world.codoh, "rename | Pay by card", chat=cid)

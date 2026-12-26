@@ -64,6 +64,15 @@ def _windows_idle() -> float:
 DESKTOP_SWITCHDESKTOP = 0x0100
 
 
+def computer_locked() -> bool:
+    """False too when it can't tell."""
+    try:
+        return sys.platform == "win32" and _windows_locked()
+    except Exception:
+        log.debug("Couldn't tell if the computer is locked", exc_info=True)
+        return False
+
+
 def _windows_locked() -> bool:
     """The lock screen (or the sign-in screen) shows: the input desktop can't be switched to."""
     user32 = ctypes.windll.user32

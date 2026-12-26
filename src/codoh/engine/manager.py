@@ -678,7 +678,9 @@ class Codoh:
         self._watching_commands = False  # the thread that stops commands that never end
         self.proc_tree = proc_tree  # tests swap it
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
-        self.viewing = ""  # the chat the page shows
+        self.shown: tuple[str, ...] = ()  # the chats on screen, side by side
+        self._front = ""  # the one of them you use (`viewing`)
+        self.on_beside = None  # a chat opens beside the open one, by voice: Codoh's window does it
         self.asked_aloud = ""  # the chat whose question was said out loud last ("yes" is for it)
         # Codoh's own settings changed by voice: the app shows and does them too (ui/api.py)
         self.change_settings = self._save_settings
@@ -713,6 +715,25 @@ class Codoh:
         _ACTIVE = self
 
     # ----- what's there -----
+
+    @property
+    def viewing(self) -> str:
+        """The chat the page shows, and of several the one you use: "this chat"."""
+        return self._front
+
+    @viewing.setter
+    def viewing(self, chat_id: str) -> None:
+        if chat_id not in self.shown:  # it takes the place of the one you used
+            beside = tuple(c for c in self.shown if c != self._front)
+            self.shown = (chat_id, *beside[:1]) if chat_id else beside
+        self._front = chat_id
+
+    def show(self, chats: list[str], front: str = "") -> None:
+        """The page tells which chats are on screen, and which of them you use. One on another
+        computer isn't this one's; with none, "this chat" stays the last one that was open."""
+        self.shown = here = tuple(c for c in chats if self._chat(c) is not None)
+        if here:
+            self._front = front if front in here else here[0]
 
     def _active_chat_model(self) -> tuple[str, str] | None:
         """(account, model) of the chat currently open in Codoh, or None."""
@@ -2072,12 +2093,12 @@ class Codoh:
         and the last answer's `mark` in `seen`, it waits until anything about the chat changes,
         that many seconds at most."""
         end = time.monotonic() + min(max(float(wait or 0), 0.0), NEWS_WAIT)
+        if look and chat_id not in self.shown and self._chat(chat_id) is not None:
+            self.viewing = chat_id  # just opened: the page tells the rest (show())
         while True:
             chat = self._chat(chat_id)
             if chat is None:
                 return {"ok": False, "error": "That chat is gone."}
-            if look:
-                self.viewing = chat_id  # the page asks for the chat it shows
             if chat.data.get("unread") and not chat.running and (not look or self.seen(chat_id)):
                 chat.data.pop("unread")  # read, here or on the phone
                 self._save(chat, touch=False)
@@ -6411,13 +6432,13 @@ class Codoh:
                 self.go_on(entry["id"], "off" if late else "now", by_itself=True)
 
     def seen(self, chat_id: str) -> bool:
-        """The user is actively looking at this chat: on the Codoh page, in Abdoh's open and
-        focused foreground window."""
+        """The user is actively looking at this chat: on the Codoh page (alone or beside
+        another one), in Abdoh's open and focused foreground window."""
         try:
             window = bool(self.window_open()) and bool(self.window_focused())
         except Exception:
             window = False
-        return window and self.page_open and self.viewing == chat_id
+        return window and self.page_open and chat_id in self.shown
 
     def _speaks_up(self, chat: Chat) -> bool:
         """Abdoh speaks up when this chat needs the user or is done: always when voice/phone

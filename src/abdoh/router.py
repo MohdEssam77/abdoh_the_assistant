@@ -58,6 +58,7 @@ from abdoh.claude.reply import (
     SETTING,
     SHORTCUT,
     SHOW_SCREEN,
+    START,
     UNDO_CHANGE,
     WAKE_UP,
     WATCH,
@@ -486,6 +487,11 @@ class Router:
         self.on_shortcut: Callable[[str], tuple[bool, str]] = lambda arg: (
             False,
             "I can't change my shortcuts right now.",
+        )
+        # ACTION start: (done, what to say).
+        self.on_start: Callable[[str], tuple[bool, str]] = lambda arg: (
+            False,
+            "I can't change what starts by itself right now.",
         )
         # ACTION layout: (done, what to say).
         self.on_layout: Callable[[str], tuple[bool, str]] = lambda arg: (
@@ -1058,8 +1064,9 @@ class Router:
         except ActionError as e:
             return str(e)
 
-    def run_command(self, name: str) -> str:
-        """One of your commands by its name (Ctrl+K, its keys), whatever is asked right now."""
+    def run_command(self, name: str, alone: bool = False) -> str:
+        """One of your commands by its name (Ctrl+K, its keys), whatever is asked right now.
+        `alone`: it started by itself, so nobody is there to answer a question."""
         self.registry.refresh()
         command = next((c for c in self.registry.commands if c.name == name), None)
         if command is None:
@@ -1070,10 +1077,25 @@ class Router:
         log.info("Command %r, by its name", name)
         self._requests += 1
         self._done.clear()
+        self._open_turn = []
+        if alone:
+            return self._run_alone(command)
         if self.computer is not None:
             self.computer.open_check = []  # an app already open is asked about (story 193)
-        self._open_turn = []
         return self._then_ask_open(self._run_yours(command))
+
+    def _run_alone(self, command) -> Reply:
+        """What's already open is opened as usual, and a mode takes the screens there are."""
+        modes = getattr(self.computer, "modes", None)
+        if self.computer is not None:
+            self.computer.open_check = None
+        if modes is not None:
+            modes.alone = True
+        try:
+            return self._run_yours(command)
+        finally:
+            if modes is not None:
+                modes.alone = False
 
     # ----- several things at once -----
 
@@ -1461,6 +1483,17 @@ class Router:
                     elif "|" in arg:
                         self._self_editor().arranged(lambda: self.on_shortcut("undo"))
                 return
+            if kind == START:
+                done, said = self.on_start(arg)
+                if said:
+                    problems.append(said)  # when it starts now, why it couldn't, or the list
+                if done:
+                    turn.actions.append((START, arg))
+                    if arg.strip().lower() == "undo":
+                        self._self_editor().undid_layout()
+                    else:
+                        self._self_editor().arranged(lambda: self.on_start("undo"))
+                return
             if kind == WAKE_UP:
                 done, said = self.on_wake_up(arg)
                 if said:
@@ -1699,6 +1732,7 @@ class Router:
             allowed.append(SETTING)
             allowed.append(LAYOUT)
             allowed.append(SHORTCUT)
+            allowed.append(START)
             allowed.append(CONNECTORS)  # connect, turn on or off, what each may do
         if self.acting is not None:
             allowed.append(ROLE)
@@ -2892,6 +2926,7 @@ REFUSED_WHATS = {
     SETTING: "change a setting",
     LAYOUT: "rearrange my window",
     SHORTCUT: "change my shortcuts",
+    START: "change what starts by itself",
     WAKE_UP: "set a wake-up call",
     WATCH: "watch your screen",
     **dict.fromkeys(SELF_EDIT_ACTIONS, "change my commands"),
@@ -2908,7 +2943,7 @@ FINE_AFTER_READING = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, IGNO
                       SHOW_SCREEN, SAVE_PICTURE, FIND_PHONE)  # fmt: skip
 # An action the AI may not use here, although it says it's done: Abdoh says it isn't.
 SAID_AS_DONE = (*ACTION_HELP, MAIL, CALENDAR, CONNECTOR, CONNECTORS, CHAT, CODOH, ROUTINE, BROWSER,
-                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, LAYOUT, SHORTCUT, WAKE_UP,
+                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, LAYOUT, SHORTCUT, START, WAKE_UP,
                 *SELF_EDIT_ACTIONS, SAVE_STEPS,
                 SEND_FILE, SHOW_SCREEN, SAVE_PICTURE, ROLE, CONTROL, CONTROL_MODE)  # fmt: skip
 # For an AI that keeps nothing between two messages (an API key): what it did for this request.

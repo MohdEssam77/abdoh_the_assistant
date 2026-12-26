@@ -372,6 +372,7 @@ class Daemon:
         router.on_setting = self._claude_setting
         router.on_layout = self._claude_layout
         router.on_shortcut = self._claude_shortcut
+        router.on_start = self._claude_start
         router.on_connector_form = self._connector_form  # "connect GitHub": its token form
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
@@ -475,6 +476,8 @@ class Daemon:
             self._hands.stop("quit")
         if self._ink is not None:
             self._ink.close()
+        if "starts" in self.__dict__:
+            self.starts.stop()
 
     # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md) -----
 
@@ -2088,6 +2091,10 @@ class Daemon:
         self.bus.emit("devices", None)
         self._devices_stale = True
         self.reopen_mic()
+        if "starts" in self.__dict__:  # something waits for headphones, maybe
+            from abdoh.starts import SOUND
+
+            self.starts.changed(SOUND)
 
     def _read_devices_again(self) -> None:
         """Read Windows' devices again, once nothing plays (a reload would cut a reply off)."""
@@ -2816,6 +2823,161 @@ class Daemon:
             on = getattr(self.modes, "current", None) or ""
             self.bus.request("mode", "" if on.casefold() == mode.casefold() else mode)
 
+    # ----- what starts by itself (abdoh/starts.py) -----
+
+    @functools.cached_property
+    def starts(self):
+        from abdoh.starts import SCREEN, Starts, StartStore
+        from abdoh.starts_windows import WindowsNews
+
+        def in_control() -> bool:
+            return self._control_mode_on() or self._hands.active
+
+        starts = Starts(
+            StartStore.of(self.cfg.app_dir),
+            self._can_start,
+            lambda start: self.bus.request("start", start.id),
+            windows=WindowsNews(self.cfg.app_dir, lambda app: starts.opened(app),
+                                lambda: starts.changed(SCREEN), in_control),
+            mode=lambda: getattr(self.modes, "current", None),
+            end=lambda start: self.bus.request("start_ended", start.id),
+        )  # fmt: skip
+        return starts
+
+    def use_starts(self, later: bool = False) -> None:
+        """Listen for what they wait for; without a file there's nothing to listen for.
+        `later`: on a thread of its own, Abdoh is starting."""
+        if not (self.cfg.app_dir / "starts.json").exists():
+            return
+        if later:
+            threading.Thread(target=self.use_starts, name="abdoh-starts", daemon=True).start()
+            return
+        try:
+            self.starts.use()
+        except Exception:
+            log.exception("Couldn't listen for what starts by itself")
+
+    def _start_over(self, start_id: str, ended: bool = False) -> None:
+        """Back to normal: the app a mode was on for closed (`ended`), or you didn't want it now."""
+        start = self.starts.store.get(start_id)
+        on = getattr(self.modes, "current", None) or ""
+        if start is None or on.casefold() != start.name.casefold():
+            return
+        try:
+            self.modes.deactivate()
+        except Exception:
+            log.exception("Couldn't switch the mode off")
+            return
+        why = f"{start.when['app']} closed" if ended else "as you wanted"
+        self.bus.emit("history", f"Abdoh: {start.what} is off again: {why}.")
+
+    def _can_start(self, kind: str, name: str) -> bool:
+        """It's there, and it doesn't need your words."""
+        from abdoh.starts import MODE, why_not
+
+        if kind == MODE:
+            return self.modes is not None and self.modes.find(name) is not None
+        registry = self.router.registry
+        registry.refresh()
+        command = next((c for c in registry.commands if c.name.casefold() == name.casefold()), None)
+        return command is not None and not why_not(command)
+
+    @functools.cached_property
+    def _starts_by_voice(self):
+        from abdoh.starts import StartsByVoice
+
+        return StartsByVoice(self.starts.store, self._what_can_start)
+
+    def _what_can_start(self):
+        from abdoh.starts import SCREEN, There, why_not
+
+        apps = getattr(getattr(self.router, "computer", None), "apps", None)
+        modes = self.modes.modes() if self.modes is not None else []
+        windows = self.starts.windows
+
+        def app(name: str) -> str:
+            found = apps.find(name) if apps is not None else None
+            return found.name if found is not None else name
+
+        def connected(how: str) -> dict[str, str]:
+            try:
+                return windows.screens() if how == SCREEN else windows.sounds()
+            except Exception:
+                log.exception("Couldn't look at what's connected")
+                return {}
+
+        return There(
+            commands={c.name: why_not(c) for c in self._commands()},
+            modes=[m.name for m in modes],
+            timed=[(m.name, at) for m in modes for at in m.schedule],
+            app=app, connected=connected,
+        )  # fmt: skip
+
+    def _claude_start(self, arg: str) -> tuple[bool, str]:
+        """Claude: ACTION start: when something starts by itself (abdoh/starts.py). (done, what
+        to say)."""
+        done, said = self._starts_by_voice.do(arg)
+        if done:
+            self._starts_changed()
+        return done, said
+
+    def _starts_changed(self) -> None:
+        self.use_starts(later=True)
+        self.bus.emit("commands", None)  # their pages show it
+        self.bus.emit("modes", None)
+
+    def _phone_starts(self) -> list[dict]:
+        """What starts by itself, for the phone's list."""
+        there = [s for s in self.starts.store.all() if self._can_start(s.kind, s.name)]
+        return [{"id": s.id, "name": s.what, "text": s.view()["text"], "on": s.on} for s in there]
+
+    def _switch_start(self, start_id: str, on: bool) -> bool:
+        if self.starts.store.change(start_id, on=on, skip="") is None:
+            return False
+        self._starts_changed()
+        return True
+
+    def _tell_started(self, start, note: str) -> None:
+        """The small note, with "Not today" and "Turn off" (in the window), or from the tray when
+        the window is closed. In quiet hours only the conversation shows it."""
+        from abdoh_core.quiet import in_quiet_hours
+
+        quiet = self.cfg.quiet_hours_on and in_quiet_hours(datetime.now(), self.cfg.quiet_hours)
+        self.bus.emit("started", {"id": start.id, "text": note, "quiet": quiet})
+
+    def _start_by_itself(self, start_id: str) -> None:
+        """One whose time it is: after what Abdoh does now, like everything asked of it."""
+        from abdoh.commands.actions import ActionError
+        from abdoh.starts import MODE, because
+
+        start = self.starts.store.get(start_id)
+        if start is None or not self._can_start(start.kind, start.name):
+            return  # changed or deleted while it waited
+        note = f"{start.what} started by itself: {because(start.when)}."
+        if start.kind != MODE:
+            command = next(c.name for c in self.router.registry.commands
+                           if c.name.casefold() == start.name.casefold())  # fmt: skip
+            self._tell_started(start, note)
+            self.handle_text(command, command=command, itself=note)
+            return
+        mode = self.modes.find(start.name)
+        if (getattr(self.modes, "current", None) or "").casefold() == mode.name.casefold():
+            return  # it's on
+        try:
+            reply = self.modes.activate(mode.name, adapt=True, tell=True)  # nobody to ask
+        except ActionError as e:
+            reply = str(e)
+        except Exception:
+            log.exception("Couldn't switch the mode")
+            reply = SORRY
+        usual = f"{mode.name} mode."
+        own_words = not str(reply).startswith(usual)
+        more = "" if own_words else str(reply).removeprefix(usual).strip()
+        self.bus.emit("history", f"Abdoh: {note} {more}".strip())
+        self._tell_started(start, note)
+        if own_words:
+            self.say_later(str(reply))
+
     def push_to_talk(self) -> None:
         """The hotkey: stop a reply that's being spoken, otherwise listen for one request."""
         if self.wake is not None and self.wake.up():
@@ -2953,6 +3115,7 @@ class Daemon:
         camera: str = "",
         screen: bool = False,
         command: str = "",
+        itself: str = "",
     ) -> str:
         """Route one request and speak the reply. Never raises.
 
@@ -2966,6 +3129,8 @@ class Daemon:
         afterwards). `files`: what came with it (full paths on this computer).
         `camera`: the phone camera's picture with it, or (`screen`) a screenshot of the phone.
         `command`: run this one of your commands; `text` is what the conversation shows.
+        `itself`: it started by itself (abdoh/starts.py), and this says why: it's shown, and only
+        what the command itself says is spoken.
         """
         with self._handle_lock:
             self._phone_turn = self.router.phone = bool(phone)
@@ -2976,7 +3141,7 @@ class Daemon:
             if phone:
                 self._phone_app = ""  # a new request: nothing opened for it yet
             try:
-                return self._handle_text(text, voice, aside, woken, phone, spoken, command)
+                return self._handle_text(text, voice, aside, woken, phone, spoken, command, itself)
             finally:
                 self._phone_turn = self.router.phone = False
                 self._phone_asker = ""
@@ -2991,7 +3156,7 @@ class Daemon:
 
     def _handle_text(
         self, text: str, voice: bool, aside: bool, woken, phone: bool, spoken: bool = False,
-        command: str = "",
+        command: str = "", itself: str = "",
     ) -> str:  # fmt: skip
         self._interrupted.clear()
         self._hands.reset()  # a previous turn's stop must never block a new request
@@ -3008,14 +3173,15 @@ class Daemon:
         self._turn_uncertain_wake = bool(isinstance(woken, tuple) and woken[0] < CLEAR_WAKE)
         replace_you, self._replace_you = self._replace_you, False
         self._turn_board = {}
-        self._last_exchange = time.monotonic()  # you're talking with Abdoh
-        if not phone:
+        if not itself:
+            self._last_exchange = time.monotonic()  # you're talking with Abdoh
+        if not phone and not itself:
             self._brief_first()
-        you = "You (phone)" if phone else "You"
-        log.info("%s: %s", you, text)
+        you = "Abdoh" if itself else "You (phone)" if phone else "You"
+        log.info("%s: %s", you, itself or text)
         event_kind = "history_replace" if replace_you and not phone else "history"
         if not self._quiet_turn:
-            self.bus.emit(event_kind, f"{you}: {text}")
+            self.bus.emit(event_kind, f"{you}: {itself or text}")
         self.bus.emit("status", "Thinking...")
         started = time.perf_counter()
         watcher = self._watch_reply() if voice else None
@@ -3023,7 +3189,9 @@ class Daemon:
         try:
             try:
                 maybe = {"aside": aside} if aside else {"woken": woken} if woken else {}
-                if command:
+                if itself:
+                    reply = self.router.run_command(command, alone=True)
+                elif command:
                     reply = self.router.run_command(command)
                 else:
                     reply = self._to_wake_call(text, voice, phone, woken, spoken)
@@ -3040,6 +3208,9 @@ class Daemon:
                 kept = str(reply) or said_now or ("Done." if isinstance(reply, Done) else "")
                 if isinstance(reply, Done) and not reply and said_now:
                     pass  # the command's own "say" lines were said already: no done sound
+                elif itself and (isinstance(reply, Question) or not reply):
+                    if reply:  # nobody asked for it, so nobody is there to answer
+                        self.bus.emit("history", f"Abdoh: {reply}")
                 elif isinstance(reply, Done) and self.cfg.confirm_actions != "words":
                     self._done(reply)  # "open Spotify": done, no words needed
                 elif reply:
@@ -3080,7 +3251,8 @@ class Daemon:
             done = getattr(self.voice_watch, "reply_done", None)
             if done is not None:
                 done()  # no false alarm this time: the watch eases off
-        self._keep_exchange(text, kept, typed=not (voice or spoken))
+        if not itself:
+            self._keep_exchange(text, kept, typed=not (voice or spoken))
         self.earcons.stop_ticking()
         if not voice:
             self._unduck_unless_listening()  # a typed request: its reply is over
@@ -4656,6 +4828,10 @@ class Daemon:
                 self.bus.emit("history", f"Abdoh: {e}")
         elif kind == "mode":  # the window or the tray: a mode's name, or "" for normal
             self._switch_mode(str(value or ""))
+        elif kind == "start":  # a command or a mode whose time it is: the start's id
+            self._start_by_itself(str(value or ""))
+        elif kind in ("start_over", "start_ended"):  # not now, or its app closed
+            self._start_over(str(value or ""), ended=kind == "start_ended")
         elif kind == "role":  # the window: a role's name, or "" to stop acting
             self._switch_role(str(value or ""))
         elif kind == "window_open":  # the window was shown, or hidden (or minimized)
@@ -4762,6 +4938,7 @@ class Daemon:
                                live=LiveScreen(names=self._screen_names),
                                settings=(self._settings_view, self.change_setting),
                                alarms=self.alarms, cancel_alarm=self.cancel_alarm,
+                               starts=(self._phone_starts, self._switch_start),
                                more_time=self.more_time,
                                remote_allowed=lambda: self.cfg.phone_control,
                                lamps=self._lamps, commands=self._commands,
@@ -4886,10 +5063,12 @@ class Daemon:
             threading.Thread(
                 target=self.modes.run_schedule,
                 args=(self.stop_event, self.announce),
+                kwargs={"also": lambda now: self.starts.tick(now)},
                 name="abdoh-mode-times",
                 daemon=True,
             ).start()
         self._status_idle()
+        self.use_starts(later=True)
         if self.device_watch is not None:
             self.device_watch.start(self.stop_event)
         threading.Thread(target=self._housekeeping, name="abdoh-housekeeping", daemon=True).start()

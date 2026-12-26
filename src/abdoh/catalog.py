@@ -1121,6 +1121,29 @@ FEATURES: list[dict] = [
         "tips": ["All of them are listed in Settings → Shortcuts."],
     },
     {
+        "id": "starts",
+        "section": "abdoh",
+        "title": "Commands and modes that start by themselves",
+        "icon": "bolt",
+        "line": "Work mode when VS Code opens, movie mode when the TV is connected.",
+        "what": "A command or a mode can start at a time, when an app opens, or when a screen, "
+        "headphones or a speaker are connected or gone. A mode can go off again when its app closes. "
+        "A small note says what started and why, with Not today and Turn off. In a call and while the "
+        "computer is locked, it waits.",
+        "say": [
+            "Switch to work mode when I open VS Code",
+            "Run good morning on weekdays at 7:30",
+            "What starts by itself?",
+        ],
+        "steps": [
+            "Open a command or a mode.",
+            "At Starts by itself, press Add and choose when.",
+            "Press Save.",
+        ],
+        "where": {"page": "modes", "label": "Modes"},
+        "tips": ["The phone's controls have the list, with a switch for each."],
+    },
+    {
         "id": "ctrl-k",
         "section": "abdoh",
         "title": "Find anything with Ctrl+K",
