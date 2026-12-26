@@ -860,8 +860,8 @@
       safe ? el("div", { class: "card st-mods-safe" }, el("b", {}, "Codoh opened without your changes."),
         el("span", {}, " Close and open it again (without Shift) to have them back.")) : null,
       el("div", { class: "card" },
-        el("h3", {}, "Arrange it yourself"),
-        el("p", { class: "lead" }, "Move and hide the chat header's buttons, the right panel's tabs, the message box's bar, the menus and these tabs."),
+        el("h3", {}, "Do it yourself"),
+        el("p", { class: "lead" }, "The window stays as it is, with a dashed line around everything you can change: drag it, give it your own name, or hide it. The projects, the chat's buttons, the message box, the right panel, the Codoh menu and these tabs."),
         el("button", { class: "btn", type: "button", id: "st-arrange", onclick: () => { state.dialog.close(); window.CodohLayout.open(); } }, "Customize the window")),
       el("div", { class: "card st-theme-make" },
         el("h3", {}, "Ask your AI"),
@@ -1239,6 +1239,7 @@
           {
             class: `st-tab${state.tab === id ? " active" : ""}`,
             type: "button",
+            "data-item": id,
             onclick: () => {
               state.tab = id;
               renderTabsBar();
@@ -1246,7 +1247,7 @@
               state.content.scrollTop = 0;
             },
           },
-          label
+          Arrange.label("settings", id, label)
         )
       )
     );
@@ -1380,6 +1381,8 @@
   window.CodohSettings = {
     open,
     tabs: TABS,
+    tabBar: () => state.tabBar,
+    close: () => { if (state.dialog) state.dialog.close(); },
     layoutChanged,
     modelGroups,
     switchControl,

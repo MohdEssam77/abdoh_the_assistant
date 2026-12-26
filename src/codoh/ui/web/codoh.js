@@ -1676,7 +1676,7 @@
       typedMessage().trim() ? { label: "Send later…", icon: "clock", line: "Or right-click the send button", run: () => laterMenu(anchor) } : null,
       typedMessage().trim() ? { label: "Save as a prompt", icon: "bookmark", line: "What's in the box, to use again", run: () => promptForm({ text: typedMessage() }) } : null,
       { label: "Your prompts", icon: "bookmark", line: "Texts you use often: change them, or save a new one", run: () => openPrompts() },
-      { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open("box") },
+      { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open() },
     ] }], "up");
   }
 
@@ -1893,13 +1893,14 @@
         line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
       spending: { label: "Spending", icon: "coins", line: "What your AIs' tokens are worth", run: openSpending },
       themes: { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
-      customize: { label: "Customize the window", icon: "arrange", line: "Move and hide buttons, tabs and menus", run: () => CL.open(C.chat ? "head" : "app") },
+      customize: { label: "Customize the window", icon: "arrange", line: "Move, name and hide what's in it", run: () => CL.open() },
       settings: { label: "Settings", icon: "sliders", line: "Ctrl+,", run: settings("ai") },
     };
     popover(e.currentTarget, [
       { options: [
-        App.update ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
-        ...CL.shown("app", CL.APP).map((name) => lines[name]),
+        App.update && !CL.active() ? { label: `Codoh ${App.update.version} is out`, icon: "refresh", line: "Install it: it takes a minute", run: settings("general") } : null,
+        ...Arrange.list("app", CL.APP.map(([name]) => name), undefined, { all: CL.active() }).filter((name) => lines[name]).map((name) => ({
+          ...lines[name], label: Arrange.label("app", name, lines[name].label), item: name, away: Arrange.hidden("app").has(name) })),
       ] },
       { empty: App.version ? `Codoh v${App.version}` : "Codoh" },
     ], "down");
@@ -1974,7 +1975,7 @@
   function drawList() {
     drawNeeds();
     const list = $(".cx-projects");
-    if (!list || C.arrangingList) return;
+    if (!list || C.arrangingList || list.querySelector(".ip-lifted")) return;
     const next = projects();
     if (next.dataset.key === list.dataset.key) return;
     const top = list.scrollTop, held = list.contains(document.activeElement) && document.activeElement.dataset.chat;
@@ -2126,6 +2127,27 @@
         ...(held.length > 1 ? [{ place: "chats", heading: "Pinned chats", zones: [{ id: "pinned", label: "", names: held }],
           items: held.map((id) => { const c = chats.find((x) => x.id === id); return { name: id, label: c.title }; }) }] : [])],
       done: () => { C.arrangingList = false; drawList(); } });
+  }
+
+  /* The projects while you customize the window (customize.js): dragged among the pinned ones a
+     project is pinned too; the first one you move makes it your own order. */
+  function projectsInPlace() {
+    if (C.filter) return null;
+    const all = (C.state || {}).folders || [], pinned = pins("projects");
+    const zones = () => projectZones(all), order = () => Object.values(zones()).flat();
+    const keep = (next) => window.InPlace.change(["projects"], () => Arrange.set("projects", next));
+    return { place: "projects", order, takes: "Hide it", cls: "inside", pad: 2,
+      items: all.filter((f) => !unseen().includes(f.path)).map((f) => {
+        const head = [...document.querySelectorAll(".cx-project-fold")].find((b) => b.dataset.project === f.path);
+        return { name: f.path, label: f.name, node: head && head.closest(".cx-project") };
+      }),
+      store(names, moved) {
+        const others = zones().pinned.filter((p) => p !== moved), at = names.indexOf(moved);
+        const pin = at < others.length || (pinned.includes(moved) && at === others.length);
+        const top = names.filter((p) => others.includes(p) || (pin && p === moved));
+        keep({ zones: { ...Arrange.value("projects").zones, pinned: top, rest: names.filter((p) => !top.includes(p)) } });
+      },
+      remove: (path) => keep({ hidden: [...unseen(), path] }) };
   }
 
   /* Whose project it is, when it's another computer's: [its name, can it be reached]. */
@@ -2454,6 +2476,7 @@
       if (!chip) return;
       chip.style.order = i + 1;
       chip.toggleAttribute("data-away", away.has(name));
+      if (["files", "terminal", "run"].includes(name)) Arrange.title(chip, "head", name);
     });
   }
 
@@ -2462,9 +2485,9 @@
     const away = Arrange.hidden("head");
     const git = C.git[C.chat.folder];
     const lines = {
-      files: { label: "Files", icon: "file", run: () => toggleInspector("files") },
-      terminal: { label: "Terminal", icon: "command", run: toggleTerminal },
-      run: isThemeChat(C.chat) ? null : { label: "Run", icon: "play", line: "The project's scripts", run: () => openRuns(anchor) },
+      files: { label: Arrange.label("head", "files", "Files"), icon: "file", run: () => toggleInspector("files") },
+      terminal: { label: Arrange.label("head", "terminal", "Terminal"), icon: "command", run: toggleTerminal },
+      run: isThemeChat(C.chat) ? null : { label: Arrange.label("head", "run", "Run"), icon: "play", line: "The project's scripts", run: () => openRuns(anchor) },
       branch: git ? { label: `Branch · ${git.branch}`, icon: "branch", run: () => branchChip({ currentTarget: anchor }) } : null,
       changes: git ? { label: git.changed ? `${git.changed} changed` : "No changes", icon: "diff", run: () => toggleInspector("changes") } : null,
     };
@@ -4251,7 +4274,7 @@
     const menu = el("div", { class: "cx-menu", role: "menu", "data-menu": named || null });
     C.nextMenu = "";
     const item = (o) => el("button", {
-      class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled,
+      class: `cx-menu-item${o.selected ? " on" : ""}${o.danger ? " danger" : ""}`, type: "button", role: "menuitem", disabled: o.disabled, "data-item": o.item || null, "data-away": Boolean(o.away),
       "data-feature": `item.${String(o.label || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
       onclick: () => { closeMenu(); o.run(); },
     }, o.dot ? el("span", { class: `cx-dot ${o.dot}` }) : o.icon ? icon(o.icon) : el("span", { class: "cx-ico" }),
@@ -4716,7 +4739,10 @@
     const away = Arrange.hidden("panel");
     const order = Arrange.arranged(Arrange.value("panel").order, CL.PANEL.map(([id]) => id));
     if (order.join() !== [...box.children].map((b) => b.dataset.tab).join()) box.append(...order.map((id) => box.querySelector(`[data-tab="${id}"]`)));
-    for (const b of box.children) b.toggleAttribute("data-away", away.has(b.dataset.tab) && !(C.changesOpen && b.dataset.tab === C.inspectorTab));
+    for (const b of box.children) {
+      b.toggleAttribute("data-away", away.has(b.dataset.tab) && (CL.active() || !(C.changesOpen && b.dataset.tab === C.inspectorTab)));
+      Arrange.title(b, "panel", b.dataset.tab);
+    }
   }
 
   /* The tab the panel opens on when nothing asks for one: the last one, at first your first. */
@@ -8109,6 +8135,18 @@
       arrangeBar();
       fillPills();
       drawList();
+    },
+    /* What Customize needs of the window (customize.js). */
+    arranging: {
+      chat: () => Boolean(C.chat),
+      projects: projectsInPlace,
+      pill: (name) => barNode(name),
+      panel: () => Boolean(C.changesOpen && C.chat),
+      openPanel: openInspector,
+      togglePanel: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); },
+      menu: () => (C.menu && C.menu.menu.dataset.menu === "app" ? C.menu.menu : null),
+      openMenu: () => appMenu({ currentTarget: [...document.querySelectorAll(".cx-app-menu")].find((b) => b.offsetWidth) }),
+      closeMenu,
     },
     /* A newer Codoh is out (App.update): its name and its menu say so. */
     statusChanged,
