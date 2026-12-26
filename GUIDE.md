@@ -1055,6 +1055,11 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   time, each shows when it answers. With very many chats it stops after a moment and offers
   **Search older ones**. Nothing is indexed or sent anywhere. On the phone: the same field above
   the chats.
+- **Archive**: **Archive** in a chat's menu takes it out of the list (with Undo), so the list stays
+  short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
+  a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones
+  not used for a month; it says how many first. A chat that works, waits for you or still has a
+  message to send stays. On the phone: the same in the chat's menu and at the end of the list.
 - **Search in the project's files**: **In the text** next to the Files panel's search field looks
   inside the files (not in what git ignores), at most 200 lines; a click opens the file at that
   line. On the phone, the Files tab shows them under the names. The changed files (from 8 on), the

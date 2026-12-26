@@ -670,6 +670,7 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-place > span:not(.pc-i) { flex: 1; min-width: 0; }
 .pc-place .pc-i { flex: none; width: 18px; height: 18px; color: var(--accent-text); }
 .pc-move p { margin: 0 0 10px; line-height: 1.45; }
+.pc-archived { margin-top: 14px; }
 .pc-found { margin: 0 0 12px; }
 .pc-found-title { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; }
 .pc-found-title b { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

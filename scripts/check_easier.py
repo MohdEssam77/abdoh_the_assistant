@@ -1074,7 +1074,66 @@ async def check_search_places(browser, gate: asyncio.Semaphore, at: dict[str, st
     return found
 
 
+async def check_archive(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A chat into the archive and back: by Undo, from the list, with a message; the phone."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Archive: {what}")
+
+    async with gate:
+        address = f"{at['codoh']}?demo&chat=demo-1&archive"
+        context, page = await fresh(browser, address, found, "Codoh")
+
+        async def archive(title: str) -> None:
+            row = page.locator(".cx-chat-row", has_text=title)
+            await row.click(button="right")
+            await page.get_by_role("menuitem", name="Archive").click()
+            await row.wait_for(state="detached")
+
+        await archive("Add a dark mode toggle")
+        stored = page.locator(".cx-archived")
+        if await stored.inner_text() != "Archived (1)":
+            wrong(f"the list says {await stored.inner_text()!r}")
+        await page.locator(".toast", has_text="in the archive").get_by_role("button").click()
+        await page.locator(".cx-chat-row", has_text="Add a dark mode toggle").wait_for()
+        if await stored.count():
+            wrong("it's still counted after Undo")
+
+        project = page.locator(".cx-project", has_text="weather-app").first
+        await project.hover()
+        await project.locator(".cx-project-head").get_by_role("button", name="More").click()
+        await page.get_by_role("menuitem", name="Archive older chats").click()
+        asked = page.locator(".modal")
+        if "2 chats in weather-app" not in await asked.inner_text():
+            wrong("it doesn't say how many are older")
+        await asked.get_by_role("button", name="Archive").click()
+        await stored.click()
+        await page.locator(".cx-archive-open", has_text="Set up the blog").click()
+        note = page.locator("#cx-place", has_text="This chat is archived")
+        await note.wait_for()
+        await page.locator("#cx-input").fill("Is it still needed?")
+        await page.locator("#cx-input").press("Enter")
+        await page.locator(".cx-chat-row", has_text="Set up the blog").wait_for()
+        await note.wait_for(state="hidden")
+        await stored.click()
+        await page.locator(".cx-archive-row").get_by_role("button", name="Bring back").click()
+        await page.locator(".cx-chat-row", has_text="Compress the pictures").wait_for()
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Archive").click()
+        await page.get_by_role("button", name="Archived (1)").click()
+        await page.locator(".pc-choice", has_text="Fix the contact form").click()
+        await page.locator("#pc-input").wait_for()
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_archive,
     check_search_places,
     check_search,
     check_defaults,

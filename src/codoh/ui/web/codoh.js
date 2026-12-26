@@ -1924,9 +1924,11 @@
     const zones = projectZones(all.map((g) => g.folder));
     const groups = [...zones.pinned, ...zones.rest].map((path) => by.get(path)).filter((g) => g.chats.length || !filter);
     C.unsent = drafts.chats();
+    const stored = filter ? 0 : archivedIn();
     const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id)])]);
-    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter]) }, groups.length ? groups.map(projectGroup)
-      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : "Open a folder to start your first chat."));
+    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter, stored]) }, groups.length ? groups.map(projectGroup)
+      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : "Open a folder to start your first chat."),
+    stored ? el("button", { class: "cx-archived", type: "button", onclick: openArchive }, icon("box", "small"), `Archived (${stored})`) : null);
   }
 
   /* ---------- pinned projects and chats, and your order (story 343; codoh/pins.py for the phone) ---------- */
@@ -2024,6 +2026,7 @@
         { label: "Reorder projects", icon: "arrange", run: arrangeList },
         there ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
         there ? null : { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
+        there && !knows(folder.path, "archive") ? null : { label: "Archive older chats…", icon: "box", run: () => archiveOlder(folder) },
         { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
       ] }], "down");
     };
@@ -2054,6 +2057,56 @@
       }));
   }
 
+  /* ---------- the archive (ABDOH_EPIC_27.md): chats out of the way, still found ---------- */
+
+  /* How many are archived, of one project or of all. */
+  const archivedIn = (folder = "") => Object.entries((C.state || {}).archived || {}).reduce((n, [path, m]) => n + (!folder || path === folder ? m : 0), 0);
+
+  const archiveItem = (chat) => (isThemeChat(chat) || chat.moved || (CM.idOf(chat.id) && !knows(chat.id, "archive")) ? null
+    : chat.archived ? { label: "Bring back from the archive", icon: "box", run: () => archiveChat(chat, false) }
+      : { label: "Archive", line: "Out of the list; search still finds it", icon: "box", run: () => archiveChat(chat) });
+
+  async function archiveChat(chat, on = true) {
+    const result = await call("codoh_archive", chat.id, on);
+    if (!result || !result.ok) { toast((result && result.error) || (on ? "Couldn't archive it." : "Couldn't bring it back."), true); return false; }
+    if (C.chatId === chat.id && C.chat) { C.chat = { ...C.chat, archived: on ? Date.now() / 1000 : null }; drawPlace(); }
+    await refreshState();
+    if (on) undoToast(`“${chat.title}” is in the archive.`, () => archiveChat(chat, false)); else toast(`“${chat.title}” is back in the list.`);
+    return true;
+  }
+
+  /* A project's chats nobody used for a month: says how many there are first. */
+  async function archiveOlder(folder) {
+    const found = await call("codoh_archive_older", folder.path, 30, false);
+    if (!found || !found.ok) { toast((found && found.error) || "Couldn't look.", true); return; }
+    if (!found.count) { toast(`No chat in ${folder.name} is older than a month.`); return; }
+    const them = plural(found.count, "chat");
+    if (!(await confirmBox(`${them} in ${folder.name} ${found.count === 1 ? "wasn't" : "weren't"} used for a month. Archive ${found.count === 1 ? "it" : "them"}? Search still finds ${found.count === 1 ? "it" : "them"}, and a new message brings a chat back.`, "Archive"))) return;
+    const done = await call("codoh_archive_older", folder.path, 30, true);
+    if (!done || !done.ok) { toast((done && done.error) || "Couldn't archive them.", true); return; }
+    await refreshState();
+    if (done.undo) undoToast(`${plural(done.count, "chat")} went into the archive.`, () => undelete(done.undo));
+  }
+
+  function openArchive() {
+    const chats = [], list = el("div", { class: "cx-archive" }), at = el("span", {});
+    const dialog = openModal({ title: "Archived chats", body: el("div", {}, el("p", { class: "cx-use-note" }, "A new message brings a chat back into the list."), at, list), wide: true });
+    const draw = (busy) => {
+      chats.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+      list.replaceChildren(...chats.map((c) => el("div", { class: "cx-archive-row" },
+        el("button", { class: "cx-archive-open", type: "button", onclick: () => { dialog.close(); openChat(c.id); } }, el("span", { class: `cx-dot ${c.agent}` }), el("b", {}, c.title || "New chat"),
+          el("small", {}, `${folderOf(c.folder)}${CM.idOf(c.id) ? ` · ${CM.nameOf(CM.idOf(c.id))}` : ""} · ${ago(c.updated)}`)),
+        el("button", { class: "btn small", type: "button", onclick: async () => { if (await archiveChat(c, false)) { chats.splice(chats.indexOf(c), 1); if (chats.length) draw(); else dialog.close(); } } }, "Bring back"))),
+      ...(chats.length ? [] : [el("p", { class: "cx-side-empty" }, busy ? "Looking…" : "Nothing is archived.")]));
+      Find.box("archive", { label: "Search titles and projects", rows: () => [...list.querySelectorAll(".cx-archive-row")], place: (node) => at.replaceWith(node) });
+    };
+    Find.clear("archive");
+    draw(true);
+    const places = ["", ...((C.state || {}).machines || []).filter((m) => m.online && (m.can || []).includes("archive")).map((m) => m.id)];
+    let left = places.length;
+    for (const machine of places) call("codoh_archived", machine).then((got) => { left -= 1; if (got && got.ok) chats.push(...got.chats); if (list.isConnected) draw(left > 0); });
+  }
+
   /* "Move to Studio PC", for each computer it isn't on (more is in "Where it runs"). */
   function moveItems(chat) {
     const on = CM.idOf(chat.id), all = (C.state || {}).machines || [];
@@ -2080,6 +2133,7 @@
       ...(chat.moved || (chat.offline && CM.idOf(chat.id)) ? [] : moveItems(chat)),
       CM.idOf(chat.id) ? null : { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
       CM.idOf(chat.id) ? null : { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
+      archiveItem(chat),
       { label: "Delete this chat", icon: "x", danger: true, run: () => removeChat(chat) },
     ] }], "down");
   }
@@ -2119,9 +2173,9 @@
      files stay. */
   function removeProject(folder) {
     const chats = ((C.state || {}).chats || []).filter((c) => c.folder === folder.path);
-    const running = chats.filter((c) => c.running).length;
+    const running = chats.filter((c) => c.running).length, all = chats.length + archivedIn(folder.path);
     const lines = [];
-    if (chats.length) lines.push(el("p", {}, `Its ${plural(chats.length, "chat")} ${chats.length === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
+    if (all) lines.push(el("p", {}, `Its ${plural(all, "chat")}${all > chats.length ? ` (${all - chats.length} archived)` : ""} ${all === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
     lines.push(el("p", { class: "cx-muted" }, "Your files on disk stay as they are."));
     const dialog = openModal({
       title: `Remove “${folder.name}” from Codoh${CM.idOf(folder.path) ? ` on ${CM.nameOf(CM.idOf(folder.path))}` : ""}?`, body: el("div", { class: "cx-remove-body" }, lines),
@@ -2137,7 +2191,7 @@
           render();
           const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
           if (result.undo) undoToast(said, async () => { if (await undelete(result.undo)) render(); }); else toast(said);
-        } }, chats.length ? "Remove project and chats" : "Remove project")],
+        } }, all ? "Remove project and chats" : "Remove project")],
     });
   }
 
@@ -4129,13 +4183,14 @@
     const box = $(".cx-composer");
     if (box) box.hidden = Boolean(moved);
     const button = (label, run, cls = "") => el("button", { class: `btn small ${cls}`, type: "button", onclick: run }, label);
-    const key = JSON.stringify([job && [job.id, job.state], moved, off && CM.nameOf(away())]);
+    const kept = !job && !moved && !off && Boolean(chat.archived);
+    const key = JSON.stringify([job && [job.id, job.state], moved, off && CM.nameOf(away()), kept]);
     if (bar.dataset.key === key) {  // only how far it is changed
       if (job) { bar.querySelector(".cx-place-text").textContent = CM.words(job); paintMove(bar, job); }
       return;
     }
     bar.dataset.key = key;
-    bar.hidden = !(job || moved || off);
+    bar.hidden = !(job || moved || off || kept);
     if (job) {
       bar.replaceChildren(icon("monitor"), el("span", { class: "cx-place-text", role: "status" }, CM.words(job)),
         job.state === "waiting" ? button("Don't move", () => { call("codoh_move_cancel", job.id); }) : null, el("i", { class: "cx-place-bar" }));
@@ -4153,6 +4208,8 @@
         }), there ? button("Open it", () => openChat(id), "primary") : null);
     } else if (off) {
       bar.replaceChildren(icon("monitor"), el("span", { class: "cx-place-text", role: "status" }, `${CM.nameOf(away())} can't be reached. Is it on, with Codoh open? Codoh keeps trying.`));
+    } else if (kept) {
+      bar.replaceChildren(icon("box"), el("span", { class: "cx-place-text" }, "This chat is archived. A new message brings it back into the list."), button("Bring it back", () => archiveChat(chat, false)));
     } else bar.replaceChildren();
   }
 

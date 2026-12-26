@@ -65,6 +65,7 @@ window.PhoneCodoh = (() => {
   };
   const I = {
     back: '<path d="M15 5l-7 7 7 7"/>',
+    box: '<path d="M3.5 8L12 3.5 20.5 8v8L12 20.5 3.5 16z"/><path d="M3.5 8L12 12.5 20.5 8M12 12.5v8"/>',
     pin: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -439,6 +440,7 @@ window.PhoneCodoh = (() => {
         nodes.push(el("button", { class: "pc-new-in", type: "button", onclick: () => newChatSheet(f.path) }, icon("plus"), `New chat in ${f.name}`));
       }
     }
+    if (h.archived && !words.length) nodes.push(el("button", { class: "pc-new-in pc-archived", type: "button", onclick: archiveSheet }, icon("box"), `Archived (${h.archived})`));
     list.replaceChildren(...nodes, el("div", { id: "pc-found" }));
     drawFound();
     for (const f of folders) folderGit(f.path);
@@ -559,7 +561,7 @@ window.PhoneCodoh = (() => {
       pinItem(f, { folder: f.path }),
       { label: "New chat here", icon: "plus", run: () => newChatSheet(f.path) },
       { label: "Remove project", line: "Its chats are deleted; the folder stays", icon: "trash", danger: true,
-        run: () => confirmSheet(`Remove ${f.name}?`, `Codoh forgets this project and deletes its ${plural(f.chats || 0, "chat")}. The folder and its files stay on your computer.`,
+        run: () => confirmSheet(`Remove ${f.name}?`, `Codoh forgets this project and deletes its ${plural((f.chats || 0) + (f.archived || 0), "chat")}. The folder and its files stay on your computer.`,
           "Remove", async () => { const r = await tryCall("POST", "/api/codoh/remove_project", { folder: f.path }); if (r && r.ok) { if (r.undo) backBar(`${f.name} removed`, r.undo); else toast(`${f.name} removed`); P.pulse = ""; loadHome(); } }) },
     ]);
   }
@@ -594,12 +596,47 @@ window.PhoneCodoh = (() => {
     else confirmSheet("Delete this chat?", `“${c.title}” goes, with its messages. Nothing in the project changes.`, "Delete", go);
   }
 
+  /* ---------- the archive (ABDOH_EPIC_27.md) ---------- */
+
+  async function archiveChat(c, on = true) {
+    const r = await tryCall("POST", "/api/codoh/archive", { id: c.id, on });
+    if (!r || !r.ok) return;
+    if (P.chatId === c.id && P.chat) P.chat.archived = on;
+    if (on && P.chatId === c.id) pop();
+    P.pulse = "";
+    loadHome();
+    if (on) backBar(`“${c.title}” is in the archive`, true, () => {}, () => archiveChat(c, false)); else toast("Back in the list");
+  }
+
+  const archiveItem = (c) => {
+    if (c.archived) return { label: "Bring back from the archive", icon: "box", run: () => archiveChat(c, false) };
+    const listed = ((P.home || {}).chats || []).find((x) => x.id === c.id);
+    return listed && listed.archive && !listed.moved ? { label: "Archive", line: "Out of the list; search still finds it", icon: "box", run: () => archiveChat(c) } : null;
+  };
+
+  async function archiveSheet() {
+    const list = el("div", { class: "pc-choices" }, skeleton(4)), found = [];
+    const s = sheet("Archived chats", list, { tall: true });
+    const places = ["", ...machines().filter((m) => m.online && m.archive).map((m) => m.id)];
+    let left = places.length;
+    await Promise.all(places.map(async (machine) => {
+      let got = null;
+      try { got = await call("GET", `/api/codoh/archived?${q({ machine })}`); } catch (e) { /* that one can't be reached */ }
+      left -= 1;
+      found.push(...((got && got.chats) || []));
+      found.sort((a, b) => b.updated - a.updated);
+      if (found.length) list.replaceChildren(...found.map((c) => el("button", { class: "pc-choice", type: "button", onclick: () => { s.shut(); openChat(c.id); } }, icon("box"), el("span", {}, el("b", {}, c.title || "New chat"), el("small", {}, `${short(c.folder)} · ${ago(c.updated)}`)))));
+      else if (!left) list.replaceChildren(empty("Nothing is archived."));
+    }));
+  }
+
   /* Undo after deleting a chat or removing a project (an older Codoh gives no `undo`). */
-  function backBar(said, undo, then = () => {}) {
+  function backBar(said, undo, then = () => {}, back = null) {  // `back`: how, when it isn't a deleted one
     if (!undo) return;
     const bar = el("div", { class: "pc-undo" }, el("span", {}, said), el("button", { type: "button", onclick: async () => {
       bar.remove();
       then();
+      if (back) { back(); return; }
       const r = await tryCall("POST", "/api/codoh/undelete", { undo });
       if (r && r.ok) { toast("Back again"); P.pulse = ""; loadHome(); }
     } }, icon("undo"), "Undo"));
@@ -1186,6 +1223,7 @@ window.PhoneCodoh = (() => {
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
       P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
+      archiveItem({ ...c, id: P.chatId }),
       { label: "Delete chat", icon: "trash", danger: true, run: () => deleteChat(c) },
     ].filter(Boolean));
   }
