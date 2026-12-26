@@ -334,6 +334,20 @@
       digestWho
     );
 
+    const reactCard = el("div", { class: "card", id: "set-reactions" },
+      el("h3", {}, "Reactions"),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Agents react to your messages"),
+          el("small", {}, "The agent can put an emoji on your message. When that says enough, like after a “thanks”, it's the whole reply. Answers to your questions stay in words.")
+        ),
+        switchControl(settings.agent_reactions !== false, async (on) => {
+          await call("save_settings", { agent_reactions: Boolean(on) });
+          await refreshData();
+        })
+      )
+    );
+
     const order = Array.isArray(settings.ai_order) ? [...settings.ai_order] : [];
     const moveOrder = async (idx, delta) => {
       const target = idx + delta;
@@ -425,7 +439,7 @@
       )
     );
 
-    return el("div", {}, accountsCard, cloudCard(), orchCard, digestCard);
+    return el("div", {}, accountsCard, cloudCard(), orchCard, digestCard, reactCard);
   }
 
   /* ---------- Tab 2: Voice & Dictation ---------- */

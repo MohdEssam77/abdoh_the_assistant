@@ -19,7 +19,7 @@ import re
 import threading
 from collections.abc import Callable, Iterator
 
-from codoh.engine import call_context, side, voice
+from codoh.engine import call_context, reactions, side, voice
 from codoh.engine.calls import IN_THE_ROOM, is_ignore, status_words
 
 log = logging.getLogger(__name__)
@@ -70,7 +70,7 @@ class Answer:
         self._actions: list[str] = []
 
     def _say(self, text: str) -> None:
-        words = voice.unpathed(text)
+        words = voice.unpathed(reactions.without(text)).strip()
         if is_ignore(words):
             self.ignored = True
             return

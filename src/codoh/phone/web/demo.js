@@ -366,6 +366,11 @@ export function useTheme() {
       change(body.id, { id: `u${d.rev + 1}`, kind: "user", text: body.text, attachments: body.attachments || [] });
       d.running = true;
       d.status = "Thinking";
+      if (/^(thanks?|thank you|ok|great)[\s!.]*$/i.test(body.text)) {  // a reaction is the whole reply
+        const asked = d.items[d.items.length - 1];
+        setTimeout(() => { d.running = false; change(body.id, { ...asked, react: "👍", react_by: CLAUDE }); }, 600);
+        return { ok: true };
+      }
       if (/screenshot/i.test(body.text)) {  // an answer with a picture, a word at a time
         const words = "Here's the page as it is now:\n\n![The home page in the dark](shots/home-dark.png)\n\nThe toggle is at the top right, and your choice is kept.".split(" ");
         const ai = { id: `a${d.rev + 1}`, kind: "assistant", by: CLAUDE, text: "" };

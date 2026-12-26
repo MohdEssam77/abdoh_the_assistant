@@ -1716,6 +1716,32 @@ async def check_spread(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return found
 
 
+async def check_agent_reacts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The agent's reaction on a message, as its whole reply: in the window and on the phone."""
+    found: list[str] = []
+    pages = [("Codoh", f"{at['codoh']}?demo&chat=demo-1", "#cx-input", ".cx-agent-react",
+              ".cx-msg.ai:not([hidden])", ".cx-done"),
+             ("Codoh's phone app", f"{at['codoh_phone']}?demo&chat=c2", "#pc-input",
+              ".pc-agent-react", ".pc-msg.ai", ".pc-done")]  # fmt: skip
+    for app, url, box, react, answers, done in pages:
+        async with gate:
+            context, page = await fresh(browser, url, found, app)
+            before = [await page.locator(s).count() for s in (answers, done)]
+            await page.locator(box).fill("Thanks!")
+            await page.locator(box).press("Enter")
+            if app != "Codoh":
+                await page.locator("#pc-send").click()
+            try:
+                await page.locator(react).last.wait_for(timeout=5000)
+            except Exception:
+                found.append(f"{app}: no reaction on the message")
+            after = [await page.locator(s).count() for s in (answers, done)]
+            if after != before:
+                found.append(f"{app}: more than the reaction came: {before} -> {after}")
+            await context.close()
+    return found
+
+
 async def check_starts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """What starts by itself: added in both editors, on the card, stopped from the note."""
     found: list[str] = []
@@ -1777,6 +1803,7 @@ CHECKS = [
     check_one_chat,
     check_names,
     check_beside,
+    check_agent_reacts,
     check_archive,
     check_search_places,
     check_search,

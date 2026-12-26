@@ -1616,7 +1616,7 @@ window.PhoneCodoh = (() => {
       case "wait": return limitCard(item);
       case "cloud": return cloudCard(item);
       case "copy": return copyCard(item);
-      case "done": return el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
+      case "done": return item.reacted ? el("div", { hidden: true }) : el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
       case "steps": return stepsCard(item.run || {});
       case "step": return stepNode(item);
       case "plan": return el("div", { class: "pc-card plan" }, el("b", {}, item.agreed ? "The plan they agreed on" : "The plan, and what's still open"), markdown(item.text || ""));
@@ -1634,9 +1634,10 @@ window.PhoneCodoh = (() => {
   }
 
   function userNode(item, sides = []) {
-    const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}`, "data-id": item.id },
+    const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}${item.react ? " reacted" : ""}`, "data-id": item.id },
       el("div", { class: "pc-bubble" }, ...saidNodes(item.text),
-        (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
+        (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null,
+        item.react ? el("span", { class: "pc-agent-react", role: "img", "aria-label": `The agent reacted with ${item.react}` }, item.react) : null),
       ...sides.map((side) => sideNode(side, true)));
     const caption = CAPTIONS[item.state];
     if (caption) {

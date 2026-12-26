@@ -1594,6 +1594,13 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   padding: 1px 4px; animation: cx-react-in 0.25s ease-out;
 }
 .cx-react-emoji { font-size: 14px; line-height: 1; }
+/* the agent's own reaction, on the message's corner */
+.cx-msg.user.reacted .cx-bubble { position: relative; margin-bottom: 12px; }
+.cx-agent-react {
+  position: absolute; left: 10px; bottom: -14px; padding: 3px 7px; border-radius: 999px; background: var(--panel);
+  border: 1px solid var(--border); font-size: 14px; line-height: 1.2; animation: cx-react-pop 0.28s ease-out;
+}
+@keyframes cx-react-pop { from { opacity: 0; transform: scale(0.4); } 70% { transform: scale(1.15); } to { opacity: 1; transform: none; } }
 .cx-react.deciding .cx-react-emoji { animation: cx-pulse 1.1s ease-in-out infinite; }
 .cx-react.not_sent { color: var(--danger); }
 .cx-react.done { color: var(--accent-text); }

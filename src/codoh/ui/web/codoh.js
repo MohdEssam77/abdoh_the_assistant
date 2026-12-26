@@ -899,14 +899,15 @@
       case "user":
         if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
         if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
-        return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}` },
+        return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}` },
           el("div", { class: "cx-bubble" },
             ...saidNodes(item.text, item.mentions),
             (item.attachments || []).length
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("button", { class: "cx-msg-att", type: "button",
                 title: `${a.rel || a.name}: click to open it`, onclick: () => viewAttachment(a) },
                 icon(a.kind === "image" ? "image" : "file", "small"), a.name)))
-              : null),
+              : null,
+            item.react ? agentReact(item) : null),
           ...sideCards(item.id),
           item.state ? reactionNode(item) : null,
           ["queued", "pending", "deciding", "on_card"].includes(item.state) ? null
@@ -954,6 +955,7 @@
       case "cloud":
         return cloudNode(item);
       case "done":
+        if (item.reacted) return el("div", { class: "cx-msg-hidden", hidden: true });  // the reaction was the whole reply
         return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${elapsed(item.seconds)}`,
           el("button", { class: "cx-done-fork", type: "button", title: "A new chat with the conversation up to here; this one stays as it is",
             onclick: () => forkChat(item.id) }, icon("branch", "small"), "Fork from here"));
@@ -988,6 +990,12 @@
     answered: "Answered on the side", noted: "Noted", not_sent: "Not sent", sent: "",
   };
   const MOVABLE = ["deciding", "pending", "on_card", "noted", "not_sent", "answered"];
+
+  /* The agent's own reaction (reactions.py), on the corner of your message. */
+  function agentReact(item) {
+    const by = item.react_by || {}, name = by.model ? modelName(by) : agentName(by.agent || C.chat.agent);
+    return el("span", { class: "cx-agent-react", role: "img", title: `${name} reacted`, "aria-label": `${name} reacted with ${item.react}` }, item.react);
+  }
 
   function reactionNode(item) {
     const caption = CAPTIONS[item.state];

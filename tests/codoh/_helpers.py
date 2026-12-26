@@ -145,7 +145,8 @@ class World:
             {"id": "gpt-6.2-mini", "name": "GPT-6.2 Mini", "line": ""},
         ]
         self.engines: list[FakeEngine] = []
-        self.cfg = CodohConfig(app_dir=tmp_path / "codoh_app")
+        # reactions put a note behind a session's first message: test_reactions.py has them on
+        self.cfg = CodohConfig(app_dir=tmp_path / "codoh_app", agent_reactions=False)
         self.codoh = self.make_manager()
 
     def make_manager(self) -> CodohManager:

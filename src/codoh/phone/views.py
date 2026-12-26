@@ -30,7 +30,18 @@ NO_TERMINAL = (
 )
 
 KEEP = {
-    "user": ("text", "route", "route_by", "state", "reaction", "why", "mentions", "attachments"),
+    "user": (
+        "text",
+        "route",
+        "route_by",
+        "state",
+        "reaction",
+        "why",
+        "mentions",
+        "attachments",
+        "react",
+        "react_by",
+    ),
     "side": ("parent", "text", "state", "tier", "sent"),
     "assistant": ("text", "by"),
     "tool": ("kind_of", "title", "detail", "diff", "output", "output_size", "ok", "status"),
@@ -49,7 +60,7 @@ KEEP = {
     ),
     "note": ("text", "queue_paused"),
     "error": ("text",),
-    "done": ("seconds", "steps"),
+    "done": ("seconds", "steps", "reacted"),
     "cloud": ("agent", "state", "url", "web", "branch", "commits", "stat", "needs", "quiet"),
     "copy": ("state", "files", "added", "removed", "view", "meets", "over"),
     "wait": ("text", "then", "on", "state", "clock"),

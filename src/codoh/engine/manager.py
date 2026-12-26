@@ -45,6 +45,7 @@ from codoh.engine import (
     cloud,
     copies,
     git,
+    reactions,
     replies,
     triage,
     where,
@@ -280,6 +281,8 @@ def summary(
         kind = item.get("kind")
         if kind == "user" and item.get("state") not in NOT_ASKED:
             lines.append(f"User: {item.get('text', '')}")
+            if item.get("react"):
+                lines.append(f"[{who(item.get('react_by'), plan=False)} reacted: {item['react']}]")
         elif kind == "assistant" and item.get("text"):
             text = item["text"].strip()
             said = f"{text[:1500]}{'…' if len(text) > 1500 else ''}"
@@ -378,6 +381,7 @@ class Chat:
         self.status = ""
         self.started = 0.0
         self.writing: str | None = None  # the answer being written (its item's id)
+        self.opening = ""  # how the next part starts, held back while it may be a reaction
         self.tools: dict[str, str] = {}  # the agent's tool id -> the card's item id
         self.lock = threading.RLock()
         self.voice = False  # the latest message came from Abdoh: it says what happens next
@@ -3857,6 +3861,8 @@ class Codoh:
         prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
         if join and place == where.LOCAL:
             prompt += self.copies.note(chat)  # that it works in a copy, once
+        react = self._teach_reactions(chat, text, place)
+        prompt += react
         others, about = self.digests.tell(chat)
         if others:
             prompt += others
@@ -3885,7 +3891,7 @@ class Codoh:
                 if cut.get("fork") and hasattr(agent, "fork"):
                     agent.fork = True
             chat.running, chat.status, chat.started = True, "Thinking", self._now()
-            chat.writing = None
+            chat.writing, chat.opening = None, ""
             chat.bump()
             if images:
                 agent.send(full, images=images)
@@ -3898,6 +3904,8 @@ class Codoh:
                 chat.data["handoff"] = handoff
             if others:
                 chat.data.pop("chats_told", None)
+            if react:
+                chat.data["sessions"].get(chat.key, {}).pop("reacts", None)
             if chat.section and chat.run is not None:
                 self._step_failed(chat, chat.run, str(e))
                 return {"ok": False, "error": str(e)}
@@ -3906,6 +3914,66 @@ class Codoh:
             self._save(chat)
             return {"ok": False, "error": str(e)}
         return {"ok": True, "rev": chat.rev}
+
+    # ----- the agent's own reactions (codoh/engine/reactions.py) -----
+
+    def _teach_reactions(self, chat: Chat, text: str, place: str) -> str:
+        """What's put behind a message so the agent knows it can react: once per session, and
+        again when that was cut, cleared or summed up."""
+        if place != where.LOCAL or chat.section or text.startswith("/"):
+            return ""
+        session = chat.data["sessions"].setdefault(chat.key, {})
+        on = bool(getattr(self.cfg, "agent_reactions", False))
+        if bool(session.get("reacts")) == on:
+            return ""
+        session["reacts"] = on
+        return reactions.INSTRUCTION if on else reactions.NO_MORE
+
+    @staticmethod
+    def _asked_last(chat: Chat) -> int:
+        """Where the message the agent is answering is in the chat (-1: there's none)."""
+        return next((n for n in range(len(chat.items) - 1, -1, -1)
+                     if chat.items[n].get("kind") == "user"
+                     and chat.items[n].get("state") not in NOT_ASKED), -1)  # fmt: skip
+
+    def _react(self, chat: Chat, emoji: str) -> None:
+        at = self._asked_last(chat)
+        if emoji and at >= 0 and not chat.section:
+            chat.items[at].update(react=emoji, react_by=chat.by)
+            chat.bump(chat.items[at])
+
+    def _words(self, chat: Chat, delta: str, over: bool = False) -> str:
+        """What to show of a new part's first words: its reaction goes on the message, and what
+        may still become one waits ("") until the part is `over`."""
+        held = chat.opening + delta
+        emoji, rest = reactions.opening(held)
+        self._react(chat, emoji)
+        if rest is None:  # it may still be a reaction: at the end it wasn't one
+            chat.opening = "" if over else held
+            return held if over and held.strip() else ""
+        chat.opening = ""
+        return rest
+
+    def _part_over(self, chat: Chat) -> None:
+        """A tool, a question or the end comes: what was held back is shown, and a mark the
+        agent put last is taken off."""
+        if chat.opening and (words := self._words(chat, "", over=True)):
+            chat.writing = chat.add("assistant", text=words)["id"]
+        item = chat.by_id.get(chat.writing or "")
+        if item is not None:
+            emoji, text = reactions.swept(item.get("text") or "")
+            if text != item.get("text"):
+                item["text"] = text
+                chat.bump(item)
+                self._react(chat, emoji)
+
+    def _only_reacted(self, chat: Chat) -> str:
+        """The reaction that was the agent's whole reply ("": it wrote or did something)."""
+        at = self._asked_last(chat)
+        if at < 0 or any(i.get("kind") not in ("user", "note", "done", "side")
+                         for i in chat.items[at + 1 :]):  # fmt: skip
+            return ""
+        return str(chat.items[at].get("react") or "")
 
     def to_agent(
         self, chat_id: str, name: str, text: str, by_voice: bool = False, by_phone: bool = False
@@ -5951,6 +6019,8 @@ class Codoh:
         refused = None  # ... or a step's plan, asked to stop there: (request id, note)
         said = ""  # what Abdoh says about a chat the voice started
         with chat.lock:
+            if kind in ("tool", "approval", "done"):
+                self._part_over(chat)
             if kind == "ready":  # Claude Code's models and plan (only it says this)
                 if event.get("models"):
                     self.claude_models = event["models"]
@@ -5979,6 +6049,7 @@ class Codoh:
                     was, now = context_tokens(int(before)), context_tokens(int(after))
                     text = f"Compacted: {was} → {now}"
                 chat.add("note", text=text, compacted=True)
+                chat.data["sessions"].get(chat.key, {}).pop("reacts", None)  # told again
                 proc_asked = chat.proc
                 if proc_asked is not None and hasattr(proc_asked, "ask_context"):
                     threading.Thread(target=proc_asked.ask_context, daemon=True).start()
@@ -6001,11 +6072,14 @@ class Codoh:
                 chat.bump()
                 return
             if kind == "text":
-                item = chat.by_id.get(chat.writing or "")
+                item, words = chat.by_id.get(chat.writing or ""), event.get("delta", "")
                 if item is None:
+                    words = self._words(chat, words)
+                    if not words:
+                        return
                     item = chat.add("assistant", text="")  # with `by`: who writes it
                     chat.writing = item["id"]
-                item["text"] += event.get("delta", "")
+                item["text"] += words
                 chat.status = "Writing"
                 chat.bump(item)
                 return
@@ -6204,7 +6278,9 @@ class Codoh:
             chat.add("error", text=event["error"])
         else:
             self._text_questions(chat)
-            chat.add("done", seconds=event.get("seconds") or round(self._now() - chat.started, 1))
+            only = {"reacted": True} if self._only_reacted(chat) else {}  # the page shows no line
+            seconds = event.get("seconds") or round(self._now() - chat.started, 1)
+            chat.add("done", seconds=seconds, **only)
             self._worked(chat.data["account"], chat.started)  # its plan works again
             chat.data.pop("reset_tries", None)
         chat.bump()
@@ -6491,6 +6567,8 @@ class Codoh:
                       and i.get("state") == "waiting"), None)  # fmt: skip
         if asked is not None:  # it ended with a question (story 250)
             return notice("question", "", asked)
+        if emoji := self._only_reacted(chat):
+            return reactions.said(emoji)
         last = next((i for i in reversed(chat.items) if i.get("kind") == "assistant"), None)
         return notice("done", chat.data.get("title", ""), text=(last or {}).get("text", ""))
 

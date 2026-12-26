@@ -1246,6 +1246,12 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   **Skip**). The option it recommends is marked **Recommended**. Every agent can ask this way:
   Claude Code and Codex with their own question tool, OpenCode and Antigravity are taught a
   small question block that Codoh shows as the same card.
+- **The agent reacts to your messages** with an emoji on the message's corner. When that says
+  enough (you said thanks, or told it something just so it knows) it's the whole reply; on a
+  go-ahead, or something you added while it works, it reacts and gets on with it. Questions and
+  anything it must tell you are always answered in words. Every agent on this computer can: a
+  short note behind a session's first message tells it how. In a cloud task and in steps there
+  are none. Settings → AI & Orchestrator → Reactions turns it off.
 - **Talk to it while it works**: write while a reply runs and Codoh decides where it goes, with
   a reaction under your message: 👀 **Add to task** (the agent gets it now, mid-task: Codex
   through its steer call, Claude Code at the next safe point, then it carries on), 💬 **Ask on

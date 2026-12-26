@@ -225,6 +225,8 @@
 .pc-msg-atts .pc-i { width: 13px; height: 13px; }
 .pc-react { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); animation: pc-in 0.3s ease-out; }
 .pc-react-e { font-size: 15px; }
+.pc-msg.user.reacted .pc-bubble { position: relative; margin-bottom: 13px; }
+.pc-agent-react { position: absolute; left: 10px; bottom: -15px; padding: 3px 7px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); font-size: 15px; line-height: 1.2; animation: pc-in 0.3s ease-out; }
 .pc-react.deciding .pc-react-e { animation: pc-pulse 1s ease-in-out infinite; }
 .pc-react.not_sent { color: var(--danger); }
 .pc-react.done { color: var(--accent-text); }

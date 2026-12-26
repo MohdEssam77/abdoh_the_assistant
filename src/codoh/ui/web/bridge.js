@@ -45,6 +45,7 @@
     orchestrator_model: "",
     auto_computers: params.has("spread"),  // ?spread: your message names Studio PC, or the chat says it's a big job
     chat_summaries: false,
+    agent_reactions: true,
     summary_account: "",
     summary_model: "",
     steps_at_once: false,
@@ -493,6 +494,15 @@ function demoRoute(chat, text, route) {
   }
   // A reply that streams in, with an approval for a change.
   function demoReply(chat, text) {
+    if (demoRules(text) === "noted") {  // the agent's reaction is its whole reply
+      const asked = chat.items.findLast((i) => i.kind === "user");
+      chat.running = true; chat.status = "Thinking"; chat.started = Date.now() / 1000;
+      setTimeout(() => {
+        asked.react = /thank|great|perfect|nice/i.test(text) ? "❤️" : "👍"; asked.react_by = byOf(chat); touch(chat, asked);
+        chat.items.push(item("done", { seconds: 2, reacted: true })); chat.running = false; chat.status = "";
+      }, 900);
+      return;
+    }
     chat.running = true; chat.status = "Thinking"; chat.started = Date.now() / 1000;
     const ai = item("assistant", { by: byOf(chat), text: "" });
     const shot = /screenshot/i.test(text);  // an answer with a picture in it
