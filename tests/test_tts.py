@@ -509,6 +509,36 @@ def test_english_stays_english():
         assert text_language(text, "en") == "en"
 
 
+NEWS = (
+    "New in tech news: Contoso: an update fixes a flaw, so update your devices, Fabrikam: a new "
+    "model is out; Fabrikam was also fined for breaching a rule, Northwind: a court banned sales "
+    "of its glasses; Northwind also has a settlement, and Ursula von der Leyen will speak about "
+    "it with the press."
+)
+
+
+def test_long_english_news_is_never_read_in_german():
+    from abdoh.speech.tts import text_language
+
+    # "also" and "will" are English too, and names ("von der Leyen") don't make a text German
+    for hint in ("", "en", "de", "fr"):
+        assert text_language(NEWS, hint) == "en"
+    assert text_language("I will also check that.", "en") == "en"
+
+
+def test_german_news_with_english_names_stays_german():
+    from abdoh.speech.tts import text_language
+
+    text = (
+        "Neu in den Nachrichten: Contoso bringt ein Update für The Office heraus, und Fabrikam "
+        "will das neue Modell auch in Europa verkaufen."
+    )
+    for hint in ("", "en", "de"):
+        assert text_language(text, hint) == "de"
+    assert text_language("Ich will das also nicht.", "en") == "de"
+    assert text_language("J'ai mis The Lord of the Rings.", "fr") == "fr"  # just a title
+
+
 def test_the_language_you_spoke_wins_when_it_isnt_english():
     from abdoh.speech.tts import text_language
 

@@ -60,21 +60,42 @@ MAX_GAIN = 100.0
 # Everyday German words that aren't English words too, to hear a German sentence in Latin letters.
 GERMAN_WORDS = frozenset(
     "ich du er sie es wir ihr und oder aber auch nicht kein keine ein eine einen einem der das dem "
-    "ist sind bin bist habe hast haben hatte wird werden kann kannst muss soll will gibt geht "
+    "ist sind bin bist habe hast haben hatte wird werden kann kannst muss soll gibt geht "
     "mit von zu auf aus bei nach für über um im zum zur vom beim ans mir dir mich dich uns euch "
     "sich mein dein sein wie wo wer wann warum weil wenn dass noch schon nur sehr ja nein "
     "danke bitte hallo guten morgen heute gestern jetzt hier dort gut gern genau vielleicht "
-    "doch mal denn dann also wirklich ganz mehr immer nichts alles etwas".split()
+    "doch mal denn dann wirklich ganz mehr immer nichts alles etwas".split()
 )
-_GERMAN_WORD_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+# Everyday English words that aren't words in German (or the other languages in Latin letters).
+ENGLISH_WORDS = frozenset(
+    "the and for with from are it its be been have not but you your they their our this that "
+    "these those could would should about if what when who which how".split()
+)
+_LETTERS_RE = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)?")
+
+
+def _count_words(text: str) -> tuple[int, int, int]:
+    """How many German words, English words and words of any kind are in `text`."""
+    words = [w.lower() for w in _LETTERS_RE.findall(text)]
+    german, english = (
+        sum(w in known or w.split("'")[0] in known for w in words)
+        for known in (GERMAN_WORDS, ENGLISH_WORDS)
+    )
+    return german, english, len(words)
 
 
 def looks_german(text: str) -> bool:
-    """Is this Latin-letter sentence German? Two German function words, or one in a very short
-    sentence ("Ja.", "Guten Morgen!")."""
-    words = [w.lower() for w in _GERMAN_WORD_RE.findall(text)]
-    found = sum(w in GERMAN_WORDS or w.split("'")[0] in GERMAN_WORDS for w in words)
-    return found >= 2 or (found == 1 and len(words) <= 3)
+    """Is this Latin-letter sentence German? Two German function words (and more of them than
+    English ones), or one in a very short sentence ("Ja.", "Guten Morgen!")."""
+    german, english, words = _count_words(text)
+    return german > english and (german >= 2 or words <= 3)
+
+
+def looks_english(text: str) -> bool:
+    """Is this Latin-letter text surely English? A few English function words, spread over all of
+    it: an English title in a French sentence isn't enough."""
+    german, english, words = _count_words(text)
+    return english >= 3 and english > german and english * 12 >= words
 
 
 def resolve_model_path(cfg, rel_path: str) -> Path:
