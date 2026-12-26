@@ -1162,6 +1162,38 @@ async def check_later(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return found
 
 
+async def check_save(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A chat saved as a document from its menu, or copied; into the phone's share menu."""
+    found: list[str] = []
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        await context.grant_permissions(["clipboard-read", "clipboard-write"])
+        row = page.locator(".cx-chat-row", has_text="Add a dark mode toggle")
+        for button, said in (("Copy all", "Copied as Markdown"), ("Save…", "dark mode toggle.md")):
+            await row.click(button="right")
+            await page.get_by_role("menuitem", name="Save as a document").click()
+            await page.locator(".modal").get_by_text("Markdown", exact=True).click()
+            await page.locator(".modal").get_by_role("button", name=button).click()
+            await page.locator(".toast", has_text=said).wait_for()
+            await page.locator(".modal").wait_for(state="detached")
+        await page.locator(".toast").get_by_role("button", name="Show in folder").click()
+        await context.close()
+
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, address, found, "Phone", (390, 844))
+        await page.evaluate("""() => {
+            navigator.canShare = () => true;
+            navigator.share = async (it) => { window.shared = it.files[0].name; };
+        }""")
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Save or share").click()
+        await page.locator(".pc-choice", has_text="Web page").first.click()
+        await page.wait_for_function("window.shared === 'Fix the contact form.html'")
+        await context.close()
+    return found
+
+
 async def check_mute(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Quiet times in the settings, and a chat that's muted and speaks up again; the phone."""
     found: list[str] = []
@@ -1287,6 +1319,7 @@ async def check_needs_you(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
 
 
 CHECKS = [
+    check_save,
     check_mute,
     check_later,
     check_needs_you,

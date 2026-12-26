@@ -1069,6 +1069,10 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   you, and afterwards you hear one sentence: "While it was quiet, 3 chats finished and 1 needs you."
   **Mute** in a chat's menu (also on the phone) does it for one chat, until you unmute it. By voice:
   "mute this chat", "Codoh quiet from 10 to 7".
+- **Save as a document** (a chat's menu): one web page with its pictures inside, that opens anywhere
+  and prints well, or Markdown; with the steps too if you want them. **Copy all** copies the Markdown.
+  On the phone, **Save or share** puts it into the phone's own share menu. Look through it before you
+  share it: it has everything that was said.
 - **Archive**: **Archive** in a chat's menu takes it out of the list (with Undo), so the list stays
   short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
   a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones

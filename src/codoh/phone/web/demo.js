@@ -173,7 +173,7 @@ export function useTheme() {
     if (p === "/api/codoh") {
       return {
         ok: true,
-        chats: CHATS.filter((c) => !c.archived).map((c) => ({ ...c, archive: true, mute: true })),
+        chats: CHATS.filter((c) => !c.archived).map((c) => ({ ...c, archive: true, mute: true, export: true })),
         archived: CHATS.filter((c) => c.archived).length,
         live: CHATS.filter((c) => c.running).map(slim),
         pulse: String(pulse),
@@ -280,6 +280,7 @@ export function useTheme() {
       const rel = arg("rel");
       return { ok: true, entries: (TREE[rel] || []).map(([name, size, state]) => ({ name, path: rel ? `${rel}/${name}` : name, kind: size === "dir" ? "dir" : "file", size: size === "dir" ? 0 : size, state: state || "" })) };
     }
+    if (p === "/api/codoh/raw" && arg("export")) return new Blob(["# The chat"], { type: arg("export") === "html" ? "text/html" : "text/markdown" });
     if (p === "/api/codoh/raw" && /\.(png|svg)$/.test(arg("path"))) return new Blob([PICTURE], { type: "image/svg+xml" });
     if (p === "/api/codoh/raw") return new Blob([/useTheme/.test(arg("path")) ? HOOK : DIFFS[arg("path")] || "// demo file"], { type: "text/plain" });
     if (p === "/api/codoh/file") {

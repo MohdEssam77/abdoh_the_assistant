@@ -1239,6 +1239,7 @@ window.PhoneCodoh = (() => {
       { label: "Rename", icon: "file", run: () => renameChat(c) },
       { label: "Name it with AI", icon: "sparkle", run: async () => { const r = await tryCall("POST", "/api/codoh/name", { id: P.chatId }); if (r && r.ok) toast("Naming it…"); } },
       P.running ? { label: "Stop", icon: "stop", danger: true, run: stop } : null,
+      ((((P.home || {}).chats || []).find((x) => x.id === P.chatId) || {}).export) ? { label: "Save or share", line: "As a document", icon: "save", run: saveChat } : null,
       muteItem({ id: P.chatId }),
       archiveItem({ ...c, id: P.chatId }),
       { label: "Delete chat", icon: "trash", danger: true, run: () => deleteChat(c) },
@@ -2710,16 +2711,30 @@ window.PhoneCodoh = (() => {
   }
 
   /* The whole file, as it is on the computer, into the phone's share menu (Save to Files, Photos). */
-  async function saveFile(path) {
+  const saveFile = (path) => shareFile(short(path), () => wholeFile(path, "", 300000));
+
+  /* A chat as a document, into the same menu. */
+  function saveChat() {
+    const title = (P.chat || {}).title || "Chat", chat = P.chatId;
+    const get = (kind, steps = "") => shareFile(`${title.replace(/[\\/:*?"<>|\s]+/g, " ").trim().slice(0, 80)}.${kind}`,
+      () => call("GET", `/api/codoh/raw?${q({ export: kind, steps, chat })}`, undefined, { raw: true, timeout: 300000 }));
+    choose("Save or share this chat", [
+      { label: "Web page", line: "With its pictures; opens anywhere, prints well", icon: "file", run: () => get("html") },
+      { label: "Web page with the steps", line: "Also the commands, changes and what came back", icon: "term", run: () => get("html", "1") },
+      { label: "Markdown", line: "Plain text for notes and other AIs", icon: "file", run: () => get("md") },
+    ]).box.append(el("p", { class: "pc-muted" }, "Look through it before you share it: it has everything that was said."));
+  }
+
+  async function shareFile(name, get) {
     const slow = setTimeout(() => toast("Getting it from your computer…"), 800);
     let file;
     try {
-      const blob = await wholeFile(path, "", 300000);
-      file = new File([blob], short(path), { type: blob.type });
+      const blob = await get();
+      file = new File([blob], name, { type: blob.type });
     } catch (e) { return toast(e.shown ? e.message : "Couldn't save it."); } finally { clearTimeout(slow); }
     if (!navigator.canShare || !navigator.canShare({ files: [file] })) {
       const link = URL.createObjectURL(file);
-      const a = el("a", { href: link, download: short(path) });
+      const a = el("a", { href: link, download: name });
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(link), 60000);
       return;
@@ -2727,7 +2742,7 @@ window.PhoneCodoh = (() => {
     const share = (again) => navigator.share({ files: [file] }).catch((e) => {
       if (e.name === "AbortError") return;  // closed without choosing
       // it took a while to get, and a phone only opens this menu right after a tap
-      if (again) toast("Couldn't save it."); else choose(short(path), [{ label: "Save or share", line: "It's here now", icon: "save", run: () => share(true) }]);
+      if (again) toast("Couldn't save it."); else choose(name, [{ label: "Save or share", line: "It's here now", icon: "save", run: () => share(true) }]);
     });
     share(false);
   }
