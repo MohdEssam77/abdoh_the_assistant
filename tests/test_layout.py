@@ -168,3 +168,15 @@ def test_the_window_hears_why_no_ai_can_answer():
     assert ai_info(None)["trouble"]
     Out.status = lambda self: "Pro subscription (Claude Code)"
     assert "trouble" not in ai_info(Out())
+
+
+def test_your_own_names(store):
+    assert store.call("sidebar", "modes", "  My\n scenes ")
+    assert store.place("sidebar") == {"names": {"modes": "My scenes"}}
+    assert not store.call("sidebar", "modes", "My scenes")
+    store.save("sidebar", {**store.place("sidebar"), "hidden": ["lamps"]})
+    assert store.call("sidebar", "modes", "")  # the usual one again
+    assert store.place("sidebar") == {"hidden": ["lamps"]}
+    long = clean({"names": {"a": "x" * 200, "b": " ", "c": 3, "": "d"}})
+    assert long == {"names": {"a": "x" * 60}}
+    assert clean({"names": ["a"]}) == {}

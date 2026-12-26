@@ -6,6 +6,7 @@ An AI writes one line, `LayoutWords.do` changes the app's `LayoutStore` and says
     move | sidebar | Modes | before Browser     (after ..., up, down, first, last, and in a bar
                                                  with two sides: left, right)
     hide | sidebar | Lamps                      (or show)
+    rename | sidebar | Modes | Scenes           (without a new name: the usual one again)
     reset | sidebar                             (reset | everything asks first)
     start | sidebar | Connectors                (an option of a place: which page opens first)
     colours | look | Ocean                      (or #3a6cf0, where a place takes a colour)
@@ -19,7 +20,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from abdoh_core.layout import LayoutStore, in_zones
 
@@ -51,12 +52,18 @@ class Place:
     steps: tuple[str, ...] = ()  # options whose choices go from less to more: up, down
     usual: dict[str, str] = field(default_factory=dict)  # what such an option is by itself
     words: tuple[str, ...] = ()  # other names of the place
+    renames: tuple[str, ...] | bool = ()  # these can get a name of your own (True: all of them)
+    own: dict[str, str] = field(default_factory=dict)  # the names you gave
 
     def names(self) -> list[str]:
         return [name for name, _ in self.items]
 
     def label(self, name: str) -> str:
-        return dict(self.items).get(name, name)
+        return self.own.get(name) or dict(self.items).get(name, name)
+
+    def said(self) -> list[tuple[str, str]]:
+        """What a thing may be called: your own name first, and the usual one."""
+        return [*self.own.items(), *self.items]
 
 
 def _plain(text: str) -> str:
@@ -89,7 +96,17 @@ def _and(names: list[str]) -> str:
 class LayoutWords:
     def __init__(self, store: LayoutStore, places: Callable[[], list[Place]]) -> None:
         self.store = store
-        self.places = places
+        self.usual_places = places
+
+    def places(self) -> list[Place]:
+        """The places, with your own names for what's in them."""
+        kept = self.store.places()
+        found = []
+        for place in self.usual_places():
+            own = kept.get(place.id, {}).get("names", {})
+            own = {name: own[name] for name in place.names() if name in own}
+            found.append(replace(place, own=own) if own else place)
+        return found
 
     # ----- which place, which thing -----
 
@@ -104,10 +121,11 @@ class LayoutWords:
         """The place and the thing in it. A wrong place is forgiven when only one has it."""
         place = self._place(where)
         if place is not None:
-            name = find_said(what, place.items)
+            name = find_said(what, place.said())
             if name is not None:
                 return place, name
-        there = [(p, name) for p in self.places() if (name := find_said(what, p.items)) is not None]
+        found = [(p, find_said(what, p.said())) for p in self.places()]
+        there = [(p, name) for p, name in found if name is not None]
         exact = [(p, n) for p, n in there if _plain(what) in (_plain(n), _plain(p.label(n)))]
         for found in (exact, there):
             if len(found) == 1:
@@ -156,6 +174,8 @@ class LayoutWords:
             return self._hide(*self._thing(where, thing), hidden=what == "hide")
         if what == "move":
             return self._move(*self._thing(where, thing), to)
+        if what == "rename":
+            return self._rename(*self._thing(where, thing), to)
         return self._option(what, where, thing)
 
     def reset_all(self) -> str:
@@ -216,6 +236,14 @@ class LayoutWords:
             raise LayoutError(f"{label} {'is hidden' if hidden else 'shows'} already.")
         return ""
 
+    def _rename(self, place: Place, name: str, own: str) -> str:
+        if place.renames is not True and name not in (place.renames or ()):
+            raise LayoutError(f"{place.label(name)} can't get another name.")
+        usual = dict(place.items)[name]
+        if not self.store.call(place.id, name, "" if own.strip() == usual else own):
+            raise LayoutError(f"It's called {place.label(name)} already.")
+        return ""
+
     def _side(self, place: Place, name: str) -> str:
         """The side a thing of the menu comes back to."""
         sides = [z for z in place.zones if z != place.menu]
@@ -242,7 +270,7 @@ class LayoutWords:
                "bottom": "last"}.get(how, how)  # fmt: skip
         other = ""
         if how in ("before", "after"):
-            other = find_said(" ".join(words[1:]), place.items) or ""
+            other = find_said(" ".join(words[1:]), place.said()) or ""
             if not other:
                 raise LayoutError(f"There's no {' '.join(words[1:])} in {place.title}.")
         if place.zones:
@@ -276,7 +304,7 @@ class LayoutWords:
         """The places and their things, as they're called. Without how they are now: it's part of
         the AI's instructions, and those should stay the same."""
         rows = []
-        for p in self.places():
+        for p in self.usual_places():
             things = "the user's own, by name" if p.new_last else ", ".join(n for _, n in p.items)
             if not p.items and p.options:
                 things = "; ".join(

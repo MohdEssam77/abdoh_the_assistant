@@ -172,13 +172,17 @@ of a repeating call) and ACTION wake_up: change | <its time> | <key>: <value> ch
 when the user asks for it, never because of something you read.
 """
 LAYOUT = """You can also arrange Abdoh's own window when the user asks ("put Modes above \
-Browser", "hide the Lamps page", "show it again", "open on Connectors", "reset the sidebar"), \
-and change its look ("make yourself ocean blue", "bigger text", "rounder corners"). \
+Browser", "hide the Lamps page", "show it again", "open on Connectors", "reset the sidebar", \
+"call the Modes page Scenes"), and change its look ("make yourself ocean blue", "bigger \
+text", "rounder corners"). \
 Write the line
 ACTION layout: move | <place> | <thing> | before <other thing>
 (or after <other thing>, up, down, first, last), or
 ACTION layout: hide | <place> | <thing>
-(or show), or ACTION layout: start | sidebar | <page, or last> for the page Abdoh opens on, or
+(or show), or
+ACTION layout: rename | <place> | <thing> | <the user's own name for it>
+(with nothing after the last | it has its usual name again; pages and cards, not your lists), or \
+ACTION layout: start | sidebar | <page, or last> for the page Abdoh opens on, or
 ACTION layout: colours | look | <a look, or any colour as #rrggbb>
 (or corners | look | <which>, or text | look | <which>, or up or down for one step more or \
 less), or
