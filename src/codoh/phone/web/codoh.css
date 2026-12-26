@@ -491,6 +491,8 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-later > span { display: grid; white-space: normal; padding: 3px 0; }
 .pc-later > span b { font-size: 13px; }
 .pc-later > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.pc-copying { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px; border-radius: 16px; background: var(--panel); font-size: 14px; }
+.pc-copying > span { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
 .pc-later.missed { background: var(--accent-soft); }
 .pc-mentions { display: flex; flex-direction: column; max-height: 36vh; overflow-y: auto; border-radius: 20px; background: var(--panel); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--shadow); }
 .pc-mention { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; }

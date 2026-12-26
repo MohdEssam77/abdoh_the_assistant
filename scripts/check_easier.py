@@ -1369,8 +1369,40 @@ async def check_copies(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
     return found
 
 
+async def check_copy_phone(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The same on the phone: the card, the menu, a new chat, and going on in a copy."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Own copy on the phone: {what}")
+
+    async with gate:
+        address = f"{at['codoh_phone']}?demo&chat=c2"
+        context, page = await fresh(browser, f"{address}&copy", found, "Phone", (390, 844))
+        await page.get_by_role("button", name="Copy them too").click()
+        await page.locator("#pc-copy").wait_for(state="hidden")
+        card = page.locator(".pc-cloud", has_text="file")
+        await card.get_by_role("button", name="Bring into my project").click()
+        await card.get_by_role("button", name="Undo").click()
+        await card.get_by_role("button", name="Throw away").click()
+        await page.locator(".pc-choice", has_text="Throw it away").click()
+        await card.wait_for(state="detached")
+
+        await page.goto(address)
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Go on in its own copy").click()
+        await page.locator("#pc-chat-title", has_text="(fork)").wait_for()
+        await page.get_by_role("button", name="Chat menu").click()
+        await page.locator(".pc-choice", has_text="Bring its work").click()
+        if not await page.locator(".pc-choice", has_text="Bring into my project").count():
+            wrong("its menu can't bring the work in")
+        await context.close()
+    return found
+
+
 CHECKS = [
     check_copies,
+    check_copy_phone,
     check_save,
     check_mute,
     check_later,

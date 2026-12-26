@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from codoh.engine import own_copy
+from codoh.phone import views
 from tests.codoh._helpers import codoh_world, items_of  # noqa: F401
 from tests.codoh.test_as_it_is import git
 
@@ -346,3 +347,56 @@ def test_it_cant_go_to_the_cloud_or_another_computer_and_says_so(own):
     from codoh.engine.moving import Moves
 
     assert Moves(own.codoh, own.tmp_path / "m").look(cid)["why_not"] == own_copy.NOT_AWAY
+
+
+# ----- the phone -----
+
+
+def test_a_new_chat_from_the_phone_in_its_own_copy(own, monkeypatch):
+    codoh, folder = own.codoh, str(own.project)
+    own.new_chat()  # a project Codoh knows
+    made = views.new_chat(codoh, folder, "Make it dark", own_copy=True)
+    assert made["ok"]
+    cid = made["chat"]
+    assert own.shown(cid)["state"] == "making"
+    own.work()
+    copy = Path(own.data(cid)["folder"])
+    assert [i["text"] for i in items_of(codoh, cid, "user")] == ["Make it dark"]
+    assert views.known_folder(codoh, str(copy)) == str(copy)  # its files can be looked at
+    with pytest.raises(LookupError):
+        views.known_folder(codoh, str(copy.parent))
+
+    monkeypatch.setattr(own_copy.copies, "why_not", lambda folder: "There's no Git here.")
+    before = {c["id"] for c in codoh.store.chats()}
+    refused = views.new_chat(codoh, folder, "Another", own_copy=True)
+    assert not refused["ok"] and refused["error"] == "There's no Git here."
+    assert {c["id"] for c in codoh.store.chats()} == before
+    assert not list(codoh.store.trashed())
+
+
+def test_the_cards_buttons_on_the_phone(own):
+    codoh = own.codoh
+    cid, copy = own.copied()
+    change(copy, "two", "TWO")
+    own.reply(cid)
+
+    def do(action, terminal=False, **more):
+        return views.post(codoh, "/api/codoh/copy", {"id": cid, "action": action, **more}, terminal)
+
+    seen = do("look")
+    assert seen["ok"] and seen["files"] == 1 and seen["view"]
+    there = views.chat(codoh, cid, 0)
+    card = next(i for i in there["items"] if i["kind"] == "copy")
+    assert there["copy"]["state"] == "ready"
+    assert (card["state"], card["files"], card["added"], card["removed"]) == ("ready", 1, 1, 1)
+    assert do("bring")["ok"] and b"TWO" in (own.project / "app.py").read_bytes()
+    assert do("undo")["ok"] and b"TWO" not in (own.project / "app.py").read_bytes()
+    assert do("throw")["unsaved"] == 1
+    with pytest.raises(PermissionError):
+        do("install")  # it runs a command: only if you allowed the terminal
+    assert do("fork")["chat"]["id"] != cid
+    own.work()
+    assert do("throw", value=True)["ok"]
+    own.work()
+    assert not copy.exists()
+    assert not do("format the disk")["ok"]

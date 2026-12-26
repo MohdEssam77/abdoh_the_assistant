@@ -73,6 +73,18 @@
         ],
       };
     }
+    if (id === "c2" && new URLSearchParams(location.search).has("copy")) {  // it works in its own copy (?copy)
+      return {
+        ...base,
+        copy: { state: "ready", error: "", offer: { files: [".env", "config.local.json"] }, open: [], branch: "codoh/copy-4f1c9a" },
+        items: [
+          { id: "y1", kind: "user", text: "Add a dark mode, with a switch in the settings" },
+          { id: "y2", kind: "assistant", by: CLAUDE, text: "Dark mode is in, with a switch in **Settings → Appearance**." },
+          { id: "y3", kind: "done", seconds: 212 },
+          { id: "y4", kind: "copy", state: "ready", files: 6, added: 148, removed: 23, names: [], view: "" },
+        ],
+      };
+    }
     if (id === "c5") {  // a used-up limit stopped it
       return {
         ...base,
@@ -191,7 +203,7 @@ export function useTheme() {
       if (!c) return { ok: false, error: "That chat is gone." };
       const d = chatOf(c.id);
       const since = Number(arg("since") || 0);
-      return { ok: true, chat: c, rev: d.rev, running: d.running, status: d.status, seconds: (Date.now() - d.started) / 1000, queue_items: d.queue, paused: d.paused, later: d.later || [], items: d.items.filter((i) => i.rev > since) };
+      return { ok: true, chat: c, rev: d.rev, running: d.running, status: d.status, seconds: (Date.now() - d.started) / 1000, queue_items: d.queue, paused: d.paused, later: d.later || [], copy: d.copy || null, items: d.items.filter((i) => i.rev > since) };
     }
     if (p === "/api/codoh/pin") {
       const it = body.id ? CHATS.find((c) => c.id === body.id) : null;
@@ -314,6 +326,26 @@ export function useTheme() {
       if (row) row.waiting = false;
       return { ok: true };
     }
+    if (p === "/api/codoh/copy") {
+      const d = chatOf(body.id), card = d.items.find((i) => i.kind === "copy");
+      const ready = { state: "ready", error: "", offer: {}, open: [], branch: "codoh/copy-4f1c9a" };
+      if (body.action === "fork" || body.action === "start") {
+        const from = CHATS.find((c) => c.id === body.id), id = `c${CHATS.length + 10}`;
+        if (body.action === "start") { d.copy = ready; return { ok: true }; }
+        CHATS.unshift({ ...from, id, title: `${from.title} (fork)`, project: from.folder, running: false, waiting: false });
+        chats.set(id, { ...d, copy: ready, running: false, queue: [], later: [], items: d.items.map((i) => ({ ...i })) });
+        return { ok: true, chat: CHATS[0] };
+      }
+      if (body.action === "bring" || body.action === "undo") change(body.id, { id: card.id, state: body.action === "bring" ? "brought" : "ready" });
+      if (body.action === "look") return { ok: true, files: card ? card.files : 0, view: "f00d" };
+      if (body.action === "throw") {
+        if (card && card.state === "ready" && !body.value) return { ok: false, unsaved: card.files, error: "Its work isn't in your project yet." };
+        d.copy = null;
+        if (card) change(body.id, { id: card.id, state: "old" });
+      }
+      if (body.action === "files" || body.action === "skip") d.copy = { ...d.copy, offer: {} };
+      return { ok: true, files: card ? card.files : 0 };
+    }
     if (p === "/api/codoh/later") {
       if (method === "GET") return { ok: true, reset: 0 };
       const d = chatOf(body.id), row = CHATS.find((c) => c.id === body.id);
@@ -370,7 +402,7 @@ export function useTheme() {
     if (p === "/api/codoh/new") {
       const id = `c${CHATS.length + 10}`;
       CHATS.unshift({ id, title: body.text ? body.text.slice(0, 40) : "New chat", folder: body.folder, where: body.folder.split("/").pop(), agent: "claude", account: body.account || "claude", model: body.model || "opus", mode: body.mode || "ask", updated: Date.now() / 1000, running: Boolean(body.text) });
-      chats.set(id, { rev: 0, running: Boolean(body.text), status: "Thinking", started: Date.now(), items: [], queue: [], paused: false });
+      chats.set(id, { rev: 0, running: Boolean(body.text), status: "Thinking", started: Date.now(), items: [], queue: [], paused: false, copy: body.copy ? { state: "ready", error: "", offer: {}, open: [], branch: "codoh/copy-4f1c9a" } : null });
       if (body.text) change(id, { id: "n1", kind: "user", text: body.text });
       return { ok: true, chat: id };
     }

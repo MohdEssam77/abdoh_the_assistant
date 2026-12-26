@@ -676,7 +676,7 @@ window.PhoneCodoh = (() => {
 
   function newChatSheet(folder = "") {
     const h = P.home || { folders: [] };
-    const pick = { folder: folder || store.get("lastFolder", "") || ((h.folders || [])[0] || {}).path || "", account: "", model: "", name: "Default model", mode: store.get("mode", "ask"), files: [] };
+    const pick = { folder: folder || store.get("lastFolder", "") || ((h.folders || [])[0] || {}).path || "", account: "", model: "", name: "Default model", mode: store.get("mode", "ask"), files: [], copy: false };
     if (!(h.folders || []).some((f) => f.path === pick.folder)) pick.folder = ((h.folders || [])[0] || {}).path || "";
     /* What the project's new chats start with; what you pick here counts more. */
     const preset = () => {
@@ -699,7 +699,11 @@ window.PhoneCodoh = (() => {
           draw();
         } }))) }, icon(f && f.on ? "monitor" : "folder"), f ? [f.name, f.on].filter(Boolean).join(" · ") : "Pick a project"),
         el("button", { class: "pc-chip", type: "button", onclick: async () => modelSheet(await loadModels(pick.folder), pick, (m) => { Object.assign(pick, m); draw(); }) }, icon("sparkle"), pick.name),
-        el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; pick.own = false; draw(); } }))) }, mode[1]));
+        el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; pick.own = false; draw(); } }))) }, mode[1]),
+        el("button", { class: `pc-chip${pick.copy ? " mode-auto_edit" : ""}`, type: "button", onclick: () => choose("Where it works", [
+          { label: "In your project", line: "As usual", icon: "folder", on: !pick.copy, run: () => { pick.copy = false; draw(); } },
+          { label: "In its own copy", line: "Other chats won't notice. You bring its changes into your project.", icon: "copy", on: pick.copy, run: () => { pick.copy = true; draw(); } }]) },
+        icon(pick.copy ? "copy" : "folder"), pick.copy ? "Own copy" : "In project"));
       files.replaceChildren(...pick.files.map((x, n) => el("span", { class: "pc-att" }, icon("file"), x.name,
         el("button", { type: "button", "aria-label": `Remove ${x.name}`, onclick: () => { pick.files.splice(n, 1); draw(); } }, icon("x")))));
     };
@@ -717,7 +721,7 @@ window.PhoneCodoh = (() => {
           if (!pick.own) store.set("mode", pick.mode);  // your pick, not the project's
           await mic.said();  // still dictating: with those words
           const said = text.value.trim();
-          const made = await tryCall("POST", "/api/codoh/new", { folder: pick.folder, account: pick.account, model: pick.model, mode: pick.mode, text: pick.files.length ? "" : said });
+          const made = await tryCall("POST", "/api/codoh/new", { folder: pick.folder, account: pick.account, model: pick.model, mode: pick.mode, copy: pick.copy, text: pick.files.length ? "" : said });
           if (!made || !made.chat) { button.disabled = false; return; }
           if (made.note) toast(made.note);
           const files = [];
@@ -1217,6 +1221,73 @@ window.PhoneCodoh = (() => {
         item.web && (item.commits || []).length ? link(`${item.web}/compare/${item.branch}?expand=1`, "Pull request") : null));
   }
 
+  /* ---------- a chat's own copy of the project (owncopy.js says what's in the card) ---------- */
+
+  async function copyAct(action, value, item) {
+    const id = P.chatId, act = (what, more = null) => tryCall("POST", "/api/codoh/copy", { id, action: what, value: more });
+    if (action === "look") {
+      const found = item && item.view ? { files: item.files, view: item.view } : await act("look");
+      if (!found || found.ok === false) return;
+      if (!found.files) { toast("There's nothing new in the copy."); return; }
+      openCommit({ hash: found.view, subject: "New in its copy", short: "", author: plural(found.files, "file") });
+      return;
+    }
+    if (action === "throw") {
+      const r = await call("POST", "/api/codoh/copy", { id, action, value: false }).catch(() => null);
+      if (r && r.unsaved) choose(CodohCopy.lost(r.unsaved), [{ label: "Throw it away", icon: "trash", danger: true, run: () => act("throw", true) }, { label: "Keep it", icon: "check", run: () => {} }]);
+      else if (!r || !r.ok) toast((r && r.error) || "Can't reach Codoh right now.");
+      return;
+    }
+    const r = await act(action === "again" ? "start" : action, value);
+    if (!r || !r.ok) return;
+    if (r.files && ["bring", "sort"].includes(action)) toast(`${r.files === 1 ? "1 file is" : `${r.files} files are`} in your project now`);
+    if (action === "install") toast("Installing in the terminal");
+  }
+
+  const copyButtons = (list, item) => list.map(([action, label, more]) => el("button", { class: `pc-route${more === true ? " on" : ""}`, type: "button", "aria-label": label || "Not needed", onclick: async (e) => {
+    const all = [...e.currentTarget.parentNode.querySelectorAll("button")];
+    all.forEach((b) => { b.disabled = true; });  // git takes a moment: not twice
+    try { await copyAct(action, more === true ? null : more, item); } finally { all.forEach((b) => { b.disabled = false; }); }
+  } }, label || icon("x")));
+
+  function copyCard(item) {
+    if (item.state === "old") return el("div", { hidden: true });
+    const said = CodohCopy.card(item, (P.chat || {}).title, item.state === "brought" ? [] : (P.copy || {}).open);
+    return el("div", { class: `pc-card pc-cloud${said.state === "needs" ? " needs" : ""}` }, el("b", {}, said.head),
+      said.line ? el("p", {}, said.line) : null, el("small", {}, `+${item.added || 0} −${item.removed || 0}`),
+      said.buttons.length ? el("div", { class: "pc-cloud-row" }, copyButtons(said.buttons, item)) : null);
+  }
+
+  /* Over the message box: the copy is being made, or what it doesn't have. */
+  function drawCopy(copy) {
+    P.copy = copy;
+    const strip = document.getElementById("pc-copy"), said = CodohCopy.bar(copy), key = JSON.stringify([said, P.chatId]);
+    if (!strip || strip.dataset.key === key) return;
+    strip.dataset.key = key;
+    strip.hidden = !said;
+    strip.replaceChildren(...(!said ? [] : [el("div", { class: "pc-copying" }, el("span", { role: "status" }, said.text), copyButtons(said.buttons))]));
+  }
+
+  async function forkToCopy() {
+    const r = await tryCall("POST", "/api/codoh/copy", { id: P.chatId, action: "fork" });
+    if (!r || !r.ok) return;
+    P.pulse = "";
+    pop();
+    openChat(r.chat.id);
+  }
+
+  /* For the chat's menu. */
+  function copyItems(row) {
+    if (P.copy && P.copy.state === "ready") {
+      return [{ label: "Its own copy", line: "Bring its work into your project, or throw it away", icon: "copy", run: () => choose("Its own copy", [
+        { label: "Bring into my project", line: "What's new in it, not committed", icon: "check", run: () => copyAct("bring") },
+        { label: "Look at the changes", icon: "file", run: () => copyAct("look") },
+        { label: "Throw away", icon: "trash", danger: true, run: () => copyAct("throw") }]) }];
+    }
+    if (P.copy || row.copies === false || !P.order.length) return [];
+    return [{ label: "Go on in its own copy", line: "A fork works there; this chat stays as it is", icon: "copy", run: forkToCopy }];
+  }
+
   const RUNS = [["local", "On the computer", "In your folder"], ["cloud", "In the cloud", "Goes on while the computer is off, on a copy in a temporary GitHub branch"], ["auto", "Let Codoh choose", "Long jobs go to the cloud, quick ones stay on the computer"]];
 
   function chatMenu() {
@@ -1231,8 +1302,9 @@ window.PhoneCodoh = (() => {
       { label: `Model: ${modelName(c)}`, icon: "sparkle", run: async () => modelSheet(await loadModels(P.chatId), c, (m) => m.model && set({ account: m.account, model: m.model })) },
       { label: `Mode: ${mode[1]}`, icon: "check", run: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => set({ mode: m[0] }) }))) },
       { label: `Effort: ${effort[1]}`, icon: "clock", run: () => choose("Effort", EFFORTS.map((e) => ({ label: e[1], on: e[0] === (c.effort || ""), run: () => set({ effort: e[0] }) }))) },
-      { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: r[2], on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
+      P.copy ? { label: "Runs: In its own copy", line: "On the computer", icon: "copy", run: () => (P.copy.state === "failed" ? copyAct("here") : copyAct("throw")) } : { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: r[2], on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
       { label: "Run", line: "The project's scripts", icon: "term", run: runSheet },
+      ...copyItems(((P.home || {}).chats || []).find((x) => x.id === P.chatId) || {}),
       ...moveItems(c),
       pinItem(((P.home || {}).chats || []).find((x) => x.id === P.chatId) || {}, { id: P.chatId }),
       { label: "Your prompts", line: "Texts you use often", icon: "bookmark", run: promptsSheet },
@@ -1405,6 +1477,7 @@ window.PhoneCodoh = (() => {
       P.queue = data.queue_items || (data.queued || []).map((t) => ({ id: "", text: t }));
       P.paused = Boolean(data.paused);
       drawLater(data.later || []);
+      drawCopy(data.copy || null);
     }
     let added = 0;
     for (const item of data.items || []) {
@@ -1527,6 +1600,7 @@ window.PhoneCodoh = (() => {
         el("button", { class: "pc-b", type: "button", onclick: retry }, "Try again"));
       case "wait": return limitCard(item);
       case "cloud": return cloudCard(item);
+      case "copy": return copyCard(item);
       case "done": return el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
       case "steps": return stepsCard(item.run || {});
       case "step": return stepNode(item);
@@ -1869,6 +1943,7 @@ window.PhoneCodoh = (() => {
       el("button", { class: "pc-reply-sel", id: "pc-reply-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("quote"), "Reply"),
       el("div", { class: "pc-place", id: "pc-place", role: "status", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-later", hidden: true }),
+      el("div", { class: "pc-queue", id: "pc-copy", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-queue", hidden: true }),
       el("div", { class: "pc-mentions", id: "pc-mentions", hidden: true }),
       el("div", { class: "pc-routes", id: "pc-routes", hidden: true }),
