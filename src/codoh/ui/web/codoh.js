@@ -2714,10 +2714,24 @@
     C.dictatePeekAt = Date.now();
     try {
       const res = await call("codoh_dictate_text");
-      if (C.dictating && res && res.ok) putDictation(String(res.text || "").trim());
+      if (C.dictating && res && res.ok) putDictation(String(res.text || "").replace(/^ +| +$/g, ""));
       if (C.dictating && res && res.error) { toast(res.error, true); finishDictation(false); }  // the microphone stopped by itself
     } finally { C.dictatePeek = false; }
   }
+
+  /* Shift+Enter while you dictate: what you say next starts on a new line. Wherever the keys are:
+     after a click they're on the mic button, where Enter would stop the recording. */
+  async function dictateBreak() {
+    const res = await call("codoh_dictate_break");
+    if (res && res.ok) { C.dictatePeekAt = 0; liveDictation(); }
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || !C.dictating) return;
+    if (e.target.id !== "cx-input" && e.target.matches && e.target.matches("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) dictateBreak();
+  }, true);
 
   /* `text` where the dictation goes, with what was typed around it; the caret after it. It's
      grey until it's final: the AI tidies it first (story 294). */
@@ -2725,7 +2739,8 @@
     const box = $("#cx-input");
     const around = C.dictateAround;
     if (!box || !around) return;
-    const lead = text && around.before && !/\s$/.test(around.before) ? " " : "";
+    if (!around.before) text = text.replace(/^\n+/, "");
+    const lead = text && around.before && !/\s$/.test(around.before) && !text.startsWith("\n") ? " " : "";
     const trail = text && around.after && !/^\s/.test(around.after) ? " " : "";
     box.value = `${around.before}${lead}${text}${trail}${around.after}`;
     const start = around.before.length + lead.length;
@@ -2748,8 +2763,9 @@
     C.tidies.add(job);
     drawMirror(box);
     updateSend();
-    const late = new Promise((resolve) => setTimeout(() => resolve(null), 9000));
-    const res = await Promise.race([call("codoh_tidy_dictation", raw), late]);
+    const most = Math.min(20, 8 + raw.split(/\s+/).length / 40) + 3;  // as tidy.py gives the AI, and a bit
+    const late = new Promise((resolve) => setTimeout(() => resolve(null), most * 1000));
+    const res = await Promise.race([call("codoh_tidy_dictation", raw, C.chatId || ""), late]);
     if (!C.tidies.has(job) || !box.isConnected) { C.tidies.delete(job); return; }
     C.tidies.delete(job);
     const here = C.reply.current() === job.part;
@@ -2763,10 +2779,47 @@
         box.setSelectionRange(caret, caret);
         box.style.height = "auto";
         box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+        C.tidied = { part: job.part, start: job.start, raw, text: res.text, now: res.text, box: now };
       } else job.part.text = now;
     }
     if (!here) C.reply.redraw();
     finishTidy(box);
+  }
+
+  /* When the tidy-up left words out or changed some, a line above the box says so, with the way
+     back to what you said (also Ctrl+Z, until you type). */
+  function tidiedLine() {
+    const line = $("#cx-tidied"), box = $("#cx-input"), t = C.tidied;
+    if (!line || !box) return;
+    const there = t && C.reply && C.reply.current() === t.part && box.value.slice(t.start, t.start + t.now.length) === t.now;
+    if (!there) C.tidied = null;
+    const words = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+(?:['’]\p{L}+)*/gu) || [];
+    let told = "";
+    if (there) {
+      const said = words(t.raw), now = words(t.text), had = new Set(said);
+      const less = said.length - now.length, other = new Set(now.filter((w) => !had.has(w))).size;
+      if (less > 2) told = `${less} words fewer`;
+      if (other) told += `${told ? ", " : ""}${other} changed`;
+    }
+    line.hidden = !told;
+    if (!told) return;
+    const back = t.now === t.text;
+    line.replaceChildren(icon("sparkle", "small"), el("span", {}, back ? `Tidied up: ${told}` : "As you said it"),
+      el("button", { class: "cx-link", type: "button", title: back ? "Your own words again (Ctrl+Z)" : "", onclick: () => swapTidied() }, back ? "As I said it" : "Tidied up"));
+  }
+
+  function swapTidied() {
+    const t = C.tidied, box = $("#cx-input");
+    if (!t || !box) return;
+    const next = t.now === t.text ? t.raw : t.text;
+    box.value = `${box.value.slice(0, t.start)}${next}${box.value.slice(t.start + t.now.length)}`;
+    t.now = next;
+    t.box = box.value;
+    box.setSelectionRange(t.start + next.length, t.start + next.length);
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, 240)}px`;
+    box.focus();
+    typedChanged(box);
   }
 
   /* The tidy-up of the part being written, if one runs. */
@@ -2843,9 +2896,10 @@
     const restore = () => { C.pending = null; C.sendWhenTidy = false; if (box && around) { box.value = around.typed; box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 240)}px`; } if (box) drawMirror(box); };
     if (cancel) { restore(); updateSend(); return; }
     if (!res || !res.ok) { restore(); updateSend(); toast((res && res.error) || "Couldn't transcribe voice.", true); return; }
-    const text = String(res.text || "").trim();
+    const [, gap, text] = /^(\s*)([\s\S]*?)\s*$/.exec(String(res.text || ""));
     if (!text) { restore(); updateSend(); toast("Didn't catch any speech."); return; }
     if (!box) return;
+    if (around && around.before && gap.includes("\n")) around.before += gap;  // Shift+Enter came first
     C.dictateAround = around || { before: box.value, after: "", typed: box.value };
     putDictation(text);
     C.dictateAround = null;
@@ -2876,7 +2930,7 @@
     if (C.dictating) {
       const s = Math.max(0, Math.floor((Date.now() - C.dictateStart) / 1000));
       const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-      btn.title = "Stop recording and insert text";
+      btn.title = "Stop recording and insert text · Shift+Enter: a new line";
       btn.replaceChildren(icon("stop", "small"), clock);
     } else {
       btn.title = "Voice input (speech to text)";
@@ -2903,6 +2957,11 @@
       if (C.slash && slashKey(e, box)) return;
       if (C.mention && mentionKey(e, box)) return;
       if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && nextBlank(box)) { e.preventDefault(); return; }
+      if (C.tidied && C.tidied.box === box.value && C.tidied.now === C.tidied.text && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        swapTidied();
+        return;
+      }
       if (recall.key(e)) return;
       if (!C.dictating && C.reply.key(e)) return;
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing && wordsComing()) {
@@ -2923,6 +2982,7 @@
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
       el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
       el("div", { class: "cx-ctx-hint", id: "cx-ctx-hint", hidden: true }),
+      el("div", { class: "cx-tidied", id: "cx-tidied", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-parts", id: "cx-parts" }, above,
         el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box), below),
@@ -3234,6 +3294,7 @@
     draftSoon();
     cloudHint(typedWords());
     drawMirror(box);
+    tidiedLine();
     const found = C.reply ? C.reply.words().flatMap((text) => MN.spans(text, knownPath)) : [];
     const key = (list) => list.map((m) => `${m.path}:${m.from}-${m.to}`).join("|");
     const pointed = found.map((m) => ({ ...m, kind: m.path.endsWith("/") || (C.paths && C.paths.set.has(`${m.path}/`)) ? "folder" : "file" }));

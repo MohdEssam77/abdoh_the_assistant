@@ -73,6 +73,23 @@ def test_with_the_cloud_recognizer_only_finished_pieces_are_transcribed():
     assert live.finish(talk(2)) == "<2.0s>"
 
 
+def test_a_line_break_ends_a_piece_without_a_pause():
+    breaks = []
+    live = LiveText(Heard(), breaks=breaks)
+    audio = talk(2)
+    assert live.update(audio) == "<2.0s>"
+    breaks.append(len(audio))  # Shift+Enter
+    assert live.update(audio) == "<2.0s>\n"  # the new line shows at once
+    audio += talk(1)
+    assert live.update(audio) == "<2.0s>\n<1.0s>"
+    breaks += [len(audio), len(audio)]  # twice: an empty line
+    audio += talk(1.5)
+    assert live.finish(audio) == "<2.0s>\n<1.0s>\n\n<1.5s>"
+    late = LiveText(Heard(), False, [len(talk(2))])  # all of it at the end
+    assert late.finish(talk(3)) == "<2.0s>\n<1.0s>"
+    assert LiveText(Heard(), breaks=[0]).finish(talk(1)) == "\n<1.0s>"  # before the first word
+
+
 def test_a_quiet_microphone_still_gets_its_words():
     live = LiveText(Heard())
     assert live.finish(talk(2, level=40)) == "<2.0s>"

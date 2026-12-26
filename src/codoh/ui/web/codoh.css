@@ -748,6 +748,10 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-ctx-hint { display: flex; align-items: center; gap: 8px; margin: 2px 4px 6px; padding: 6px 8px 6px 10px; border-radius: 10px; background: color-mix(in srgb, #f59e0b 14%, transparent); font-size: 12.5px; }
 .cx-ctx-hint[hidden] { display: none; }
 .cx-ctx-hint .cx-ctx-hint-text { flex: 1; }
+.cx-tidied { display: flex; align-items: center; gap: 6px; margin: 0 6px 4px; color: var(--muted); font-size: 12.5px; }
+.cx-tidied[hidden] { display: none; }
+.cx-tidied .cx-link { border: 0; background: none; padding: 2px 4px; font: inherit; color: var(--accent-text); cursor: pointer; }
+.cx-tidied .cx-link:hover { text-decoration: underline; }
 .cx-ctx-panel { width: 320px; padding: 10px 12px; }
 .cx-ctx-total { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 8px; }
 .cx-ctx-total b { font-size: 20px; font-weight: 700; }

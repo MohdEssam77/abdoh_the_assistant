@@ -818,7 +818,31 @@ class Codoh:
 
     # ----- voice typing, tidied (story 294) -----
 
-    def tidy_dictation(self, text: str) -> dict:
+    def _talked_about(self, chat_id: str) -> str:
+        """What a chat is about, in a few lines: it tells which word was meant. Its words only,
+        no sentences: those end up in the message."""
+        from codoh.engine import tidy
+
+        chat = self._chat(chat_id) if chat_id else None
+        if chat is None:
+            return ""
+        with chat.lock:
+            data, items = chat.data, list(chat.items[-60:])
+        lines = [f"Project: {Path(str(data.get('folder') or '')).name}"]
+        if data.get("title") not in (None, "", NEW_CHAT):
+            lines.append(f"Chat: {data['title']}")
+        last = [next((str(i["text"]) for i in reversed(items)
+                      if i.get("kind") == kind and i.get("text")), "")
+                for kind in ("user", "assistant")]  # fmt: skip
+        if words := tidy.words_of(" ".join(last)):
+            lines.append(f"Words used in it: {', '.join(words)}")
+        touched = [i for i in items if i.get("kind_of") in ("edit", "write", "read")]
+        files = [Path(str(i.get("title") or "")).name for i in touched]
+        if files := list(dict.fromkeys(filter(None, files)))[-12:]:
+            lines.append(f"Files: {', '.join(files)}")
+        return "\n".join(lines)
+
+    def tidy_dictation(self, text: str, chat_id: str = "") -> dict:
         """What was dictated, made into a clean message by the orchestrator (or as heard when
         that's off, there's no AI, or it went wrong): {"ok", "text", "tidied"}."""
         from codoh.engine import tidy
@@ -826,7 +850,7 @@ class Codoh:
         raw = str(text or "").strip()
         if not getattr(self.cfg, "tidy_dictation", True):
             return {"ok": True, "text": raw, "tidied": False}
-        final, tidied = tidy.tidy(raw, self.ask_ai)
+        final, tidied = tidy.tidy(raw, self.ask_ai, self._talked_about(chat_id))
         return {"ok": True, "text": final, "tidied": tidied}
 
     # ----- how much of each plan is used (story 293) -----

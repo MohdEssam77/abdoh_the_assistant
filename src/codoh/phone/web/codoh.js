@@ -816,12 +816,12 @@ window.PhoneCodoh = (() => {
 
   /* What was said, grey until the computer's orchestrator tidied it into a clean message
      (story 294). Typing meanwhile keeps the words as heard. */
-  async function tidyDictation(box, reply, part, before, raw) {
+  async function tidyDictation(box, reply, part, before, raw, chatId) {
     const mark = () => { if (reply.current() === part) box.classList.remove("pc-tidying"); };
     box.classList.toggle("pc-tidying", reply.current() === part);
     box.addEventListener("input", mark);
     let r = null;
-    try { r = await call("POST", "/api/codoh/tidy", { text: raw }, { timeout: 12000 }); } catch (e) { r = null; }
+    try { r = await call("POST", "/api/codoh/tidy", { text: raw, id: chatId || "" }, { timeout: 24000 }); } catch (e) { r = null; }
     box.removeEventListener("input", mark);
     box.classList.remove("pc-tidying");
     if (r && r.ok && r.text) reply.put(part, (text) => (text === `${before}${raw}` ? `${before}${r.text}` : null));
@@ -901,7 +901,7 @@ window.PhoneCodoh = (() => {
             before = text.trim() ? `${text.trimEnd()} ` : "";
             return `${before}${words}`;
           });
-          tidied = tidyDictation(box, reply, part, before, words);
+          tidied = tidyDictation(box, reply, part, before, words, chatId);
         } else toast("Nothing heard.");
       } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
       button.classList.remove("busy");

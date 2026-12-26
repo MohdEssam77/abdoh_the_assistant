@@ -712,10 +712,15 @@ and runs on the graphics card when Abdoh has downloaded the full-size model for 
 microphone. The list shows what's plugged in right now; while your microphone is unplugged, Codoh
 listens with Windows' default one. What you say shows grey while it's still being heard. When you
 stop, Codoh's orchestrator AI tidies it into a clear message (punctuation, sentences a pause cut
-in two joined again, brackets and bullet points where you listed things; never new content),
-and it turns white. Press Enter during the tidy-up and it's sent as soon as it's done (at most a
-9 seconds; when the AI is slower, or you press Esc, the text stays as you said it). Typing into it keeps your own
-words. "Tidy up voice typing with AI" turns this off; the phone does the same.
+in two joined again, brackets and bullet points where you listed things), and it turns white. It
+also leaves out what you said twice by accident, false starts, what you took back ("no wait, call
+it tools") and "um", and corrects a misheard word when the words used in the chat make clear which
+one you meant. It never adds or answers anything: when its text doesn't say what you said any more,
+yours stays. When words were left out or changed, a line above the box says how many; **As I said
+it** there, or Ctrl+Z, brings your own words back. Press Enter during the tidy-up and it's sent as
+soon as it's done (a few seconds, for a long message up to 20; when the AI is slower, or you press
+Esc, the text stays as you said it). Typing into it keeps your own words. **Shift+Enter** while you
+speak starts a new line, twice an empty one; the tidy-up keeps your lines. "Tidy up voice typing with AI" turns this off; the phone does the same.
 
 **Lanes.** Beside each answer runs a line in the colour of the AI that gave it (Claude orange,
 ChatGPT green, Gemini blue, ...), so you see at a glance who did what when a chat goes from one to

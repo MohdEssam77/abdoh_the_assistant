@@ -609,6 +609,7 @@ class CodohVoiceService:
             "chunks": [],
             "audio": b"",
             "live": "",
+            "breaks": [],  # Shift+Enter: where a new line starts, in bytes of the recording
             "text": None,
             "mic": mic,
             "error": "",
@@ -698,7 +699,7 @@ class CodohVoiceService:
             log.exception("Couldn't load the speech model for dictation")
             return  # dictate_stop tries again, and says why
         partials = getattr(transcriber, "arabic", None) is None
-        live = req["text"] = LiveText(transcriber.transcribe, partials=partials)
+        live = req["text"] = LiveText(transcriber.transcribe, partials, req["breaks"])
         while not req["stop"].wait(DICTATION_TICK) and not req["done"].is_set():
             try:
                 req["live"] = live.update(b"".join(list(req["chunks"])))
@@ -714,6 +715,15 @@ class CodohVoiceService:
         if req is None:
             return {"ok": False, "text": ""}
         return {"ok": True, "text": str(req.get("live", "")), "error": req["error"]}
+
+    def dictate_break(self) -> dict:
+        """What's said from now on starts on a new line."""
+        with self._dictation_lock:
+            req = self._dictation
+        if req is None:
+            return {"ok": False, "error": "Not recording right now."}
+        req["breaks"].append(sum(len(block) for block in list(req["chunks"])))
+        return {"ok": True}
 
     def dictate_stop(self, cancel: bool = False) -> dict:
         """Stop an active dictation recording, release Abdoh's mic lease, and return final text."""
@@ -757,6 +767,9 @@ class CodohVoiceService:
                 return {"ok": False, "error": f"Couldn't load the speech model: {e}"}
             try:
                 if live is not None:
+                    return {"ok": True, "text": live.finish(audio)}
+                if req["breaks"]:
+                    live = LiveText(transcriber.transcribe, False, req["breaks"])
                     return {"ok": True, "text": live.finish(audio)}
                 text = (transcriber.transcribe(audio) or "").strip()
             except Exception:

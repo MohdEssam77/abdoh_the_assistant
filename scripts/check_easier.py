@@ -1742,6 +1742,63 @@ async def check_agent_reacts(browser, gate: asyncio.Semaphore, at: dict[str, str
     return found
 
 
+async def check_dictation_lines(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """While you dictate, Shift+Enter starts a new line, also with the keys still on the mic
+    button; after the tidy-up, "As I said it" and Ctrl+Z bring your own words back."""
+    found: list[str] = []
+
+    def wrong(what: str) -> None:
+        found.append(f"Dictating: {what}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        box, mic, line = (page.locator(s) for s in ("#cx-input", "#cx-mic", "#cx-tidied"))
+        await box.fill("Also")
+        await mic.click()
+        await page.wait_for_function("document.querySelector('#cx-input').value.length > 12")
+        if not await mic.evaluate("(b) => b === document.activeElement"):
+            wrong("the keys left the mic button")
+        await page.keyboard.press("Shift+Enter")
+        try:
+            await page.wait_for_function(
+                "document.querySelector('#cx-input').value.includes('\\n')", timeout=3000
+            )
+        except Exception:
+            wrong("Shift+Enter made no new line")
+        if not await page.locator("#cx-mic.recording").count():
+            wrong("Shift+Enter stopped the recording")
+        await mic.click()
+        await page.wait_for_function("!document.querySelector('#cx-input').readOnly")
+        if (await box.input_value()).count("\n") != 1:
+            wrong(f"the new line didn't stay: {await box.input_value()!r}")
+        await page.keyboard.press("Escape")  # the words as heard
+        await box.fill("")
+        await mic.click()
+        await page.wait_for_timeout(600)
+        await mic.click()
+        try:
+            await line.wait_for(timeout=5000)
+        except Exception:
+            wrong("nothing says what the tidy-up changed")
+        else:
+            tidy = await box.input_value()
+            await page.keyboard.press("Control+z")
+            said = await box.input_value()
+            if said == tidy or not said.startswith("add unit tests"):
+                wrong(f"Ctrl+Z gave {said!r}")
+            await line.get_by_role("button", name="Tidied up").click()
+            if await box.input_value() != tidy:
+                wrong("the tidied words didn't come back")
+            await line.get_by_role("button", name="As I said it").click()
+            if await box.input_value() != said:
+                wrong("the button didn't bring back what was said")
+            await box.press_sequentially(" x")
+            if await box.input_value() != f"{said} x":
+                wrong("typing after it goes wrong")
+        await context.close()
+    return found
+
+
 async def check_starts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """What starts by itself: added in both editors, on the card, stopped from the note."""
     found: list[str] = []
@@ -1804,6 +1861,7 @@ CHECKS = [
     check_names,
     check_beside,
     check_agent_reacts,
+    check_dictation_lines,
     check_archive,
     check_search_places,
     check_search,

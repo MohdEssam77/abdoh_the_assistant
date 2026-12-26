@@ -654,7 +654,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Tidy up voice typing with AI"),
-          el("small", {}, "When you stop, your orchestrator AI fixes punctuation, joins sentences a pause split, and adds brackets and bullet points. It never adds or drops anything.")
+          el("small", {}, "When you stop, your orchestrator AI fixes punctuation, paragraphs and lists, and leaves out what you said twice by accident, false starts and “um”. A word that was misheard is corrected when the chat makes clear which one you meant. “As I said it” above the box brings your own words back. While you speak, Shift+Enter starts a new line.")
         ),
         switchControl(settings.tidy_dictation !== false, async (on) => {
           await call("save_settings", { tidy_dictation: Boolean(on) });
