@@ -17,9 +17,9 @@ _UP = (
     "im up", "i am up", "im awake", "i am awake", "im already up", "im already awake",
     "im out of bed", "stop", "stop calling", "stop it", "stop ringing", "turn it off",
     "im getting up", "i got up", "i woke up", "im standing", "stop calling me", "thats enough",
-    "leave me alone", "shut up", "be quiet", "go away", "knock it off",
-    "ich bin wach", "bin wach", "ich bin auf",
-    "ich bin aufgestanden", "ich stehe auf", "stopp", "hör auf", "je suis réveillé",
+    "i want you to stop", "i told you to stop", "leave me alone", "shut up", "be quiet",
+    "go away", "knock it off", "ich bin wach", "bin wach", "ich bin auf", "ich bin aufgestanden",
+    "ich stehe auf", "stopp", "hör auf", "je suis réveillé",
     "je suis réveillée", "je suis debout", "je me lève", "arrête", "estoy despierto",
     "estoy despierta", "ya estoy despierto", "ya estoy despierta", "estoy levantado",
     "estoy levantada", "ya me levanté", "para ya", "sono sveglio", "sono sveglia",
@@ -109,6 +109,8 @@ _UP_SAID, _YES_SAID, _NOT_SAID, _LATER_SAID, _DONE_SAID, _ALONE_SAID, _STOPS_SAI
     _said, (_UP, _YES, _NOT_UP, _LATER, _DONE, _UP_ALONE, _ONLY_STOPS)
 )
 _CLAUSES = re.compile(r"[.,;:!?…\n،؛؟。、，！？]+")
+# "I'm up" is so short that it's often misheard ("On up now.").
+_LIKE_UP = re.compile(r"(?:i|im|am|on|um|hm|aim|i am|ive|and) up(?: now| already)?")
 _NOT = re.compile(r"\b(?:not|dont|never|nicht|pas|нет)\b")
 
 
@@ -163,8 +165,15 @@ def _part(said: str, asked: bool, task: bool) -> tuple[tuple[str, float], bool]:
         if core == p or (" " in p and (core.startswith(p) or core.endswith(p))):
             minutes = next((n for w in core.split() if (n := _NUMBER.get(w))), SNOOZE_MINUTES)
             return (LATER, minutes), " " in p
+    if _LIKE_UP.fullmatch(core):
+        return (UP, 0), core.startswith("i")
+    few = len(core.split()) <= 3
     for p in _UP_SAID:
-        if core == p or (len(p) > 3 and (core.startswith(f"{p} ") or core.endswith(f" {p}"))):
+        # A single word only among a few: "stop that", not "he told them to stop".
+        among = few or " " in p
+        if core == p or (
+            among and len(p) > 3 and (core.startswith(f"{p} ") or core.endswith(f" {p}"))
+        ):
             before = "" if core.startswith(p) else core[: -len(p)]
             if _NOT.search(before):  # "don't stop calling"
                 return (NOT_UP, 0), False

@@ -206,6 +206,7 @@ def test_a_mumble_or_the_television_is_no_answer(said):
     "I I'm up.", "I I am up, I'm up, stop that, I'm up.", "I’m up, don't call me again",
     "Oh my God, I told you already, I said I am up, stop calling me and don't make another one.",
     "stop calling me", "Enough!", "leave me alone, please", "No, I'm up.", "ten more min... I'm up",
+    "On up now.", "Stop that!", "I told you to stop",
 ])  # fmt: skip
 def test_im_up_in_more_words(said):
     assert meant(said)[0] == UP
@@ -213,7 +214,8 @@ def test_im_up_in_more_words(said):
 
 @pytest.mark.parametrize("said", [
     "the president said stop, and then everyone in the room went quiet, later, in ten minutes",
-    "that's good enough for us", "well, he told them to stop it, but they went on and on anyway",
+    "that's good enough for us", "He told them to stop, but nobody did.", "wake up", "what's up",
+    "well, he told them to stop it, but they went on and on anyway",
 ])  # fmt: skip
 def test_many_words_of_the_television_arent_an_answer(said):
     assert meant(said)[0] == UNSURE
