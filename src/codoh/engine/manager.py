@@ -1427,6 +1427,21 @@ class Codoh:
         entry = self.store.add_folder(folder.resolve())
         return {"ok": True, "folder": entry, "git": self._folder_git(folder)}
 
+    def latest_or_new(self, path: str) -> dict:
+        """The folder in the list, and its chat to go on with: the latest one, else a new one."""
+        opened = self.open_folder(path)
+        if not opened["ok"]:
+            return opened
+        folder = opened["folder"]["path"]
+        chats = [
+            c for c in self.store.chats()
+            if self._same_folder(c.get("folder"), folder)
+            and not (c.get("archived") or c.get("moved") or c.get("theme"))
+        ]  # fmt: skip
+        if chats:
+            return {"ok": True, "chat": max(chats, key=lambda c: c.get("updated") or 0)}
+        return self.new_chat(folder)
+
     def folder_info(self, path: str) -> dict:
         folder = Path(path)
         return {

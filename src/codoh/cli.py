@@ -77,15 +77,16 @@ def run_codoh(
     ipc_factory: Callable | None = None,
     keep_agents_new: bool = True,
     broken: list | None = None,
+    folder: str = "",
 ) -> int:
     """Start standalone Codoh: single-instance lock, first-run migration, manager, voice,
-    optional phone/IPC servers, tray, and desktop window."""
+    optional phone/IPC servers, tray, and desktop window. `folder`: a project to open."""
     del show  # default UI mode is visible unless minimized or headless
     lock_dir = Path(state_dir) if state_dir is not None else LOCK_DIR
     lock = InstanceLock(lock_dir, name="codoh")
     if not lock.acquire():
         if not minimized and not headless:
-            ask_running_instance_to_show(lock_dir, name="codoh")
+            ask_running_instance_to_show(lock_dir, name="codoh", folder=folder)
         log.info("Codoh is already running.")
         return 0
 
@@ -217,7 +218,9 @@ def run_codoh(
                     bus.emit("devices")
 
                 DeviceWatch(on_devices).start(watch_stop)
-                lock.serve(lambda: bus.emit("show"))
+                lock.serve(lambda: bus.emit("show"), lambda path: bus.emit("open_folder", path))
+                if folder:
+                    bus.emit("open_folder", folder)
                 tray.start()
                 window.mainloop()
                 restart = bool(window.restart_requested)
@@ -259,6 +262,23 @@ def cmd_run(cfg: CodohConfig, args: argparse.Namespace) -> int:
     )
 
 
+def folder_said(words: str) -> str:
+    """The folder of `codoh open "<folder>"`, "" when there's none there. Explorer's "C:\\" ends
+    with \\", which Windows reads as a quote: C:" comes in."""
+    path = str(words or "").strip().strip('"')
+    if len(path) == 2 and path[1] == ":":
+        path += "\\"  # the drive itself, not the folder it was in last
+    return str(Path(path).resolve()) if path and Path(path).is_dir() else ""
+
+
+def cmd_open(cfg: CodohConfig, args: argparse.Namespace) -> int:
+    folder = folder_said(args.folder)
+    if not folder:
+        print(f"There's no folder {args.folder}")
+        return 1
+    return run_codoh(cfg, app_dir_arg=args.app_dir, broken=args.broken, folder=folder)
+
+
 def cmd_phone_check(cfg: CodohConfig, args: argparse.Namespace) -> int:
     from abdoh_core.phone.devices import FILE, Phones
     from abdoh_core.phone.tailscale import Tailscale
@@ -295,6 +315,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--minimized", action="store_true", help="Start minimized to the tray.")
     p_run.add_argument("--headless", action="store_true", help="Run without opening a window.")
     p_run.set_defaults(func=cmd_run)
+
+    p_open = sub.add_parser("open", help="Open a folder in Codoh, with its latest chat.")
+    p_open.add_argument("folder", help="The project's folder.")
+    p_open.set_defaults(func=cmd_open)
 
     p_say = sub.add_parser("say", help="Speak text through Codoh's configured voice.")
     p_say.add_argument("text", help="Sentence to speak.")

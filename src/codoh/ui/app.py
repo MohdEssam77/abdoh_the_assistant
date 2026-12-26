@@ -260,6 +260,14 @@ class CodohWindow:
         )
         return [str(p) for p in (chosen or []) if p]
 
+    def _open_project(self, folder: str) -> None:
+        """The project's latest chat on the page, or a new one."""
+        done = self.manager.latest_or_new(folder)
+        if done.get("ok"):
+            self.state.feed("codoh_open", done["chat"]["id"])
+        else:
+            log.warning("Codoh couldn't open %s: %s", folder, done.get("error"))
+
     # ----- event routing -----
 
     def route(self, kind: str, value=None) -> None:
@@ -285,6 +293,9 @@ class CodohWindow:
         elif kind == "codoh_open":
             self.show()
             self.state.feed("codoh_open", str(value or ""))
+        elif kind == "open_folder":  # Explorer's "Open in Codoh"
+            self.show()
+            threading.Thread(target=self._open_project, args=(str(value),), daemon=True).start()
         elif kind == "quit":
             self._end()
             self.window.destroy()
