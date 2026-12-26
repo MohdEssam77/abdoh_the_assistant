@@ -619,7 +619,7 @@ async def check_time(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> li
 async def check_wakeups(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Wake-up calls (story 344B): the list, the form and the ringing, in the window and on the
     phone; and Home's top row fits the narrowest window."""
-    found: list[str] = []
+    found = await check_time(browser, gate, at)
 
     def wrong(what: str, got) -> None:
         found.append(f"Wake-up calls: {what}: {got}")
@@ -686,4 +686,4 @@ async def check_wakeups(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
 
 
 CHECKS = [check_sidebar, check_cards, check_words, check_controls, check_codoh, check_bar,
-          check_row, check_pins, check_time, check_wakeups]  # fmt: skip
+          check_row, check_pins, check_wakeups]  # fmt: skip
