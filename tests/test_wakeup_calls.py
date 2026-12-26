@@ -19,6 +19,7 @@ from abdoh.system_skills import Question
 from abdoh.wakeup_calls import (
     CHEERFUL,
     NAME_QUESTION,
+    NAME_UNKNOWN,
     NOT_EMERGENCIES,
     STILL_UP,
     USUAL_QUESTION,
@@ -464,6 +465,33 @@ def test_it_asks_how_to_wake_you_once(world):
     assert "with loud" not in said and world.store.all()[1].how == "name"
     kept = WakeCalls(world.daemon, now=lambda: world.now).store  # and after a restart
     assert (kept.way["how"], kept.name) == ("name", "Mo")
+
+
+def test_its_questions_understand_what_you_say(world):
+    """The owner, 2026-12-26: "Just call my name, sorry" set a second call, and "Nothing,
+    nothing. I'm good. ... don't ask more questions" was kept as something to do afterwards."""
+    world.store.way, world.store.usual = None, None
+    world.say("wake me up at 7")
+    assert world.say("call my name").endswith(NAME_QUESTION)
+    assert world.say("Just call my name, sorry.") == NAME_UNKNOWN
+    assert world.say("My name is Mo.").endswith(USUAL_QUESTION) and world.store.name == "Mo"
+    said = world.say("Nothing, nothing. I'm good. Until I reply, just call me, no more questions.")
+    assert said == "Okay, just the call." and not isinstance(said, Question)
+    assert world.store.usual == [] and [i.then for i in world.store.all()] == [[]]
+
+
+def test_just_call_my_name_is_nothing_more_to_do(world):
+    world.store.usual, world.store.name = None, "Mo"
+    assert isinstance(world.say("wake me up at 7"), Question)
+    assert world.say("just call my name") == "Okay, just the call."
+
+
+def test_no_more_questions_means_none(world):
+    world.store.way, world.store.usual = None, None
+    assert world.say("wake me up at 7").endswith(WAY_QUESTION)
+    said = world.say("Stop asking me questions!")
+    assert not isinstance(said, Question) and world.store.all()[0].how == "ring"
+    assert not isinstance(world.say("wake me up at 9"), Question)  # nor the next time
 
 
 def test_the_usual_way_can_be_changed_in_words(world):

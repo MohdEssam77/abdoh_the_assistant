@@ -219,7 +219,22 @@ _WHERE = re.compile(
 _THEN = re.compile(r"(?:,| and| then)+ (?!(?:at|on|in)\b)(?P<then>\S.*)$", re.I)
 _BARE_CLOCK = re.compile(r"\b(?:at )?(?P<h>[4-9]|1[01])(?::[0-5]\d)?\s*(?:o'?clock)?\s*$", re.I)
 _NOTHING = re.compile(
-    r"(?:no|nope|nothing|nothing else|no thanks?|none|just wake me(?: up)?|only the call)"
+    r"(?:no|nope|none|no(?:thing)? thanks?(?: you)?"
+    r"|nothing(?: (?:else|at all|really|special|more))?"
+    r"|i ?m (?:good|fine|okay|ok)|thats (?:all|it)|(?:just|only) (?:the|a) call"
+    r"|just (?:ring|(?:wake|call) me(?: up)?))"
+)
+_NOTHING_AND = re.compile(r"nothing(?! (?:but|except|and|then)\b) ")  # without its commas
+_NO_QUESTIONS = re.compile(
+    r"\b(?:dont|do not|stop|no more|no|without|enough)(?: \w+){0,3}? (?:questions?|asking)\b"
+)
+_MY_NAME = re.compile(
+    r"(?:(?:just|please|you can) )*(?:(?:call|say|use|by) (?:me )?(?:by )?)?my name"
+    r"(?: please| sorry)*"
+    r"|you (?:already )?(?:know|have) (?:it|that|my name)(?: already)?"
+)
+_CALLED = re.compile(
+    r"(?:(?:please|just|you can) )*(?:call me|my name is|my names|i am|im|its|it is) (?P<name>.+)"
 )
 # How to wake you: "with music at 7", "by calling my name", "at full volume"
 _FULL = re.compile(
@@ -307,10 +322,39 @@ def read_when(text: str, now: datetime, morning: bool = True) -> datetime | None
     return parsed[0] if parsed is not None and parsed[1] == "ring" else None
 
 
+def is_nothing(text: str) -> bool:
+    """ "Nothing, I'm good. Don't ask more questions": nothing is to be done."""
+    first = next((p for p in map(normalize, _CLAUSES.split(text)) if p), "")
+    return bool(_NOTHING.fullmatch(first) or _NOTHING_AND.match(first))
+
+
+def no_questions(text: str) -> bool:
+    """You had enough of being asked."""
+    return bool(_NO_QUESTIONS.search(normalize(text.replace("’", "'"))))
+
+
+def name_in(text: str) -> str | None:
+    """The name in an answer to "What should I call you?"; "" for one that says Abdoh knows it
+    ("just call my name"); None: there's none in it."""
+    parts = [p for p in map(normalize, _CLAUSES.split(text.replace("’", "'"))) if p]
+    parts = [p for p in parts if p not in ("sorry", "please", "well", "okay", "ok", "just")]
+    if any(_MY_NAME.fullmatch(p) for p in parts):
+        return ""
+    for part in parts:
+        if found := _CALLED.fullmatch(part):
+            part = found["name"]
+        elif len(parts) > 1:
+            continue
+        part = re.sub(r" (?:please|then|thanks)$", "", part)
+        if len(part.split()) <= 3:
+            return part
+    return None
+
+
 def steps_of(text: str) -> list[str]:
     """What to do once you're up, one step each: "play music; tell me the weather"."""
     said = " ".join(str(text or "").split()).strip(" .,")
-    if not said or _NOTHING.fullmatch(normalize(said)):
+    if not said or is_nothing(said):
         return []
     return [s.strip(" .,") for s in SPLIT.split(said) if s.strip(" .,")]
 

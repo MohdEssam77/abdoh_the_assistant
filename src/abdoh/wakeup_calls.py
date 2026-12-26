@@ -49,6 +49,7 @@ USUAL_QUESTION = (
 )
 WAY_QUESTION = "How should I wake you: ring, call your name, play music, or sing?"
 NAME_QUESTION = "What should I call you?"
+NAME_UNKNOWN = "I don't know your name yet: what is it?"
 NEEDS_NET = "Music needs the internet: if it can't play, I ring instead."
 NOT_ON_PHONE = "On the phone I ring and speak: the music or the song is only on the computer."
 # Round after round, less gentle
@@ -292,51 +293,79 @@ class WakeCalls:
 
         def answers(request: str) -> bool:
             heard[:] = [request]
-            return bool(request) and not _ENOUGH.match(request)
+            return self._answers(request)
 
         def keep() -> str:
-            way = {"how": RING} if is_no(heard[0]) else wakeup_words.read_way(heard[0], True) or {}
+            way = (
+                {"how": RING} if self._no(heard[0]) else wakeup_words.read_way(heard[0], True) or {}
+            )
             try:
                 item = self.store.change(key, **{"how": RING, **self._named(way)})
             except WakeUpError as e:
                 return str(e)
             self.store.remember_way(item)
+            left = self._still_to_ask(more)
             ask = [self._ask_name] * (item.how == NAME and not self.name())
             said = _way_text(item).lstrip(", ") or "I'll ring"
-            return self._ask_next(f"Okay: {said}.", key, [*ask, *more])
+            return self._ask_next(f"Okay: {said}.", key, [*ask, *left])
 
         self.daemon.router.ask_first(
             lambda: Question(self._ask_way(key, more)), WAY_QUESTION, ((answers, keep),)
         )
         return WAY_QUESTION
 
-    def _ask_name(self, key: str, more: list) -> str:
+    def _words_said(self) -> str:
+        return self.daemon.router.answer_words
+
+    def _answers(self, request: str) -> bool:
+        """It's about the question, not something else you want."""
+        if wakeup_words.no_questions(self._words_said()):
+            return True
+        return bool(request) and not _ENOUGH.match(request)
+
+    def _no(self, request: str) -> bool:
+        said = self._words_said()
+        return is_no(request) or wakeup_words.is_nothing(said) or wakeup_words.no_questions(said)
+
+    def _still_to_ask(self, questions: list) -> list:
+        """The questions that are left: none after "don't ask more questions", now or next time."""
+        if not wakeup_words.no_questions(self._words_said()):
+            return questions
+        if self.store.usual is None:
+            self.store.remember_usual([])
+        return []
+
+    def _ask_name(self, key: str, more: list, question: str = NAME_QUESTION) -> str:
         heard = []
 
         def answers(request: str) -> bool:
-            heard[:] = [re.sub(r"^(?:(?:just )?call me|my name is|im|i am|its) ", "", request)]
-            return 0 < len(heard[0].split()) <= 3 and not _ENOUGH.match(request)
+            heard[:] = [request, wakeup_words.name_in(self._words_said())]
+            return self._answers(request) and (heard[1] is not None or self._no(request))
 
         def keep() -> str:
-            if is_no(heard[0]):
-                return self._ask_next("Okay, without a name.", key, more)
-            self._named({"name": heard[0]})
-            return self._ask_next(f"Okay, {self.name()}.", key, more)
+            left = self._still_to_ask(more)
+            if self._no(heard[0]) or (not heard[1] and question == NAME_UNKNOWN):
+                return self._ask_next("Okay, without a name.", key, left)
+            if not heard[1]:  # "just call my name"
+                return Question(self._ask_name(key, more, NAME_UNKNOWN))
+            self._named({"name": heard[1]})
+            return self._ask_next(f"Okay, {self.name()}.", key, left)
 
         self.daemon.router.ask_first(
-            lambda: Question(self._ask_name(key, more)), NAME_QUESTION, ((answers, keep),)
+            lambda: Question(self._ask_name(key, more, question)), question, ((answers, keep),)
         )
-        return NAME_QUESTION
+        return question
 
     def _ask_then(self, key: str, more: list) -> str:
         heard = []
 
         def answers(request: str) -> bool:
             heard[:] = [request]
-            return bool(request) and not _ENOUGH.match(request)
+            return self._answers(request)
 
         def keep() -> str:
-            steps = wakeup_words.steps_of(heard[0]) if not is_no(heard[0]) else []
+            no = self._no(heard[0]) or wakeup_words.name_in(self._words_said()) == ""
+            steps = [] if no else wakeup_words.steps_of(heard[0])  # ("just call my name")
             try:
                 notes = self.check_steps(steps)
                 self.store.change(key, then=steps)
@@ -344,7 +373,7 @@ class WakeCalls:
                 return Question(f"{e} {self._ask_then(key, more)}")
             self.store.remember_usual(steps)
             said = f"Okay: {'; '.join(steps)}." if steps else "Okay, just the call."
-            return self._ask_next(" ".join([said, *notes]), key, more)
+            return self._ask_next(" ".join([said, *notes]), key, self._still_to_ask(more))
 
         self.daemon.router.ask_first(
             lambda: Question(self._ask_then(key, more)), USUAL_QUESTION, ((answers, keep),)
