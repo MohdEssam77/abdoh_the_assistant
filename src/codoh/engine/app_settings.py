@@ -172,6 +172,7 @@ SETTINGS = (
     Setting("tidy_dictation", "tidy dictation", SWITCH, _switch),
     Setting("auto_computers", "Codoh can choose the computer too", SWITCH, _switch),
     Setting("chat_summaries", "new chats know about the others", SWITCH, _switch),
+    Setting("agent_reactions", "agents react to your messages", SWITCH, _switch),
     Setting("theme", "theme", "", lambda said, now: None, str),  # its names: themes_of()
     Setting("update_agents", "keep the agents up to date", SWITCH, _switch),
     Setting("check_updates", "look for updates", SWITCH, _switch),

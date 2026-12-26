@@ -67,7 +67,8 @@ def _item(item: dict, chars: int) -> str:
     """One thing in the chat as a line or a paragraph (`chars`: the most of its words)."""
     kind = item.get("kind")
     if kind == "user":
-        return f"User: {_clip(item.get('text'), max(chars, 400))}"
+        react = f" [the agent reacted: {item['react']}]" if item.get("react") else ""
+        return f"User: {_clip(item.get('text'), max(chars, 400))}{react}"
     if kind == "assistant":
         from codoh.engine.report import speaker
 

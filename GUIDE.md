@@ -712,10 +712,15 @@ and runs on the graphics card when Abdoh has downloaded the full-size model for 
 microphone. The list shows what's plugged in right now; while your microphone is unplugged, Codoh
 listens with Windows' default one. What you say shows grey while it's still being heard. When you
 stop, Codoh's orchestrator AI tidies it into a clear message (punctuation, sentences a pause cut
-in two joined again, brackets and bullet points where you listed things; never new content),
-and it turns white. Press Enter during the tidy-up and it's sent as soon as it's done (at most a
-9 seconds; when the AI is slower, or you press Esc, the text stays as you said it). Typing into it keeps your own
-words. "Tidy up voice typing with AI" turns this off; the phone does the same.
+in two joined again, brackets and bullet points where you listed things), and it turns white. It
+also leaves out what you said twice by accident, false starts, what you took back ("no wait, call
+it tools") and "um", and corrects a misheard word when the words used in the chat make clear which
+one you meant. It never adds or answers anything: when its text doesn't say what you said any more,
+yours stays. When words were left out or changed, a line above the box says how many; **As I said
+it** there, or Ctrl+Z, brings your own words back. Press Enter during the tidy-up and it's sent as
+soon as it's done (a few seconds, for a long message up to 20; when the AI is slower, or you press
+Esc, the text stays as you said it). Typing into it keeps your own words. **Shift+Enter** while you
+speak starts a new line, twice an empty one; the tidy-up keeps your lines. "Tidy up voice typing with AI" turns this off; the phone does the same.
 
 **Lanes.** Beside each answer runs a line in the colour of the AI that gave it (Claude orange,
 ChatGPT green, Gemini blue, ...), so you see at a glance who did what when a chat goes from one to
@@ -1246,6 +1251,12 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   **Skip**). The option it recommends is marked **Recommended**. Every agent can ask this way:
   Claude Code and Codex with their own question tool, OpenCode and Antigravity are taught a
   small question block that Codoh shows as the same card.
+- **The agent reacts to your messages** with an emoji on the message's corner. When that says
+  enough (you said thanks, or told it something just so it knows) it's the whole reply; on a
+  go-ahead, or something you added while it works, it reacts and gets on with it. Questions and
+  anything it must tell you are always answered in words. Every agent on this computer can: a
+  short note behind a session's first message tells it how. In a cloud task and in steps there
+  are none. Settings → AI & Orchestrator → Reactions turns it off.
 - **Talk to it while it works**: write while a reply runs and Codoh decides where it goes, with
   a reaction under your message: 👀 **Add to task** (the agent gets it now, mid-task: Codex
   through its steer call, Claude Code at the next safe point, then it carries on), 💬 **Ask on

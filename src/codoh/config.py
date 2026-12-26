@@ -110,6 +110,7 @@ class CodohConfig:
     orchestrator_model: str = ""
     auto_computers: bool = False  # "auto" can also begin a new chat on a linked computer
     chat_summaries: bool = False  # a new chat is told what happened in the project's others
+    agent_reactions: bool = True  # an agent can answer with an emoji on your message
     summary_account: str = ""  # who writes them: "" = like the orchestrator
     summary_model: str = ""
     code_path: str = ""  # claude.exe; empty = auto-detect

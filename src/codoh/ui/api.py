@@ -358,9 +358,9 @@ class CodohApi:
             return self._desk.models(bool(refresh), str(chat_id))
         return self._manager.models(bool(refresh))
 
-    def codoh_tidy_dictation(self, text: str = "") -> dict:
+    def codoh_tidy_dictation(self, text: str = "", chat_id: str = "") -> dict:
         """Voice typing made into a clean message by the orchestrator (story 294)."""
-        return self._desk.tidy_dictation(str(text or ""))
+        return self._desk.tidy_dictation(str(text or ""), str(chat_id or ""))
 
     def codoh_commands(self, chat_id: str) -> dict:
         """The agent's slash commands and skills for the / menu (story 306)."""
@@ -589,6 +589,10 @@ class CodohApi:
 
     def codoh_dictate_text(self) -> dict:
         return self._voice.dictate_text()
+
+    def codoh_dictate_break(self) -> dict:
+        """Shift+Enter while you dictate: what you say next starts on a new line."""
+        return self._voice.dictate_break()
 
     def codoh_dictate_stop(self, cancel: bool = False) -> dict:
         return self._voice.dictate_stop(cancel=bool(cancel))

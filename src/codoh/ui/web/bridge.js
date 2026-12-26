@@ -45,6 +45,7 @@
     orchestrator_model: "",
     auto_computers: params.has("spread"),  // ?spread: your message names Studio PC, or the chat says it's a big job
     chat_summaries: false,
+    agent_reactions: true,
     summary_account: "",
     summary_model: "",
     steps_at_once: false,
@@ -90,6 +91,8 @@
     { id: "custom:paper", name: "Paper", dark: false, custom: true, bg: "#fbf6ec", accent: "#a11d33", text: "#2b2118", css: "" },
   ];
   let demoCopies = [{ chat: "c1", title: "Dark mode", project: "weather-app", bytes: 48200000, deleted: false }, { chat: "c2", title: "Try another chart", project: "weather-app", bytes: 312000000, deleted: true }];
+  let demoBreaks = [];  // Shift+Enter: after how many words
+  const demoSaid = (n) => DEMO_SAID.split(" ").slice(0, n).map((w, i) => (i ? (demoBreaks.includes(i) ? "\n" : " ") : "") + w).join("") + (demoBreaks.includes(n) ? "\n" : "");
   let demoDictation = 0;  // the demo's dictation: two more words each time it's asked
   const DEMO_SAID = "add unit tests for the forecast helper. Like for the empty days and the hottest day and also the night temperatures which are wrong sometimes";
   const DEMO_TIDY = "Add unit tests for the forecast helper, for:\n- the empty days\n- the hottest day\n- the night temperatures (they're wrong sometimes)";
@@ -493,6 +496,15 @@ function demoRoute(chat, text, route) {
   }
   // A reply that streams in, with an approval for a change.
   function demoReply(chat, text) {
+    if (demoRules(text) === "noted") {  // the agent's reaction is its whole reply
+      const asked = chat.items.findLast((i) => i.kind === "user");
+      chat.running = true; chat.status = "Thinking"; chat.started = Date.now() / 1000;
+      setTimeout(() => {
+        asked.react = /thank|great|perfect|nice/i.test(text) ? "❤️" : "👍"; asked.react_by = byOf(chat); touch(chat, asked);
+        chat.items.push(item("done", { seconds: 2, reacted: true })); chat.running = false; chat.status = "";
+      }, 900);
+      return;
+    }
     chat.running = true; chat.status = "Thinking"; chat.started = Date.now() / 1000;
     const ai = item("assistant", { by: byOf(chat), text: "" });
     const shot = /screenshot/i.test(text);  // an answer with a picture in it
@@ -1229,9 +1241,14 @@ function demoRoute(chat, text, route) {
     codoh_dictate_text: async () => {
       const words = DEMO_SAID.split(" ");
       demoDictation = Math.min(words.length, demoDictation + 2);
-      return { ok: true, text: words.slice(0, demoDictation).join(" ") };
+      return { ok: true, text: demoSaid(demoDictation) };
     },
-    codoh_dictate_stop: async (cancel) => { demoDictation = 0; return { ok: true, text: cancel ? "" : DEMO_SAID }; },
+    codoh_dictate_break: async () => { demoBreaks.push(demoDictation); return { ok: true }; },
+    codoh_dictate_stop: async (cancel) => {
+      const text = cancel ? "" : demoSaid(DEMO_SAID.split(" ").length);
+      demoDictation = 0; demoBreaks = [];
+      return { ok: true, text };
+    },
     // Story 294: the orchestrator tidies what was said (?tidy=slow keeps it waiting, for a picture)
     codoh_tidy_dictation: async (text) => {
       await new Promise((r) => setTimeout(r, params.get("tidy") === "slow" ? 600000 : 1200));

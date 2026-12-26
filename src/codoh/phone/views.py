@@ -30,7 +30,18 @@ NO_TERMINAL = (
 )
 
 KEEP = {
-    "user": ("text", "route", "route_by", "state", "reaction", "why", "mentions", "attachments"),
+    "user": (
+        "text",
+        "route",
+        "route_by",
+        "state",
+        "reaction",
+        "why",
+        "mentions",
+        "attachments",
+        "react",
+        "react_by",
+    ),
     "side": ("parent", "text", "state", "tier", "sent"),
     "assistant": ("text", "by"),
     "tool": ("kind_of", "title", "detail", "diff", "output", "output_size", "ok", "status"),
@@ -49,7 +60,7 @@ KEEP = {
     ),
     "note": ("text", "queue_paused"),
     "error": ("text",),
-    "done": ("seconds", "steps"),
+    "done": ("seconds", "steps", "reacted"),
     "cloud": ("agent", "state", "url", "web", "branch", "commits", "stat", "needs", "quiet"),
     "copy": ("state", "files", "added", "removed", "view", "meets", "over"),
     "wait": ("text", "then", "on", "state", "clock"),
@@ -488,7 +499,7 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
     if route == "/api/codoh/cloud":
         return codoh.cloud_do(chat_id, str(d("action") or ""))
     if route == "/api/codoh/tidy":  # voice typing, tidied (story 294)
-        return codoh.tidy_dictation(str(d("text") or "")[:20000])
+        return codoh.tidy_dictation(str(d("text") or "")[:20000], str(d("id") or ""))
     if route == "/api/codoh/rename":
         return codoh.rename(chat_id, str(d("title") or ""))
     if route == "/api/codoh/pin":  # a chat, or a project (its folder)

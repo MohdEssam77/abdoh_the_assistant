@@ -257,6 +257,14 @@ def test_dictate_acquires_and_releases_abdoh_mic_lease_on_stop_and_cancel(tmp_pa
         assert stopped == {"ok": True, "text": "run pytest now"}
         assert ipc.calls[-1] == ("/ipc/mic", {"busy": False, "owner": "codoh"})
 
+        # Shift+Enter: a new line where it was pressed
+        assert svc.dictate_break()["ok"] is False  # nothing records
+        assert svc.dictate_start() == {"ok": True}
+        time.sleep(0.08)
+        assert svc.dictate_break() == {"ok": True}
+        assert svc._dictation["breaks"] == [len(b"".join(svc._dictation["chunks"]))]
+        assert svc.dictate_stop()["text"].startswith("run pytest now")
+
         # Now test cancel path
         ipc.calls.clear()
         assert svc.dictate_start() == {"ok": True}

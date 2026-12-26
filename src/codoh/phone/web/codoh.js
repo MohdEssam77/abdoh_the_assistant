@@ -816,12 +816,12 @@ window.PhoneCodoh = (() => {
 
   /* What was said, grey until the computer's orchestrator tidied it into a clean message
      (story 294). Typing meanwhile keeps the words as heard. */
-  async function tidyDictation(box, reply, part, before, raw) {
+  async function tidyDictation(box, reply, part, before, raw, chatId) {
     const mark = () => { if (reply.current() === part) box.classList.remove("pc-tidying"); };
     box.classList.toggle("pc-tidying", reply.current() === part);
     box.addEventListener("input", mark);
     let r = null;
-    try { r = await call("POST", "/api/codoh/tidy", { text: raw }, { timeout: 12000 }); } catch (e) { r = null; }
+    try { r = await call("POST", "/api/codoh/tidy", { text: raw, id: chatId || "" }, { timeout: 24000 }); } catch (e) { r = null; }
     box.removeEventListener("input", mark);
     box.classList.remove("pc-tidying");
     if (r && r.ok && r.text) reply.put(part, (text) => (text === `${before}${raw}` ? `${before}${r.text}` : null));
@@ -901,7 +901,7 @@ window.PhoneCodoh = (() => {
             before = text.trim() ? `${text.trimEnd()} ` : "";
             return `${before}${words}`;
           });
-          tidied = tidyDictation(box, reply, part, before, words);
+          tidied = tidyDictation(box, reply, part, before, words, chatId);
         } else toast("Nothing heard.");
       } catch (error) { if (!(error instanceof Unpaired)) toast(error.message || "Couldn't hear that."); }
       button.classList.remove("busy");
@@ -1616,7 +1616,7 @@ window.PhoneCodoh = (() => {
       case "wait": return limitCard(item);
       case "cloud": return cloudCard(item);
       case "copy": return copyCard(item);
-      case "done": return el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
+      case "done": return item.reacted ? el("div", { hidden: true }) : el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
       case "steps": return stepsCard(item.run || {});
       case "step": return stepNode(item);
       case "plan": return el("div", { class: "pc-card plan" }, el("b", {}, item.agreed ? "The plan they agreed on" : "The plan, and what's still open"), markdown(item.text || ""));
@@ -1634,9 +1634,10 @@ window.PhoneCodoh = (() => {
   }
 
   function userNode(item, sides = []) {
-    const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}`, "data-id": item.id },
+    const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}${item.react ? " reacted" : ""}`, "data-id": item.id },
       el("div", { class: "pc-bubble" }, ...saidNodes(item.text),
-        (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null),
+        (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null,
+        item.react ? el("span", { class: "pc-agent-react", role: "img", "aria-label": `The agent reacted with ${item.react}` }, item.react) : null),
       ...sides.map((side) => sideNode(side, true)));
     const caption = CAPTIONS[item.state];
     if (caption) {
