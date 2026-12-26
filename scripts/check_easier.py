@@ -1317,6 +1317,41 @@ async def check_needs_you(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return found
 
 
+async def check_one_chat(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The page in a frame with ?pane=: only that chat, with the window's connection to Codoh."""
+    found: list[str] = []
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        await page.evaluate(
+            """() => {
+              window.asked = [];
+              window.CodohBeside = { inMain: (...a) => asked.push(a), shown: (id) => [[id], id],
+                close() {}, chatsChanged() {}, event() {}, has: () => false };
+              const f = document.createElement("iframe");
+              f.id = "one"; f.src = "index.html?pane=demo-2"; f.style.cssText =
+                "position:fixed;z-index:99;inset:0 0 0 auto;width:520px;height:100%";
+              document.body.append(f);
+            }"""
+        )
+        one = page.frame_locator("#one")
+        await one.locator("#cx-input").wait_for()
+        if await one.locator(".cx-side, .cx-changes, #cx-term, .cx-split").count():
+            found.append("One chat: it has more than its chat")
+        await one.locator("#cx-input").fill("to the second one")
+        await one.locator("#cx-input").press("Enter")
+        await one.locator(".cx-thread").get_by_text("to the second one").first.wait_for()
+        if await page.locator(".cx-main .cx-thread").get_by_text("to the second one").count():
+            found.append("One chat: the message went to the open chat")
+        await one.locator("#cx-chip-changes").click()
+        if await page.evaluate("JSON.stringify(asked)") != '[["openInspector",["changes"]]]':
+            found.append(f"One chat: it asked for {await page.evaluate('asked')}")
+        if await page.evaluate("localStorage.getItem('abdoh.codoh.chat')") != "demo-1":
+            found.append("One chat: another chat opens at the start now")
+        await context.close()
+    return found
+
+
 async def check_copies(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A chat in its own copy: started, offered, brought into the project and taken out again,
     sorted out, thrown away; the list in the settings."""
@@ -1588,6 +1623,7 @@ CHECKS = [
     check_mute,
     check_later,
     check_needs_you,
+    check_one_chat,
     check_archive,
     check_search_places,
     check_search,

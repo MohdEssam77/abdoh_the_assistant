@@ -137,15 +137,15 @@
   const SIDE_W = 268, INSP_W = 480, CHAT_MIN = 380, NARROW = "(max-width: 1100px)";
   const CL = window.CodohLayout;
   const C = {
-    state: null, models: null, modelsKey: "", chatId: store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
+    state: null, models: null, modelsKey: "", chatId: PANE || store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
     rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
-    openGroups: new Set(), closedGroups: new Set(), reply: null, tidies: new Set(),
+    openGroups: new Set(), closedGroups: new Set(), unsent: new Set(), reply: null, tidies: new Set(),
     lost: false, treeFolder: "", treeOpen: new Set(), treeCache: new Map(), treeFilter: "", treeText: false, treeResults: null,
     changesFolder: "", repos: [], activeRepo: "", repoTreeClosed: new Set(), reposCollapsed: false,
     preview: null,
-    termOpen: store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
+    termOpen: !PANE && store("abdoh.codoh.termOpen") === "1", termHeight: Number(store("abdoh.codoh.termH")) || 210,
     termEl: null, termCard: savedCard(), termRoom: null,
     termChat: "", termTabs: [], termActiveId: "", termBuffers: new Map(), termTimer: null, runUrls: {}, runOffer: new Map(),
     termSeq: 0, termRunning: false, termCwd: "", termCwdFull: "",
@@ -156,6 +156,27 @@
     sideW: Number(store("abdoh.codoh.sideW")) || SIDE_W, inspW: Number(store("abdoh.codoh.inspW")) || INSP_W,
     sideHidden: store("abdoh.codoh.sideHidden") === "1", inspMax: false,
   };
+
+  /* ---------- this page as the chat beside the window's own (beside.js) ---------- */
+
+  /* What only the main chat has (the side panel, the terminal): true when it's done over there. */
+  const inMain = (name, ...args) => Boolean(UP) && (UP.CodohBeside.inMain(name, args), true);
+
+  /* Which chat opens at the start is the main one's to say. */
+  const keepChat = (id) => { if (!UP) store("abdoh.codoh.chat", id); };
+
+  /* The chats and folders, new: this page's, or the one's around it (one question for both). */
+  const askState = () => (UP ? UP.Codoh.refresh().then(() => UP.Codoh.known().state) : call("codoh_state"));
+
+  /* Codoh knows which chats are on screen, and which of them you use: "this chat". */
+  let told = "";
+  function tellShown() {
+    if (UP) { UP.Codoh.tellShown(); return; }
+    const now = window.CodohBeside ? window.CodohBeside.shown(C.chatId) : [[C.chatId].filter(Boolean), C.chatId];
+    if (JSON.stringify(now) === told) return;
+    told = JSON.stringify(now);
+    call("codoh_showing", ...now);
+  }
 
   /* ---------- small things ---------- */
 
@@ -1172,6 +1193,7 @@
 
   /* The Files tab, with this folder (and the ones above it) open. */
   async function showInTree(path) {
+    if (inMain("showInTree", path)) return;
     const parts = path.replace(/\/$/, "").split("/");
     openInspector("files");
     let acc = "";
@@ -1477,6 +1499,11 @@
   function render() {
     const page = root();
     if (!page) return;
+    tellShown();
+    if (UP) {
+      if (C.chat) page.replaceChildren(main()); else UP.CodohBeside.close();
+      return;
+    }
     if (C.arrangingList) Arrange.stop();
     // the terminal's card stays as it is: what you're typing there, how far you scrolled
     for (const node of [...page.children]) if (node !== C.termEl) node.remove();
@@ -1500,7 +1527,7 @@
      CHAT_MIN px. */
   function applySizes() {
     const page = root();
-    if (!page) return;
+    if (!page || UP) return;
     const total = page.clientWidth || window.innerWidth;
     const hidden = C.sideHidden && !!C.chat && !narrow();
     const sideW = hidden ? 0 : Split.clamp(C.sideW, 200, Math.min(480, total - CHAT_MIN));
@@ -1924,8 +1951,8 @@
   }
 
   /* A chat began, waits for you, ended or got another name, in the background or from the phone. */
-  async function chatsChanged() {
-    const state = await call("codoh_state");
+  async function chatsChanged(given = null) {
+    const state = given || await call("codoh_state");
     if (!state) return;
     C.state = state;
     CM.known(state);
@@ -1935,6 +1962,7 @@
     drawPlace();
     // the chat you had open is on another computer, and that one answers now
     if (!C.chat && !C.opening && CM.idOf(C.chatId) && state.chats.some((c) => c.id === C.chatId && !c.offline)) openChat(C.chatId, { force: true });
+    if (window.CodohBeside) window.CodohBeside.chatsChanged(state);
   }
 
   setInterval(() => {  // how long ago goes on
@@ -2306,7 +2334,7 @@
           const result = await call("codoh_remove_project", folder.path);
           dialog.close();
           if (!result || !result.ok) { toast((result && result.error) || "Couldn't remove it.", true); return; }
-          if (C.chat && projectOf(C.chat) === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+          if (C.chat && projectOf(C.chat) === folder.path) { C.chat = null; C.chatId = ""; keepChat(""); }
           await refreshState();
           render();
           const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
@@ -3407,6 +3435,7 @@
   }
 
   function openWebPreview(url) {
+    if (inMain("openWebPreview", url)) return;
     if (!C.chat) return;
     if (!C.pv) pvLoad();
     C.inspectorTab = "preview";
@@ -3456,6 +3485,7 @@
   }
 
   function showRun(termId) {
+    if (inMain("showRun", termId)) return;
     if (!C.termOpen) toggleTerminal();
     if (termId) selectTerminalTab(termId);
     syncTerminal(false);
@@ -4446,7 +4476,7 @@
     const to = job.to ? job.to_name : "this computer", was = C.chatId === job.chat;
     await refreshState();
     if (was) { await openChat(job.new, { force: true }); toast(`It's on ${to} now.`); }
-    else actionToast(`A chat moved to ${to}.`, "Open", () => openChat(job.new));
+    else if (!UP && !(window.CodohBeside && window.CodohBeside.has(job.chat))) actionToast(`A chat moved to ${to}.`, "Open", () => openChat(job.new));
   }
   CM.on(chatMoved, () => drawPlace());
 
@@ -4601,6 +4631,7 @@
   }
 
   function openInspector(tab) {
+    if (inMain("openInspector", tab)) return;
     C.inspectorTab = tab;
     C.tabAsked = true;
     C.changesOpen = true;
@@ -4905,6 +4936,7 @@
      (story 304). `_limit` is no longer used: Preview always has the whole file (story 302).
      `quiet`: the same file again (it changed on the disk), in place. `side`: in the right half. */
   async function openFilePreview(relPath, line = 1, _limit = 0, end = 0, quiet = false, _keepTop = null, side = false) {
+    if (inMain("openFilePreview", relPath, line, 0, end)) return;
     if (!C.chat) return;
     if (!C.pv) pvLoad();
     const rel = toRelPath(relPath);
@@ -6727,6 +6759,7 @@
   }
 
   function toggleTerminal() {
+    if (inMain("showRun", "")) return;
     const typing = C.termEl && C.termEl.contains(document.activeElement);
     C.termOpen = !C.termOpen;
     store("abdoh.codoh.termOpen", C.termOpen ? "1" : "0");
@@ -6865,7 +6898,7 @@
   /* ---------- talking to Python ---------- */
 
   async function refreshState() {
-    const state = await call("codoh_state");
+    const state = await askState();
     if (!state) return;
     C.state = state;
     CM.known(state);
@@ -7042,7 +7075,7 @@
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
-    store("abdoh.codoh.chat", id);
+    keepChat(id);
     C.rev = 0;
     C.mark = "";
     C.asked++;  // an answer still on its way isn't for this one
@@ -7795,7 +7828,7 @@
     if (!result || !result.ok) { toast((result && result.error) || "Couldn't delete it.", true); return; }
     const open = C.chatId === chat.id;
     const draft = setTimeout(() => drafts.keep(chat.id), 10000);  // what you were typing goes when Undo does
-    if (open) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+    if (open) { C.chat = null; C.chatId = ""; keepChat(""); }
     await refreshState();
     if (open) render();
     if (!result.undo) { toast(`“${chat.title}” is deleted.`); return; }
@@ -7814,6 +7847,14 @@
 
   async function show() {
     C.visible = true;
+    if (UP) {  // the page around it has asked already
+      Object.assign(C, UP.Codoh.known());
+      CM.known(C.state);
+      await openChat(C.chatId, { force: true });
+      watchFiles();
+      CM.follow();
+      return;
+    }
     const [state, models] = await Promise.all([call("codoh_state"), call("codoh_models")]);
     C.state = state || { folders: [], chats: [], accounts: {} };
     C.models = models;
@@ -7900,6 +7941,8 @@
   window.Codoh = {
     chatsChanged,
     refresh: refreshState,
+    tellShown,
+    known: () => ({ state: C.state, models: C.models, modelsKey: C.modelsKey, chat: C.chatId }),
     icon,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
     layoutChanged() {

@@ -48,12 +48,18 @@ const Keys = (() => {
     sort();
   }
 
+  /* Two pages in one window (Codoh's chats side by side): `elsewhere(shortcut)` gives true when the
+     other page did it, false when there was nothing to do there, undefined when it's this page's. */
+  let elsewhere = null;
+  const does = (s, e) => !(s.when && !s.when(e)) && s.run(e) !== false;
+  const run = (id, e = {}) => { const s = all.get(id); return Boolean(s) && does(s, e); };
+
   function onKey(e) {
     if (e.isComposing) return;
     for (const keys of pressed(e)) {
       for (const s of by.get(keys) || []) {
-        if (s.when && !s.when(e)) continue;
-        if (s.run(e) === false) continue;
+        const there = elsewhere ? elsewhere(s) : undefined;
+        if (!(there === undefined ? does(s, e) : there)) continue;
         if (!s.soft) e.preventDefault();
         return;
       }
@@ -67,5 +73,5 @@ const Keys = (() => {
     .map((k) => (k === "plus" ? "+" : WORDS[k] || k[0].toUpperCase() + k.slice(1)));
   const words = (keys) => parts(keys).join("+");
 
-  return { add, wear, pressed, onKey, parts, words, list: () => [...all.values()], everywhere: () => hotkeys, of: (id) => (all.get(id) || { keys: [] }).keys };
+  return { add, wear, run, share: (other) => { elsewhere = other; }, pressed, onKey, parts, words, list: () => [...all.values()], everywhere: () => hotkeys, of: (id) => (all.get(id) || { keys: [] }).keys };
 })();

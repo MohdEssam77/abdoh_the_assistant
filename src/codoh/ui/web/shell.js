@@ -16,6 +16,11 @@ for (const proto of [Element.prototype, DocumentFragment.prototype]) {
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
+/* "?pane=<chat>" in a frame: this page is that one chat, beside the window's own (beside.js). It
+   talks to Codoh through the page around it (UP), which gets the events and has the rest. */
+const PANE = window.parent !== window ? new URLSearchParams(location.search).get("pane") || "" : "";
+const UP = PANE ? window.parent : null;
+
 const App = {
   api: null,
   settings: {},
@@ -70,6 +75,7 @@ function store(key, value) {
 }
 
 function toast(text, bad = false) {
+  if (UP) { UP.toast(text, bad); return; }
   const host = $("#toasts");
   if (!host) return;
   const node = el("div", { class: bad ? "toast bad" : "toast" }, text);
@@ -237,6 +243,7 @@ async function toggleVoice() {
 }
 
 function openSettings(tab = "ai") {
+  if (UP) { UP.openCodohSettings(tab); return; }
   if (window.CodohSettings && typeof window.CodohSettings.open === "function") {
     window.CodohSettings.open(tab);
   } else {
@@ -247,6 +254,7 @@ window.openCodohSettings = openSettings;
 
 /* A toast with Undo, for what can be taken back. */
 function undoToast(text, undo) {
+  if (UP) { UP.undoToast(text, undo); return; }
   const host = $("#toasts");
   if (!host) return;
   const node = el("div", { class: "toast with-action" }, el("span", {}, text),
@@ -273,7 +281,10 @@ function layoutChanged() {
 
 /* ----- What happens in Codoh ----- */
 
+const FOR_PANE = new Set(["layout", "shortcuts", "themes", "setting_changed", "voice"]);  // the list of chats goes with codoh.js
+
 function onShellEvent([kind, value]) {
+  if (window.CodohBeside && FOR_PANE.has(kind)) window.CodohBeside.event([kind, value]);
   if (kind === "codoh_open" && window.Codoh && window.Codoh.open) {
     window.Codoh.open(value || "");
   } else if (kind === "chats" && window.Codoh && window.Codoh.chatsChanged) {
@@ -328,13 +339,26 @@ document.addEventListener("visibilitychange", () => {  // opened: what came mean
 /* ----- Boot sequence ----- */
 
 function waitForApi() {
+  const has = UP || window;
   // pywebview puts its api there empty first, then fills it and says it's ready
-  const ready = () => window.pywebview && window.pywebview.api && window.pywebview.api.app_info && window.pywebview.api;
+  const ready = () => has.pywebview && has.pywebview.api && has.pywebview.api.app_info && has.pywebview.api;
   if (ready()) return Promise.resolve(ready());
   return new Promise((resolve) => {
     const done = () => { if (ready()) { clearInterval(timer); resolve(ready()); } };
     const timer = setInterval(done, 80); // in case it said so before this listened
     window.addEventListener("pywebviewready", done);
+  });
+}
+
+/* Whether you're in Codoh now, in this page or in the chat beside it: going from one to the other
+   takes the focus from the first before the second has it. */
+let inFocus = null;
+function tellFocus() {
+  if (UP) { UP.CodohShell.tellFocus(); return; }
+  setTimeout(() => {
+    if (document.hasFocus() === inFocus) return;
+    inFocus = document.hasFocus();
+    call("window_focused", inFocus);
   });
 }
 
@@ -370,8 +394,9 @@ async function bootShell() {
     { id: "settings", group: "Codoh", label: "Settings", keys: "ctrl+,", run: () => { openSettings("ai"); } },
     { id: "shortcuts", group: "Codoh", label: "All shortcuts", keys: "ctrl+/", run: () => { openSettings("shortcuts"); } });
 
-  window.addEventListener("focus", () => { call("window_focused", true); });
-  window.addEventListener("blur", () => { call("window_focused", false); });
+  window.addEventListener("focus", tellFocus);
+  window.addEventListener("blur", tellFocus);
+  if (UP) { showPage("codoh"); return; }  // the rest is the page's around it
 
   // Codoh stays open for days: it looks for a newer version now and then (GitHub is asked once a day at most)
   setTimeout(lookForUpdate, new URLSearchParams(location.search).has("update") ? 0 : 5000);
@@ -394,6 +419,8 @@ async function lookForUpdate() {
 }
 
 window.CodohShell = {
+  tellFocus,
+  onEvent: onShellEvent,
   applyTheme,
   customThemes,
   refreshStatus: refreshShellStatus,

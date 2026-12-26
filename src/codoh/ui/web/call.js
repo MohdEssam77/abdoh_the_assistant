@@ -1,6 +1,7 @@
 /* A hands-free voice call with Codoh: one button to start, one to end. */
 (function () {
   "use strict";
+  if (UP) { window.CodohCall = UP.CodohCall; return; }  // one call, over both chats
 
   const LABELS = {
     listening: "Listening",
