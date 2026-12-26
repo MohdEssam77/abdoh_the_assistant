@@ -33,6 +33,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 from abdoh_core.files import read_saved, write_atomic
 from abdoh_core.phone.devices import CODE_SECONDS, Phones, clean_code
 from codoh.engine.moving import STEPS, Moves
+from codoh.spread import Spread
 
 log = logging.getLogger(__name__)
 
@@ -65,14 +66,14 @@ FOLDER_CALLS = frozenset(
     diff tree tree_many tree_stamps git_stamp read_document read_image read_file git_op paths
     find_files search_text""".split()
 )
-OTHER_CALLS = frozenset({"models", "search_chats", "archived"})
+OTHER_CALLS = frozenset({"models", "search_chats", "archived", "load"})
 MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)
 # Asked again when the connection broke: they change nothing.
 LOOKS = frozenset(
     """chat output commands context skills attachment_view where_info rewind_preview runs term_list
     term_poll folder_info changes diff tree tree_many tree_stamps git_stamp read_document read_image
     read_file paths find_files search_text search_chats archived later_times export_text models
-    move_look move_job move_known""".split()
+    move_look move_job move_known load""".split()
 )
 OFF = {"ok": False, "offline": True}
 REFUSED = {
@@ -611,8 +612,10 @@ class Machines:
         machine = self.all.get(machine_id)
         return machine.name if machine else self.me["name"]
 
-    def move(self, chat_id: str, to: str, how: str = "wait", private=()) -> dict:
-        """Take a chat to the computer `to` ("": this one). It works on by itself: `moving`."""
+    def move(self, chat_id: str, to: str, how: str = "wait", private=(),
+             chosen: bool = False) -> dict:  # fmt: skip
+        """Take a chat to the computer `to` ("": this one). It works on by itself: `moving`.
+        `chosen`: Codoh picked it for the chat's first message, which waits for it."""
         source, chat = unmark(chat_id)
         if source == to or (to and to not in self.all) or (source and source not in self.all):
             return {"ok": False, "error": "That computer isn't linked."}
@@ -624,6 +627,7 @@ class Machines:
             job = self.jobs[move] = {
                 "id": move, "chat": chat_id, "to": to, "to_name": self._name(to),
                 "state": "waiting", "sent": 0, "size": 0, "error": "", "at": time.time(),
+                "chosen": bool(chosen),
             }  # fmt: skip
             for old in list(self.jobs)[:-20]:
                 del self.jobs[old]
@@ -665,13 +669,13 @@ class Machines:
             self._give_up(source, chat, to, move)
             words = str(e) if isinstance(e, MoveFailed) else "The connection broke."
             job.update(state="failed", error=words)
-            self._news()
+            self._chosen(job, chat, words)
             return
         except Exception:
             log.exception("Codoh: a chat didn't move")
             self._give_up(source, chat, to, move)
             job.update(state="failed", error="Something went wrong. The log says what.")
-            self._news()
+            self._chosen(job, chat, "")
             return
         finally:
             if parcel is not None:
@@ -690,6 +694,12 @@ class Machines:
             self._do_queue(to, new)
         job.update(state="done", new=mark(to, new) if to else new, folder=there.get("folder", ""),
                    notes=notes, home=bool(there.get("home")))  # fmt: skip
+        self._news()
+
+    def _chosen(self, job: dict, chat: str, words: str) -> None:
+        """A move that failed. Codoh's own idea: the message that waits is sent here."""
+        if job["chosen"]:
+            self.desk.spread.back(chat, words)
         self._news()
 
     def _give_up(self, source: str, chat: str, to: str, move: str) -> None:
@@ -757,6 +767,7 @@ class Desk:
         self._manager = manager
         self._machines = machines
         self._left_here: dict[str, list[str]] = {}  # undo of a chat there -> of its mark here
+        self.spread = Spread(manager, machines)
 
     def __getattr__(self, name: str):
         here = getattr(self._manager, name)
@@ -776,6 +787,11 @@ class Desk:
             return self._marked(machine, got)
 
         return call
+
+    def send(self, chat_id: str, text: str, *args, **kw) -> dict:
+        machine, _ = unmark(chat_id)
+        went = None if machine or args else self.spread.send(chat_id, text, kw)
+        return went or self.__getattr__("send")(chat_id, text, *args, **kw)
 
     @staticmethod
     def _undoable(machine: str, got):
@@ -821,7 +837,8 @@ class Desk:
         chats.sort(key=lambda c: c.get("updated") or 0, reverse=True)
         name = self._machines.me["name"]
         return {**found, "chats": chats, "folders": folders, "archived": archived,
-                "machines": self._machines.list(), "machine_name": name}  # fmt: skip
+                "machines": self._machines.list(), "machine_name": name,
+                "auto_computers": self.spread.on()}  # fmt: skip
 
     def list_mark(self) -> str:
         return f"{self._manager.list_mark()}|{self._machines.serial}"

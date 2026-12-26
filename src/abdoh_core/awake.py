@@ -46,6 +46,21 @@ def _setting(which: str, plugged: bool) -> int | None:
         free(ctypes.cast(scheme, ctypes.c_void_p))
 
 
+class _Power(ctypes.Structure):
+    _fields_ = [("plugged", ctypes.c_ubyte), ("flag", ctypes.c_ubyte), ("percent", ctypes.c_ubyte),
+                ("saver", ctypes.c_ubyte), ("left", wintypes.DWORD),
+                ("full", wintypes.DWORD)]  # fmt: skip
+
+
+def on_battery() -> bool:
+    """Whether this computer runs on its battery now (False: plugged in, or unknown)."""
+    if sys.platform != "win32":
+        return False
+    found = _Power()
+    known = ctypes.WinDLL("kernel32").GetSystemPowerStatus(ctypes.byref(found))
+    return bool(known) and found.plugged == 0
+
+
 def sleep_after(plugged: bool = True) -> int | None:
     """Seconds without use until this computer goes to sleep (0 = never), None if unknown."""
     if sys.platform != "win32":

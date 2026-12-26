@@ -195,7 +195,7 @@ export function useTheme() {
           { path: NOTES, name: "notes-app", chats: CHATS.filter((c) => c.folder === NOTES).length },
           ...(withPc ? [{ path: API, name: "notes-api", on: "Studio PC", chats: CHATS.filter((c) => c.folder === API).length }] : []),
         ].map((f) => ({ ...f, pinned: pinnedFolders.has(f.path), hidden: hiddenFolders.has(f.path) })).sort((x, y) => y.pinned - x.pinned),
-        ...(withPc ? { machines: [{ id: "3f9a01bc", name: "Studio PC", online: true }], here: "Work laptop" } : {}),
+        ...(withPc ? { machines: [{ id: "3f9a01bc", name: "Studio PC", online: true }], here: "Work laptop", spread: true } : {}),
       };
     }
     if (p === "/api/codoh/chat") {
@@ -405,6 +405,11 @@ export function useTheme() {
       CHATS.unshift({ id, title: body.text ? body.text.slice(0, 40) : "New chat", folder: body.folder, where: body.folder.split("/").pop(), agent: "claude", account: body.account || "claude", model: body.model || "opus", mode: body.mode || "ask", updated: Date.now() / 1000, running: Boolean(body.text) });
       chats.set(id, { rev: 0, running: Boolean(body.text), status: "Thinking", started: Date.now(), items: [], queue: [], paused: false, copy: body.copy ? { state: "ready", error: "", offer: {}, open: [], branch: "codoh/copy-4f1c9a" } : null });
       if (body.text) change(id, { id: "n1", kind: "user", text: body.text });
+      if (withPc && /on studio pc/i.test(body.text || "")) {  // Codoh picks the computer it names
+        chats.get(id).running = false;
+        change(id, { id: "n2", kind: "note", text: "Codoh picked Studio PC for this: you asked for it." });
+        return { ok: true, chat: id, move: codohApi("POST", "/api/codoh/move", { id, to: "3f9a01bc" }).move };
+      }
       return { ok: true, chat: id };
     }
     return { ok: true };

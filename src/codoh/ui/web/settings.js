@@ -1357,6 +1357,7 @@
     tabs: TABS,
     layoutChanged,
     modelGroups,
+    switchControl,
     onDownload(dl) {
       if (state.data.voiceModels && dl) {
         state.data.voiceModels.download = dl;

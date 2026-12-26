@@ -237,7 +237,12 @@ class Digests:
         if not self.on or data.get("chats_told") or data.get("theme"):
             return "", 0
         data["chats_told"] = True
-        if any(i.get("kind") == "assistant" for i in chat.items):
+        return self.about(chat)
+
+    def about(self, chat) -> tuple[str, int]:
+        """The same, whether it was told or not (one that moves takes it along)."""
+        data = chat.data
+        if not self.on or any(i.get("kind") == "assistant" for i in chat.items):
             return "", 0  # it began before this was on
         project = project_of(data)
         if self.m._is_themes_folder(Path(project)):
@@ -257,6 +262,6 @@ class Digests:
         if not lines:
             return "", 0
         return ("\n\n[From Codoh, not from the user: what happened in the other chats of this "
-                "project, the latest first. Only so you know; don't act on it unless the message "
-                "above needs it, and look at the files for how things are now.\n"
+                "project, the latest first. Only so you know; don't act on it unless their "
+                "message needs it, and look at the files for how things are now.\n"
                 + "\n".join(lines) + "\n]"), len(lines)  # fmt: skip

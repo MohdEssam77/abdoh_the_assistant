@@ -108,6 +108,7 @@ class CodohConfig:
     fallback: bool = True
     orchestrator_account: str = ""  # "" = follow active chat or ai_order
     orchestrator_model: str = ""
+    auto_computers: bool = False  # "auto" can also begin a new chat on a linked computer
     chat_summaries: bool = False  # a new chat is told what happened in the project's others
     summary_account: str = ""  # who writes them: "" = like the orchestrator
     summary_model: str = ""

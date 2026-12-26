@@ -43,6 +43,7 @@
     update_agents: true,
     orchestrator_account: "",
     orchestrator_model: "",
+    auto_computers: params.has("spread"),  // ?spread: your message names Studio PC, or the chat says it's a big job
     chat_summaries: false,
     summary_account: "",
     summary_model: "",
@@ -569,9 +570,9 @@ function demoRoute(chat, text, route) {
       default_account: codoh.limited ? "chatgpt" : "claude",
       limited_until: codoh.limited ? now + 5400 : 0, limited_text: codoh.limited ? "until 8:50 PM" : "",
       usage_top: empty ? null : { account: "chatgpt", name: "ChatGPT", label: "5-hour", used: 0.91 },
-      ...(withPc ? { machines: computers, machine_name: "Work laptop" } : {}),
+      ...(withPc ? { machines: computers, machine_name: "Work laptop", auto_computers: settings.auto_computers } : {}),
     }),
-    machines_state: async () => ({ ok: true, name: "Work laptop", needs: params.get("needs") || "", why: "", machines: computers }),
+    machines_state: async () => ({ ok: true, auto: settings.auto_computers, name: "Work laptop", needs: params.get("needs") || "", why: "", machines: computers }),
     machines_on: async () => ({ ok: true }),
     machines_find: async () => ({ ok: true, found: [
       ...computers.map((m) => ({ name: m.name, address: m.address, online: m.online, codoh: m.online, linked: true })),
@@ -695,6 +696,12 @@ function demoRoute(chat, text, route) {
       const chat = codoh.chats[id];
       chat.archived = null;
       const said = text;
+      const other = withPc && settings.auto_computers && chat.where === "auto" && !chat.items.length && /on studio pc/i.test(text) && computers[0];
+      if (other) {
+        chat.items.push(item("note", { text: `Codoh picked ${other.name} for this: you asked for it.` }), item("user", { text }));
+        chat.title = "Release build";
+        return { ok: true, queued: true, to_name: other.name, move: (await api.codoh_move(id, other.id)).move };
+      }
       const at = /^\s*@(gpt|gpt-6\.2 sol|gpt-6\.2 mini|opus 5\.5|opus|sonnet 5\.5|sonnet|fable 5\.2|fable|haiku 5\.5|haiku)(?=\s|$)/i.exec(text);
       if (/^\s*@gpt(\s|$)/i.test(text)) {
         return { ok: false, error: "Which one: GPT-6.2 Sol (ChatGPT) or GPT-6.2 mini (ChatGPT)?", typed: "gpt", choices: [

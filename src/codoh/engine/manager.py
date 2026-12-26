@@ -29,6 +29,7 @@ from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.context import tokens as context_tokens
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
+from abdoh_core.awake import on_battery
 from abdoh_core.away import Presence
 from abdoh_core.layout import LayoutStore
 from abdoh_core.proc import child_env
@@ -166,7 +167,8 @@ NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a nam
 RESET_SLACK = 60.0  # limits reset on the minute: a little after it
 RESET_BY_ITSELF = 12 * 3600.0  # one further away (a weekly limit) is offered, not just done
 # What a linked computer can ask this one for (an older Codoh there can't all of it).
-CAN = ("undelete", "defaults", "search", "archive", "later", "mute", "export", "copy")
+CAN = ("undelete", "defaults", "search", "archive", "later", "mute", "export", "copy",
+       "load")  # fmt: skip
 RESET_LATE = 12 * 3600.0  # Codoh was closed or the computer asleep: it still goes on this late
 RESET_TRIES = 3  # times in a row it may hit the limit again at once
 GO_ON = "(The limit of my plan has reset. Go on with what I asked you, from where you stopped.)"
@@ -2714,8 +2716,60 @@ class Codoh:
         """Auto: judged before the chat's lock is taken (the orchestrator may take a moment)."""
         if chat.running or where.choice(chat.data.get("where")) != "auto":
             return
+        if getattr(chat, "judged", ("",))[0] == text:
+            return  # looked at already, with your other computers (codoh/spread.py)
         if not cloud.going(chat.data.get("cloud"), chat.data["agent"]):
             chat.judged = (text, *where.judge(text, self.ask_ai))
+
+    # ----- a new chat that begins on another computer (codoh/spread.py) -----
+
+    def load(self) -> dict:
+        """How busy this computer is, and whose agents are ready here."""
+        with self._lock:
+            working = sum(c.running for c in self._chats.values())
+        ready = [g["account"] for g in self._ready_groups()]
+        return {"ok": True, "working": working, "cores": os.cpu_count() or 0,
+                "battery": on_battery(), "ready": ready}  # fmt: skip
+
+    def placed(self, chat_id: str, text: str, place: str, why: str, note: str = "") -> None:
+        """Where this chat's first message runs: decided before it's sent."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return
+        with chat.lock:
+            chat.judged = (whole(str(text or "")).strip(), place, why)
+            if note:
+                chat.add("note", text=note)
+
+    def hand_over(self, chat_id: str, text: str, note: str, how: dict) -> dict:
+        """A chat's first message waits, to go along to another computer and be sent there."""
+        from codoh.engine import attachments as codoh_attachments
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        text = whole(str(text or "")).strip()
+        files = codoh_attachments.normalize(codoh_attachments.located(
+            self.store.root, chat_id, chat.data["folder"], how.get("attachments")))  # fmt: skip
+        match = self._model_entry(str(how["target"])) if how.get("target") else None
+        with chat.lock:
+            if gone := chat.elsewhere():
+                return {"ok": False, "error": gone}
+            chat.data["where"] = "local"  # there, and nobody looks for a place again
+            chat.add("note", text=note)
+            self._enqueue(chat, text, text, False, bool(how.get("by_phone")), match, files)
+            self._save(chat)
+        return {"ok": True}
+
+    def handed_back(self, chat_id: str, note: str) -> None:
+        """It didn't get there: what waits is sent here."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return
+        with chat.lock:
+            chat.add("note", text=note)
+        self.queue_resume(chat_id)
+        self._put(chat_id, {"where": "auto"})
 
     def _place(self, chat: Chat, text: str) -> tuple[str, str]:
         """(local or cloud, what to tell the chat) for the message that goes now."""

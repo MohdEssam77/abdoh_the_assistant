@@ -1319,6 +1319,14 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
     something there meanwhile.
   - *Private files* (`.env`, keys: what Git leaves out and what looks like a secret) only go along
     if you tick them. Big folders Git ignores (`node_modules`, `.venv`) never do: install there.
+  - *Let Codoh choose the computer too* (Settings → Computers, off at first): a new chat whose
+    place is **Let Codoh choose** can begin on another computer: when your message names it ("on
+    Studio PC"), or when this one is busy or on battery and the orchestrator says so. That computer
+    has to be on, with the chat's AI plan signed in. The project goes along, the chat says where it
+    is and why, and "Bring to this computer" takes it back. Projects with private files, and big ones
+    the other computer doesn't have, only go when you name it; if it can't get there, the chat runs
+    here. It's looked at once, for a chat's first message. One task is never split over several
+    computers: its steps work on each other's files.
   - *If it breaks halfway* (the network, a computer that's switched off), the chat simply goes on
     where it was. It only counts as moved when the other computer has everything.
   - The computers talk directly over your private network. A linked computer can do in Codoh what

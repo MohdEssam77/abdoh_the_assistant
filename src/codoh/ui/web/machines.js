@@ -59,7 +59,12 @@
     const done = await call("codoh_move", chatId, to, how, files);
     if (!done) return;
     if (!done.ok) { toast(done.error, true); return; }
-    M.jobs.push({ id: done.move, chat: chatId, to, to_name: nameOf(to), state: "waiting", sent: 0, size: 0 });
+    begun(done.move, chatId, nameOf(to), to);
+  }
+
+  /* A move that has begun is watched until it's done. */
+  function begun(id, chat, name, to = "?") {
+    M.jobs.push({ id, chat, to, to_name: name, state: "waiting", sent: 0, size: 0 });
     follow();
   }
 
@@ -225,7 +230,11 @@
           el("h3", {}, "Your computers"),
           el("p", { class: "lead" }, "See and use the chats of your other computers here, and move a chat to another one with its code and unsaved changes. The computers talk to each other directly, over your private Tailscale network."),
           el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, state.name), el("small", {}, "This computer")), el("span", { class: "tag good" }, "Here")),
-          linked()),
+          linked(),
+          M.machines.length ? el("div", { class: "row" },
+            el("div", { class: "label" }, el("b", {}, "Let Codoh choose the computer too"),
+              el("small", {}, "For a new chat with “Let Codoh choose” as the place it runs. It begins on another computer when this one is busy or on battery, or when your message names one, like “on Studio PC”. The project goes along.")),
+            window.CodohSettings.switchControl(state.auto, (on) => { state.auto = on; return call("save_settings", { auto_computers: Boolean(on) }); })) : null),
         state.needs ? needs() : link(),
       ]);
     }
@@ -235,7 +244,7 @@
   }
 
   window.CodohMachines = {
-    known, idOf, plain, projectOf, nameOf, can, words, jobOf, ask, places, settings, follow,
+    known, idOf, plain, projectOf, nameOf, can, words, jobOf, ask, places, settings, follow, begun,
     name: () => M.me,
     any: () => M.machines.length > 0,
     offline: (id) => Boolean(id) && !(one(id) || {}).online,
