@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 
 from abdoh import song, wakeup_words
+from abdoh.audio.echo_text import own_words
 from abdoh.commands.actions import ActionError
 from abdoh.system_skills import Question, is_no
 from abdoh.wakeup import (
@@ -575,9 +576,11 @@ class WakeCalls:
         if item.round == 1:
             self.daemon.bus.emit("history", f"Abdoh: {text}")
         if item.where != "phone" or not self._phones()[0]:  # no phone after all: ring here
-            self._here(item, text)
+            self._here(item, self._words(item, aloud=True))
 
-    def _words(self, item: WakeUp) -> str:
+    def _words(self, item: WakeUp, aloud: bool = False) -> str:
+        """What it says. `aloud`: without the answers in it, which the microphone would hear in
+        Abdoh's own voice."""
         from abdoh.desk import clock_text
 
         now = self._now()
@@ -585,6 +588,9 @@ class WakeCalls:
             return STILL_UP
         answer = "Say “okay, done”" if item.text else "Say “I'm up”"
         answer += ", or “ten more minutes”." if item.snooze else "."
+        if aloud:
+            answer = "Tell me when you've finished" if item.text else "Tell me once you're awake"
+            answer += ", or ask me for more time." if item.snooze else "."
         name = self.name() if item.how != RING else ""
         hello = "Good morning! " if 4 <= now.hour < 12 and not item.text else ""
         if name and item.how == NAME:
@@ -733,7 +739,7 @@ class WakeCalls:
 
     def _try(self, item: WakeUp) -> None:
         try:
-            self._here(item, self._words(item))
+            self._here(item, self._words(item, aloud=True))
             if self._music:
                 ends = time.monotonic() + TRY_MUSIC_SECONDS
                 while self._wanted(item) and time.monotonic() < ends:
@@ -781,7 +787,7 @@ class WakeCalls:
             if not self._wanted(item):
                 return
             always = how != RING or bool(item.say)  # you chose words: also with voice replies off
-            said = daemon._speak(text.replace("“", "").replace("”", ""), always=always)
+            said = daemon._speak(text, always=always)
             if always and not said and self._wanted(item):
                 self._alarm(item, 2)  # no voice at all: never a silent call
         finally:
@@ -796,6 +802,8 @@ class WakeCalls:
         daemon._status_idle()
         if listens:
             daemon._listen_now.set()  # your answer, without the wake word
+            if not self._wanted(item):  # you gave it over the last words
+                daemon._listen_now.clear()
 
     def _alarm(self, item: WakeUp, times: int) -> bool:
         """The alarm sound, even when voice replies are off. False: stopped meanwhile."""
@@ -840,6 +848,7 @@ class WakeCalls:
         self._told_call = None
         self.daemon.bus.emit("wake_call", None)
         self.daemon.bus.emit("phone_wake", None)
+        self.daemon._listen_now.clear()  # no more listening for an answer
         if self._ringing:
             self.daemon._interrupted.set()
             self.daemon.speaker.stop()
@@ -865,6 +874,23 @@ class WakeCalls:
 
     def calling(self) -> bool:
         return self.store.calling() is not None
+
+    def answers(self, text: str) -> bool:
+        """What was heard while it calls clearly is an answer to it, whoever else is talking."""
+        item = self.store.calling()
+        if item is None:
+            return False
+        asked = time.monotonic() - self._asked < ASKED_SECONDS
+        meant, _ = wakeup_words.meant(text, asked, bool(item.text))
+        clear = (wakeup_words.UP, wakeup_words.LATER) + (wakeup_words.NOT_UP,) * asked
+        return meant in clear
+
+    def answers_over(self, text: str) -> bool:
+        """The same over Abdoh's own voice: not when it's your own words, which it says to wake
+        you ("Stop sleeping!")."""
+        item = self.store.calling()
+        own = [t for t in (item.say, item.text) if t] if item is not None else []
+        return self.answers(text) and not own_words(text, own)
 
     def heard(self, text: str, voice=False, phone="", woken=False, spoken=False) -> str | None:
         """Something was said or typed while it calls: the reply, or None (nothing's calling, or

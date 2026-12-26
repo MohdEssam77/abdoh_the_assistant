@@ -4649,6 +4649,9 @@ class Daemon:
             text = self.transcriber.transcribe(before + audio) if self.transcriber else ""
         finally:
             self._recording = False
+        if self.wake is not None and self.wake.answers_over(text):
+            log.info("Heard %r over the wake-up call", text)
+            return self._takes_over(text)
         kind = interruption_kind(text)
         if (
             kind == "fragment"
@@ -4717,14 +4720,22 @@ class Daemon:
             return ""
         if kind == "stop":
             return ""
-        self._via_voice = True
         if merging:
+            self._via_voice = True
             self._merged_count += 1
             self._replace_you = True
-        else:
-            self._merged_count = 0
-            self._replace_you = False
-        return f"{earlier} {text}".strip()
+            return f"{earlier} {text}".strip()
+        return self._takes_over(text, stop=False)
+
+    def _takes_over(self, text: str, stop: bool = True) -> str:
+        """What you said over a reply (or over a wake-up call) is the next request."""
+        if stop:
+            self._your_turn = True  # set before it stops: the notice it ends sees it
+            self.stop_speaking()
+            self._floor.set()
+        self._via_voice = True
+        self._merged_count, self._replace_you = 0, False
+        return text.strip()
 
     def _own_words(self, text: str) -> bool:
         """What was heard over the reply is what Abdoh just said (audio/echo_text.py)."""

@@ -298,6 +298,35 @@ def test_the_button_stops_it_in_the_middle_of_a_round(world):
     assert world.computer.level == 20 and world.computer.off
 
 
+def over_it(world, monkeypatch, heard):
+    """This is heard over Abdoh's own voice: what the daemon makes of it."""
+    monkeypatch.setattr("abdoh.daemon.INTERRUPTION_WAIT_SECONDS", 0.05)
+    world.daemon.transcriber = FakeTranscriber([heard])
+    world.daemon.voice_watch = SimpleNamespace(
+        pre_roll=lambda: b"", clean=lambda block, at: block, rearm=lambda: None)  # fmt: skip
+    return world.daemon._heard_voice(SimpleNamespace(read=lambda: bytes(2560)))
+
+
+@pytest.mark.parametrize("heard", ["I'm up", "I I'm up.", "stop", "ten more minutes"])
+def test_an_answer_over_its_voice_is_never_taken_for_its_own(world, monkeypatch, heard):
+    """The owner, 2026-12-26: "I I'm up." over the call was dropped as an echo of "Say I'm up"."""
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    call, spoken = world.of("wake_call")[-1]["text"], world.daemon.speaker.said[-1]
+    assert "“I'm up”" in call and "I'm up" not in spoken and "minutes" not in spoken
+    assert over_it(world, monkeypatch, heard) == heard and world.daemon._via_voice
+    world.say(heard)
+    assert not world.calls.calling() and not world.daemon._listen_now.is_set()
+
+
+def test_its_own_words_over_it_are_no_answer(world, monkeypatch):
+    world.store.add(at=SEVEN, say="Stop sleeping!")
+    world.at(SEVEN)
+    assert over_it(world, monkeypatch, "Stop sleeping") == "" and world.calls.calling()
+    assert over_it(world, monkeypatch, "Tell me once you're awake") == ""
+    assert over_it(world, monkeypatch, "I'm awake") == "I'm awake"
+
+
 def test_nobody_answers(world):
     world.store.add(at=SEVEN, give_up=5)
     for minute in range(7):
@@ -320,7 +349,7 @@ def test_reminders_that_dont_let_go(world):
     said = world.say("remind me to take my pills at 9 am, and don't let go")
     assert said.startswith("Okay, I'll call you tomorrow at 9 AM until you answer: take your pills")
     world.at(SEVEN + timedelta(hours=2))
-    assert "Take your pills. Say okay, done" in world.daemon.speaker.said[-1]
+    assert "Take your pills. Tell me when you've finished" in world.daemon.speaker.said[-1]
     assert world.say("done") == "Good."
 
 
@@ -393,7 +422,7 @@ def test_calling_by_name_from_the_memory(world):
     world.store.add(at=SEVEN, how="name", say="Yalla, the gym is waiting!")
     world.at(SEVEN)
     assert world.daemon.speaker.said[-1].startswith(
-        "Mo? Mo! Good morning! It's 7 AM. Yalla, the gym is waiting! Say I'm up"
+        "Mo? Mo! Good morning! It's 7 AM. Yalla, the gym is waiting! Tell me once"
     )
     world.at(SEVEN + timedelta(minutes=2))
     assert world.daemon.speaker.said[-1].startswith("Mo! Wake up, Mo!")
