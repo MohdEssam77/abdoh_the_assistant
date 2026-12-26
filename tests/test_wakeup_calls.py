@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fakes import FakeTranscriber, FakeWakeWord
+from fakes import FakeMic, FakeTranscriber, FakeWakeWord, silent_block, tone_block
 
 from abdoh.commands.actions import ActionError
 from abdoh.commands.registry import CommandRegistry
@@ -19,6 +19,7 @@ from abdoh.system_skills import Question
 from abdoh.wakeup_calls import (
     CHEERFUL,
     NAME_QUESTION,
+    NAME_UNKNOWN,
     NOT_EMERGENCIES,
     STILL_UP,
     USUAL_QUESTION,
@@ -26,6 +27,7 @@ from abdoh.wakeup_calls import (
     WakeCalls,
 )
 
+TONE, QUIET = tone_block(), silent_block()
 EVENING = datetime(2026, 12, 24, 22, 0)
 SEVEN = datetime(2026, 12, 25, 7, 0)
 
@@ -298,6 +300,114 @@ def test_the_button_stops_it_in_the_middle_of_a_round(world):
     assert world.computer.level == 20 and world.computer.off
 
 
+def over_it(world, monkeypatch, heard):
+    """This is heard over Abdoh's own voice: what the daemon makes of it."""
+    monkeypatch.setattr("abdoh.daemon.INTERRUPTION_WAIT_SECONDS", 0.05)
+    world.daemon.transcriber = FakeTranscriber([heard])
+    world.daemon.voice_watch = SimpleNamespace(
+        pre_roll=lambda: b"", clean=lambda block, at: block, rearm=lambda: None)  # fmt: skip
+    return world.daemon._heard_voice(SimpleNamespace(read=lambda: bytes(2560)))
+
+
+@pytest.mark.parametrize("heard", ["I'm up", "I I'm up.", "stop", "ten more minutes"])
+def test_an_answer_over_its_voice_is_never_taken_for_its_own(world, monkeypatch, heard):
+    """The owner, 2026-12-26: "I I'm up." over the call was dropped as an echo of "Say I'm up"."""
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    call, spoken = world.of("wake_call")[-1]["text"], world.daemon.speaker.said[-1]
+    assert "“I'm up”" in call and "I'm up" not in spoken and "minutes" not in spoken
+    assert over_it(world, monkeypatch, heard) == heard and world.daemon._via_voice
+    world.say(heard)
+    assert not world.calls.calling() and not world.daemon._listen_now.is_set()
+
+
+def test_its_own_words_over_it_are_no_answer(world, monkeypatch):
+    world.store.add(at=SEVEN, say="Stop sleeping!")
+    world.at(SEVEN)
+    assert over_it(world, monkeypatch, "Stop sleeping") == "" and world.calls.calling()
+    assert over_it(world, monkeypatch, "Tell me once you're awake") == ""
+    assert over_it(world, monkeypatch, "I'm awake") == "I'm awake"
+
+
+def room(world, *said):
+    """Between two rounds, without the wake word: these are said, one after the other."""
+    daemon = world.daemon
+    daemon.vad = SimpleNamespace(reset=lambda: None, is_speech=lambda b: b == TONE,
+                                 speech_prob=lambda b: float(b == TONE))  # fmt: skip
+    daemon.transcriber = FakeTranscriber(list(said))
+    daemon._listen_now.clear()  # the moment after the round went by
+    for _ in said:
+        daemon._hear(QUIET)
+        daemon._hear_from = 0
+        daemon._listen_and_answer(FakeMic([QUIET] + [TONE] * 6 + [QUIET] * 15))
+
+
+def test_it_listens_until_youre_up(world):
+    """The owner, 2026-12-26: it listened a few seconds after each round, and was deaf until the
+    next one."""
+    world.store.add(at=SEVEN)
+    assert not world.daemon.keeps_listening()
+    world.at(SEVEN)
+    before = len(world.daemon.speaker.said)
+    room(world, "and now the weather for the weekend", "yes")
+    assert world.calls.calling() and len(world.daemon.speaker.said) == before  # not a word
+    room(world, "I told you, I'm up!")
+    assert not world.calls.calling() and world.daemon.speaker.said[-1] == "Good morning!"
+    assert not world.daemon.keeps_listening()
+
+
+def test_what_the_room_says_stays_on_this_computer(world, monkeypatch):
+    """With Munsit (Arabic in the cloud) on: only the moments after a call spoke may use it."""
+    how, hear = [], FakeTranscriber.transcribe
+    monkeypatch.setattr(FakeTranscriber, "arabic", "Munsit", raising=False)
+
+    def transcribe(self, audio, here=False):
+        how.append(here)
+        return hear(self, audio)
+
+    monkeypatch.setattr(FakeTranscriber, "transcribe", transcribe)
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    room(world, "talk at breakfast")
+    assert how == [True]
+
+
+def test_it_listens_while_paused_and_after_a_snooze_no_more(world):
+    world.daemon.paused = True  # "stop listening", last night
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    room(world, "ten more minutes")
+    assert not world.calls.calling() and not world.daemon.keeps_listening()
+    world.at(SEVEN + timedelta(minutes=11))
+    assert world.daemon.keeps_listening()
+    room(world, "I'm awake")
+    assert not world.store.all()
+
+
+def test_talking_to_abdoh_by_name_in_between(world):
+    asked = []
+    world.router.handle = lambda text, **how: asked.append(text) or "Sunny."
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    room(world, "Hey Abdoh, what's the weather today?")
+    assert not world.calls.calling() and len(asked) == 1
+
+
+def test_only_the_phone_rings_only_the_phone_listens(world):
+    world.hub.phones = ["p1"]
+    world.store.add(at=SEVEN, where="phone")
+    world.at(SEVEN)
+    assert world.calls.calling() and not world.daemon.keeps_listening()
+
+
+def test_it_asks_once_a_round(world):
+    world.store.add(at=SEVEN)
+    world.at(SEVEN)
+    assert world.say("mm hmm") == "Are you up?" and world.say("mm hmm") == ""
+    world.at(SEVEN + timedelta(minutes=2))
+    assert world.say("mm hmm") == "Are you up?"
+
+
 def test_nobody_answers(world):
     world.store.add(at=SEVEN, give_up=5)
     for minute in range(7):
@@ -320,7 +430,7 @@ def test_reminders_that_dont_let_go(world):
     said = world.say("remind me to take my pills at 9 am, and don't let go")
     assert said.startswith("Okay, I'll call you tomorrow at 9 AM until you answer: take your pills")
     world.at(SEVEN + timedelta(hours=2))
-    assert "Take your pills. Say okay, done" in world.daemon.speaker.said[-1]
+    assert "Take your pills. Tell me when you've finished" in world.daemon.speaker.said[-1]
     assert world.say("done") == "Good."
 
 
@@ -373,6 +483,79 @@ def test_it_asks_how_to_wake_you_once(world):
     assert (kept.way["how"], kept.name) == ("name", "Mo")
 
 
+def test_its_questions_understand_what_you_say(world):
+    """The owner, 2026-12-26: "Just call my name, sorry" set a second call, and "Nothing,
+    nothing. I'm good. ... don't ask more questions" was kept as something to do afterwards."""
+    world.store.way, world.store.usual = None, None
+    world.say("wake me up at 7")
+    assert world.say("call my name").endswith(NAME_QUESTION)
+    assert world.say("Just call my name, sorry.") == NAME_UNKNOWN
+    assert world.say("My name is Mo.").endswith(USUAL_QUESTION) and world.store.name == "Mo"
+    said = world.say("Nothing, nothing. I'm good. Until I reply, just call me, no more questions.")
+    assert said == "Okay, just the call." and not isinstance(said, Question)
+    assert world.store.usual == [] and [i.then for i in world.store.all()] == [[]]
+
+
+def test_just_call_my_name_is_nothing_more_to_do(world):
+    world.store.usual, world.store.name = None, "Mo"
+    assert isinstance(world.say("wake me up at 7"), Question)
+    assert world.say("just call my name") == "Okay, just the call."
+
+
+def test_no_more_questions_means_none(world):
+    world.store.way, world.store.usual = None, None
+    assert world.say("wake me up at 7").endswith(WAY_QUESTION)
+    said = world.say("Stop asking me questions!")
+    assert not isinstance(said, Question) and world.store.all()[0].how == "ring"
+    assert not isinstance(world.say("wake me up at 9"), Question)  # nor the next time
+
+
+def test_set_again_a_moment_later_is_the_same_call(world):
+    """The owner, 2026-12-26: two calls, 40 seconds apart, from one request."""
+    world.store.usual = []
+    world.calls.action("2026-12-24 22:10")
+    done, said = world.calls.action("2026-12-24 22:11 | wake by: name | name: Mo")
+    assert done and "instead of the one" in said
+    assert [i.when.minute for i in world.store.all()] == [11]
+    world.calls.action("2026-12-24 22:11 | for: take the bread out")  # another reason
+    world.calls.action("2026-12-24 22:40")
+    assert len(world.store.all()) == 3
+
+
+def test_what_comes_after_a_call_never_sets_another(world):
+    """The owner, 2026-12-26: what it did once they were up set a third call, by itself."""
+    world.store.usual, told = [], []
+    world.calls._do_step = lambda step, phone: told.append(world.calls.action("2026-12-25 07:03"))
+    world.store.add(at=SEVEN, then=["Nothing, I'm good", "call me until I reply"])
+    world.at(SEVEN)
+    world.say("I'm up")
+    world.waits(lambda: told and not world.calls._doing_then)
+    assert len(told) == 1 and not told[0][0] and world.store.all() == []
+    assert world.calls.action("2026-12-25 07:30")[0]  # you, afterwards
+
+
+def test_cancelling_the_one_you_mean(world):
+    """The owner, 2026-12-26: "cancel 20:57" with only one at 20:58: "There's no ... like that"."""
+    world.store.add(at=SEVEN + timedelta(minutes=1))
+    world.store.add(at=SEVEN + timedelta(hours=2))
+    assert world.calls.action("cancel | 07:00") == (True, "")
+    assert not world.calls.action("cancel | 08:00")[0] and len(world.store.all()) == 1
+    world.at(SEVEN + timedelta(hours=2))
+    world.store.add(at=SEVEN + timedelta(hours=5))
+    assert world.calls.action("cancel | it") == (True, "") and not world.calls.calling()
+
+
+def test_cancelling_it_while_it_calls(world):
+    world.store.add(at=SEVEN, then=["play music"])
+    world.store.add(at=SEVEN + timedelta(hours=1))
+    world.at(SEVEN)
+    assert "at 8 AM is cancelled" in world.say("cancel my wake-up call at 8")
+    assert world.calls.calling() and len(world.store.all()) == 1
+    world.store.add(at=SEVEN + timedelta(hours=1))
+    assert world.say("cancel my wake-up call") == "Okay, I stopped."
+    assert not world.calls.calling() and len(world.store.all()) == 1
+
+
 def test_the_usual_way_can_be_changed_in_words(world):
     world.store.usual = []
     world.say("wake me up at 7")
@@ -393,7 +576,7 @@ def test_calling_by_name_from_the_memory(world):
     world.store.add(at=SEVEN, how="name", say="Yalla, the gym is waiting!")
     world.at(SEVEN)
     assert world.daemon.speaker.said[-1].startswith(
-        "Mo? Mo! Good morning! It's 7 AM. Yalla, the gym is waiting! Say I'm up"
+        "Mo? Mo! Good morning! It's 7 AM. Yalla, the gym is waiting! Tell me once"
     )
     world.at(SEVEN + timedelta(minutes=2))
     assert world.daemon.speaker.said[-1].startswith("Mo! Wake up, Mo!")
