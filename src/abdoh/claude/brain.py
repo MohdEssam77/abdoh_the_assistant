@@ -502,6 +502,7 @@ ACTION codoh: shortcut | <what it does, like terminal, side panel or search ever
 <ctrl+j, usual or none> (Codoh's keyboard shortcuts)
 ACTION codoh: pin | this (or a chat's name, or project | <its name>), or unpin: on top of Codoh's \
 list
+ACTION codoh: beside | <a chat's name, swap or close>: two of its chats side by side
 ACTION codoh: mute | this (or a chat's name), or unmute: Codoh says nothing about that chat any more
 ACTION codoh: customize | <what else to change in how Codoh looks: rename something, add a button \
 or menu item for something Codoh already does> (their AI makes it in a chat, in \

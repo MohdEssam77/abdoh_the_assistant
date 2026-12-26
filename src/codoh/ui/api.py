@@ -189,6 +189,7 @@ class CodohApi:
         )
         voice.talk = self._call  # a notice is said on the call, or hears what you answer to it
         manager.change_settings = self._settings_by_voice
+        manager.on_beside = lambda what: self._bus.emit("codoh_beside", what)
 
     def _autostart_cfg(self):
         return autostart_config(self._cfg.app_dir)

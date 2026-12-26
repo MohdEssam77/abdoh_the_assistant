@@ -680,6 +680,7 @@ class Codoh:
         self.page_open = False  # the Codoh page is the one showing in Abdoh's window
         self.shown: tuple[str, ...] = ()  # the chats on screen, side by side
         self._front = ""  # the one of them you use (`viewing`)
+        self.on_beside = None  # a chat opens beside the open one, by voice: Codoh's window does it
         self.asked_aloud = ""  # the chat whose question was said out loud last ("yes" is for it)
         # Codoh's own settings changed by voice: the app shows and does them too (ui/api.py)
         self.change_settings = self._save_settings
