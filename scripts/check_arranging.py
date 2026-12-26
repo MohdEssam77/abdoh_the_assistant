@@ -39,6 +39,48 @@ async def drag(page, name: str, over: str) -> None:
     await page.mouse.up()
 
 
+def frame(place: str, name: str) -> str:
+    """The dashed line around something, while you customize the page itself (web/inplace.js)."""
+    return f'.ip-frame:not(.only)[data-place="{place}"][data-name="{name}"]'
+
+
+async def tool(page, place: str, name: str, what: str) -> None:
+    """The pencil ("rename") or the eye on something's line."""
+    scroll = "(f) => f.item.node.scrollIntoView({ block: 'center' })"
+    await page.locator(frame(place, name)).evaluate(scroll)
+    await page.hover(frame(place, name))
+    await page.click(f'{frame(place, name)} [data-do="{what}"]')
+    await page.wait_for_timeout(60)
+
+
+async def carry(page, place: str, name: str, over: str, after: bool = True) -> None:
+    """Something on the page itself, by the mouse, onto the first or the last part of another."""
+    await page.wait_for_timeout(60)  # the lines follow what moved before
+    start = await page.locator(frame(place, name)).bounding_box()
+    to = await page.locator(frame(place, over)).bounding_box()
+    x, y = start["x"] + min(30, start["width"] / 2), start["y"] + min(18, start["height"] / 2)
+    part = 0.85 if after else 0.15
+    beside = abs(to["y"] - start["y"]) < min(to["height"], start["height"]) / 2
+    end_x = to["x"] + to["width"] * (part if beside else 0.5)
+    end_y = to["y"] + to["height"] * (0.5 if beside else part)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move((x + end_x) / 2, (y + end_y) / 2, steps=4)
+    await page.mouse.move(end_x, end_y, steps=4)
+    await page.wait_for_timeout(60)
+    if await page.locator(".ip-mark").is_hidden():
+        raise AssertionError(f"no line shows where {name} would land")
+    await page.mouse.up()
+    await page.wait_for_timeout(80)
+
+
+async def call_it(page, place: str, name: str, own: str) -> None:
+    await tool(page, place, name, "rename")
+    await page.fill(".ip-name", own)
+    await page.keyboard.press("Enter")
+    await page.wait_for_timeout(60)
+
+
 async def check_sidebar(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     found: list[str] = []
 
@@ -52,33 +94,48 @@ async def check_sidebar(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
             if words in await page.locator("body").inner_text():
                 wrong("a line that was removed is still there", words)
         await page.click("#side-customize")
-        await page.click('[data-tool="pages"]')
-        await drag(page, "memory", "browser")
-        rows = await page.evaluate(ROWS)
-        if rows[:3] != ["home", "memory", "browser"]:
+        await page.wait_for_selector(frame("sidebar", "home"))
+        if (shown := await page.evaluate(NAV)) != usual:
+            wrong("customizing itself changed it", shown)
+        await carry(page, "sidebar", "memory", "browser", after=False)
+        if (rows := await page.evaluate(NAV))[:3] != ["home", "memory", "browser"]:
             wrong("dragged Memory above Browser", rows)
-        await drag(page, "home", "lamps")
-        if (rows := await page.evaluate(ROWS)).index("home") != rows.index("lamps") + 1:
+        await carry(page, "sidebar", "home", "lamps")
+        if (rows := await page.evaluate(NAV)).index("home") != rows.index("lamps") + 1:
             wrong("dragged Home below Lamps", rows)
-        await page.click('[data-arr="undo"]')
-        # with the keyboard: Space picks up, the arrows move, Escape puts back, Space drops
-        grip = page.locator('.arr-row[data-name="roles"] .arr-grip')
-        before = await page.evaluate(ROWS)
-        await grip.focus()
-        for key in ("Space", "ArrowUp", "ArrowUp", "Escape"):
-            await page.keyboard.press(key)
-        if (rows := await page.evaluate(ROWS)) != before:
-            wrong("Escape didn't put it back", rows)
-        for key in ("Space", "ArrowUp", "Space", "ArrowUp"):  # the last only moves the focus
-            await page.keyboard.press(key)
-        at_, was = (await page.evaluate(ROWS)).index("roles"), before.index("roles")
+        await page.click('[data-tool="undo"]')
+        # Escape while dragging leaves it where it was
+        before = await page.evaluate(NAV)
+        box = await page.locator(frame("sidebar", "roles")).bounding_box()
+        await page.mouse.move(box["x"] + 30, box["y"] + 15)
+        await page.mouse.down()
+        await page.mouse.move(box["x"] + 30, box["y"] - 120, steps=5)
+        await page.keyboard.press("Escape")
+        await page.mouse.up()
+        if (rows := await page.evaluate(NAV)) != before or not await page.locator(".ip").count():
+            wrong("Escape while dragging", rows)
+        # with the keyboard: the arrows move it, Delete hides it
+        await page.focus(frame("sidebar", "roles"))
+        await page.keyboard.press("ArrowUp")
+        await page.wait_for_timeout(60)
+        at_, was = (await page.evaluate(NAV)).index("roles"), before.index("roles")
         if at_ != was - 1:
-            wrong("Space, arrow up, Space moved it", f"{was} to {at_}")
-        for name in ("modes", "lamps"):
-            await page.click(f'.arr-row[data-name="{name}"] [data-arr="eye"]')
+            wrong("arrow up moved it", f"{was} to {at_}")
+        await page.focus(frame("sidebar", "lamps"))
+        await page.keyboard.press("Delete")
+        await tool(page, "sidebar", "modes", "eye")
         for name in ("home", "settings"):
-            if await page.locator(f'.arr-row[data-name="{name}"] [data-arr="eye"]').count():
+            if await page.locator(f'{frame("sidebar", name)} [data-do="eye"]').count():
                 wrong("can be hidden", name)
+        # your own name: in the sidebar and over the page, and an empty one is the usual again
+        await call_it(page, "sidebar", "browser", "The web")
+        await page.click(frame("sidebar", "browser"))
+        await page.wait_for_selector('#page-browser.active h1:text-is("The web")')
+        await page.click('.ip-frame.only[data-name="browser"]')
+        await page.fill(".ip-name", "")
+        await page.keyboard.press("Enter")
+        await page.wait_for_selector('#page-browser h1:text-is("Abdoh\'s browser")')
+        await page.click(frame("sidebar", "modes"))
         await page.keyboard.press("Escape")
         shown = await page.evaluate(NAV)
         if "modes" in shown or "lamps" in shown or shown[:2] != ["home", "memory"]:
@@ -90,8 +147,16 @@ async def check_sidebar(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
             wrong("a hidden page that's open isn't in the sidebar", await page.evaluate(NAV))
         await page.click("#side-customize")
         await page.click('[data-tool="pages"]')
-        await page.click('[data-arr="reset"]')
-        await page.click('[data-arr="done"]')
+        await page.click('.card-pick[data-choice="lamps"]')
+        if await page.evaluate("Arrange.hidden('sidebar').has('lamps')"):
+            wrong("shown again in the Pages panel", await page.evaluate(NAV))
+        await page.select_option('[data-choice="start"]', "connectors")
+        if await page.evaluate("Arrange.option('sidebar', 'start')") != "connectors":
+            wrong("the page Abdoh opens on", "not kept")
+        await page.click('[data-tool="reset"]')
+        await page.click("#side-customize", force=True)  # the same button ends it
+        if await page.locator(".ip").count():
+            wrong("Customize a second time", "it stays on")
         if (shown := await page.evaluate(NAV)) != usual:
             wrong("Reset", shown)
         await context.close()
@@ -119,9 +184,24 @@ async def check_cards(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         usual = await page.evaluate(CARDS)
         start = page.locator("#page-settings .page-head .arr-start")
         await start.click()
-        await drag(page, "phone", "ai")
-        await page.click('.arr-row[data-name="advanced"] [data-arr="eye"]')
-        await page.click('[data-arr="done"]')
+        await page.wait_for_selector(frame("settings", "ai"))
+        # beside its name a click opens and closes a card, on it you give it another
+        was = await page.evaluate("document.querySelector('[data-section=ai]').open")
+        box = await page.locator(frame("settings", "ai")).bounding_box()
+        await page.mouse.click(box["x"] + box["width"] / 2, box["y"] + 25)
+        if await page.evaluate("document.querySelector('[data-section=ai]').open") == was:
+            wrong("a click on a card", "it doesn't open or close")
+        await page.click('[data-section="ai"] h2', force=True, position={"x": 34, "y": 9})
+        await page.fill(".ip-name", "My AIs")
+        await page.keyboard.press("Enter")
+        await page.focus(frame("settings", "phone"))
+        for _ in range(usual.index("phone")):
+            await page.keyboard.press("ArrowUp")
+            await page.wait_for_timeout(30)
+        await tool(page, "settings", "advanced", "eye")
+        await page.click('[data-tool="done"]')
+        if "My AIs" not in await page.locator('[data-section="ai"] h2').inner_text():
+            wrong("your own name for a card", "not there")
         want = ["phone", *[n for n in usual if n not in ("phone", "advanced")]]
         if (cards := await page.evaluate(CARDS)) != want:
             wrong("after arranging", cards)
@@ -147,31 +227,56 @@ async def check_cards(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         if "openWakeWord" not in tag:
             wrong("Listening with", tag)
         await context.close()
-        # each other page starts arranging and ends as it was
+        # each other page starts customizing and ends as it was
         for name in ("browser", "connectors", "permissions", "modes", "roles", "commands"):
             url = f"{at['abdoh']}?demo&page={name}"
             context, page = await fresh(browser, url, found, "Abdoh")
             words = await page.locator(f"#page-{name}").inner_text()
             await page.click(f"#page-{name} .page-head .arr-start")
-            rows = await page.evaluate(ROWS)
-            if len(rows) < 2:
-                found.append(f"Abdoh's {name}: only {rows} to arrange")
-            await page.locator('.arr-row [data-arr="down"]').first.click()
-            if (moved := await page.evaluate(ROWS)) == rows:
-                found.append(f"Abdoh's {name}: nothing moved: {moved}")
-            await page.click('[data-arr="undo"]')
-            await page.click('[data-arr="done"]')
+            await page.wait_for_selector(frame("sidebar", "home"))
+            if (now := await page.locator(f"#page-{name}").inner_text()) != words:
+                found.append(f"Abdoh's {name}: customizing changed what's on it ({len(now)})")
+            places = """() => [...new Set([...document.querySelectorAll('.ip-frame:not(.still)')]
+              .map((f) => f.dataset.place).filter((p) => p !== 'sidebar'))]"""
+            if not (there := await page.evaluate(places)):
+                found.append(f"Abdoh's {name}: nothing to move")
+            for place in there:
+                order = f"""[...document.querySelectorAll('.ip-frame[data-place="{place}"]')]
+                  .sort((a, b) => a.item.node.compareDocumentPosition(b.item.node) & 4 ? -1 : 1)
+                  .map((f) => f.dataset.name)"""
+                rows = await page.evaluate(order)
+                await page.focus(frame(place, rows[0]))
+                await page.keyboard.press("ArrowDown")
+                await page.wait_for_timeout(80)
+                if (moved := await page.evaluate(order)) != [rows[1], rows[0], *rows[2:]]:
+                    found.append(f"Abdoh's {name}: moved {rows} to {moved}")
+                await page.click('[data-tool="undo"]')
+            if await page.locator(f'.ip-frame.only[data-name="{name}"]').count() != 1:
+                found.append(f"Abdoh's {name}: its name can't be changed")
+            await page.click('[data-tool="done"]')
             await page.evaluate(SETTLED)
             if (after := await page.locator(f"#page-{name}").inner_text()) != words:
                 found.append(f"Abdoh's {name}: not as before ({len(words)}, {len(after)} letters)")
             await context.close()
         context, page = await fresh(browser, f"{at['abdoh']}?demo=empty", found, "Abdoh")
         await page.click("#home-customize")
-        await page.click('.arr-row[data-name="control"] [data-arr="eye"]')
-        await page.locator(".suggestion-add input").fill("Turn off the lamps")
+        await page.wait_for_selector(frame("home.top", "control"))
+        await carry(page, "home.top", "voice", "browser", after=False)
+        await tool(page, "home.top", "control", "eye")
+        await page.click(frame("home.suggestions", ""))
+        await page.fill(".ip-name", "Turn off the lamps")
         await page.keyboard.press("Enter")
-        await page.locator('.suggestion-row [title="Remove"]').first.click()
+        await tool(page, "home.suggestions", "What time is it?", "eye")
+        await page.click('.ip-frame.only[data-name="title"]')
+        await page.fill(".ip-name", "Hello, what now?")
+        await page.keyboard.press("Enter")
         await page.keyboard.press("Escape")
+        top = """[...document.querySelectorAll('.topbar > [data-part]')]
+          .filter((n) => n.offsetParent).map((n) => n.dataset.part)"""
+        if (now := await page.evaluate(top)) != ["voice", "browser", "wakeup", "wake"]:
+            found.append(f"Abdoh's Home: the top row: {now}")
+        if (title := await page.locator("#chat-empty h1").inner_text()) != "Hello, what now?":
+            found.append(f"Abdoh's Home: the greeting: {title}")
         chips = await page.locator("#suggestions .chip").all_inner_texts()
         if chips[-1] != "Turn off the lamps" or "What time is it?" in chips or len(chips) != 5:
             found.append(f"Abdoh's Home: the suggestions: {chips}")
@@ -189,7 +294,7 @@ async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     async with gate:
         context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
         there = {
-            "sidebar": await page.evaluate("NAV.map((n) => [n, pageName(n)])"),
+            "sidebar": await page.evaluate("NAV.map((n) => [n, PAGE_NAMES[n]])"),
             "home.top": await page.evaluate("TOP"),
             "home.cards": await page.evaluate("Object.entries(Cards.CARDS)"),
             "look": [],  # only options, compared in tests/test_looks.py
@@ -310,22 +415,47 @@ async def check_codoh(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         await page.fill("#cx-input", "typed before")
         await page.locator(".cx-app-menu").first.click()
         await page.get_by_role("menuitem", name="Customize the window").click()
-        await drag(page, "run", "files")
+        await page.wait_for_selector(frame("head", "run"))
+        if (head := await page.evaluate(HEAD)) != usual:
+            wrong("customizing itself changed the header", head)
+        await carry(page, "head", "run", "files", after=False)
         for name in ("terminal", "branch"):
-            await page.click(f'.arr-row[data-name="{name}"] [data-arr="eye"]')
-        await page.get_by_role("tab", name="Right panel").click()
-        await page.click('.arr-row[data-name="changes"] [data-arr="up"]')
-        await page.click('.arr-row[data-name="changes"] [data-arr="up"]')
+            await tool(page, "head", name, "eye")
+        await call_it(page, "head", "files", "All files")
+        await page.keyboard.press("Control+n")  # no other shortcut meanwhile
+        # the right panel: opened from the bar, its tabs moved, one always stays
+        await page.click('[data-tool="panel"]')
+        await page.wait_for_selector(frame("panel", "changes"))
+        await carry(page, "panel", "changes", "files", after=False)
         for name in ("files", "preview", "history"):
-            await page.click(f'.arr-row[data-name="{name}"] [data-arr="eye"]')
-        if await page.locator('.arr-row[data-name="changes"] [data-arr="eye"]').is_enabled():
+            await tool(page, "panel", name, "eye")
+        if await page.locator(f'{frame("panel", "changes")} [data-do="eye"]').is_enabled():
             wrong("the last tab", "it can be hidden")
-        await page.click('.arr-row[data-name="history"] [data-arr="eye"]')
-        await page.get_by_role("tab", name="Settings tabs").click()
-        await page.click('.arr-row[data-name="themes"] [data-arr="up"]')
+        await tool(page, "panel", "history", "eye")
+        await page.click('[data-tool="panel"]')
+        # Codoh's menu, and the tabs of Settings
+        await page.click('[data-tool="menu"]')
+        await page.wait_for_selector(frame("app", "themes"))
+        await tool(page, "app", "phone", "eye")
+        await call_it(page, "app", "themes", "Colours")
+        if await page.locator(".cx-menu b", has_text="Colours").count() != 1:
+            wrong("the menu, with a new name in it", await page.evaluate(MENU))
+        await page.click('[data-tool="settings"]')
+        await page.wait_for_selector(frame("settings", "themes"))
+        await carry(page, "settings", "themes", "computers", after=False)
+        await call_it(page, "settings", "general", "The rest")
         await page.keyboard.press("Escape")
-        if await page.locator(".modal").count():
-            wrong("Escape", "the dialog stays open")
+        if await page.locator(".modal").count() or not await page.locator(".ip").count():
+            wrong("Escape", "it doesn't close just Settings")
+        await page.keyboard.press("Escape")
+        if await page.locator(".ip").count():
+            wrong("Escape", "customizing stays on")
+        if (chip := await page.locator("#cx-chip-files").inner_text()).strip() != "All files":
+            wrong("your own name for a button", chip)
+        await page.locator(".cx-app-menu").first.click()
+        if "Phone app" in (menu := await page.evaluate(MENU)) or "Colours" not in menu:
+            wrong("the Codoh menu", menu)
+        await page.keyboard.press("Escape")
         if (head := await page.evaluate(HEAD)) != ["run", "files", "changes"]:
             wrong("the header", head)
         if await page.input_value("#cx-input") != "typed before":
@@ -347,7 +477,7 @@ async def check_codoh(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         await page.evaluate("openCodohSettings('customize')")
         await page.wait_for_selector("#st-arrange")
         tabs = await page.locator(".st-tabs .st-tab").all_inner_texts()
-        if tabs[3:5] != ["Themes", "Computers"]:
+        if tabs[3:5] != ["Themes", "Computers"] or "The rest" not in tabs:
             wrong("the Settings tabs", tabs)
         await context.close()
     return found
@@ -412,13 +542,16 @@ async def check_bar(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
         await page.fill("#cx-input", "stays")
         await page.click("#cx-box-more")
         await page.get_by_role("menuitem", name="Customize this bar").click()
-        await page.click('.arr-row[data-name="effort"] [data-arr="eye"]')
-        await page.click('.arr-row[data-name="skills"] [data-arr="eye"]')
-        await drag(page, "mic", "model")
-        rows = await page.evaluate(ROWS)
-        if rows[:2] != ["mic", "model"] or rows.index("effort") > rows.index("usage"):
-            wrong("the rows", rows)
-        await page.click('[data-arr="done"]')
+        await page.wait_for_selector(frame("box", "effort"))
+        await tool(page, "box", "effort", "eye")
+        await carry(page, "box", "skills", "attach")  # from the menu onto the bar
+        await carry(page, "box", "mic", "model", after=False)  # to the other side
+        await carry(page, "box", "attach", "usage")  # into the menu
+        await page.click('[data-tool="undo"]')
+        zones = await page.evaluate("CodohLayout.box()")
+        if zones["left"][:2] != ["mic", "model"] or zones["menu"][0] != "effort":
+            wrong("the sides", zones)
+        await page.click('[data-tool="done"]')
         want = ["mic", "model-pill", "mode-pill", "where-pill", "attach", "do-skills", "box-more"]
         bar = [b for b in await page.evaluate(BAR) if b != "tune-pill"]
         if bar[:7] != want and sorted(bar[:7]) != sorted(want):
@@ -504,6 +637,41 @@ async def check_row(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
 LIST = """[...document.querySelectorAll('.cx-project')].map((p) =>
   [p.querySelector('.cx-project-name').textContent,
    ...[...p.querySelectorAll('.cx-chat-title')].map((c) => c.textContent)])"""
+
+
+async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Codoh's projects while you customize: dragged into your order, pinned among the pinned ones,
+    hidden and back with Undo, and Reset leaves them alone."""
+    found: list[str] = []
+
+    def wrong(what: str, got) -> None:
+        found.append(f"Codoh's projects, customizing: {what}: {got}")
+
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}{CHAT}", found, "Codoh", (1300, 860))
+        paths = "[...document.querySelectorAll('.cx-project-fold')].map((b) => b.dataset.project)"
+        first, second = await page.evaluate(paths)
+        await page.evaluate("CodohLayout.open()")
+        css = {p: p.replace("\\", "\\\\") for p in (first, second)}
+        await page.wait_for_selector(frame("projects", css[first]))
+        await carry(page, "projects", css[second], css[first], after=False)
+        if (now := await page.evaluate(paths)) != [second, first]:
+            wrong("dragged", now)
+        await tool(page, "projects", css[first], "eye")
+        if (now := await page.evaluate(paths)) != [second]:
+            wrong("hidden", now)
+        await page.click('[data-tool="undo"]')
+        if (now := await page.evaluate(paths)) != [second, first]:
+            wrong("Undo", now)
+        await tool(page, "head", "run", "eye")
+        await page.click('[data-tool="reset"]')
+        await page.click('[data-tool="done"]')
+        if (now := await page.evaluate(paths)) != [second, first]:
+            wrong("after Reset", now)
+        if "run" not in await page.evaluate(HEAD):
+            wrong("Reset", "the header is not as usual")
+        await context.close()
+    return found
 
 
 async def check_pins(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
@@ -635,4 +803,4 @@ async def check_wakeups(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
 
 
 CHECKS = [check_sidebar, check_cards, check_words, check_controls, check_codoh, check_bar,
-          check_row, check_pins, check_wakeups]  # fmt: skip
+          check_row, check_projects, check_pins, check_wakeups]  # fmt: skip

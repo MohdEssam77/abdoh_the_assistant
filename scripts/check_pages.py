@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from check_arranging import CHECKS as ARRANGING
+from check_arranging import call_it, carry, frame, tool
 from check_easier import CHECKS as EASIER
 from check_phone_copy import check_phone_copy
 from check_steady import CHECKS as KEEPS_STILL
@@ -2352,6 +2353,7 @@ async def check_looks(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         colour = "getComputedStyle(document.documentElement).getPropertyValue('--frame').trim()"
         usual = await page.evaluate(colour)
         await page.click("#side-customize")
+        await page.click('[data-tool="look"]')
         await page.click('[data-look="ocean"]')
         if await page.evaluate(colour) == usual:
             found.append("Abdoh: the Ocean look didn't colour the frame")
@@ -2410,26 +2412,19 @@ async def check_home_cards(browser, gate: asyncio.Semaphore, at: dict[str, str])
             await page.click(f'.card-pick[data-choice="{name}"]')
         await page.click('[data-tool="cards"]')  # the panel closes, the bar stays
         first, second, third = every[:3]
-        await page.focus(f'[data-card="{first}"] .card-grip')
+        await page.focus(frame("home.cards", first))
         await page.keyboard.press("ArrowDown")
         await expect(page, [second, first, third], "after an arrow key")
-        grip = await page.locator(f'[data-card="{second}"] .card-grip').bounding_box()
-        last = await page.locator(f'[data-card="{third}"]').bounding_box()
-        await page.mouse.move(grip["x"] + 60, grip["y"] + 12)
-        await page.mouse.down()
-        end = last["y"] + last["height"] / 2
-        for step in range(1, 13):
-            await page.mouse.move(grip["x"] + 60, grip["y"] + 12 + (end - grip["y"]) * step / 12)
-            await page.wait_for_timeout(15)
-        await page.mouse.up()
+        await carry(page, "home.cards", second, third)
         await expect(page, [first, third, second], "after dragging")
         await page.click('[data-tool="undo"]')
         await expect(page, [second, first, third], "after Undo")
-        await page.click(f'[data-card="{first}"] .card-off')
+        await call_it(page, "home.cards", second, "My own")
+        await tool(page, "home.cards", first, "eye")
         await page.click('[data-tool="done"]')
         await expect(page, [second, third], "after taking one away")
-        if await page.locator(".card-grip").count():
-            found.append("Abdoh's cards on Home keep their grips after Done")
+        if await page.locator(f'[data-card="{second}"] h3').inner_text() != "My own":
+            found.append("Abdoh's cards on Home: your own name for one isn't there")
         found += await page.evaluate("""async () => {
           const bad = [], wait = () => new Promise((done) => setTimeout(done, 60));
           const keep = (names) => Arrange.set('home.cards', { zones: { shown: names, away: [] } });

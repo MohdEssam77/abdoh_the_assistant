@@ -1448,6 +1448,7 @@ async def check_beside(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
 
         # the border between them: dragged, and a double-click makes them the same size
         wide = "document.querySelector('.cx-beside').offsetWidth"
+        await page.wait_for_function(f"{wide} < 1000")  # both again, after the small window
         half = await page.evaluate(wide)
         grip = await page.locator(".cx-split-beside").bounding_box()
         await page.mouse.move(grip["x"] + 4, 400)
