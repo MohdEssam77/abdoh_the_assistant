@@ -1,3 +1,3 @@
 """Abdoh: a simple, voice-first personal assistant."""
 
-__version__ = "0.24.1"  # the one place for the version (pyproject.toml and releases read it)
+__version__ = "0.25.0"  # the one place for the version (pyproject.toml and releases read it)
