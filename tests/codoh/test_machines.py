@@ -252,7 +252,7 @@ def test_the_phone_moves_a_chat_too(pair):
     here.reply(chat, "hello", answer="Hi")
     home = views.home(here.desk)
     assert home["machines"] == [
-        {"id": there.id, "name": "Desktop", "online": True, "search": False}
+        {"id": there.id, "name": "Desktop", "online": True, "search": True}
     ]
     assert home["here"] == "Laptop"
     ask_ = {"id": chat, "to": there.id}
@@ -477,6 +477,7 @@ def test_a_chat_deleted_there_is_back_with_undo(pair):
     project(there)
     cid = there.new_chat()
     there.reply(cid, "hi")
+    until(lambda: "undelete" in here.desk.state()["machines"][0]["can"])  # the page offers it
     gone = here.desk.delete(mark(there.id, cid))
     assert there.codoh.store.load(cid) is None and unmark(gone["undo"])[0] == there.id
     assert here.desk.undelete(gone["undo"]) == {"ok": True}

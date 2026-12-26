@@ -87,7 +87,7 @@ class Door:
         live = {c["id"]: manager.glance(c["id"]) for c in chats if c.get("running")}
         shown = {k: ({**v, "seconds": 0} if v else v) for k, v in live.items()}
         folders = [f for f in state["folders"] if f.get("exists", True)]
-        found = {"state": {"chats": chats, "folders": folders}, "live": live,
+        found = {"state": {"chats": chats, "folders": folders, "can": state["can"]}, "live": live,
                  "name": self.machines.me["name"]}  # fmt: skip
         mark = json.dumps([chats, folders, shown, found["name"]], default=str, sort_keys=True)
         return format(hash(mark) & 0xFFFFFFFFFFFFFFFF, "x"), found
