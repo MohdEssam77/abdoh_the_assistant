@@ -475,6 +475,8 @@ class Daemon:
             self._hands.stop("quit")
         if self._ink is not None:
             self._ink.close()
+        if "starts" in self.__dict__:
+            self.starts.stop()
 
     # ----- drawing on the screen (abdoh/overlay, ABDOH_EPIC_20.md) -----
 
@@ -2088,6 +2090,10 @@ class Daemon:
         self.bus.emit("devices", None)
         self._devices_stale = True
         self.reopen_mic()
+        if "starts" in self.__dict__:  # something waits for headphones, maybe
+            from abdoh.starts import SOUND
+
+            self.starts.changed(SOUND)
 
     def _read_devices_again(self) -> None:
         """Read Windows' devices again, once nothing plays (a reload would cut a reply off)."""
@@ -2820,13 +2826,49 @@ class Daemon:
 
     @functools.cached_property
     def starts(self):
-        from abdoh.starts import Starts, StartStore
+        from abdoh.starts import SCREEN, Starts, StartStore
+        from abdoh.starts_windows import WindowsNews
 
-        return Starts(
+        def in_control() -> bool:
+            return self._control_mode_on() or self._hands.active
+
+        starts = Starts(
             StartStore.of(self.cfg.app_dir),
             self._can_start,
             lambda start: self.bus.request("start", start.id),
-        )
+            windows=WindowsNews(self.cfg.app_dir, lambda app: starts.opened(app),
+                                lambda: starts.changed(SCREEN), in_control),
+            mode=lambda: getattr(self.modes, "current", None),
+            end=lambda start: self.bus.request("start_over", start.id),
+        )  # fmt: skip
+        return starts
+
+    def _use_starts(self, later: bool = False) -> None:
+        """Listen for what they wait for; without a file there's nothing to listen for.
+        `later`: on a thread of its own, Abdoh is starting."""
+        if not (self.cfg.app_dir / "starts.json").exists():
+            return
+        if later:
+            threading.Thread(target=self._use_starts, name="abdoh-starts", daemon=True).start()
+            return
+        try:
+            self.starts.use()
+        except Exception:
+            log.exception("Couldn't listen for what starts by itself")
+
+    def _start_over(self, start_id: str) -> None:
+        """The app a mode was on for closed: back to normal."""
+        start = self.starts.store.get(start_id)
+        on = getattr(self.modes, "current", None) or ""
+        if start is None or on.casefold() != start.name.casefold():
+            return
+        try:
+            self.modes.deactivate()
+        except Exception:
+            log.exception("Couldn't switch the mode off")
+            return
+        app = start.when.get("app", "its app")
+        self.bus.emit("history", f"Abdoh: {start.what} is off again: {app} closed.")
 
     def _can_start(self, kind: str, name: str) -> bool:
         """It's there, and it doesn't need your words."""
@@ -4722,6 +4764,8 @@ class Daemon:
             self._switch_mode(str(value or ""))
         elif kind == "start":  # a command or a mode whose time it is: the start's id
             self._start_by_itself(str(value or ""))
+        elif kind == "start_over":  # ... until its app closed
+            self._start_over(str(value or ""))
         elif kind == "role":  # the window: a role's name, or "" to stop acting
             self._switch_role(str(value or ""))
         elif kind == "window_open":  # the window was shown, or hidden (or minimized)
@@ -4957,6 +5001,7 @@ class Daemon:
                 daemon=True,
             ).start()
         self._status_idle()
+        self._use_starts(later=True)
         if self.device_watch is not None:
             self.device_watch.start(self.stop_event)
         threading.Thread(target=self._housekeeping, name="abdoh-housekeeping", daemon=True).start()

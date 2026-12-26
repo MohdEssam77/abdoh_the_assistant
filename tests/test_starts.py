@@ -12,6 +12,7 @@ from abdoh.events import Bus
 from abdoh.starts import (
     COMMAND,
     MODE,
+    Nothing,
     StartError,
     Starts,
     StartStore,
@@ -20,6 +21,7 @@ from abdoh.starts import (
     in_words,
     why_not,
 )
+from abdoh.starts_windows import App, OpenApps, fits
 
 MONDAY = datetime(2026, 12, 21, 7, 30)
 MORNING = {"kind": "time", "at": "weekdays 07:30"}
@@ -298,3 +300,200 @@ def test_backup_brings_times_on_and_the_rest_off(tmp_path):
     assert other.load(data, False) == 2 and other.load(data, False) == 0
     assert [(s.name, s.on) for s in StartStore.of(tmp_path / "b").all()] == [
         ("Good morning", True), ("Work", False)]  # fmt: skip
+
+
+# ----- apps, screens and headphones -----
+
+
+class Windows(Nothing):
+    """What Windows would say."""
+
+    def __init__(self):
+        self.asked, self.there, self.speakers = [], {}, {"s": "Speakers (Realtek)"}
+        self.in_call, self.gone = False, set()
+
+    def listen(self, apps, screens):
+        self.asked.append((apps, screens))
+
+    def screens(self):
+        self.asked.append("screens")
+        return dict(self.there)
+
+    def sounds(self):
+        self.asked.append("sounds")
+        return dict(self.speakers)
+
+    def busy(self):
+        return self.in_call
+
+    def closed(self, app):
+        return app in self.gone
+
+    def fits(self, wanted, app):
+        return wanted == app
+
+
+@pytest.fixture
+def world(tmp_path):
+    windows, ran, ended = Windows(), [], []
+    now = SimpleNamespace(clock=1000.0, mode=None)
+
+    def run(start):
+        ran.append(start.what)
+        if start.kind == MODE:
+            now.mode = start.name
+
+    what = Starts(StartStore(tmp_path), lambda *a: True, run, lambda: now.clock, lambda: MONDAY,
+                  windows, lambda: now.mode, lambda s: ended.append(s.what))  # fmt: skip
+    return SimpleNamespace(starts=what, windows=windows, ran=ran, ended=ended, now=now,
+                           tick=lambda: what.tick(MONDAY))  # fmt: skip
+
+
+TV = {"kind": "screen", "name": "TV"}
+
+
+def test_nothing_is_asked_of_windows_that_no_start_needs(world):
+    world.starts.use()
+    world.starts.changed("screen")
+    world.starts.changed("sound")
+    world.tick()
+    assert world.windows.asked == [(False, False)]
+    [one] = world.starts.store.set(MODE, "Movie", [{"when": TV}])
+    world.starts.use()
+    assert world.windows.asked[1:] == ["screens", (False, True)]
+    world.starts.store.change(one.id, on=False)
+    world.starts.use()
+    assert world.windows.asked[-1] == (False, False)
+
+
+def test_a_screen_that_comes_and_one_that_goes(world):
+    world.starts.store.set(MODE, "Movie", [{"when": TV}])
+    world.starts.store.set(COMMAND, "Desk away", [{"when": {"kind": "screen", "gone": True}}])
+    world.windows.there = {"hp": "HP 32f"}
+    world.starts.use()
+    world.starts.changed("screen")  # only the picture's size
+    assert world.ran == []
+    world.windows.there["lg"] = "LG TV"
+    world.starts.changed("screen")
+    assert world.ran == ["Movie mode"]
+    del world.windows.there["hp"]
+    world.starts.changed("screen")
+    assert world.ran == ["Movie mode", "Desk away"]
+
+
+def test_headphones_by_their_id_or_their_name(world):
+    when = {"kind": "sound", "id": "old", "name": "Headphones (WH-1000XM4)"}
+    world.starts.store.set(COMMAND, "Focus", [{"when": when}])
+    world.starts.use()
+    world.windows.speakers["x"] = "Headphones (Other)"
+    world.starts.changed("sound")
+    assert world.ran == []
+    world.windows.speakers["new"] = "Headphones (WH-1000XM4)"  # paired again
+    world.starts.changed("sound")
+    assert world.ran == ["Focus"]
+    world.windows.speakers = {}  # Windows couldn't say: nothing is gone
+    world.starts.changed("sound")
+    world.windows.speakers = {"new": "Headphones (WH-1000XM4)"}
+    world.now.clock += 100
+    world.starts.changed("sound")
+    assert world.ran == ["Focus"]
+
+
+def test_in_a_call_it_waits_and_what_is_true_afterwards_counts(world):
+    world.starts.store.set(MODE, "Movie", [{"when": TV}])
+    world.starts.store.set(COMMAND, "Slack", [{"when": {"kind": "app", "app": "Slack"}}])
+    world.starts.store.set(COMMAND, "Mail", [{"when": {"kind": "app", "app": "Mail"}}])
+    world.starts.use()
+    world.windows.in_call = True
+    world.windows.there = {"tv": "TV"}
+    world.starts.changed("screen")
+    world.windows.there = {}  # a flicker
+    world.starts.changed("screen")
+    world.starts.opened("Slack")
+    world.starts.opened("Mail")
+    world.tick()
+    assert world.ran == []
+    world.windows.in_call, world.windows.gone = False, {"Mail"}  # Mail was closed again
+    world.tick()
+    assert world.ran == ["Slack"]
+    world.tick()
+    assert world.ran == ["Slack"]
+
+
+def test_a_mode_until_its_app_closes(world):
+    world.starts.store.set(MODE, "Work", [{"when": {**CODE, "until_closed": True}}])
+    app = CODE["app"]
+    world.starts.opened(app)
+    assert world.ran == ["Work mode"]
+    world.tick()
+    world.windows.gone = {app}
+    world.tick()
+    world.windows.gone = set()  # it only started again
+    world.tick()
+    world.windows.gone = {app}
+    world.tick()
+    assert world.ended == []
+    world.tick()
+    assert world.ended == ["Work mode"]
+
+
+def test_a_mode_you_switched_yourself_stays(world):
+    world.starts.store.set(MODE, "Work", [{"when": {**CODE, "until_closed": True}}])
+    world.starts.opened(CODE["app"])
+    world.tick()
+    world.now.mode = "Movie"
+    world.tick()
+    world.now.mode = "Work"  # you again
+    world.windows.gone = {CODE["app"]}
+    world.tick()
+    world.tick()
+    assert world.ended == []
+    world.now.clock += 100
+    world.starts.opened(CODE["app"])  # it's on already: opening the app changes nothing
+    assert world.ran == ["Work mode"] and world.starts._until is None
+
+
+def test_which_app_it_is():
+    code = App("Code", 7, 1, "Visual Studio Code", "main.py - Visual Studio Code")
+    for name in ("Visual Studio Code", "VS Code", "vscode"):
+        assert fits(name, code), name
+    assert not fits("Visual Studio 2022", code) and not fits("", code)
+    assert fits("Visual Studio 2022", App("devenv", 7, 1, "Microsoft Visual Studio 2022"))
+    assert fits("Word", App("WINWORD", 7, 1, "Microsoft Word"))
+    assert fits("Microsoft Edge", App("msedge", 7, 1, "Microsoft Edge"))
+    assert not fits("Notepad", App("notepad++", 7, 1, "Notepad++"))
+    assert not fits("Code", App("CodeCompare", 7, 1, "Code Compare"))
+    # a page about it in the browser isn't the app
+    assert not fits("Spotify", App("chrome", 7, 1, "Google Chrome", "Spotify - Google Chrome"))
+    store = App("ApplicationFrameHost", 9, 5, "", "holiday.jpg - Photos")
+    assert fits("Photos", store) and not fits("holiday", store)
+
+
+def test_opened_means_it_had_no_window_before():
+    running = {1, 2, 3}
+    apps = OpenApps(lambda a: (a.hwnd if a.hosted else a.pid) in running)
+    apps.are([App("Code", 1, 11)])
+    assert not apps.front(App("Code", 1, 12))  # another window of it
+    assert not apps.front(App("Code", 2, 13))  # another process of it
+    assert apps.front(App("Spotify", 3, 14)) and not apps.front(App("Spotify", 3, 14))
+    running.difference_update({1, 2})
+    running.add(4)
+    assert apps.front(App("Code", 4, 15))  # it was closed, and opened again
+    running.update({21, 22})
+    assert apps.front(App("ApplicationFrameHost", 9, 21, "", "Calculator"))
+    assert apps.front(App("ApplicationFrameHost", 9, 22, "", "Photos"))  # not the same app
+
+
+def test_the_daemon_ends_it_and_hears_new_headphones(daemon):
+    [one] = daemon.starts.store.set(MODE, "Work", [{"when": {**CODE, "until_closed": True}}])
+    daemon.modes.deactivate = lambda: setattr(daemon.modes, "current", None)
+    daemon.handle_request("start_over", one.id)
+    assert shown(daemon) == []  # it wasn't on
+    daemon.modes.current = "Work"
+    daemon.handle_request("start_over", one.id)
+    assert daemon.modes.current is None
+    assert shown(daemon) == ["Abdoh: Work mode is off again: Visual Studio Code closed."]
+    heard = []
+    daemon.starts.changed = heard.append
+    daemon.devices_changed(None, None)
+    assert heard == ["sound"]

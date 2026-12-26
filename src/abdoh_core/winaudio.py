@@ -395,6 +395,12 @@ def _take_string(pointer) -> str:
 
 def process_name(pid: int) -> str:
     """The program a process runs ("chrome"), without ".exe"; "" if Windows won't say."""
+    name = os.path.basename(process_path(pid))
+    return name[:-4] if name.lower().endswith(".exe") else name
+
+
+def process_path(pid: int) -> str:
+    """The file of that program; "" if Windows won't say."""
     if sys.platform != "win32" or not pid:
         return ""
     import ctypes
@@ -410,8 +416,7 @@ def process_name(pid: int) -> str:
             process, 0, buffer, ctypes.byref(size)
         ):
             return ""
-        name = os.path.basename(buffer.value)
-        return name[:-4] if name.lower().endswith(".exe") else name
+        return buffer.value
     finally:
         ctypes.windll.kernel32.CloseHandle(process)
 
