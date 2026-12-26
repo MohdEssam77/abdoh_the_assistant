@@ -150,6 +150,16 @@ def look(folder: Path) -> dict:
         return {"why_not": str(e), "private": []}
 
 
+def weight(folder: Path) -> int:
+    """About how much there is to send when the other computer has nothing of it, in bytes."""
+    root = top(folder)
+    if root is None:
+        return sum(entry.stat().st_size for _, entry in _files(folder))
+    said = dict(line.split(": ") for line in _git(root, "count-objects", "-v").splitlines()
+                if ": " in line)  # fmt: skip
+    return 1024 * sum(int(said.get(key, 0)) for key in ("size", "size-pack"))
+
+
 def _in_progress(root: Path) -> str:
     for name, words in BUSY.items():
         path = _ask(root, "rev-parse", "--git-path", name)

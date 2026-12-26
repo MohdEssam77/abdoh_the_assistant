@@ -471,7 +471,8 @@ class CodohPhoneServer:
             elif not self.running or not found.get("shared"):
                 needs = "share"
         return {"ok": True, "name": self.machines.me["name"], "needs": needs,
-                "why": found.get("error", ""), "machines": self.machines.list()}  # fmt: skip
+                "why": found.get("error", ""), "machines": self.machines.list(),
+                "auto": self.machines.desk.spread.on()}  # fmt: skip
 
     def notify(self, chat: str, text: str, away: bool = False) -> bool:
         return self.hub.notify(chat, text, away=away)

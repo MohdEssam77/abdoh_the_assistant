@@ -211,6 +211,9 @@ class Moves:
             fresh = int(chat.data.get("fresh_at", 0) or 0)
             answered = any(i.get("kind") == "assistant" for i in chat.items[fresh:])
             told = summary(chat.items[fresh:], who(chat.by), again=True) if answered else ""
+            if not answered and not data.get("handoff"):  # it begins there: these stay here
+                others = self.m.digests.about(chat)[0].strip()
+                data.update({"handoff": f"{others}\n\n"} if others else {})
             key = chat.key
             paused = bool(chat.moving and chat.moving["paused"])
         for item in data.get("items") or []:

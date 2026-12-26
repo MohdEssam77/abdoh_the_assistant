@@ -743,7 +743,8 @@ window.PhoneCodoh = (() => {
           if (!sent || !sent.ok) drafts.keep(made.chat, said, files);  // the chat is there: the message waits in its box
           s.shut();
           P.pulse = "";
-          openChat(made.chat);
+          await openChat(made.chat);
+          if (sent && sent.move) followMove(sent.move);  // Codoh picked another computer
         } }, "Start"))), { tall: true, gone: () => mic.leave() });
     setTimeout(() => text.focus(), 300);
   }
@@ -1302,6 +1303,7 @@ window.PhoneCodoh = (() => {
   }
 
   const RUNS = [["local", "On the computer", "In your folder"], ["cloud", "In the cloud", "Goes on while the computer is off, on a copy in a temporary GitHub branch"], ["auto", "Let Codoh choose", "Long jobs go to the cloud, quick ones stay on the computer"]];
+  const runLine = (r) => (r[0] === "auto" && (P.home || {}).spread && !placeOf(P.chatId) && !P.order.length ? "The computer, the cloud or another of your computers, as it fits" : r[2]);
 
   function chatMenu() {
     const c = P.chat || {};
@@ -1315,7 +1317,7 @@ window.PhoneCodoh = (() => {
       { label: `Model: ${modelName(c)}`, icon: "sparkle", run: async () => modelSheet(await loadModels(P.chatId), c, (m) => m.model && set({ account: m.account, model: m.model })) },
       { label: `Mode: ${mode[1]}`, icon: "check", run: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => set({ mode: m[0] }) }))) },
       { label: `Effort: ${effort[1]}`, icon: "clock", run: () => choose("Effort", EFFORTS.map((e) => ({ label: e[1], on: e[0] === (c.effort || ""), run: () => set({ effort: e[0] }) }))) },
-      P.copy ? { label: "Runs: In its own copy", line: "On the computer", icon: "copy", run: () => (P.copy.state === "failed" ? copyAct("here") : copyAct("throw")) } : { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: r[2], on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
+      P.copy ? { label: "Runs: In its own copy", line: "On the computer", icon: "copy", run: () => (P.copy.state === "failed" ? copyAct("here") : copyAct("throw")) } : { label: `Runs: ${(RUNS.find((r) => r[0] === (c.runs || "local")) || RUNS[0])[1]}`, icon: "arrow", run: () => choose("Where it runs", RUNS.map((r) => ({ label: r[1], line: runLine(r), on: r[0] === (c.runs || "local"), run: () => set({ where: r[0] }) }))) },
       { label: "Run", line: "The project's scripts", icon: "term", run: runSheet },
       ...copyItems(((P.home || {}).chats || []).find((x) => x.id === P.chatId) || {}),
       ...moveItems(c),
@@ -2179,7 +2181,8 @@ window.PhoneCodoh = (() => {
       drawThread();
       return;
     }
-    if (r.queued && r.route !== "stop") toast("Codoh gets that when this reply ends");
+    if (r.move) followMove(r.move);  // Codoh picked another computer
+    else if (r.queued && r.route !== "stop") toast("Codoh gets that when this reply ends");
     P.atEnd = true;
     drawThread();
   }

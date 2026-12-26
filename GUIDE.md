@@ -1108,6 +1108,14 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   conversation up to that reply. Claude Code and Codex go on in their own copy of the session
   (from any reply), Antigravity too from the last reply; otherwise the agent starts afresh with
   a summary of what was kept. Not from the end while a reply is running.
+- **Chats that know about each other** (Settings → AI & Orchestrator, off at first): Codoh keeps a very
+  small summary of each chat, and a new chat's agent gets the latest ten of its project with your
+  first message, so it knows what was done and what's open. A line in the chat says so.
+  - They're in the project, in `.codoh/chats.md`: read, change or delete them as you like. Git doesn't
+    see that folder, and your own `.gitignore` stays as it is.
+  - One is written again about a minute after a reply, from the old one and what's new. Chats from
+    before are caught up with a few at a time; until then the end of their last reply is told.
+  - Who writes them: the orchestrator (Auto), or a model you pick. That model reads the chats.
 - **A chat in its own copy**: two chats in one project don't get in each other's way when one works
   in a copy of it. For a new chat: **Here, in its own copy** in the "where it runs" menu by the
   message box. For one that has begun: **Go on in its own copy**, a fork that works there. When
@@ -1311,6 +1319,14 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
     something there meanwhile.
   - *Private files* (`.env`, keys: what Git leaves out and what looks like a secret) only go along
     if you tick them. Big folders Git ignores (`node_modules`, `.venv`) never do: install there.
+  - *Let Codoh choose the computer too* (Settings → Computers, off at first): a new chat whose
+    place is **Let Codoh choose** can begin on another computer: when your message names it ("on
+    Studio PC"), or when this one is busy or on battery and the orchestrator says so. That computer
+    has to be on, with the chat's AI plan signed in. The project goes along, the chat says where it
+    is and why, and "Bring to this computer" takes it back. Projects with private files, and big ones
+    the other computer doesn't have, only go when you name it; if it can't get there, the chat runs
+    here. It's looked at once, for a chat's first message. One task is never split over several
+    computers: its steps work on each other's files.
   - *If it breaks halfway* (the network, a computer that's switched off), the chat simply goes on
     where it was. It only counts as moved when the other computer has everything.
   - The computers talk directly over your private network. A linked computer can do in Codoh what

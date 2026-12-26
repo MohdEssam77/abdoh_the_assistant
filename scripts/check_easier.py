@@ -1471,7 +1471,68 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
+async def check_chats_know(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Chats that know about each other: off at first, and who writes the summaries."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo", found, "Codoh")
+        await page.evaluate("openSettings('ai')")
+        card = page.locator("#set-chats-know")
+        who = card.get_by_label("Summary model")
+        await card.wait_for()
+        if await who.is_visible():
+            found.append("Chats know: the model is asked for while it's off")
+        await card.locator("input[type=checkbox]").click(force=True)
+        await who.click()
+        await page.locator(".cx-menu:visible button", has_text="Opus").first.click()
+        await card.get_by_label("Summary model").filter(has_text="Opus").wait_for()
+        if not await page.evaluate("call('get_settings').then((s) => s.summary_model)"):
+            found.append("Chats know: the picked model isn't saved")
+        await context.close()
+    return found
+
+
+async def check_spread(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A new chat that begins on another computer: the switch, the place's words, the way there."""
+    found: list[str] = []
+    async with gate:
+        url = f"{at['codoh']}?demo&computers&spread"
+        context, page = await fresh(browser, url, found, "Codoh")
+        await page.evaluate("openSettings('computers')")
+        row = page.locator(".st-machines .row", has_text="Let Codoh choose the computer too")
+        if not await row.locator("input[type=checkbox]").is_checked():
+            found.append("Another computer: the switch isn't on")
+        await page.get_by_role("button", name="Done").click()
+        await page.locator(".cx-side").get_by_role("button", name="New chat").first.click()
+        await page.locator("#cx-where-pill").click()
+        choice = page.locator(".cx-menu-item", has_text="Let Codoh choose")
+        await choice.get_by_text("another of your computers").wait_for()
+        await choice.click()
+        await page.locator("#cx-input").fill("Make a release build on Studio PC")
+        await page.keyboard.press("Enter")
+        await page.locator("#cx-place", has_text="Moving to Studio PC").wait_for()
+        await page.locator(".cx-chip-on", has_text="Studio PC").wait_for()
+        thread = page.locator("#cx-thread")
+        await thread.get_by_text("Codoh picked Studio PC for this").wait_for()
+        if await thread.get_by_text("Make a release build on Studio PC").count() != 1:
+            found.append("Another computer: the message is there twice")
+        await context.close()
+
+        context, page = await fresh(
+            browser, f"{at['codoh_phone']}?demo&computers", found, "Phone", (390, 844)
+        )
+        await page.get_by_role("button", name="New chat").first.click()
+        await page.locator(".pc-sheet textarea").fill("Make a release build on Studio PC")
+        await page.get_by_role("button", name="Start").click()
+        await page.locator("#pc-place", has_text="Moving to Studio PC").wait_for()
+        await page.locator("#pc-chat-title", has_text="Studio PC").wait_for()
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_chats_know,
+    check_spread,
     check_projects,
     check_copies,
     check_copy_phone,

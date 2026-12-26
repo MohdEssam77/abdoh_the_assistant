@@ -178,7 +178,15 @@ def chats(state: dict, first: list[str] = ()) -> dict:
         "default_account": state.get("default_account", ""),
         "limited": state.get("limited_text", ""),
         "archived": sum(stored.values()),
-        **({"machines": _machines(state), "here": state.get("machine_name", "")} if names else {}),
+        **(
+            {
+                "machines": _machines(state),
+                "here": state.get("machine_name", ""),
+                "spread": bool(state.get("auto_computers")),
+            }
+            if names
+            else {}
+        ),
     }
 
 
@@ -315,11 +323,13 @@ def new_chat(
         if not copied.get("ok"):
             codoh.delete(chat_id)
             return copied
+    sent = {}
     if text.strip():
         sent = codoh.send(chat_id, text, by_phone=True)
         if not sent.get("ok"):
             return {**sent, "chat": chat_id}
-    return {"ok": True, "chat": chat_id, "note": made.get("note", "")}
+    moves = {"move": sent["move"]} if sent.get("move") else {}
+    return {"ok": True, "chat": chat_id, "note": made.get("note", ""), **moves}
 
 
 # ----- route helpers (server.py dispatches /api/codoh/* here) -----

@@ -29,6 +29,7 @@ from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.context import tokens as context_tokens
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
+from abdoh_core.awake import on_battery
 from abdoh_core.away import Presence
 from abdoh_core.layout import LayoutStore
 from abdoh_core.proc import child_env
@@ -55,6 +56,7 @@ from codoh.engine import side as codoh_side
 from codoh.engine import spending as spending_module
 from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
+from codoh.engine.digests import Digests
 from codoh.engine.later import SendLater
 from codoh.engine.orchestrator import OrchestratorBrain
 from codoh.engine.own_copy import FIRST, NOT_AWAY, OwnCopies
@@ -98,6 +100,8 @@ MODEL_LIKE = re.compile(
     r"deepseek|kimi|glm|astra|nova)"
 )
 NEW_CHAT = "New chat"
+ABOUT_ONE = "It was told what happened in your other chat of this project."
+ABOUT_MORE = "It was told what happened in your {n} other chats of this project."
 CLEARED = "A fresh start: {who} doesn't see the messages above any more (/clear)."
 MOVED = "{why}, so {who} continues this chat."
 MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
@@ -163,7 +167,8 @@ NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a nam
 RESET_SLACK = 60.0  # limits reset on the minute: a little after it
 RESET_BY_ITSELF = 12 * 3600.0  # one further away (a weekly limit) is offered, not just done
 # What a linked computer can ask this one for (an older Codoh there can't all of it).
-CAN = ("undelete", "defaults", "search", "archive", "later", "mute", "export", "copy")
+CAN = ("undelete", "defaults", "search", "archive", "later", "mute", "export", "copy",
+       "load")  # fmt: skip
 RESET_LATE = 12 * 3600.0  # Codoh was closed or the computer asleep: it still goes on this late
 RESET_TRIES = 3  # times in a row it may hit the limit again at once
 GO_ON = "(The limit of my plan has reset. Go on with what I asked you, from where you stopped.)"
@@ -696,6 +701,8 @@ class Codoh:
         )
         self.plan_with_ai = self.orchestrator.plan_with_ai
         self.ask_ai = self.orchestrator.ask_ai
+        self.summarize = self.orchestrator.summarize
+        self.digests = Digests(self)  # what happened in each chat, for the next ones
         self.name_wait = 90.0  # how long a vague first message waits for the answer to start
         self.name_poll = 0.5
         self.summary_wait = 20.0  # how long a done notice waits for the AI's summary
@@ -1999,6 +2006,7 @@ class Codoh:
             pins.hide(self.layout, str(folder), False)  # a new chat in it is seen
         with self._lock:
             self._chats[data["id"]] = Chat(data, self._chat_changed)
+        self.digests.soon(str(folder), wait=0)
         made = {"ok": True, "chat": self._chats[data["id"]].summary()}
         return {**made, "note": note} if note else made
 
@@ -2262,11 +2270,18 @@ class Codoh:
             chat = self._chats.get(chat_id)
         if chat is not None and chat.elsewhere() and not chat.data.get("moved"):
             return {"ok": False, "error": chat.elsewhere()}
+        project = next((project_of(c) for c in self.store.chats() if c["id"] == chat_id), "")
         kept = self._take_out(chat_id)
+        self.digests.forget(chat_id, project)
         return {
             "ok": True,
             "undo": self._undos.keep(lambda: self._untrash(chat_id)) if kept else "",
         }
+
+    def works(self, chat_id: str) -> bool:
+        """Whether a chat's agent works now (no lock: asked while a chat's lock is held)."""
+        chat = self._chats.get(chat_id)
+        return chat is not None and chat.running
 
     def _take_out(self, chat_id: str) -> bool:
         """Stop a chat and move it to the trash. False: nothing was said in it, so it's gone."""
@@ -2701,8 +2716,60 @@ class Codoh:
         """Auto: judged before the chat's lock is taken (the orchestrator may take a moment)."""
         if chat.running or where.choice(chat.data.get("where")) != "auto":
             return
+        if getattr(chat, "judged", ("",))[0] == text:
+            return  # looked at already, with your other computers (codoh/spread.py)
         if not cloud.going(chat.data.get("cloud"), chat.data["agent"]):
             chat.judged = (text, *where.judge(text, self.ask_ai))
+
+    # ----- a new chat that begins on another computer (codoh/spread.py) -----
+
+    def load(self) -> dict:
+        """How busy this computer is, and whose agents are ready here."""
+        with self._lock:
+            working = sum(c.running for c in self._chats.values())
+        ready = [g["account"] for g in self._ready_groups()]
+        return {"ok": True, "working": working, "cores": os.cpu_count() or 0,
+                "battery": on_battery(), "ready": ready}  # fmt: skip
+
+    def placed(self, chat_id: str, text: str, place: str, why: str, note: str = "") -> None:
+        """Where this chat's first message runs: decided before it's sent."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return
+        with chat.lock:
+            chat.judged = (whole(str(text or "")).strip(), place, why)
+            if note:
+                chat.add("note", text=note)
+
+    def hand_over(self, chat_id: str, text: str, note: str, how: dict) -> dict:
+        """A chat's first message waits, to go along to another computer and be sent there."""
+        from codoh.engine import attachments as codoh_attachments
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        text = whole(str(text or "")).strip()
+        files = codoh_attachments.normalize(codoh_attachments.located(
+            self.store.root, chat_id, chat.data["folder"], how.get("attachments")))  # fmt: skip
+        match = self._model_entry(str(how["target"])) if how.get("target") else None
+        with chat.lock:
+            if gone := chat.elsewhere():
+                return {"ok": False, "error": gone}
+            chat.data["where"] = "local"  # there, and nobody looks for a place again
+            chat.add("note", text=note)
+            self._enqueue(chat, text, text, False, bool(how.get("by_phone")), match, files)
+            self._save(chat)
+        return {"ok": True}
+
+    def handed_back(self, chat_id: str, note: str) -> None:
+        """It didn't get there: what waits is sent here."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return
+        with chat.lock:
+            chat.add("note", text=note)
+        self.queue_resume(chat_id)
+        self._put(chat_id, {"where": "auto"})
 
     def _place(self, chat: Chat, text: str) -> tuple[str, str]:
         """(local or cloud, what to tell the chat) for the message that goes now."""
@@ -3769,6 +3836,10 @@ class Codoh:
         prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
         if join and place == where.LOCAL:
             prompt += self.copies.note(chat)  # that it works in a copy, once
+        others, about = self.digests.tell(chat)
+        if others:
+            prompt += others
+            chat.add("note", text=ABOUT_ONE if about == 1 else ABOUT_MORE.format(n=about))
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
             prompt += codoh_side.next_turn_note(chat.side_lines)
             chat.side_lines = []
@@ -3804,6 +3875,8 @@ class Codoh:
             chat.status = ""
             if handoff:
                 chat.data["handoff"] = handoff
+            if others:
+                chat.data.pop("chats_told", None)
             if chat.section and chat.run is not None:
                 self._step_failed(chat, chat.run, str(e))
                 return {"ok": False, "error": str(e)}
@@ -6019,6 +6092,7 @@ class Codoh:
                 elif resend is not None and run["current"] != before and self._away():
                     said = runs.step_notice(run, before)  # away: each step, on the phone
                 if resend is None:
+                    self.digests.soon(project_of(chat.data))
                     queued_send = self._after_run(chat, run)
                     said = "" if queued_send is not None else said
             elif kind == "done":
@@ -6045,6 +6119,8 @@ class Codoh:
                     if resend is None and not chat.section:
                         self._after_reply(chat)
                         self.copies.after_reply(chat)
+                    if resend is None:
+                        self.digests.soon(project_of(chat.data))
                 if resend is None:
                     if chat.queue and chat.queue[0].get("now"):  # "Stop and send"
                         queued_send = self._pop_queue(chat)
@@ -6559,6 +6635,7 @@ class Codoh:
 
     def close_all(self) -> None:
         self.let_go()
+        self.digests.close()
         with self._lock:
             chats = list(self._chats.values())
         for chat in chats:

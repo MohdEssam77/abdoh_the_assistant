@@ -4291,6 +4291,7 @@
     ["cloud", "In the cloud", "Goes on while your computer is off, on a copy of your work in a temporary GitHub branch", "cloud"],
     ["auto", "Let Codoh choose", "Long jobs go to the cloud like that, quick ones stay here", "sparkle"],
   ];
+  const ANY_PLACE = "Here, in the cloud or on another of your computers, as it fits";
   const IN_COPY = ["copy", "In its own copy", "Its changes come into your project when you say so", "copy"];
   const whereOf = (chat) => (C.copy && C.chat === chat ? IN_COPY : null) || WHERE.find((w) => w[0] === (chat.where || "local")) || WHERE[0];
 
@@ -4312,7 +4313,8 @@
     const info = (await call("codoh_where", C.chatId)) || {};
     const on = away() ? CM.nameOf(away()) : "";
     const mine = Boolean(C.copy), id = C.chatId;
-    const options = WHERE.map(([value, label, line, ic]) => ({
+    const spread = !on && !C.items.size && CM.any() && (C.state || {}).auto_computers;
+    const options = WHERE.map(([value, label, usual, ic]) => [value, label, spread && value === "auto" ? ANY_PLACE : usual, ic]).map(([value, label, line, ic]) => ({
       label: on && value === "local" ? `On ${on}` : label, icon: ic, selected: !mine && (C.chat.where || "local") === value,
       line: mine && value === "local" ? "Throws the copy away; the chat goes on in your project"
         : value !== "local" && info.why_not && (value === "cloud" || mine) ? info.why_not : on ? line.replace("Runs here, in your folder", "Runs there, in the folder there").replace("your computer is", `${on} is`).replace("stay here", `stay on ${on}`) : line,
@@ -7720,6 +7722,7 @@
       }
       return;
     }
+    if (result.move) { CM.begun(result.move, chatId, result.to_name); removeEntry(); poll(true); return; }  // Codoh picked another computer
     if (entry) entry.done = true;
     if (C.chatId === chatId && !result.steps && !result.queued) {
       C.running = true;

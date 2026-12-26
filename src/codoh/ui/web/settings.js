@@ -281,29 +281,50 @@
     );
 
     // 2. Orchestrator & Planning
-    const curAcc = settings.orchestrator_account || "";
-    const curMod = settings.orchestrator_model || "";
-    const curVal = curAcc && curMod ? `${curAcc}::${curMod}` : "";
     const groups = modelGroups(d.models);
-    const chosen = groups.flatMap((g) => g.models).find((m) => m.value === curVal);
-    const AUTO = "Auto (follow active chat / account order)";
-    const setOrchestrator = async (value) => {
-      const at = value.indexOf("::");
-      const r = await call("set_orchestrator", value.slice(0, Math.max(0, at)), at < 0 ? "" : value.slice(at + 2));
-      if (r && r.ok) toast("Orchestrator model updated.");
-      await refreshData();
-      if (state.tab === "ai") renderTab();
+    /* A button that shows the model picked for something, and lists the others. */
+    const modelPick = (name, auto, account, model, save) => {
+      const now = account && model ? `${account}::${model}` : "";
+      const chosen = groups.flatMap((g) => g.models).find((m) => m.value === now);
+      const set = async (value) => {
+        const at = value.indexOf("::");
+        const r = await save(value.slice(0, Math.max(0, at)), at < 0 ? "" : value.slice(at + 2));
+        if (r && r.ok) toast(`${name} updated.`);
+        await refreshData();
+        if (state.tab === "ai") renderTab();
+      };
+      const button = el("button", { class: "input st-pick", type: "button", "aria-haspopup": "menu", "aria-label": name,
+        onclick: () => window.Codoh.list(button, [
+          { options: [{ label: auto, selected: !now, run: () => set("") }] },
+          ...groups.map((g) => ({
+            title: g.label, options: g.models.map((m) => ({ label: m.name, id: m.value, selected: m.value === now, run: () => set(m.value) })),
+            search: g.models.length > 40 ? "Find a model" : "", empty: g.models.length ? "" : "Its models are still loading",
+          })),
+        ]) },
+      el("span", {}, chosen ? chosen.name : now ? `${model} (${account})` : auto), el("span", { class: "st-pick-mark", html: svg("down") }));
+      return button;
     };
-    const pickModel = (m) => ({ label: m.name, id: m.value, selected: m.value === curVal, run: () => setOrchestrator(m.value) });
-    const orchPick = el("button", { class: "input st-pick", type: "button", "aria-haspopup": "menu", "aria-label": "Orchestrator model",
-      onclick: () => window.Codoh.list(orchPick, [
-        { options: [{ label: AUTO, selected: !curVal, run: () => setOrchestrator("") }] },
-        ...groups.map((g) => ({
-          title: g.label, options: g.models.map(pickModel), search: g.models.length > 40 ? "Find a model" : "",
-          empty: g.models.length ? "" : "Its models are still loading",
-        })),
-      ]) },
-    el("span", {}, chosen ? chosen.name : curVal ? `${curMod} (${curAcc})` : AUTO), el("span", { class: "st-pick-mark", html: svg("down") }));
+    const orchPick = modelPick("Orchestrator model", "Auto (follow active chat / account order)",
+      settings.orchestrator_account || "", settings.orchestrator_model || "", (account, model) => call("set_orchestrator", account, model));
+    const digestPick = modelPick("Summary model", "Auto (the orchestrator)", settings.summary_account || "", settings.summary_model || "",
+      (account, model) => call("save_settings", { summary_account: account, summary_model: model }));
+    const digestWho = el("div", { class: "field", hidden: !settings.chat_summaries }, el("label", {}, "Who writes the summaries"), digestPick,
+      el("small", { class: "muted" }, "It reads what's new in each chat."));
+    const digestCard = el("div", { class: "card", id: "set-chats-know" },
+      el("h3", {}, "Chats know about each other"),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Tell new chats what happened in the others"),
+          el("small", {}, "A very small summary of each chat is kept up to date after its replies. A new chat gets the latest ones of its project with your first message. They're in the project's .codoh folder, which Git ignores.")
+        ),
+        switchControl(settings.chat_summaries, async (on) => {
+          digestWho.hidden = !on;
+          await call("save_settings", { chat_summaries: Boolean(on) });
+          await refreshData();
+        })
+      ),
+      digestWho
+    );
 
     const order = Array.isArray(settings.ai_order) ? [...settings.ai_order] : [];
     const moveOrder = async (idx, delta) => {
@@ -396,7 +417,7 @@
       )
     );
 
-    return el("div", {}, accountsCard, cloudCard(), orchCard);
+    return el("div", {}, accountsCard, cloudCard(), orchCard, digestCard);
   }
 
   /* ---------- Tab 2: Voice & Dictation ---------- */
@@ -1336,6 +1357,7 @@
     tabs: TABS,
     layoutChanged,
     modelGroups,
+    switchControl,
     onDownload(dl) {
       if (state.data.voiceModels && dl) {
         state.data.voiceModels.download = dl;
