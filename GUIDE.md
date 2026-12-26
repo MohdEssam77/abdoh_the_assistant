@@ -1543,6 +1543,8 @@ python -m abdoh test-command "good morning abdoh"
 calls again a minute later, a little louder each time, until you do. Set one by voice or text, with **Wake-up** at
 the top of Home, or on the phone in Controls → **Wake-up calls**.
 
+- **The time**: click it, then the hour and the minutes (−1 and +1 for the ones between), or just type
+  it. Every time field in Abdoh's and Codoh's windows works like this.
 - **How it wakes you**, for each one: it **rings**, **calls your name**, **plays music** (a song, an artist
   or a YouTube link; empty: something cheerful) or **sings** to you. Add your own words ("Yalla, the gym
   is waiting") and, if you like, full volume from the start. **Try it** in the form lets you hear it now.
