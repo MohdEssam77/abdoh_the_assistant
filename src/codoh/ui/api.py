@@ -467,6 +467,10 @@ class CodohApi:
             raise SystemExit  # ends this call's thread: the window is gone
         return {**found, "items": [lean(i) for i in found["items"]]} if found["ok"] else found
 
+    def codoh_showing(self, chats: list, front: str = "") -> None:
+        """The chats on the page now (two side by side), and which of them you use."""
+        self._manager.show([str(c) for c in chats or []][:4], str(front or ""))
+
     def codoh_output(self, chat_id: str, item_id: str) -> str:
         return self._desk.output(str(chat_id), str(item_id))
 

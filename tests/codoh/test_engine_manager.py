@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 from abdoh_core.ai import health, openrouter_api
 from codoh.engine.manager import CODEX_WHY, GEMINI_WHY, NEW_CHAT, summary
@@ -164,6 +165,45 @@ def test_brief_describes_active_chat(world):
     assert "audit authentication" in brief
     assert "Checking tokens." in brief
     assert "Abdoh's coding page" not in brief
+
+
+def test_two_chats_can_be_on_screen_and_one_is_in_front(world):
+    one, two, three = world.new_chat(), world.new_chat(), world.new_chat()
+    world.codoh.page_open = True
+    world.codoh.window_open = lambda: True
+    world.codoh.show([one, two], two)
+    assert world.codoh.viewing == two
+    assert [world.codoh.seen(c) for c in (one, two, three)] == [True, True, False]
+
+    # each asks for its own news: that doesn't change which one you use
+    world.codoh.chat(one)
+    assert world.codoh.viewing == two
+    world.codoh.show([one, two], one)
+    world.codoh.chat(two)
+    assert world.codoh.viewing == one
+
+    # a chat just opened is on screen before the page told so
+    world.codoh.chat(three)
+    assert world.codoh.viewing == three
+    assert [world.codoh.seen(c) for c in (one, two, three)] == [False, True, True]
+    world.codoh.chat(one, look=False)  # the phone reads it
+    assert world.codoh.viewing == three
+
+    # one on another computer, or none: nothing here is seen, "this chat" stays the last one
+    world.codoh.show(["pc:abc"], "pc:abc")
+    assert world.codoh.viewing == three and not world.codoh.seen(three)
+    world.codoh.show([], "")
+    assert world.codoh.viewing == three
+
+
+def test_a_wait_that_ends_late_doesnt_take_the_front_back(world):
+    one, two = world.new_chat(), world.new_chat()
+    rev = world.codoh.chat(one)["rev"]
+    waiting = threading.Thread(target=world.codoh.chat, args=(one, rev), kwargs={"wait": 0.3})
+    waiting.start()
+    world.codoh.show([two], two)
+    waiting.join()
+    assert world.codoh.viewing == two and not world.codoh.seen(one)
 
 
 def test_a_reply_from_before_the_limit_doesnt_wake_the_used_up_plan(world):
