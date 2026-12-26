@@ -296,3 +296,9 @@ async function runMode(search) {{
     assert out["stopped"]["opened"] == {"ok": True}
     assert out["missing"]["state"]["installed"] is False
     assert out["missing"]["opened"] == {"ok": False}
+
+
+def test_no_two_test_files_share_a_name():
+    """All tests in one run (GitHub's) then can't tell them apart; in parts nobody notices."""
+    names = [p.name for p in (REPO_ROOT / "tests").rglob("test_*.py")]
+    assert sorted(n for n in set(names) if names.count(n) > 1) == []
