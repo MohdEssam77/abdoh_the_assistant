@@ -624,6 +624,24 @@ def whole_file(folder: Path, path: str, side: int = 0, outside: bool = False) ->
     return {"ok": True, "file": target, "name": target.name, "type": kind, "size": size}
 
 
+def inside_page(folder: Path, path: str | Path, side: int = 1600) -> str:
+    """A picture as a data URL, for a chat saved as a web page; "" when there's none to show."""
+    import base64
+
+    if not Path(folder).is_dir():
+        return ""
+    got = whole_file(folder, str(path), side, outside=True)
+    if not got["ok"] or not got["type"].startswith("image/"):
+        return ""
+    if "data" not in got and got["size"] > MAX_IMAGE_BYTES:
+        return ""
+    try:
+        data = got["data"] if "data" in got else got["file"].read_bytes()
+    except OSError:
+        return ""
+    return f"data:{got['type']};base64,{base64.b64encode(data).decode('ascii')}"
+
+
 def seen(data: bytes | None, name: str, side: int) -> dict | None:
     """A version of a picture (from git) to look at: {url, size} with a data URL, made at most
     `side` pixels wide and high when it's heavy; {error, size} when it can't be shown."""

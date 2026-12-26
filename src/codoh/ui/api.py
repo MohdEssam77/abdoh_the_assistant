@@ -695,6 +695,22 @@ class CodohApi:
     def codoh_archive(self, chat_id: str, on: bool = True) -> dict:
         return self._desk.archive(str(chat_id), bool(on))
 
+    def codoh_export(self, chat_id: str, kind: str, steps: bool = False, title: str = "") -> dict:
+        """A chat as a document, where you choose. {"ok": False} without an error: closed."""
+        from codoh.engine import export
+
+        kind = "html" if kind == "html" else "md"
+        if self._window is None or not hasattr(self._window, "pick_document"):
+            return {"ok": False}
+        path = self._window.pick_document(export.file_name(title, kind))
+        if not path:
+            return {"ok": False}
+        done = self._desk.export_chat(str(chat_id), kind, bool(steps), Path(path))
+        return {**done, "path": path} if done["ok"] else done
+
+    def codoh_export_text(self, chat_id: str, steps: bool = False) -> dict:
+        return self._desk.export_text(str(chat_id), bool(steps))
+
     def codoh_mute(self, chat_id: str, on: bool = True) -> dict:
         return self._desk.mute(str(chat_id), bool(on))
 

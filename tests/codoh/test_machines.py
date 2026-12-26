@@ -219,6 +219,24 @@ def test_files_picked_here_go_to_the_chat_there(pair, tmp_path):
     assert Path(got["attachments"][0]["path"]).is_relative_to(there.tmp_path)
 
 
+def test_a_chat_there_is_saved_here(pair, tmp_path):
+    here, there = pair
+    cid = there.new_chat()
+    there.reply(cid, "Räume gezählt.")
+    there.codoh.rename(cid, "Räume zählen")
+    shown, target = mark(there.id, cid), tmp_path / "saved.html"
+    done = here.desk.export_chat(shown, "html", False, target)
+    assert done == {"ok": True, "name": "Räume zählen.html"}
+    assert "Räume gezählt." in target.read_text(encoding="utf-8")
+    assert "Räume gezählt." in here.desk.export_text(shown)["text"]
+    assert not here.desk.export_chat(mark(there.id, "nope"), "md", False, target)["ok"]
+    assert target.exists() and not list(tmp_path.glob("*.part"))  # the one from before stays
+
+    got = here.server.app._raw({"export": "md", "chat": shown})  # the phone's share menu
+    assert got.headers["Content-Disposition"].endswith("R%C3%A4ume%20z%C3%A4hlen.md")
+    assert "Räume gezählt." in got.path.read_text(encoding="utf-8")
+
+
 def test_the_window_and_the_phone_use_the_same_list(pair):
     here, there = pair
     cid = there.new_chat()

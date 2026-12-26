@@ -243,6 +243,13 @@ class CodohWindow:
             return ask_where_to_save(self._webview, self.window, save_as)
         return ask_for_zip(self._webview, self.window)
 
+    def pick_document(self, name: str) -> str:
+        """Where to save a chat as a document with that name; "" when closed."""
+        page = name.endswith(".html")
+        kind = "Web page (*.html)" if page else "Markdown (*.md)"
+        types = (kind, "All files (*.*)")
+        return ask_where_to_save(self._webview, self.window, name, types)
+
     def pick_files(self, directory: str = "", allow_multiple: bool = True) -> list[str]:
         dialogs = getattr(self._webview, "FileDialog", None)
         kind = dialogs.OPEN if dialogs else self._webview.OPEN_DIALOG

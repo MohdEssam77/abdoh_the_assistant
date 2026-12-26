@@ -144,6 +144,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "goes_on_at": c.get("goes_on_at") or 0,
                 "later_at": c.get("later_at") or 0,
                 "muted": bool(c.get("muted")),
+                "export": not c.get("machine") or "export" in can.get(c["machine"], []),
                 "mute": not c.get("machine") or "mute" in can.get(c["machine"], []),
                 "title_by": c.get("title_by", ""),
                 "undo": not c.get("machine") or "undelete" in can.get(c["machine"], []),

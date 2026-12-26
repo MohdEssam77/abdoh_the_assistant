@@ -197,15 +197,17 @@ def _webview(window):
     return getattr(getattr(window, "native", None), "webview", None)
 
 
-def ask_where_to_save(webview_mod, window, name: str) -> str:
-    """Windows' "Save as", with this name written in it. "" when it was closed."""
+def ask_where_to_save(webview_mod, window, name: str, types: tuple = ZIPS) -> str:
+    """Windows' "Save as", with this name written in it (its ending is added when it's left out).
+    "" when it was closed."""
     dialogs = getattr(webview_mod, "FileDialog", None)
     kind = dialogs.SAVE if dialogs else webview_mod.SAVE_DIALOG
-    chosen = window.create_file_dialog(kind, save_filename=name, file_types=ZIPS)
+    chosen = window.create_file_dialog(kind, save_filename=name, file_types=types)
     if isinstance(chosen, list | tuple):
         chosen = chosen[0] if chosen else ""
     path = str(chosen or "")
-    return path if not path or path.lower().endswith(".zip") else f"{path}.zip"
+    ending = Path(name).suffix or ".zip"
+    return path if not path or path.lower().endswith(ending) else f"{path}{ending}"
 
 
 def ask_for_zip(webview_mod, window) -> str:

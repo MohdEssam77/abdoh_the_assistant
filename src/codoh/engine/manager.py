@@ -153,7 +153,7 @@ NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a nam
 RESET_SLACK = 60.0  # limits reset on the minute: a little after it
 RESET_BY_ITSELF = 12 * 3600.0  # one further away (a weekly limit) is offered, not just done
 # What a linked computer can ask this one for (an older Codoh there can't all of it).
-CAN = ("undelete", "defaults", "search", "archive", "later", "mute")
+CAN = ("undelete", "defaults", "search", "archive", "later", "mute", "export")
 RESET_LATE = 12 * 3600.0  # Codoh was closed or the computer asleep: it still goes on this late
 RESET_TRIES = 3  # times in a row it may hit the limit again at once
 GO_ON = "(The limit of my plan has reset. Go on with what I asked you, from where you stopped.)"
@@ -1671,6 +1671,59 @@ class Codoh:
             found["states"] = self._git_statuses(root) if root.is_dir() else {}
             self._paths_cache[key] = (now, found)
         return found
+
+    def _to_save(self, chat_id: str) -> tuple[dict, list[dict]] | None:
+        """A chat and its messages, to write down: one that isn't open is read only for this."""
+        items = self._open_items(chat_id)
+        if items is not None:
+            return dict(self._chat(chat_id).data), items
+        data = self.store.load(chat_id)
+        return (data, data.get("items") or []) if data is not None else None
+
+    def export_chat(self, chat_id: str, kind: str, steps: bool, target: Path) -> dict:
+        """The chat as a document in `target`: "md", or "html" with its pictures inside. {ok,
+        name}. An older file there is only replaced when the new one is whole."""
+        from codoh.engine import attachments, export, workspace
+
+        found = self._to_save(chat_id)
+        if found is None or kind not in export.KINDS:
+            return {"ok": False, "error": "That chat is gone."}
+        chat, items = found
+        folder = Path(str(chat.get("folder") or ""))
+        by = lambda one: who(one, plan=False)  # noqa: E731
+
+        def attached(item: dict):
+            files = item.get("attachments")
+            for file in attachments.located(self.store.root, chat_id, folder, files):
+                path = Path(str(file.get("path") or ""))
+                url = file.get("kind") == "image" and workspace.inside_page(path.parent, path)
+                if url:
+                    yield str(file.get("name") or path.name), url
+
+        if kind == "md":
+            parts = export.as_markdown(chat, items, steps, by)
+        else:
+            shown = lambda path: workspace.inside_page(folder, path)  # noqa: E731
+            parts = export.as_page(chat, items, steps, by, shown, attached)
+        part = target.with_name(f"{target.name}.part")
+        try:
+            with open(part, "w", encoding="utf-8", newline="\n") as file:
+                file.writelines(parts)
+            os.replace(part, target)
+        except OSError as e:
+            part.unlink(missing_ok=True)
+            return {"ok": False, "error": f"Couldn't save it: {e.strerror or e}"}
+        return {"ok": True, "name": export.file_name(chat.get("title") or "", kind)}
+
+    def export_text(self, chat_id: str, steps: bool = False) -> dict:
+        """The same as Markdown, to copy."""
+        from codoh.engine import export
+
+        found = self._to_save(chat_id)
+        if found is None:
+            return {"ok": False, "error": "That chat is gone."}
+        parts = export.as_markdown(*found, steps, lambda one: who(one, plan=False))
+        return {"ok": True, "text": "".join(parts)}
 
     def read_document(self, folder: str, path: str, outside: bool = False) -> dict:
         from codoh.engine import workspace

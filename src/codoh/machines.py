@@ -28,7 +28,7 @@ import socket
 import threading
 import time
 from pathlib import Path
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from abdoh_core.files import read_saved, write_atomic
 from abdoh_core.phone.devices import CODE_SECONDS, Phones, clean_code
@@ -55,7 +55,7 @@ CHAT_CALLS = frozenset(
     attach_project_file attachment_view attach_data where_hint where_info cloud_do stop
     rewind_preview rewind
     rewind_undo fork runs run_save run_delete run_start clear steps_edit steps_action answer
-    configure rename name_with_ai delete undelete archive mute send_later
+    configure rename name_with_ai delete undelete archive mute export_text send_later
     later_times later_do term_list term_new term_close term_run
     term_poll term_stop term_clear""".split()
 )
@@ -71,7 +71,7 @@ MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)
 LOOKS = frozenset(
     """chat output commands context skills attachment_view where_info rewind_preview runs term_list
     term_poll folder_info changes diff tree tree_many tree_stamps git_stamp read_document read_image
-    read_file paths find_files search_text search_chats archived later_times models
+    read_file paths find_files search_text search_chats archived later_times export_text models
     move_look move_job move_known""".split()
 )
 OFF = {"ok": False, "offline": True}
@@ -862,6 +862,22 @@ class Desk:
             folder = mark(machine, chat.get("folder") or "")
             chat.update(id=mark(machine, chat["id"]), folder=folder, machine=machine)
         return got
+
+    def export_chat(self, chat_id: str, kind: str, steps: bool, target: Path) -> dict:
+        """A chat as a document in `target`, from the computer it's on."""
+        machine, there = unmark(chat_id)
+        if not machine:
+            return self._manager.export_chat(chat_id, kind, steps, target)
+        part = target.with_name(f"{target.name}.part")
+        asked = {"chat": there, "export": kind, "steps": "1" if steps else ""}
+        try:
+            told = self._machines.file(machine, asked, part)
+            os.replace(part, target)
+        except (LookupError, OSError) as e:
+            part.unlink(missing_ok=True)
+            return {"ok": False, "error": str(e)}
+        name = told.get("content-disposition", "").partition("filename*=UTF-8''")[2]
+        return {"ok": True, "name": unquote(name) or f"Chat.{kind}"}
 
     def attach_paths(self, chat_id: str, paths: list[str]) -> dict:
         """Files picked here, for a chat there: they're sent along."""
