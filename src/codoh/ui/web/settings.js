@@ -1053,7 +1053,7 @@
       updateRow(info, settings, upd)
     );
 
-    return el("div", {}, generalCard, deletedCard());
+    return el("div", {}, generalCard, copiesCard(), deletedCard());
   }
 
   /* The text size: the window's zoom, as in a browser (Ctrl and +, − or 0). */
@@ -1083,9 +1083,40 @@
   }
 
   /* Chats you deleted lately: back, or gone for good (ABDOH_EPIC_27.md). */
+  function copiesCard() {
+    const rows = el("div", { "data-yours": "" });
+    const about = "A chat can work in its own copy of a project. It's on this computer until you throw it away.";
+    const lead = el("p", { class: "lead" }, about);
+    const card = el("div", { class: "card", id: "set-copies" }, el("h3", {}, "Copies of projects"), lead, rows);
+    const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+    const draw = async () => {
+      const r = await call("codoh_copies");
+      if (!r || !r.ok || !card.isConnected) return;
+      lead.textContent = `${about}${r.copies.length ? "" : " There's none now."}`;
+      rows.replaceChildren(...r.copies.map((c) => el("div", { class: "row" },
+        el("div", { class: "label" }, el("b", {}, c.title), el("small", {}, `${c.project} · ${size(c.bytes)}${c.deleted ? " · the chat is deleted" : ""}`)),
+        el("button", { class: "btn small danger", type: "button", "aria-label": `Throw away the copy of “${c.title}”`, onclick: async (e) => {
+          const button = e.currentTarget;
+          button.disabled = true;
+          let done = await call("codoh_copies_remove", c.chat, false);
+          if (done && done.unsaved) {
+            await need("owncopy.js");
+            if (!(await confirmBox(CodohCopy.lost(done.unsaved), "Throw away", true))) { button.disabled = false; return; }
+            done = await call("codoh_copies_remove", c.chat, true);
+          }
+          button.disabled = false;
+          if (done && done.ok) toast("The copy is gone."); else toast((done && done.error) || "That didn't work.", true);
+          if (window.Codoh) window.Codoh.refresh();
+          draw();
+        } }, "Throw away"))));
+    };
+    if (!state.looking) setTimeout(draw, 0);  // sizes take a moment: only once it's on the page
+    return card;
+  }
+
   function deletedCard() {
     const lead = el("p", { class: "lead" }, "A chat you delete can be brought back for two weeks.");
-    const rows = el("div", {});
+    const rows = el("div", { "data-yours": "" });
     const draw = async () => {
       const r = await call("codoh_trash");
       if (!r || !rows.isConnected) return;
@@ -1211,7 +1242,7 @@
     "Look for updates": "version new", "Link a computer": "laptop pc", "Follow Windows": "system light dark", "Voice engine": "piper speak off",
     "Your themes": "colours dark light make", "Ask your AI": "change codoh mods", "Tailscale HTTPS share": "phone network", "Link with Abdoh": "bridge assistant",
     "Shortcuts": "keyboard keys hotkey", "Text size": "zoom font bigger smaller larger letters",
-    "Backup": "export import transfer new computer save load", "Recently deleted": "trash bin restore undo chats back",
+    "Backup": "export import transfer new computer save load", "Copies of projects": "worktree branch disk space size throw away", "Recently deleted": "trash bin restore undo chats back",
   };
 
   /* Everything there is to find. The open tab first; the others are drawn once, off the page, one
