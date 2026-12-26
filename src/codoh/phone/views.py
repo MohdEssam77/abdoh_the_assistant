@@ -12,6 +12,7 @@ from pathlib import Path
 
 from codoh import pins
 from codoh.engine.manager import lean
+from codoh.engine.store import project_of
 from codoh.machines import unmark
 
 OUTPUT = 4000  # the end of a command's output
@@ -132,6 +133,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "id": c.get("id"),
                 "title": c.get("title") or "New chat",
                 "folder": c.get("folder", ""),
+                **({"project": c["project"]} if c.get("project") else {}),
                 "where": Path(str(c.get("folder", ""))).name,
                 "agent": c.get("agent", ""),
                 "account": c.get("account", ""),
@@ -159,9 +161,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
             {
                 "path": f.get("path", ""),
                 "name": Path(str(f.get("path", ""))).name,
-                "chats": sum(
-                    1 for c in state.get("chats") or [] if c.get("folder") == f.get("path")
-                ),
+                "chats": sum(1 for c in state.get("chats") or [] if project_of(c) == f.get("path")),
                 **({"on": names.get(f["machine"], "")} if f.get("machine") else {}),
                 **({"defaults": f["defaults"]} if f.get("defaults") else {}),
                 **({"archived": stored[f["path"]]} if stored.get(f.get("path")) else {}),

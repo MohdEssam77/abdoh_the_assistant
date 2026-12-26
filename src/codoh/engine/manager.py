@@ -60,7 +60,15 @@ from codoh.engine.prompts import SavedPrompts
 from codoh.engine.quiet import Quiet
 from codoh.engine.search import ChatSearch, TextSearch
 from codoh.engine.spending import Spending
-from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, folder_key, last_reply, new_id
+from codoh.engine.store import (
+    FOLDER,
+    TRASH_DAYS,
+    CodohStore,
+    folder_key,
+    last_reply,
+    new_id,
+    project_of,
+)
 
 log = logging.getLogger(__name__)
 
@@ -484,7 +492,7 @@ class Chat:
                                               "account", "model", "mode", "effort", "where",
                                               "where_note", "created", "updated",
                                               "goes_on_at", "moved", "archived",
-                                              "later_at", "muted")}  # fmt: skip
+                                              "later_at", "muted", "project")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
         if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
             out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
@@ -986,7 +994,7 @@ class Codoh:
             self.spending.add(
                 str(by.get("account") or ""),
                 str(event.get("model") or by.get("model") or ""),
-                str(chat.data.get("folder") or ""),
+                project_of(chat.data),
                 tokens,
                 event.get("usd"),
             )
@@ -1347,7 +1355,7 @@ class Codoh:
         archived: dict[str, int] = {}  # folder -> how many: the page asks for them when it's opened
         for c in chats:
             if c.get("archived"):
-                archived[c["folder"]] = archived.get(c["folder"], 0) + 1
+                archived[project_of(c)] = archived.get(project_of(c), 0) + 1
         chats = [c for c in chats if not c.get("archived")]
         with self._lock:
             for chat in self._chats.values():
@@ -1435,7 +1443,7 @@ class Codoh:
         folder = opened["folder"]["path"]
         chats = [
             c for c in self.store.chats()
-            if self._same_folder(c.get("folder"), folder)
+            if self._same_folder(project_of(c), folder)
             and not (c.get("archived") or c.get("moved") or c.get("theme"))
         ]  # fmt: skip
         if chats:
@@ -1465,7 +1473,7 @@ class Codoh:
         """Remove a project from Codoh: its chats are deleted (a running one is stopped first)
         and the folder is forgotten. Nothing on disk is touched (ABDOH_EPIC_17.md, story 233).
         Forgetting the folder alone wasn't enough: the chats list rebuilt it from its chats."""
-        ids = [c["id"] for c in self.store.chats() if self._same_folder(c.get("folder"), path)]
+        ids = [c["id"] for c in self.store.chats() if self._same_folder(project_of(c), path)]
         stopped, kept, folders = 0, [], FileBefore(self.store.root / "folders.json")
         entries = [f for f in self.store.folders() if self._same_folder(f["path"], path)]
         for chat_id in ids:
@@ -1813,8 +1821,9 @@ class Codoh:
         folder = self._terminal_folder(chat_id)
         if folder is None:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
+        project = project_of(self._chat(chat_id).data)  # a copy has the project's own buttons
         found = [{**r, "key": f"{r['from']}:{r['name']}"} for r in project_runs.found(folder)]
-        own = [{**r, "key": f"own:{r['name']}", "from": "yours"} for r in self.store.runs(folder)]
+        own = [{**r, "key": f"own:{r['name']}", "from": "yours"} for r in self.store.runs(project)]
         tabs = {t["name"]: t for t in self.terminals.list_sessions(chat_id, folder)}
         for run in found + own:
             tab = tabs.get(run["name"])
@@ -1833,15 +1842,17 @@ class Codoh:
         checked = project_runs.own(run)
         if checked is None:
             return {"ok": False, "error": "Give it a name and a command (one line)."}
-        kept = [r for r in self.store.runs(folder) if r["name"] not in (old_name, checked["name"])]
-        self.store.save_runs(folder, [*kept, checked])
+        project = project_of(self._chat(chat_id).data)
+        kept = [r for r in self.store.runs(project) if r["name"] not in (old_name, checked["name"])]
+        self.store.save_runs(project, [*kept, checked])
         return {"ok": True, "run": checked}
 
     def run_delete(self, chat_id: str, name: str) -> dict:
         folder = self._terminal_folder(chat_id)
         if folder is None:
             return {"ok": False, "error": "Open a chat in an existing folder first."}
-        self.store.save_runs(folder, [r for r in self.store.runs(folder) if r["name"] != name])
+        project = project_of(self._chat(chat_id).data)
+        self.store.save_runs(project, [r for r in self.store.runs(project) if r["name"] != name])
         return {"ok": True}
 
     def run_start(self, chat_id: str, key: str) -> dict:
@@ -2027,6 +2038,7 @@ class Codoh:
             "archived",
             "later_at",
             "muted",
+            "project",
             "waiting",
         )
         with self._lock:
@@ -2346,7 +2358,7 @@ class Codoh:
             if (c.get("updated") or 0) < before
             and not c.get("archived")
             and not c.get("waiting")
-            and self._same_folder(c.get("folder"), folder)
+            and self._same_folder(project_of(c), folder)
             and not self._why_not_archived(c)
         ]
         if not do or not ids:

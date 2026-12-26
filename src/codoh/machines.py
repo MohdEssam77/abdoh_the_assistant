@@ -790,7 +790,7 @@ class Desk:
         """The answer with that computer's mark on its chat and folder."""
         if isinstance(got, dict) and isinstance(got.get("chat"), dict):
             chat = dict(got["chat"])
-            for key in ("id", "folder"):
+            for key in ("id", "folder", "project"):
                 if chat.get(key):
                     chat[key] = mark(machine, chat[key])
             return {**got, "chat": {**chat, "machine": machine}}
@@ -807,6 +807,8 @@ class Desk:
             for chat in m.state.get("chats") or []:
                 shown = {**chat, "id": mark(m.id, chat["id"]), "machine": m.id,
                          "folder": mark(m.id, chat.get("folder") or "")}  # fmt: skip
+                if chat.get("project"):
+                    shown["project"] = mark(m.id, chat["project"])
                 if not m.online:
                     shown.update(running=False, waiting=False, offline=True)
                 chats.append(shown)
@@ -861,6 +863,8 @@ class Desk:
         for chat in got.get("chats") or []:
             folder = mark(machine, chat.get("folder") or "")
             chat.update(id=mark(machine, chat["id"]), folder=folder, machine=machine)
+            if chat.get("project"):
+                chat["project"] = mark(machine, chat["project"])
         return got
 
     def export_chat(self, chat_id: str, kind: str, steps: bool, target: Path) -> dict:

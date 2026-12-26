@@ -111,6 +111,7 @@ window.PhoneCodoh = (() => {
   };
   const brandLogo = () => el("span", { class: "logo", "aria-hidden": "true", html: codohSvg() });
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
+  const projectOf = (c) => (c && (c.project || c.folder)) || "";  // `folder` is where it works
   const short = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || path;
   /* A chat or folder of another computer has that computer's mark in front ("~3f9a01bc~"). */
   const placeOf = (id) => (/^~([0-9a-f]{8})~/.exec(String(id || "")) || ["", ""])[1];
@@ -427,7 +428,7 @@ window.PhoneCodoh = (() => {
     if (!folders.length) nodes.push(empty("Open a project in Codoh on your computer first; then its chats show here."));
     const shut = store.get("shut", {});
     for (const f of folders) {
-      const mine = chats.filter((c) => c.folder === f.path);
+      const mine = chats.filter((c) => projectOf(c) === f.path);
       if (words.length && !mine.length) continue;
       const isShut = shut[f.path] && !words.length;
       const head = el("button", { class: `pc-project${isShut ? " shut" : ""}`, type: "button" },
@@ -2260,7 +2261,7 @@ window.PhoneCodoh = (() => {
       const r = await call("GET", "/api/codoh/prompts");
       if (r && r.ok) P.prompts = r.prompts;
     } catch (e) { /* the last list */ }
-    return window.CodohPrompts.forFolder(P.prompts || [], P.chat && P.chat.folder);
+    return window.CodohPrompts.forFolder(P.prompts || [], projectOf(P.chat));
   }
 
   /* Its text in the message, instead of what's from `start` to `end`; what's to fill in is
@@ -2308,7 +2309,7 @@ window.PhoneCodoh = (() => {
     const name = el("input", { class: "pc-input", maxlength: "60", placeholder: "Name", "aria-label": "Name", value: prompt.name || "" });
     const text = el("textarea", { class: "pc-input", rows: 6, placeholder: "Review {what} and look for bugs.", "aria-label": "Text" });
     text.value = prompt.text || "";
-    const project = prompt.project || (P.chat && P.chat.folder) || "";
+    const project = prompt.project || projectOf(P.chat);
     const only = el("input", { type: "checkbox", checked: Boolean(prompt.project) });
     const s = sheet(prompt.id ? "Change this prompt" : "Save a prompt", el("div", { class: "pc-fill" }, name, text,
       project ? el("label", { class: "pc-tick" }, only, el("span", {}, el("b", {}, `Only in ${project.split(/[\\/]/).filter(Boolean).pop()}`))) : null,

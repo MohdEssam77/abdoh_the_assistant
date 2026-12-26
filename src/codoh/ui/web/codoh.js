@@ -174,6 +174,7 @@
   const CM = window.CodohMachines;
   const away = () => (C.chat ? CM.idOf(C.chat.id) : "");  // the open chat's computer, "" for this one
   const chatFolder = () => CM.plain((C.chat || {}).folder);
+  const projectOf = CM.projectOf;  // where it belongs; `folder` is where it works
   const short = (path) => CM.plain(path).replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -1941,8 +1942,9 @@
     for (const chat of state.chats) {
       if (chat.kind === "theme") continue;  // a theme's chat opens from Settings → Themes
       if (filter && !String(chat.title).toLowerCase().includes(filter)) continue;
-      if (!byFolder.has(chat.folder)) byFolder.set(chat.folder, { folder: { path: chat.folder, name: chat.folder.split(/[\\/]/).pop(), exists: true }, chats: [] });
-      byFolder.get(chat.folder).chats.push(chat);
+      const home = projectOf(chat);
+      if (!byFolder.has(home)) byFolder.set(home, { folder: { path: home, name: home.split(/[\\/]/).pop(), exists: true }, chats: [] });
+      byFolder.get(home).chats.push(chat);
     }
     const all = [...byFolder.values()];
     const pinned = pins("chats");
@@ -2220,7 +2222,7 @@
   /* A project goes from Codoh with its chats (story 233): it says how many, and that the
      files stay. */
   function removeProject(folder) {
-    const chats = ((C.state || {}).chats || []).filter((c) => c.folder === folder.path);
+    const chats = ((C.state || {}).chats || []).filter((c) => projectOf(c) === folder.path);
     const running = chats.filter((c) => c.running).length, all = chats.length + archivedIn(folder.path);
     const lines = [];
     if (all) lines.push(el("p", {}, `Its ${plural(all, "chat")}${all > chats.length ? ` (${all - chats.length} archived)` : ""} ${all === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
@@ -2234,7 +2236,7 @@
           const result = await call("codoh_remove_project", folder.path);
           dialog.close();
           if (!result || !result.ok) { toast((result && result.error) || "Couldn't remove it.", true); return; }
-          if (C.chat && C.chat.folder === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+          if (C.chat && projectOf(C.chat) === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
           await refreshState();
           render();
           const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
@@ -2279,7 +2281,7 @@
         el("div", { class: "cx-recent-grid" }, state.folders.slice(0, 6).map((f) => el("button", {
           class: "cx-recent-card", type: "button", disabled: f.exists === false || CM.offline(CM.idOf(f.path)), onclick: () => newChat(f.path),
         }, icon(CM.idOf(f.path) ? "monitor" : "folder"), el("b", {}, f.name), el("small", {}, CM.idOf(f.path) ? `On ${CM.nameOf(CM.idOf(f.path))}` : short(f.path)),
-        el("span", { class: "cx-recent-count" }, plural((state.chats || []).filter((c) => c.folder === f.path).length, "chat")))))) : null,
+        el("span", { class: "cx-recent-count" }, plural((state.chats || []).filter((c) => projectOf(c) === f.path).length, "chat")))))) : null,
       el("div", { class: "cx-plans" }, order.map(plan)),
       state.limited_until ? el("p", { class: "cx-hero-note" }, `Claude's limit is used up ${state.limited_text || "for now"}: ${meanwhile}.`) : null);
   }
@@ -3243,7 +3245,7 @@
     const chats = (st.chats || []).map((c) => ({ kind: "chat", title: c.title || "New chat", line: [CM.idOf(c.id) && CM.nameOf(CM.idOf(c.id)), plain(c.last) || folderName(c.folder)].filter(Boolean).join(" · "), also: plain(c.last),
       when: c.updated || 0, run: () => openChat(c.id) }));
     const projects = (st.folders || []).map((f) => ({ kind: "project", title: f.name || folderName(f.path), line: CM.idOf(f.path) ? `${CM.nameOf(CM.idOf(f.path))}: ${CM.plain(f.path)}` : f.path, run: () => {
-      const latest = (st.chats || []).filter((c) => c.folder === f.path).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+      const latest = (st.chats || []).filter((c) => projectOf(c) === f.path).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
       if (latest) openChat(latest.id); else newChat(f.path);
     } }));
     const commands = [
@@ -3434,7 +3436,7 @@
   /* ---------- your saved prompts (ABDOH_EPIC_27.md) ---------- */
 
   const PR = window.CodohPrompts;
-  const promptsHere = () => PR.forFolder(C.prompts || [], C.chat && C.chat.folder);
+  const promptsHere = () => PR.forFolder(C.prompts || [], C.chat && projectOf(C.chat));
 
   /* The ones for this chat's project. Asked for each time the / menu opens: the phone may have
      saved one meanwhile. */
@@ -3471,7 +3473,7 @@
   }
 
   function promptForm(prompt, saved = () => {}) {
-    const here = C.chat && C.chat.folder, other = prompt.project && !PR.forFolder([prompt], here).length;
+    const here = C.chat && projectOf(C.chat), other = prompt.project && !PR.forFolder([prompt], here).length;
     const project = other ? prompt.project : here;
     const name = el("input", { type: "text", class: "cx-input-line", maxlength: "60", placeholder: "Review my changes", value: prompt.name || "" });
     const text = el("textarea", { class: "cx-input-line cx-prompt-text", rows: "7", placeholder: "Review {what} and look for bugs. Don't change anything yet." });
@@ -6808,7 +6810,7 @@
     const look = () => { warn.textContent = mode.value === "full" ? "Every new chat here then changes files and runs commands without asking." : ""; };
     mode.addEventListener("change", look);
     look();
-    const chat = C.chat && C.chat.folder === folder.path ? C.chat : null;
+    const chat = C.chat && projectOf(C.chat) === folder.path ? C.chat : null;
     const row = (label, node) => el("label", {}, el("span", {}, label), node);
     const save = async (chosen) => {
       const r = await call("codoh_project_defaults", folder.path, chosen);
@@ -6837,7 +6839,7 @@
 
   async function newChat(folder) {
     if (!folder) {
-      const chosen = C.chat ? C.chat.folder : ((C.state && C.state.folders[0]) || {}).path;
+      const chosen = C.chat ? projectOf(C.chat) : ((C.state && C.state.folders[0]) || {}).path;
       if (!chosen) { openFolder(); return; }
       folder = chosen;
     }

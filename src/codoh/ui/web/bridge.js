@@ -361,7 +361,8 @@
     if (card) out.cloud_task = { agent: card.agent, state: card.state, url: card.url, stoppable: card.agent === "antigravity", site: { claude: "claude.ai", codex: "ChatGPT", antigravity: "Antigravity" }[card.agent], takes: CLOUD_TAKES[card.agent] || [] };
     return out;
   };
-  const summaryOf = (c) => ({ muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
+  const projectOf = (c) => c.project || c.folder;
+  const summaryOf = (c) => ({ muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, project: c.project, copy: c.copy, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -542,7 +543,7 @@ function demoRoute(chat, text, route) {
     codoh_state: async () => ({
       folders: codoh.folders,
       chats: Object.values(codoh.chats).filter((c) => !c.archived).map(summaryOf).sort((a, b) => b.updated - a.updated),
-      archived: Object.values(codoh.chats).filter((c) => c.archived).reduce((n, c) => ({ ...n, [c.folder]: (n[c.folder] || 0) + 1 }), {}),
+      archived: Object.values(codoh.chats).filter((c) => c.archived).reduce((n, c) => ({ ...n, [projectOf(c)]: (n[projectOf(c)] || 0) + 1 }), {}),
       accounts: { claude: { ready: true, plan: "Claude Pro", why: "" }, chatgpt: { ready: true, plan: "Plus", why: "", setup: "ready" }, gemini: { ready: true, plan: "", why: "", setup: "ready" },
         openrouter: { ready: demoOpenRouter, plan: demoOpenRouter ? "your key" : "", why: demoOpenRouter ? "" : "Add an OpenRouter key in Settings → AI to use OpenRouter's models in Codoh.", setup: "ready" } },
       default_account: codoh.limited ? "chatgpt" : "claude",
@@ -638,12 +639,12 @@ function demoRoute(chat, text, route) {
     codoh_git_stamp: async () => ({ ok: true, stamp: `demo-${demoGit.stamp}`, seen: `${demoGit.edits}` }),
     codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
     codoh_undelete: async (id) => { if (!undos[id]) return { ok: false, error: "That can't be taken back any more." }; undos[id](); delete undos[id]; return { ok: true }; },
-    codoh_trash: async () => ({ ok: true, days: 14, chats: trash.map((c) => ({ id: c.id, title: c.title, folder: c.folder, at: c.gone })) }),
+    codoh_trash: async () => ({ ok: true, days: 14, chats: trash.map((c) => ({ id: c.id, title: c.title, folder: projectOf(c), at: c.gone })) }),
     codoh_trash_restore: async (id) => { const c = trash.find((x) => x.id === id); trash = trash.filter((x) => x !== c); codoh.chats[id] = c; return { ok: true }; },
     codoh_trash_forget: async (id) => { trash = trash.filter((x) => x.id !== id); return { ok: true }; },
     codoh_remove_project: async (path) => {
       const folders = codoh.folders;
-      const gone = Object.values(codoh.chats).filter((c) => c.folder === path);
+      const gone = Object.values(codoh.chats).filter((c) => projectOf(c) === path);
       for (const c of gone) delete codoh.chats[c.id];
       codoh.folders = codoh.folders.filter((f) => f.path !== path);
       return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length, undo: undoable(() => { codoh.folders = folders; for (const c of gone) codoh.chats[c.id] = c; }) };
@@ -867,7 +868,7 @@ function demoRoute(chat, text, route) {
     },
     codoh_archived: async (machine = "") => ({ ok: true, chats: Object.values(codoh.chats).filter((c) => c.archived && (window.CodohMachines.idOf(c.id) || "") === machine).map(summaryOf) }),
     codoh_archive_older: async (folder, days, doIt) => {
-      const old = Object.values(codoh.chats).filter((c) => c.folder === folder && !c.archived && !c.running && c.updated < now - days * 86400);
+      const old = Object.values(codoh.chats).filter((c) => projectOf(c) === folder && !c.archived && !c.running && c.updated < now - days * 86400);
       if (!doIt) return { ok: true, count: old.length };
       for (const c of old) c.archived = now;
       return { ok: true, count: old.length, undo: undoable(() => { for (const c of old) c.archived = null; }) };
@@ -965,7 +966,7 @@ function demoRoute(chat, text, route) {
       for (const c of Object.values(codoh.chats).filter((x) => (window.CodohMachines.idOf(x.id) || "") === machine).sort((a, b) => b.updated - a.updated)) {
         const hits = c.items.filter((i) => ["user", "assistant"].includes(i.kind) && words.every((w) => String(i.text).toLowerCase().includes(w))).reverse().slice(0, 3)
           .map((i) => { const at = Math.max(0, i.text.toLowerCase().indexOf(words[0]) - 50); return { item: i.id, kind: i.kind, text: `${at ? "…" : ""}${i.text.slice(at, at + 170).replace(/\*\*|`|#{1,6} /g, "").replace(/\s+/g, " ")}` }; });
-        if (hits.length) chats.push({ chat: c.id, title: c.title, folder: c.folder, agent: c.agent, updated: c.updated, hits, archived: Boolean(c.archived) });
+        if (hits.length) chats.push({ chat: c.id, title: c.title, folder: projectOf(c), agent: c.agent, updated: c.updated, hits, archived: Boolean(c.archived) });
       }
       return { ok: true, chats, older: 0 };
     },

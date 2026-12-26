@@ -15,7 +15,7 @@ from pathlib import Path
 
 from abdoh_core.files import read_bytes
 from codoh.engine import git
-from codoh.engine.store import CodohStore
+from codoh.engine.store import CodohStore, project_of
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +136,7 @@ class ChatSearch:
                 continue
             if hits:
                 found.append({"chat": row["id"], "title": row.get("title") or "",
-                              "folder": row.get("folder") or "", "updated": updated,
+                              "folder": project_of(row), "updated": updated,
                               "agent": row.get("agent") or "", "hits": hits,
                               **({"archived": True} if row.get("archived") else {})})  # fmt: skip
         return {"ok": True, "chats": found, "older": 0}
