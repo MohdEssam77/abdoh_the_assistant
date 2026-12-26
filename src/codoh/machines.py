@@ -55,7 +55,8 @@ CHAT_CALLS = frozenset(
     attach_project_file attachment_view attach_data where_hint where_info cloud_do stop
     rewind_preview rewind
     rewind_undo fork runs run_save run_delete run_start clear steps_edit steps_action answer
-    configure rename name_with_ai delete undelete archive term_list term_new term_close term_run
+    configure rename name_with_ai delete undelete archive send_later
+    later_times later_do term_list term_new term_close term_run
     term_poll term_stop term_clear""".split()
 )
 # ... and about a project's folder.
@@ -70,7 +71,7 @@ MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)
 LOOKS = frozenset(
     """chat output commands context skills attachment_view where_info rewind_preview runs term_list
     term_poll folder_info changes diff tree tree_many tree_stamps git_stamp read_document read_image
-    read_file paths find_files search_text search_chats archived models
+    read_file paths find_files search_text search_chats archived later_times models
     move_look move_job move_known""".split()
 )
 OFF = {"ok": False, "offline": True}
@@ -770,7 +771,7 @@ class Desk:
             got = self._machines.call(machine, name, there, *args, **kw)
             if name == "output":
                 return got if isinstance(got, str) else ""
-            if name in ("remove_project", "archive_older"):
+            if name in ("remove_project", "archive_older", "later_do"):
                 return self._undoable(machine, got)
             return self._marked(machine, got)
 

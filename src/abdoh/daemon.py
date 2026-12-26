@@ -6104,8 +6104,8 @@ class Daemon:
             pictures=user_folders()["Pictures"] / "Screenshots",
             displays=Displays(cfg.app_dir / "displays.json"),
         )
-        from abdoh.awake import Power
         from abdoh.wakeup_calls import WakeCalls
+        from abdoh_core.awake import Power
 
         daemon.wake = router.computer.wake = WakeCalls(daemon, power=Power())
         router.on_wake_up = daemon.wake.action

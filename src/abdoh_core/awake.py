@@ -1,4 +1,5 @@
-"""The computer's sleep, for wake-up calls (ABDOH_EPIC_26.md, story 344B): whether it would sleep
+"""The computer's sleep, for wake-up calls (ABDOH_EPIC_26.md, story 344B) and messages for
+later (ABDOH_EPIC_27.md): whether it would sleep
 before a call, keeping it awake until then, and a Windows wake timer in case it sleeps anyway."""
 
 import ctypes
@@ -72,7 +73,8 @@ class Power:
     """`plan(hold, seconds)`: stay awake or not, and wake the computer in that many seconds.
     Always from the same thread."""
 
-    def __init__(self) -> None:
+    def __init__(self, why: str = "for a wake-up call") -> None:
+        self._why = why
         self._held: bool | None = None
         self._timer = None
         self._wakes_at: float | None = None
@@ -84,7 +86,7 @@ class Power:
             state = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if hold else 0)
             ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(state))
             self._held = hold
-            log.info("The computer %s", "stays awake for a wake-up call" if hold else "may sleep")
+            log.info("The computer %s", f"stays awake {self._why}" if hold else "may sleep")
         self._wake_in(seconds)
 
     def _wake_in(self, seconds: float | None) -> None:

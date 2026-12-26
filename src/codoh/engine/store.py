@@ -27,7 +27,7 @@ TRASH_DAYS = 14
 # What the chats list needs of each chat (the rest stays in its own file).
 SUMMARY = ("id", "title", "title_by", "folder", "agent", "account", "model", "mode", "effort",
            "where", "cloud_running", "created", "updated", "theme", "goes_on_at",
-           "unread", "moved", "archived")  # fmt: skip
+           "unread", "moved", "archived", "later_at")  # fmt: skip
 
 
 def migrate(chat: dict) -> dict:
@@ -76,6 +76,8 @@ def _row(chat: dict) -> dict:
     row = {**{key: chat.get(key) for key in SUMMARY}, "last": last_reply(items)}
     if any(i.get("by_text") and i.get("state") == "waiting" for i in items[-30:]):
         row["waiting"] = True  # its last answer ended with a question: it needs you
+    if any(x.get("missed") for x in chat.get("later") or []):
+        row["waiting"] = True  # a message's time went by: send it now?
     return row
 
 

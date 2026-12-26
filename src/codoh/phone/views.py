@@ -142,6 +142,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "waiting": bool(c.get("waiting")),
                 "unread": bool(c.get("unread")),
                 "goes_on_at": c.get("goes_on_at") or 0,
+                "later_at": c.get("later_at") or 0,
                 "title_by": c.get("title_by", ""),
                 "undo": not c.get("machine") or "undelete" in can.get(c["machine"], []),
                 "archive": not c.get("machine") or "archive" in can.get(c["machine"], []),
@@ -206,6 +207,7 @@ def pulse(home_data: dict) -> str:
     """Fingerprint of home state changes for long-poll invalidation."""
     parts = [
         f"{c['id']}:{c['updated']}:{c['running']}:{c['waiting']}:{c['unread']}:{c['goes_on_at']}"
+        f":{c['later_at']}"
         f":{c['title']}:{c.get('offline')}:{c.get('pinned')}"
         for c in home_data.get("chats") or []
     ]
@@ -316,6 +318,7 @@ GETS = (
     "/api/codoh/search",
     "/api/codoh/search_text",
     "/api/codoh/archived",
+    "/api/codoh/later",
     "/api/codoh/find",
     "/api/codoh/changes",
     "/api/codoh/diff",
@@ -380,6 +383,8 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         return {"ok": True, **codoh.spending_report(str(q("start") or ""), str(q("end") or ""))}
     if route == "/api/codoh/commands":  # the / menu (story 306)
         return {"ok": True, **codoh.commands(str(q("id") or ""))}
+    if route == "/api/codoh/later":  # when a message can go
+        return codoh.later_times(str(q("id") or ""))
     if route == "/api/codoh/archived":  # one computer's archive
         got = codoh.archived(*((str(q("machine")),) if q("machine") else ()))
         keys = ("id", "title", "folder", "agent", "updated")
@@ -477,6 +482,12 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.name_with_ai(chat_id)
     if route == "/api/codoh/delete":
         return codoh.delete(chat_id)
+    if route == "/api/codoh/later":  # a message for later, or something about one that waits
+        if d("entry"):
+            return codoh.later_do(chat_id, str(d("entry")), str(d("op") or ""), d("value"))
+        files = [a for a in d("attachments") or [] if isinstance(a, dict)]
+        return codoh.send_later(chat_id, str(d("text") or ""), _float(d("at")), files,
+                                by_phone=True)  # fmt: skip
     if route == "/api/codoh/archive":
         return codoh.archive(chat_id, d("on") is not False)
     if route == "/api/codoh/prompt":  # save one, or delete it (its id)

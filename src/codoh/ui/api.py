@@ -484,6 +484,19 @@ class CodohApi:
             route=str(route or ""),
         )
 
+    def codoh_send_later(self, chat_id: str, text: str, at: float, attachments=None,
+                         target: str = "") -> dict:  # fmt: skip
+        """A message that goes at a time (seconds since 1970)."""
+        return self._desk.send_later(str(chat_id), str(text or ""), float(at or 0),
+                                     list(attachments or []), str(target or ""))  # fmt: skip
+
+    def codoh_later_times(self, chat_id: str) -> dict:
+        return self._desk.later_times(str(chat_id))
+
+    def codoh_later_do(self, chat_id: str, entry_id: str, op: str, value=None) -> dict:
+        """One of them: "now", "drop", "at", "text", "auto" or "wake"."""
+        return self._desk.later_do(str(chat_id), str(entry_id or ""), str(op or ""), value)
+
     def codoh_reroute(self, chat_id: str, item_id: str, route: str) -> dict:
         return self._desk.reroute(str(chat_id or ""), str(item_id or ""), str(route or ""))
 
