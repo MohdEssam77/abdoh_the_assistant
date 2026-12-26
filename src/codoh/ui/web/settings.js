@@ -1028,6 +1028,18 @@
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "“Open in Codoh” in Explorer"),
+          el("small", {}, "Right-click a folder and choose it: the project opens with its latest chat. Windows 11 shows it under “Show more options”.")
+        ),
+        switchControl(settings.explorer_menu, async (on, input) => {
+          const r = await call("explorer_menu_set", on);
+          if (!r || !r.ok) { input.checked = !on; toast((r && r.error) || "Couldn't change Explorer's menu.", true); return; }
+          toast(on ? "“Open in Codoh” is in Explorer's menu." : "It's out of Explorer's menu.");
+          settings.explorer_menu = on;
+        })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Look for updates"),
           el("small", {}, "Codoh says when a newer version is out. It's only installed when you say so.")
         ),

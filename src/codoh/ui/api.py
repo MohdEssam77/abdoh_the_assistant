@@ -35,7 +35,7 @@ from abdoh_core.page_feed import PageFeed
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.undo import Undos
 from abdoh_core.webview_util import zoom_step
-from codoh import __version__, backup, custom_themes
+from codoh import __version__, backup, custom_themes, explorer_menu
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
@@ -146,6 +146,7 @@ class CodohApi:
         open_path: Callable[[Path], None] = _default_open_path,
         check_for_update: Callable | None = None,
         autostart_mod=core_autostart,
+        explorer=explorer_menu,
         popen=subprocess.Popen,
         devices=windows_snapshot,
     ) -> None:
@@ -172,6 +173,7 @@ class CodohApi:
         self._open_path = open_path
         self._check_for_update = check_for_update
         self._autostart = autostart_mod
+        self._explorer = explorer
         self._popen = popen
         self._snapshot = devices  # the microphones Windows has now
         self._updater = None
@@ -962,6 +964,7 @@ class CodohApi:
             data["autostart"] = bool(self._autostart.is_installed(self._autostart_cfg()))
         except Exception:
             data["autostart"] = False
+        data["explorer_menu"] = self._explorer.is_on()  # None: not on Windows
         return data
 
     def save_settings(self, patch) -> dict:
@@ -1018,6 +1021,8 @@ class CodohApi:
         shows it when it's open."""
         if "autostart" in patch:
             done = self.autostart_set(bool(patch["autostart"]))
+        elif "explorer_menu" in patch:
+            done = self.explorer_menu_set(bool(patch["explorer_menu"]))
         else:
             done = self.save_settings(patch)
         self._state.feed("settings")
@@ -1414,6 +1419,15 @@ class CodohApi:
         except Exception as e:
             log.exception("Couldn't change Codoh autostart")
             return {"ok": False, "error": str(e)}
+
+    def explorer_menu_set(self, on: bool) -> dict:
+        """ "Open in Codoh" in Explorer's menu of a folder."""
+        try:
+            self._explorer.switch(bool(on))
+            return {"ok": True}
+        except OSError as e:
+            log.exception("Couldn't change Explorer's menu")
+            return {"ok": False, "error": f"Couldn't change Explorer's menu: {e.strerror or e}"}
 
     def restart_app(self) -> dict:
         if self._window is not None:

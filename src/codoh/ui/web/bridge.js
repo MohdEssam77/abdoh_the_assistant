@@ -65,7 +65,7 @@
     has_openrouter_key: false,
     has_gemini_key: false,
     has_munsit_key: false,
-    autostart: false,
+    autostart: false, explorer_menu: false,
     app_dir: "~/.codoh",
     version: "0.24.1",
   };
@@ -1289,6 +1289,7 @@ function demoRoute(chat, text, route) {
       return { state: "downloading", version: "9.9.9", percent: 0 };
     },
     async update_status() { return { state: "idle" }; },
+    async explorer_menu_set(on) { settings.explorer_menu = Boolean(on); return { ok: true }; },
     async autostart_set(on) { settings.autostart = Boolean(on); return { ok: true, enabled: settings.autostart }; },
     async restart_app() { return { ok: true }; },
     async quit_app() { return { ok: true }; },

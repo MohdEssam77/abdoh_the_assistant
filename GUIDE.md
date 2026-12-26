@@ -1069,6 +1069,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   you, and afterwards you hear one sentence: "While it was quiet, 3 chats finished and 1 needs you."
   **Mute** in a chat's menu (also on the phone) does it for one chat, until you unmute it. By voice:
   "mute this chat", "Codoh quiet from 10 to 7".
+- **Open in Codoh** on a folder in Explorer (Settings → General; off until you switch it on, or tick it
+  in the installer): the project opens with its latest chat, or a new one. Windows 11 shows it under
+  **Show more options**. From a terminal: `Codoh.exe open "C:\my\project"`.
 - **Save as a document** (a chat's menu): one web page with its pictures inside, that opens anywhere
   and prints well, or Markdown; with the steps too if you want them. **Copy all** copies the Markdown.
   On the phone, **Save or share** puts it into the phone's own share menu. Look through it before you

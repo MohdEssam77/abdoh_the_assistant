@@ -478,7 +478,8 @@ of new chats, effort of new chats, where new chats run, steps without asking fir
 limit resets, longest command, spoken notices, quiet times (on, off, or \
 like 22:00 to 07:00), hear my answer (after every notice, when it asks \
 something, or off), voice, voice speed, talking over it on a call, the chat's own agent answers \
-calls, tidy dictation, keep the agents up to date, look for updates, phone app, start with Windows)
+calls, tidy dictation, keep the agents up to date, look for updates, phone app, start with \
+Windows, Open in Codoh in Explorer's menu)
 ACTION codoh: cloud | new | <folder> | <what Codoh should do> (a new chat that works in the cloud)
 ACTION codoh: cloud | back (a finished cloud task's changes into the folder) or cloud | done \
 (they read its answer there). Stop also works for a cloud task when Codoh can stop it there; \

@@ -136,7 +136,7 @@ def _quiet_said(value) -> str:
 
 @dataclass(frozen=True)
 class Setting:
-    key: str  # its name in CodohConfig ("autostart": Windows keeps that one)
+    key: str  # its name in CodohConfig ("autostart", "explorer_menu": Windows keeps those)
     name: str  # what the AI calls it
     values: str  # what it can be, for the AI
     read: Callable[[str, object], object | None]  # what was said -> the value, None: not one
@@ -175,6 +175,7 @@ SETTINGS = (
     Setting("check_updates", "look for updates", SWITCH, _switch),
     Setting("phone", "phone app", SWITCH, _switch),
     Setting("autostart", "start with Windows", SWITCH, _switch),
+    Setting("explorer_menu", "Open in Codoh in Explorer's menu", SWITCH, _switch),
 )  # fmt: skip
 
 
