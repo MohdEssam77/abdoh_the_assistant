@@ -1165,19 +1165,20 @@ class Daemon:
         def opener(profile, url, on_change):
             return self.browser_manager().backend.open_app(profile, url, on_change)
 
-        def web(module: str):
-            def make():
-                import importlib
+        # Imported by their names: the installed app only has the modules it finds that way.
+        def whatsapp():
+            from abdoh.chat_apps.web import WebChatApp
+            from abdoh.chat_apps.whatsapp_web import SITE
 
-                from abdoh.chat_apps.web import WebChatApp
+            return WebChatApp(SITE, opener, profiles)
 
-                site = importlib.import_module(f"abdoh.chat_apps.{module}").SITE
-                return WebChatApp(site, opener, profiles)
+        def telegram():
+            from abdoh.chat_apps.telegram_web import SITE
+            from abdoh.chat_apps.web import WebChatApp
 
-            return make
+            return WebChatApp(SITE, opener, profiles)
 
-        hub = ChatApps(self.cfg.app_dir, {"whatsapp": web("whatsapp_web"),
-                                          "telegram": web("telegram_web")})  # fmt: skip
+        hub = ChatApps(self.cfg.app_dir, {"whatsapp": whatsapp, "telegram": telegram})
         hub.on_change = lambda: self.bus.emit("chat_apps", None)
         away = Away(self.cfg.app_dir, hub, self._is_contact, self._away_ended,
                     on_change=lambda view: self.bus.emit("away", view))  # fmt: skip
