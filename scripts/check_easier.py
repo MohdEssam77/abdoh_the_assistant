@@ -607,8 +607,7 @@ async def check_describe(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             await box.press("Enter")
             await page.locator(".describe-note.bad", has_text="step by step").wait_for()
             await box.fill("something")
-            await go.click()
-            await go.click()  # Cancel
+            await go.evaluate("(b) => { b.click(); b.click(); }")  # and at once: Cancel
             await page.wait_for_timeout(700)
             if await page.locator("[aria-label=Name]").input_value():
                 found.append(f"Describe a {kind}: Cancel doesn't stop it")
