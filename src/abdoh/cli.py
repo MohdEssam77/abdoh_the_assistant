@@ -105,7 +105,7 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
     try:
         if window is None:
             daemon = Daemon.create(cfg, bus)
-            _start_hotkey(cfg, daemon)
+            daemon.start_hotkeys()
             threading.Thread(target=daemon.serve_requests, daemon=True).start()
             print('Abdoh is listening. Say "Hey Abdoh" and a request. Press Ctrl+C to quit.')
             try:
@@ -122,7 +122,7 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
             api = getattr(window, "api", None)
             if api is not None:
                 api._attach(daemon)  # the app window's microphone level meter
-            _start_hotkey(cfg, daemon)
+            daemon.start_hotkeys()
             threading.Thread(target=daemon.serve_requests, daemon=True).start()
             if renewed:
                 daemon.say_later(SETTINGS_RENEWED, sound="notice")
@@ -205,17 +205,6 @@ def _make_window(bus, cfg: Config, hidden: bool, tray):
     from abdoh.ui.window import Window
 
     return Window(bus, start_hidden=hidden, tray=tray)
-
-
-def _start_hotkey(cfg: Config, daemon) -> None:
-    if not cfg.hotkey:
-        return
-    from abdoh.hotkey import Hotkey
-
-    try:
-        Hotkey(cfg.hotkey, daemon.push_to_talk).start()
-    except ValueError as e:
-        logging.getLogger(__name__).warning("Hotkey %r not used: %s", cfg.hotkey, e)
 
 
 def cmd_claude_check(cfg: Config, args: argparse.Namespace) -> int:

@@ -200,7 +200,7 @@
       : `Delete the conversations of ${day.label === "Yesterday" ? "yesterday" : day.label}${day.summary ? ", with the summary" : ""}?`;
     if (!(await confirmBox(ask, "Delete", true))) return;
     const result = await call("delete_conversation_day", day.date);
-    if (result && result.ok) { toast("Deleted."); loadConversations(); }
+    if (result && result.ok) { undoToast("Deleted.", result.undo, loadConversations); loadConversations(); }
   }
 
   async function forgetAll() {
@@ -239,9 +239,8 @@
   }
 
   async function forget(entry) {
-    if (!(await confirmBox(`Forget “${entry.text}”?`, "Forget", true))) return;
     const result = await call("forget_memory", entry.text);
-    if (result && result.ok) { toast("Forgotten."); load(); }
+    if (result && result.ok) { undoToast("Forgotten.", result.undo, load); load(); }
     else if (result) toast(result.error, true);
   }
 

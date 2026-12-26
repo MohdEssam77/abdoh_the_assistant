@@ -11,6 +11,18 @@
   const empty = params.get("demo") === "empty";
   const demoPay = { claude: 20 };
   // your layout (abdoh_core/layout.py): ?layout={"place": {...}} starts with one
+  const demoKeys = { own: {}, everywhere: [] };
+  const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
+  const demoShortcut = (id, keys, sure) => {  // as abdoh_core/shortcuts.py, in short
+    const all = [...demoKeys.everywhere, ...Keys.list()], one = all.find((s) => s.id === id), wanted = keys === null ? one.usual : [keys].filter(Boolean);
+    if (/^ctrl\+[cvxaz]$/.test(keys || "")) return { ok: false, error: `${Keys.words(keys)} is for text: copy, paste, undo.` };
+    const other = all.find((s) => s.id !== id && (s.group === "Settings") === (one.group === "Settings") && keysOf(s).some((k) => wanted.includes(k)));
+    if (other && !sure) return { ok: false, ask: `${Keys.words(wanted[0])} is “${other.label}”. Use it for this instead?` };
+    if (other) demoKeys.own[other.id] = "";
+    if (keys === null) delete demoKeys.own[id]; else demoKeys.own[id] = keys;
+    for (const s of demoKeys.everywhere) s.keys = keysOf(s);
+    return { ok: true, own: { ...demoKeys.own }, everywhere: demoKeys.everywhere };
+  };
   let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
   if (params.get("chat")) {
     try { localStorage.setItem("abdoh.codoh.chat", params.get("chat")); } catch (e) { /* no storage: the list shows */ }
@@ -84,6 +96,9 @@
   const demoGit = { changed: 2, stamp: 1, edits: 0 };  // the demo folder's git state (story 318A)
   window.codohDemoEdit = () => { codoh.scm.unstaged[0].added += 7; demoGit.edits += 1; };  // an editor saves a file
   window.codohDemoCommit = () => { demoGit.changed = 0; demoGit.stamp += 1; };
+  let trash = [];  // chats deleted here
+  const undos = {};
+  const undoable = (put) => { const id = String(Object.keys(undos).length + 1); undos[id] = put; return id; };
   const codoh = {
     folders: [
       { path: WEATHER, name: "weather-app", opened: now - 60, exists: true },
@@ -613,11 +628,16 @@ function demoRoute(chat, text, route) {
     // story 318A: the folder's git state; window.codohDemoCommit() commits "in a terminal"
     codoh_git_stamp: async () => ({ ok: true, stamp: `demo-${demoGit.stamp}`, seen: `${demoGit.edits}` }),
     codoh_forget_folder: async (path) => { codoh.folders = codoh.folders.filter((f) => f.path !== path); return { ok: true }; },
+    codoh_undelete: async (id) => { if (!undos[id]) return { ok: false, error: "That can't be taken back any more." }; undos[id](); delete undos[id]; return { ok: true }; },
+    codoh_trash: async () => ({ ok: true, days: 14, chats: trash.map((c) => ({ id: c.id, title: c.title, folder: c.folder, at: c.gone })) }),
+    codoh_trash_restore: async (id) => { const c = trash.find((x) => x.id === id); trash = trash.filter((x) => x !== c); codoh.chats[id] = c; return { ok: true }; },
+    codoh_trash_forget: async (id) => { trash = trash.filter((x) => x.id !== id); return { ok: true }; },
     codoh_remove_project: async (path) => {
+      const folders = codoh.folders;
       const gone = Object.values(codoh.chats).filter((c) => c.folder === path);
       for (const c of gone) delete codoh.chats[c.id];
       codoh.folders = codoh.folders.filter((f) => f.path !== path);
-      return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length };
+      return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length, undo: undoable(() => { codoh.folders = folders; for (const c of gone) codoh.chats[c.id] = c; }) };
     },
     codoh_new_chat: async (folder, account, model, mode) => {
       const id = `demo-${Date.now()}`;
@@ -792,7 +812,14 @@ function demoRoute(chat, text, route) {
       chat.title = demoName(first); chat.title_by = "ai";
       return { ok: true, title: chat.title };
     },
-    codoh_delete: async (id) => { delete codoh.chats[id]; return { ok: true }; },
+    codoh_delete: async (id) => {
+      const chat = codoh.chats[id];
+      delete codoh.chats[id];
+      if (!chat || (!chat.items.length && chat.title === "New chat")) return { ok: true, undo: "" };
+      chat.gone = Date.now() / 1000;
+      trash = [chat, ...trash];
+      return { ok: true, undo: undoable(() => { trash = trash.filter((c) => c !== chat); codoh.chats[id] = chat; }) };
+    },
     codoh_changes: async (folder, repo = "") => ({ ok: true, repos: [{ rel: "", name: "weather-app", branch: "fix/forecast-nan", changed: 4 }], active_repo: repo || "" }),
     codoh_git: async (folder, repo, op, args = {}) => {
       // a little repository the operations change (story 238)
@@ -1102,6 +1129,29 @@ function demoRoute(chat, text, route) {
     async set_orchestrator(account, model) { settings.orchestrator_account = account || ""; settings.orchestrator_model = model || ""; return { ok: true, settings }; },
     async get_settings() { return { ...settings }; },
     async layout() { return demoLayout; },
+    async shortcuts() { return demoKeys; },
+    async shortcut_set(id, keys, sure) { return demoShortcut(id, keys, sure); },
+    async shortcuts_rest() { return true; },
+      backup_offer: async () => [
+        { id: "settings", title: "Settings", count: 30, ticked: true, note: "", secrets: [] },
+        { id: "shortcuts", title: "Shortcuts", count: 2, ticked: true, note: "", secrets: [] },
+      ],
+      backup_save: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Codoh backup 2026-12-25.zip" }),
+      backup_look: async () => ({ ok: true, name: "Codoh backup 2026-12-20.zip", made: "2026-12-20T10:12", version: "0.25.0", parts: [
+        { id: "settings", title: "Settings", count: 30, names: [], ticked: true, warn: "" },
+        { id: "trust", title: "What agents may do in new chats", count: 2, names: [], ticked: false, warn: "Agents may then do more: new chats start with Full access." },
+        { id: "themes", title: "Your themes", count: 1, names: ["Forest"], ticked: true, warn: "" },
+      ] }),
+      backup_load: async (picked) => ({ ok: true, undo: "demo", problems: [], done: picked.map((id) => ({ id, title: { settings: "Settings", themes: "Your themes" }[id], count: 3 })) }),
+      backup_undo: async () => ({ ok: true }),
+    text_size: async (by) => {
+      const sizes = [80, 90, 100, 110, 125, 150, 175], now = Number(((demoLayout.places.look || {}).options || {}).text) || 100;
+      const next = !by ? 100 : by > 0 ? sizes.find((z) => z > now) || now : sizes.filter((z) => z < now).pop() || now;
+      const { look, ...places } = demoLayout.places;
+      demoLayout = { turn: demoLayout.turn + 1, places: next === 100 ? places : { ...places, look: { options: { text: String(next) } } } };
+      push("layout", demoLayout);
+      return next;
+    },
     async layout_save(place, value) {
       const { [place]: _, ...rest } = demoLayout.places;
       demoLayout = { turn: demoLayout.turn + 1, places: value ? { ...rest, [place]: value } : rest };

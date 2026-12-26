@@ -12,7 +12,7 @@
     ["it", "Italian"], ["pt", "Portuguese"], ["tr", "Turkish"], ["ur", "Urdu"], ["hi", "Hindi"], ["id", "Indonesian"],
     ["nl", "Dutch"], ["ru", "Russian"], ["zh", "Chinese"], ["ja", "Japanese"], ["ko", "Korean"]];
   const RESTART_LABELS = {
-    hotkey: "hotkey", wake_words: "wake words", wake_word_aliases: "wake word spellings",
+    wake_words: "wake words", wake_word_aliases: "wake word spellings",
     wake_word_model: "wake word model",
     whisper_model: "speech model", languages: "languages", speech_engine: "speech quality", log_file: "log file",
     arabic_speech: "Arabic speech recognition", munsit_api_key: "Munsit key",
@@ -42,6 +42,7 @@
     conversation: "say",
     speech: "captions",
     lamps: "lamp",
+    shortcuts: "keyboard",
     codoh: "code",
     mail: "mail",
     phone: "phone",
@@ -296,12 +297,6 @@
     });
     const sensitivity = el("input", { type: "range", min: 0.3, max: 0.8, step: 0.05, value: settings.wake_word_threshold, "aria-label": "Wake word sensitivity" });
     sensitivity.addEventListener("change", () => saveSettings({ wake_word_threshold: Number(sensitivity.value) }));
-    const hotkey = el("input", { class: "input", value: settings.hotkey || "", placeholder: "ctrl+alt+space", style: "width:180px" });
-    const saveHotkey = el("button", { class: "btn small", onclick: () => {
-      const value = hotkey.value.trim().toLowerCase().replace(/\s*\+\s*/g, "+");
-      if (value && !/^((ctrl|alt|shift|win)\+)+[a-z0-9]+$/.test(value)) return toast("Use keys like ctrl+alt+space or ctrl+shift+a.", true);
-      saveSettings({ hotkey: value });
-    } }, "Save");
     return card("Wake word and hotkey", null,
       el("div", { class: "row stack" }, el("div", { class: "label" }, el("b", {}, "Wake words"),
         el("small", {}, "The wake word model listens for “Hey Abdoh” and “Ya Abdoh”. The words here are removed from what you say or type, so they never become part of a request.")), words.box),
@@ -310,8 +305,7 @@
       row("Only my voice", "Say “Hey Abdoh” ten times (some close, some from across the room) and talk for 20 seconds, and only your voice wakes it. Then you can move Sensitivity to the left without false wake-ups. The recordings stay on this computer.", voiceCheck()),
       row("Keep unclear recordings", "When Abdoh hears you after its name but can't make out the words, keep that recording for a day, to find out why. Only those, only on this computer. Turning it off deletes them.",
         toggle(settings.keep_unclear_clips, (on, input) => saveSettings({ keep_unclear_clips: on }).then((ok) => { if (!ok) input.checked = !on; }), "Keep unclear recordings")),
-      row("Hotkey", "Press it anywhere to talk without the wake word, or to stop a reply. Empty turns it off.",
-        el("div", { class: "btn-row" }, hotkey, saveHotkey)),
+      row("Hotkey", "Press it anywhere to talk without the wake word, or to stop a reply.", Shortcuts.one("talk")),
       row("Listening with", null, el("span", { class: "tag", id: "wake-engine" }, App.wakeText || "starting…")));
   }
 
@@ -1041,6 +1035,10 @@
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => call("open_folder", "data") }, "Open data folder"),
           el("button", { class: "btn small", onclick: () => call("open_folder", "logs") }, "Open logs"))),
+      row("Backup", "What you set up here in one file: settings, commands, modes, roles and more. Never keys or passwords.",
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn small", onclick: () => need("backup.js").then(() => Backup.save()) }, "Save…"),
+          el("button", { class: "btn small", onclick: () => need("backup.js").then(() => Backup.load({ loaded: () => settingChanged(null), undo: (id) => id })) }, "Load…"))),
       row("Your layout", "Pages, cards and lists as you arranged them (the Customize buttons).",
         el("button", { class: "btn small", disabled: !Arrange.any(), onclick: async (e) => {
           const button = e.currentTarget;
@@ -1062,9 +1060,29 @@
   let usual = [];  // the cards there are, in the usual order
   const titleOf = (card) => [...card.querySelector("summary h2").childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
 
+  /* Other names people look for (the names on the page are found by themselves). */
+  const ALSO = {
+    "Microphone": "mic headset input", "Appearance": "dark light theme mode colours looks", "Updates": "version new", "Speed": "faster slower voice",
+    "Start Abdoh when I sign in": "startup autostart boot login", "Your files": "data folder logs", "Hotkey": "shortcut keyboard keys",
+    "Voice replies": "speak talk sound mute silent", "Wake words": "hey abdoh name", "Languages you speak to Abdoh": "german arabic english",
+    "Windows volume": "loud quiet microphone level", "Use the graphics card": "gpu", "Draw on your screen": "ink pen",
+    "Use Abdoh from your phone": "mobile iphone android tailscale", "Your email": "mail gmail outlook imap", "Google Calendar": "events appointments",
+    "Desk lamp": "light bulb", "First-start setup": "wizard tutorial", "Your layout": "customize arrange reset", "Backup": "export import transfer new computer save load",
+  };
+  const finder = Find.field({
+    label: "Search settings",
+    items: (give) => give(Find.rows($("#settings-content"), ALSO)),
+    pick: ({ node }) => goTo(node.closest(".row, .ai-account, .model-item, .phone-step") || node.closest(".card") || node),
+  });
+
+  Keys.add({ id: "shortcuts", group: "Abdoh", label: "All shortcuts", keys: "ctrl+/", when: () => !$(".modal-back"),
+    run: () => { showPage("settings"); setTimeout(() => showSetting("Shortcuts"), 250); } });
+  Keys.add({ id: "settings.find", group: "Settings", label: "Search the settings", keys: "ctrl+f",
+    when: () => App.current === "settings" && !$(".modal-back"), run: () => finder.querySelector("input").focus() });
+
   async function render() {
     const [voices, mics, login, models, munsit] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models"),
-      App.settings.has_munsit_key ? call("munsit_voices") : null]);
+      App.settings.has_munsit_key ? call("munsit_voices") : null, need("shortcuts.js")]);
     const speech = speechCard(models);
     speech.id = "speech-card";
     const extra = (window.SettingsExtras || []).map((make, i) => {
@@ -1074,7 +1092,7 @@
     const scroller = $("#settings-content").closest(".scroll");
     const top = scroller ? scroller.scrollTop : 0;  // drawn again: stays where you were
     $("#settings-content").replaceChildren(...[
-      el("div", { class: "page-head" }, el("h1", {}, "Settings")),
+      el("div", { class: "page-head" }, el("h1", {}, "Settings"), finder),
       restartBanner(),
       ...extra,
       makeCollapsible(generalCard(login), "general", true),
@@ -1083,6 +1101,7 @@
       makeCollapsible(wakeCard(), "wake", false),
       makeCollapsible(conversationCard(), "conversation", false),
       makeCollapsible(speech, "speech", false),
+      makeCollapsible(card("Shortcuts", "Every key that does something. Change one by pressing the new keys.", Shortcuts.list()), "shortcuts", false),
       makeCollapsible(lampsCard(), "lamps", false),
       makeCollapsible(codohCard(), "codoh", false),
       window.MailCard ? makeCollapsible(window.MailCard(), "mail", false) : null,

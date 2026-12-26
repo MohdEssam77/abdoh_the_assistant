@@ -56,6 +56,7 @@ from abdoh.claude.reply import (
     SELF_EDIT_ACTIONS,
     SEND_FILE,
     SETTING,
+    SHORTCUT,
     SHOW_SCREEN,
     UNDO_CHANGE,
     WAKE_UP,
@@ -471,6 +472,11 @@ class Router:
         self.on_show_screen: Callable[[str], None] = lambda why: None  # ACTION show_screen
         # ACTION setting: "" when it was changed, else what to say (why it couldn't).
         self.on_setting: Callable[[str], str] = lambda arg: "I can't change my settings here."
+        # ACTION shortcut: (done, what to say).
+        self.on_shortcut: Callable[[str], tuple[bool, str]] = lambda arg: (
+            False,
+            "I can't change my shortcuts right now.",
+        )
         # ACTION layout: (done, what to say).
         self.on_layout: Callable[[str], tuple[bool, str]] = lambda arg: (
             False,
@@ -1392,6 +1398,17 @@ class Router:
                     elif what != "hidden":
                         self._self_editor().arranged(lambda: self.on_layout("undo"))
                 return
+            if kind == SHORTCUT:
+                done, said = self.on_shortcut(arg)
+                if said:
+                    problems.append(said)  # why it couldn't, its question, or what its keys are
+                if done:
+                    turn.actions.append((SHORTCUT, arg))
+                    if arg.strip().lower() == "undo":
+                        self._self_editor().undid_layout()
+                    elif "|" in arg:
+                        self._self_editor().arranged(lambda: self.on_shortcut("undo"))
+                return
             if kind == WAKE_UP:
                 done, said = self.on_wake_up(arg)
                 if said:
@@ -1629,6 +1646,7 @@ class Router:
             allowed.extend(SELF_EDIT_ACTIONS)
             allowed.append(SETTING)
             allowed.append(LAYOUT)
+            allowed.append(SHORTCUT)
             allowed.append(CONNECTORS)  # connect, turn on or off, what each may do
         if self.acting is not None:
             allowed.append(ROLE)
@@ -2597,6 +2615,10 @@ class Router:
         if forget is not None:
             forget()
 
+    def today_back(self) -> None:
+        """Deleting today was undone: the AI hears of it again (read from the day's file)."""
+        self._day = None
+
     def _day_list(self) -> list[tuple[datetime, str, str]]:
         """Today's exchanges: kept here since Abdoh started, and before that the ones in today's
         saved conversation (conversations.py, when it's kept), so a restart forgets nothing."""
@@ -2803,6 +2825,7 @@ REFUSED_WHATS = {
     SAVE_STEPS: "save a command",
     SETTING: "change a setting",
     LAYOUT: "rearrange my window",
+    SHORTCUT: "change my shortcuts",
     WAKE_UP: "set a wake-up call",
     WATCH: "watch your screen",
     **dict.fromkeys(SELF_EDIT_ACTIONS, "change my commands"),
@@ -2819,7 +2842,7 @@ FINE_AFTER_READING = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, IGNO
                       SHOW_SCREEN, SAVE_PICTURE, FIND_PHONE)  # fmt: skip
 # An action the AI may not use here, although it says it's done: Abdoh says it isn't.
 SAID_AS_DONE = (*ACTION_HELP, MAIL, CALENDAR, CONNECTOR, CONNECTORS, CHAT, CODOH, ROUTINE, BROWSER,
-                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, LAYOUT, WAKE_UP,
+                WATCH, WATCH_FOR, REMEMBER, FORGET, SETTING, LAYOUT, SHORTCUT, WAKE_UP,
                 *SELF_EDIT_ACTIONS, SAVE_STEPS,
                 SEND_FILE, SHOW_SCREEN, SAVE_PICTURE, ROLE, CONTROL, CONTROL_MODE)  # fmt: skip
 # For an AI that keeps nothing between two messages (an API key): what it did for this request.

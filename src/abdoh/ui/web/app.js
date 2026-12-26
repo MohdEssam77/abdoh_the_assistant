@@ -101,6 +101,7 @@ const PATHS = {
   role: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20.5a7 7 0 0 1 14 0"/><path d="M17.5 3.5l1.2 1.2M20 7h-1.5"/>',
   // settings cards
   sliders: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
   mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   wake: '<path d="M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><circle cx="12" cy="12" r="1.6"/>',
   captions: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h4M13 12h4M7 15h6M15 15h2"/>',
@@ -185,6 +186,21 @@ function toast(text, bad = false) {
   const node = el("div", { class: bad ? "toast bad" : "toast" }, text);
   $("#toasts").append(node);
   setTimeout(() => node.remove(), 3200);
+}
+
+/* Something was deleted: an Undo button for a while. `id`: what the delete gave for it (none:
+   it can't be taken back); `after`: the page again. */
+function undoToast(text, id, after) {
+  if (!id) { toast(text); return; }
+  const node = el("div", { class: "toast with-action", role: "status" }, el("span", {}, text),
+    el("button", { class: "btn small", type: "button", onclick: async () => {
+      node.remove();
+      const result = await call("undelete", id);
+      if (result && !result.ok) toast(result.error, true);
+      if (after) after();
+    } }, "Undo"));
+  $("#toasts").append(node);
+  setTimeout(() => node.remove(), 9000);
 }
 
 async function call(name, ...args) {
@@ -1052,28 +1068,31 @@ async function settingChanged(info) {
   }
   if (!info || !info.show) return;
   showPage(info.page || "settings");
-  setTimeout(() => {
-    const cards = [...document.querySelectorAll(".page.active .card, .page.active details")];
-    const titleOf = (c) => {
-      const h2 = c.querySelector("h2");
-      if (!h2) return "";
-      const text = [...h2.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
-      return text || h2.textContent.trim();
-    };
-    const card = cards.find((c) => titleOf(c) === info.section);
-    const row = card && [...card.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === info.label);
-    const target = row || card;
-    if (!target) return;
-    reveal(target);
-    if (card && card.tagName === "DETAILS") card.open = true;
-    if (target.tagName === "DETAILS") target.open = true;
-    const ancestor = target.closest("details");
-    if (ancestor) ancestor.open = true;
-    target.scrollIntoView({ block: "center", behavior: "smooth" });
-    target.classList.add("lit");
-    setTimeout(() => target.classList.remove("lit"), 2600);
-  }, 250);
+  setTimeout(() => showSetting(info.section, info.label), 250);
   toast(info.text);
+}
+
+/* To a setting on the page that's open, by its card's title and its own name, and lit. */
+function showSetting(section, label) {
+  const cards = [...document.querySelectorAll(".page.active .card, .page.active details")];
+  const titleOf = (c) => {
+    const h2 = c.querySelector("h2");
+    if (!h2) return "";
+    const text = [...h2.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
+    return text || h2.textContent.trim();
+  };
+  const card = cards.find((c) => titleOf(c) === section);
+  const row = card && [...card.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === label);
+  if (row || card) goTo(row || card);
+}
+
+/* To a part of the page: whatever it's folded or hidden in opens. */
+function goTo(target) {
+  reveal(target);
+  for (let box = target.closest("details"); box; box = box.parentElement.closest("details")) box.open = true;
+  target.scrollIntoView({ block: "center", behavior: "smooth" });
+  target.classList.add("lit");
+  setTimeout(() => target.classList.remove("lit"), 2600);
 }
 
 /* A file the phone sent: open it, or show it in its folder. */
@@ -1498,6 +1517,7 @@ const HANDLERS = {
   chat_card: addChatCard,
   mail_view: addMailCard,
   clear: clearHistory,
+  chat_back: (lines) => { clearHistory(); lines.forEach(addHistory); },
   claude: setClaude,
   wake: setWake,
   hearing: setHearing,
@@ -1520,11 +1540,21 @@ const HANDLERS = {
   voice_download: (value) => { App.voiceDownload = value || null; },
   page: showPage,
   layout: layoutChanged,
+  shortcuts: shortcutsChanged,
   update: setUpdate,  // installing an update: how it's going
   remote_control: setRemote,  // the phone uses the mouse and keyboard (story 160)
   ai_control: setAiControl,  // the AI uses the mouse and keyboard (epic 21)
   control_mode: setControlMode,  // live hands-free Control Mode (epic 21)
 };
+
+/* Your shortcuts changed (abdoh_core/shortcuts.py): they work at once, and what shows them is right. */
+function shortcutsChanged(view) {
+  Keys.wear(view);
+  const talk = Keys.everywhere().find((s) => s.id === "talk");
+  if (talk) App.settings.hotkey = talk.keys[0] || "";
+  renderHowToTalk();
+  if (typeof Shortcuts !== "undefined") Shortcuts.redraw();
+}
 
 /* While the phone uses this computer's mouse and keyboard: a banner with Stop, so someone at
    the computer knows. */
@@ -1609,9 +1639,8 @@ function bindHome() {
   $$(".nav button").forEach((b) => b.addEventListener("click", () => showPage(b.dataset.page)));
   $("#side-customize").prepend(el("span", { html: Arrange.icon("arrange"), style: "display:contents" }));
   $("#side-customize").addEventListener("click", () => window.Studio.open());
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && (App.status === "Thinking..." || App.status === "Speaking")) call("stop_speaking");
-  });
+  Keys.add({ id: "stop", fixed: true, group: "Abdoh", label: "Stop Abdoh talking or thinking", keys: "esc", soft: true,
+    when: () => App.status === "Thinking..." || App.status === "Speaking", run: () => { call("stop_speaking"); } });
 }
 
 /* ---------- updates ---------- */
@@ -1679,6 +1708,7 @@ async function start() {
   App.version = boot.version || "";
   App.demo = !!boot.demo;
   Arrange.setup({ view: boot.layout, save: (place, value) => call("layout_save", place, value) });
+  Keys.wear(boot.shortcuts);
   arrangeSidebar();
   arrangeHome();
   window.Cards.draw();

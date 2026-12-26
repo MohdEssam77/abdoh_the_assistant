@@ -77,7 +77,7 @@ function toast(text, bad = false) {
   setTimeout(() => node.remove(), 3400);
 }
 
-function openModal({ title, body, actions = [], wide = false, onClose }) {
+function openModal({ title, head = null, body, actions = [], wide = false, onClose }) {
   const back = el("div", { class: "modal-back" });
   const onKey = (e) => {
     const top = [...document.querySelectorAll(".modal-back")].pop();
@@ -94,7 +94,7 @@ function openModal({ title, body, actions = [], wide = false, onClose }) {
     el(
       "div",
       { class: "modal-head" },
-      el("h2", {}, title),
+      el("h2", {}, title), head,
       el("button", { class: "icon-btn", type: "button", title: "Close", html: svg("x"), onclick: close })
     ),
     el("div", { class: "modal-body" }, body),
@@ -104,7 +104,7 @@ function openModal({ title, body, actions = [], wide = false, onClose }) {
   back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
   document.addEventListener("keydown", onKey);
   document.body.append(back);
-  const first = modal.querySelector("input, select, textarea");
+  const first = modal.querySelector("input:not([data-later]), select, textarea");
   // not when you clicked into another box meanwhile: the cursor stays where you put it
   if (first) setTimeout(() => { if (!modal.contains(document.activeElement)) first.focus(); }, 30);
   return { close, modal };
@@ -245,7 +245,27 @@ function openSettings(tab = "ai") {
 }
 window.openCodohSettings = openSettings;
 
+/* A toast with Undo, for what can be taken back. */
+function undoToast(text, undo) {
+  const host = $("#toasts");
+  if (!host) return;
+  const node = el("div", { class: "toast with-action" }, el("span", {}, text),
+    el("button", { class: "btn small", type: "button", onclick: () => { node.remove(); undo(); } }, "Undo"));
+  host.append(node);
+  setTimeout(() => node.remove(), 9000);
+}
+
 /* Your layout changed (arranging, by voice): what shows it is drawn again. */
+/* The text size, kept with your layout: the window's own zoom (ABDOH_EPIC_27.md). */
+const textPercent = () => Number((Arrange.value("look").options || {}).text) || 100;
+async function textSize(by) {
+  const percent = await call("text_size", by);
+  if (!percent) return;
+  document.querySelectorAll(".toast.zoomed").forEach((n) => n.remove());
+  toast(`Text size ${percent} %`);
+  $("#toasts").lastElementChild.classList.add("zoomed");
+}
+
 function layoutChanged() {
   if (window.Codoh && window.Codoh.layoutChanged) window.Codoh.layoutChanged();
   if (window.CodohSettings && window.CodohSettings.layoutChanged) window.CodohSettings.layoutChanged();
@@ -266,6 +286,9 @@ function onShellEvent([kind, value]) {
     window.CodohSettings.onDevices();
   } else if (kind === "layout") {
     if (Arrange.changed(value)) layoutChanged();
+  } else if (kind === "shortcuts") {
+    Keys.wear(value);
+    if (typeof Shortcuts !== "undefined") Shortcuts.redraw();
   } else if (kind === "themes") {
     customThemes(value);
   } else if (kind === "setting_changed" && value && value.key === "theme") {
@@ -321,12 +344,14 @@ async function bootShell() {
 
   App.api = await waitForApi();
 
-  const [info, settings, mine, layout] = await Promise.all([
+  const [info, settings, mine, layout, shortcuts] = await Promise.all([
     call("app_info"),
     call("get_settings"),
     call("themes_custom"),
     call("layout"),
+    call("shortcuts"),
   ]);
+  Keys.wear(shortcuts);
   Arrange.setup({ view: layout, save: (place, value) => call("layout_save", place, value) });
   if (mine && mine.ok) CodohThemes.register(mine.themes);
   if (info && info.version) {
@@ -338,12 +363,12 @@ async function bootShell() {
     applyTheme(settings.theme || "system");
   }
 
-  document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === ",") {
-      e.preventDefault();
-      openSettings("ai");
-    }
-  });
+  Keys.add(
+    { id: "text.bigger", group: "Codoh", label: "Bigger text", keys: ["ctrl++", "ctrl+="], run: () => { textSize(1); } },
+    { id: "text.smaller", group: "Codoh", label: "Smaller text", keys: "ctrl+-", run: () => { textSize(-1); } },
+    { id: "text.usual", group: "Codoh", label: "The usual text size", keys: "ctrl+0", run: () => { textSize(0); } },
+    { id: "settings", group: "Codoh", label: "Settings", keys: "ctrl+,", run: () => { openSettings("ai"); } },
+    { id: "shortcuts", group: "Codoh", label: "All shortcuts", keys: "ctrl+/", run: () => { openSettings("shortcuts"); } });
 
   window.addEventListener("focus", () => { call("window_focused", true); });
   window.addEventListener("blur", () => { call("window_focused", false); });

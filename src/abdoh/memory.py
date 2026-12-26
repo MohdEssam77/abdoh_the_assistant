@@ -153,6 +153,20 @@ class Memory:
         self._write([e for e in entries if e is not entry])
         return entry
 
+    def place(self, entry: Entry) -> int:
+        """Where it stands among the others (for `restore`)."""
+        return next((i for i, e in enumerate(self.load()) if e == entry), 0)
+
+    def restore(self, entry: Entry, at: int) -> None:
+        """A forgotten entry goes back to its place."""
+        entries = self.load()
+        if any(_same(e.text, entry.text) for e in entries):
+            return  # you told Abdoh again meanwhile
+        if len(entries) >= MAX_ENTRIES or size(entries) + len(entry.text) > MAX_CHARS:
+            raise MemoryChangeError(FULL)
+        entries.insert(at, entry)
+        self._write(entries)
+
     def change(self, old_text: str, text: str, kind: str) -> Entry:
         """The Memory page changed an entry's words or kind (it keeps its place and date)."""
         text = clean(text)
@@ -174,6 +188,12 @@ class Memory:
             raise MemoryChangeError(FULL)
         self._write(entries)
         return changed
+
+    def put_all(self, entries: list[Entry]) -> None:
+        """These from now on (a backup)."""
+        if len(entries) > MAX_ENTRIES or size(entries) > MAX_CHARS:
+            raise MemoryChangeError(FULL)
+        self._write(entries)
 
     def _write(self, entries: list[Entry]) -> None:
         items = [e.as_item() for e in entries]

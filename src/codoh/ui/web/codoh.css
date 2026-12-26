@@ -664,7 +664,6 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-rewind-others code { overflow-wrap: anywhere; }
 .cx-rewind > .cx-use-note { margin: 10px 0 0; }
 .cx-reply-unsure { margin: 10px 0 4px; }
-.toast.with-action { display: flex; align-items: center; gap: 12px; pointer-events: auto; }
 /* Skills (story 308) */
 .cx-skills { display: flex; flex-direction: column; gap: 6px; min-width: min(720px, 80vw); }
 .cx-skills h3 { margin: 12px 0 2px; font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }

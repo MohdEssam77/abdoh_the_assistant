@@ -34,6 +34,7 @@ CARDS = (
     ("wake", "Wake word and hotkey"),
     ("conversation", "Conversation"),
     ("speech", "Speech recognition"),
+    ("shortcuts", "Shortcuts"),
     ("lamps", "Lamps"),
     ("codoh", "Codoh (Coding App)"),
     ("mail", "Email and calendar"),

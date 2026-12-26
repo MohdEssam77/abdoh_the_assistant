@@ -33,6 +33,8 @@ from abdoh_core.away import Presence
 from abdoh_core.layout import LayoutStore
 from abdoh_core.proc import child_env
 from abdoh_core.text import whole
+from abdoh_core.undo import FileBefore, Undos
+from codoh import shortcuts
 from codoh.config import AI_ORDER, CodohConfig, ai_order, save_config
 from codoh.engine import (
     DEFAULT_MODE,
@@ -54,7 +56,7 @@ from codoh.engine import steps as runs
 from codoh.engine import titles as chat_titles
 from codoh.engine.orchestrator import OrchestratorBrain
 from codoh.engine.spending import Spending
-from codoh.engine.store import FOLDER, CodohStore, last_reply, new_id
+from codoh.engine.store import FOLDER, TRASH_DAYS, CodohStore, last_reply, new_id
 
 log = logging.getLogger(__name__)
 
@@ -351,6 +353,7 @@ class Chat:
         self.proc = None  # the agent at work (agents/claude.py, ...), started when needed
         self.credit_before: float | None = None  # OpenRouter's credit when the step began
         self.running = False
+        self.gone = False  # deleted: nothing saves it any more
         self.status = ""
         self.started = 0.0
         self.writing: str | None = None  # the answer being written (its item's id)
@@ -578,6 +581,7 @@ class Codoh:
 
         self.cfg = cfg
         self.store = CodohStore(cfg.app_dir / FOLDER, clock=clock_fn)
+        self.shortcuts = shortcuts.book(cfg.app_dir)  # by the window and by voice
         self.layout = LayoutStore.of(cfg.app_dir)  # your order and pins, the window's and phone's
         self.terminals = TerminalManager()
         self._find_code = find_code or find_claude_code
@@ -640,6 +644,8 @@ class Codoh:
         self._loaded_skills: dict[str, list[dict]] = {}  # folder -> Claude Code's (story 308)
         self.home: Path | None = None  # where the agents' own folders are (tests change it)
         self._steps = whose.Steps()  # what each chat does, to tell its changes from the rest
+        self._undos = Undos()  # deleted chats and removed projects, to put back
+        self._trash_looked = 0.0  # when the trash was last looked through
         self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end
         self.proc_tree = proc_tree  # tests swap it
@@ -1231,7 +1237,7 @@ class Codoh:
 
     def tidy(self) -> None:
         """One round of keep_tidy."""
-        for job in (self.go_on_due, self.prune_checkpoints, self._close_idle,
+        for job in (self.go_on_due, self.prune_checkpoints, self.empty_trash, self._close_idle,
                     lambda: self._keep_usage(self.accounts())):  # fmt: skip
             try:
                 job()
@@ -1334,6 +1340,7 @@ class Codoh:
                             c["waiting"] = chat.status == "Waiting for you"
         limited = self._claude_limit()  # the page says until when, if Claude said
         return {
+            "can": ["undelete"],  # for a linked computer: what an older Codoh doesn't know
             "models_key": self.models_key(),
             "folders": folders,
             "chats": chats,
@@ -1425,18 +1432,33 @@ class Codoh:
         and the folder is forgotten. Nothing on disk is touched (ABDOH_EPIC_17.md, story 233).
         Forgetting the folder alone wasn't enough: the chats list rebuilt it from its chats."""
         ids = [c["id"] for c in self.store.chats() if self._same_folder(c.get("folder"), path)]
-        stopped = 0
+        stopped, kept, folders = 0, [], FileBefore(self.store.root / "folders.json")
+        entries = [f for f in self.store.folders() if self._same_folder(f["path"], path)]
         for chat_id in ids:
             with self._lock:
                 live = self._chats.get(chat_id)
             if live is not None and live.running:
                 stopped += 1
-            self.delete(chat_id)
+            if live is not None and live.elsewhere() and not live.data.get("moved"):
+                continue
+            if self._take_out(chat_id):
+                kept.append(chat_id)
         for f in self.store.folders():
             if self._same_folder(f["path"], path):
                 self.store.forget_folder(f["path"])
+        folders.changed()
         log.info("Codoh: removed a project with %d chats", len(ids))
-        return {"ok": True, "chats": len(ids), "stopped": stopped}
+
+        def restore() -> None:
+            for chat_id in kept:
+                self.store.restore(chat_id)
+            if not folders.put_back():
+                for entry in entries:
+                    self.store.add_folder(Path(entry["path"]))
+            self._chat_changed()
+
+        return {"ok": True, "chats": len(ids), "stopped": stopped,
+                "undo": self._undos.keep(restore)}  # fmt: skip
 
     # ----- source control (ABDOH_EPIC_17.md, story 238) -----
 
@@ -2059,28 +2081,80 @@ class Codoh:
         return {"ok": True, "title": name}
 
     def delete(self, chat_id: str) -> dict:
-        from codoh.engine import attachments as codoh_attachments
-
+        """The chat goes to the trash; `undo`: for `undelete` ("": there was nothing in it)."""
         with self._lock:
             chat = self._chats.get(chat_id)
         if chat is not None and chat.elsewhere() and not chat.data.get("moved"):
             return {"ok": False, "error": chat.elsewhere()}
+        kept = self._take_out(chat_id)
+        return {
+            "ok": True,
+            "undo": self._undos.keep(lambda: self._untrash(chat_id)) if kept else "",
+        }
+
+    def _take_out(self, chat_id: str) -> bool:
+        """Stop a chat and move it to the trash. False: nothing was said in it, so it's gone."""
+        from codoh.engine import attachments as codoh_attachments
+
         with self._lock:
             chat = self._chats.pop(chat_id, None)
-        data = chat.data if chat is not None else self.store.load(chat_id)
-        if data and data.get("checkpoints"):  # its checkpoints go with it (story 309)
-            self._forget_checkpoints(str(data.get("folder") or ""), chat_id)
         if chat is not None:
+            chat.gone = True  # what still runs for it (its name, a last save) leaves it alone
+            used = bool(chat.items or chat.data.get("queue"))
             if chat.proc is not None:
                 chat.proc.close()
             for worker in list(chat.workers.values()):
                 if worker.get("proc") is not None:
                     worker["proc"].close()
             chat.workers.clear()
+        else:
+            used = any(c["id"] == chat_id and c.get("last") for c in self.store.chats())
+            used = used or bool((self.store.load(chat_id) or {}).get("items"))
         self.terminals.close(chat_id)
-        codoh_attachments.cleanup_chat(self.store.root, chat_id)
-        self.store.delete(chat_id)
+        if not used:  # nothing was said in it: there's nothing to bring back
+            codoh_attachments.cleanup_chat(self.store.root, chat_id)
+            self.store.delete(chat_id)
+            return False
+        return self.store.trash(chat_id)  # its checkpoints stay until it goes from there
+
+    # ----- deleted chats (ABDOH_EPIC_27.md) -----
+
+    def _untrash(self, chat_id: str) -> None:
+        if not self.store.restore(chat_id):
+            raise ValueError("That chat isn't there any more.")
+        self._chat_changed()
+
+    def undelete(self, undo_id: str) -> dict:
+        """The Undo after deleting a chat or removing a project."""
+        return self._undos.undo(undo_id)
+
+    def trash(self) -> dict:
+        """The deleted chats that can still be brought back."""
+        return {"ok": True, "days": TRASH_DAYS, "chats": self.store.trashed()}
+
+    def restore(self, chat_id: str) -> dict:
+        try:
+            self._untrash(chat_id)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
         return {"ok": True}
+
+    def forget_deleted(self, chat_id: str) -> dict:
+        """A deleted chat goes for good, with its checkpoints."""
+        gone = next((c for c in self.store.trashed() if c["id"] == chat_id), None)
+        if gone is not None:
+            self._forget_checkpoints(gone["folder"], chat_id)
+            self.store.forget(chat_id)
+        return {"ok": True}
+
+    def empty_trash(self) -> None:
+        """Chats deleted TRASH_DAYS ago go for good (looked at once a day)."""
+        if self._now() - self._trash_looked < 86400:
+            return
+        self._trash_looked = self._now()
+        for gone in self.store.trashed():
+            if self._now() - gone["at"] > TRASH_DAYS * 86400:
+                self.forget_deleted(gone["id"])
 
     def attach_paths(self, chat_id: str, paths: list[str]) -> dict:
         from codoh.engine import attachments as codoh_attachments
@@ -2195,6 +2269,8 @@ class Codoh:
 
     def _save(self, chat: Chat, touch: bool = True) -> None:
         """`touch`: the chat was used now (it goes to the top of the list)."""
+        if chat.gone:
+            return
         if touch:
             chat.data["updated"] = self._now()
         chat.data["queue"] = chat.queue

@@ -271,6 +271,8 @@ main {
 .page-head { position: relative; margin: 0 0 26px; }
 .page-head h1 { font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -0.03em; padding-right: 44px; }
 .page-head .arr-start { position: absolute; top: 3px; right: 0; }
+.page-head .find-field { --find-bg: var(--panel); position: absolute; top: 0; right: 46px; box-shadow: var(--shadow-sm); }
+.page-head .find-field:focus-within { box-shadow: 0 0 0 3px var(--accent-soft); }
 .page-head .arr-start:disabled { opacity: .4; cursor: default; }
 [data-part][data-away] { display: none !important; }
 .away-line { margin: 14px 0 0; text-align: center; font-size: 13px; color: var(--muted); }

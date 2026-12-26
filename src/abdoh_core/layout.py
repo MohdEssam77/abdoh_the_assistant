@@ -160,13 +160,18 @@ class LayoutStore:
     def _write(self, places: dict[str, dict]) -> dict[str, dict]:
         text = json.dumps({"version": VERSION, "places": places}, ensure_ascii=False, indent=1)
         write_atomic(self.path, text + "\n")
-        self._turn += 1
-        if self.changed is not None:
-            try:
-                self.changed({"turn": self._turn, "places": places})
-            except Exception:
-                log.exception("Couldn't tell the page about its new layout")
+        self.tell()
         return places
+
+    def tell(self) -> None:
+        """It changed: the page gets it."""
+        with self._lock:
+            self._turn += 1
+            if self.changed is not None:
+                try:
+                    self.changed(self.view())
+                except Exception:
+                    log.exception("Couldn't tell the page about its new layout")
 
     def _remember(self, place: str, value: dict) -> None:
         self._undo = [*self._undo, (place, value)][-UNDOS:]

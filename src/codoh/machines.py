@@ -55,8 +55,8 @@ CHAT_CALLS = frozenset(
     attach_project_file attachment_view attach_data where_hint where_info cloud_do stop
     rewind_preview rewind
     rewind_undo fork runs run_save run_delete run_start clear steps_edit steps_action answer
-    configure rename name_with_ai delete term_list term_new term_close term_run term_poll term_stop
-    term_clear""".split()
+    configure rename name_with_ai delete undelete term_list term_new term_close term_run
+    term_poll term_stop term_clear""".split()
 )
 # ... and about a project's folder.
 FOLDER_CALLS = frozenset(
@@ -548,8 +548,11 @@ class Machines:
         return next((m for m in self.all.values() if m.link.get("guest") == found["id"]), None)
 
     def list(self) -> list[dict]:
-        return [{"id": m.id, "name": m.name, "online": m.online, "why": m.why,
-                 "address": m.link.get("address", "")} for m in self.all.values()]  # fmt: skip
+        return [
+            {"id": m.id, "name": m.name, "online": m.online, "why": m.why,
+             "address": m.link.get("address", ""), "can": list(m.state.get("can") or [])}
+            for m in self.all.values()
+        ]  # fmt: skip
 
     # ----- asking one -----
 
@@ -750,6 +753,7 @@ class Desk:
     def __init__(self, manager, machines: Machines):
         self._manager = manager
         self._machines = machines
+        self._left_here: dict[str, list[str]] = {}  # undo of a chat there -> of its mark here
 
     def __getattr__(self, name: str):
         here = getattr(self._manager, name)
@@ -764,9 +768,19 @@ class Desk:
             got = self._machines.call(machine, name, there, *args, **kw)
             if name == "output":
                 return got if isinstance(got, str) else ""
+            if name == "remove_project":
+                return self._undoable(machine, got)
             return self._marked(machine, got)
 
         return call
+
+    @staticmethod
+    def _undoable(machine: str, got):
+        """The answer to a delete, with that computer's mark on its undo (an older Codoh there
+        gives none)."""
+        if isinstance(got, dict) and got.get("undo"):
+            return {**got, "undo": mark(machine, got["undo"])}
+        return got
 
     @staticmethod
     def _marked(machine: str, got):
@@ -846,13 +860,24 @@ class Desk:
         machine, there = unmark(chat_id)
         if not machine:
             return self._manager.delete(chat_id)
-        got = self._machines.call(machine, "delete", there)
+        got = self._undoable(machine, self._machines.call(machine, "delete", there))
         if isinstance(got, dict) and got.get("ok"):  # and the mark it left here when it moved
+            undos = []
             for chat in self._manager.store.chats():
                 moved = chat.get("moved") or {}
                 if (moved.get("to"), moved.get("chat")) == (machine, there):
-                    self._manager.delete(chat["id"])
+                    undos.append(self._manager.delete(chat["id"]).get("undo"))
+            if got.get("undo") and any(undos):
+                self._left_here[got["undo"]] = [u for u in undos if u]
         return got
+
+    def undelete(self, undo_id: str) -> dict:
+        machine, there = unmark(undo_id)
+        if not machine:
+            return self._manager.undelete(undo_id)
+        for undo in self._left_here.pop(undo_id, []):
+            self._manager.undelete(undo)
+        return self._machines.call(machine, "undelete", there)
 
     # ----- moving a chat (the phone; the window's api asks Machines itself) -----
 

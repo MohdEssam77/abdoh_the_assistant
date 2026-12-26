@@ -189,6 +189,12 @@ Abdoh says it). Say in a few words what you changed; Abdoh says if it couldn't. 
 clears things away: what's hidden still works. The places and what's in them:
 {places}
 """
+SHORTCUTS = """You can also change Abdoh's keyboard shortcuts when the user asks:
+ACTION shortcut: <which> | <its new keys, like ctrl+j>
+(or usual, or none), ACTION shortcut: <which> when they ask what its keys are (write no words \
+then: Abdoh says it), or ACTION shortcut: undo. Abdoh asks itself when the keys are taken. Which: \
+{shortcuts}
+"""
 SELF_EDIT = """You can make, change and delete the user's own commands, modes and roles (the \
 Commands, Modes and Act as pages) when they ask. Write one line, with the item as JSON on that \
 same line:
@@ -480,6 +486,8 @@ Codoh's window is arranged: head (the chat header: Files, Terminal, Run, Branch,
 panel (Files, Preview, Changes, History), box (the message box's Model, Access, Where it runs, \
 Effort, Attach files, Context, Voice call, Voice input, Usage, Skills...), app (Codoh's menu), \
 settings (its tabs)
+ACTION codoh: shortcut | <what it does, like terminal, side panel or search everything> | \
+<ctrl+j, usual or none> (Codoh's keyboard shortcuts)
 ACTION codoh: pin | this (or a chat's name, or project | <its name>), or unpin: on top of Codoh's \
 list
 ACTION codoh: customize | <what else to change in how Codoh looks: rename something, add a button \
@@ -716,6 +724,7 @@ def _self_edit(cfg: Config) -> str:
     from abdoh.self_edit import current_items
     from abdoh.self_layout import for_claude as layout_places
     from abdoh.self_settings import for_claude
+    from abdoh.shortcuts import book
 
     actions = [kind for kind in ACTION_TYPES if kind != "run" or cfg.allow_run]
     return (
@@ -727,6 +736,7 @@ def _self_edit(cfg: Config) -> str:
         )
         + SETTINGS.format(settings=for_claude(cfg))
         + LAYOUT.format(places=layout_places())
+        + SHORTCUTS.format(shortcuts=book(cfg).for_ai())
     )
 
 

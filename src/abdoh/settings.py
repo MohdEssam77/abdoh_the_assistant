@@ -43,7 +43,6 @@ _NOT_SETTINGS = {
 }  # fmt: skip
 # Settings that only take effect after Abdoh restarts.
 RESTART_KEYS = (
-    "hotkey",
     "wake_words",
     "wake_word_aliases",
     "wake_word_model",

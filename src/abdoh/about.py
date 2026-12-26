@@ -65,6 +65,9 @@ what they chose. Not for emergencies; the computer has to be on.
 - The window is the user's to arrange: the sidebar's pages, each page's cards and lists, Home's \
 top row and suggestions (the Customize button beside each, or ACTION layout): dragged, hidden, \
 undone, reset. What's hidden still works. Codoh's window too, and the phone's Controls.
+- Shortcuts: Ctrl+/ lists every one, to change by pressing new keys (or ACTION shortcut). Backup: \
+Settings, General saves what the user set up to one file for another computer, never keys or \
+sign-ins, and loads it. What's deleted on Abdoh's pages comes back with Undo.
 - A yes is any answer that means yes ("sure", "go for it", "تمام"), to every question Abdoh asks.
 - Routines can also be tasks (ACTION routine: task): a whole job on a schedule, like an agent \
 ("every Monday find companies that could buy my app and draft them emails"). Each run, the AI \

@@ -234,12 +234,30 @@ class CommandsStore:
         """The commands as commands.yaml items."""
         return [_item(c) for c in self._commands()]
 
-    def delete(self, name: str) -> None:
+    def delete(self, name: str) -> tuple[dict, int]:
+        """Gives the command and its place, for `restore`."""
         items = [_item(c) for c in self._commands()]
-        kept = [it for it in items if it["name"] != name]
-        if len(kept) == len(items):
+        at = next((i for i, it in enumerate(items) if it["name"] == name), None)
+        if at is None:
             raise CommandsFileError(f"There's no command called '{name}'.")
-        self._write(kept)
+        gone = items.pop(at)
+        self._write(items)
+        return gone, at
+
+    def restore(self, item: dict, at: int) -> None:
+        """A deleted command goes back to its place."""
+        items = [_item(c) for c in self._commands()]
+        if any(it["name"].lower() == item["name"].lower() for it in items):
+            raise CommandsFileError(
+                f"There's a new command called '{item['name']}', so nothing was changed."
+            )
+        items.insert(at, item)
+        self._write(items)
+
+    def put_all(self, items: list[dict]) -> None:
+        """These from now on (a backup)."""
+        self._commands()  # a file with a mistake of yours in it isn't written over
+        self._write([_item(c) for c in parse_commands(items)])
 
     def _write(self, items: list[dict]) -> None:
         text = dump(items)

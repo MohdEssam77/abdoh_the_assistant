@@ -65,7 +65,7 @@ def _plain(text: str) -> str:
     return " ".join(words) or " ".join(text.split())
 
 
-def _find(said: str, choices: Iterable[tuple[str, str]]) -> str | None:
+def find_said(said: str, choices: Iterable[tuple[str, str]]) -> str | None:
     """The one that's meant: by its name or what it's called, a little misheard too."""
     choices = list(choices)
     wanted = _plain(said)
@@ -104,10 +104,10 @@ class LayoutWords:
         """The place and the thing in it. A wrong place is forgiven when only one has it."""
         place = self._place(where)
         if place is not None:
-            name = _find(what, place.items)
+            name = find_said(what, place.items)
             if name is not None:
                 return place, name
-        there = [(p, name) for p in self.places() if (name := _find(what, p.items)) is not None]
+        there = [(p, name) for p in self.places() if (name := find_said(what, p.items)) is not None]
         exact = [(p, n) for p, n in there if _plain(what) in (_plain(n), _plain(p.label(n)))]
         for found in (exact, there):
             if len(found) == 1:
@@ -192,7 +192,7 @@ class LayoutWords:
                 raise LayoutError(f"That's as far as it goes: {dict(choices)[now_is]}.")
             found = names[at]
         else:
-            found = _find(value, choices)
+            found = find_said(value, choices)
         if found is None:
             raise LayoutError(f"I can't do that with {value or 'nothing'}.")
         self.store.save(place.id, {**now, "options": {**options, option: found, **new}})
@@ -242,7 +242,7 @@ class LayoutWords:
                "bottom": "last"}.get(how, how)  # fmt: skip
         other = ""
         if how in ("before", "after"):
-            other = _find(" ".join(words[1:]), place.items) or ""
+            other = find_said(" ".join(words[1:]), place.items) or ""
             if not other:
                 raise LayoutError(f"There's no {' '.join(words[1:])} in {place.title}.")
         if place.zones:

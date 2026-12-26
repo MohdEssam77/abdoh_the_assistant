@@ -13,6 +13,9 @@
   const one = (id) => M.machines.find((m) => m.id === id);
   const nameOf = (id) => (id ? (one(id) || {}).name || "Your other computer" : "this computer");
 
+  /* Whether the Codoh there knows something newer (an older one doesn't); here it always does. */
+  const can = (id, what) => !id || Boolean(((one(id) || {}).can || []).includes(what));
+
   /* The state's computers, each time the page got a new one. */
   function known(state) {
     const now = (state && state.machines) || [];
@@ -230,7 +233,7 @@
   }
 
   window.CodohMachines = {
-    known, idOf, plain, nameOf, words, jobOf, ask, places, settings, follow,
+    known, idOf, plain, nameOf, can, words, jobOf, ask, places, settings, follow,
     name: () => M.me,
     any: () => M.machines.length > 0,
     offline: (id) => Boolean(id) && !(one(id) || {}).online,

@@ -165,8 +165,28 @@ class ModesStore:
         """The modes as modes.yaml items."""
         return self._items()
 
-    def delete(self, name: str) -> None:
-        items = [it for it in self._items() if it["name"].lower() != name.lower()]
+    def delete(self, name: str) -> tuple[dict, int] | None:
+        """Gives the mode and its place, for `restore` (None: there was none)."""
+        items = self._items()
+        at = next((i for i, it in enumerate(items) if it["name"].lower() == name.lower()), None)
+        gone = None if at is None else (items.pop(at), at)
+        self._write(items)
+        return gone
+
+    def restore(self, item: dict, at: int) -> None:
+        """A deleted mode goes back to its place."""
+        items = self._items()
+        if any(it["name"].lower() == item["name"].lower() for it in items):
+            raise ModesFileError(
+                f"There's a new mode called {item['name']}, so nothing was changed."
+            )
+        items.insert(at, item)
+        self._write(items)
+
+    def put_all(self, items: list[dict]) -> None:
+        """These from now on (a backup)."""
+        self._items()  # a file with a mistake of yours in it isn't written over
+        parse_modes(items)
         self._write(items)
 
     def _write(self, items: list[dict]) -> None:

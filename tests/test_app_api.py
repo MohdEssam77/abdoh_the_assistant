@@ -176,7 +176,7 @@ def test_rename_and_delete_a_command(api, bus):
     assert api.save_command(news("News"), "Open news")["ok"] is True
     names = [c["name"] for c in api.commands()["commands"]]
     assert "News" in names and "Open news" not in names
-    assert api.delete_command("News") == {"ok": True}
+    assert api.delete_command("News")["ok"]
     assert api.delete_command("News")["ok"] is False
     assert requests(bus) == [("commands_changed", None)] * 3
 
@@ -206,12 +206,13 @@ def test_bad_settings_are_explained_not_saved(api, bus):
 
 
 def test_restart_list_compares_with_what_abdoh_started_with(api):
-    assert api.save_settings({"hotkey": "ctrl+shift+a"})["restart"] == ["hotkey"]
+    usual = api.boot()["settings"]["wake_words"]
+    assert api.save_settings({"wake_words": ["computer"]})["restart"] == ["wake_words"]
     # A later, unrelated change still reports the pending restart...
-    assert api.save_settings({"tts_rate": 190})["restart"] == ["hotkey"]
-    assert api.boot()["restart"] == ["hotkey"]
+    assert api.save_settings({"tts_rate": 190})["restart"] == ["wake_words"]
+    assert api.boot()["restart"] == ["wake_words"]
     # ...until the setting is back to what Abdoh is running with.
-    assert api.save_settings({"hotkey": "ctrl+alt+space"})["restart"] == []
+    assert api.save_settings({"wake_words": usual})["restart"] == []
 
 
 def test_microphones_voices_and_level(app_dir, bus):
@@ -616,7 +617,7 @@ def test_modes_for_the_page(modes_api):
     assert api.save_mode({"name": "Bad", "settings": {"volume": 400}})["ok"] is False
     state.feed("mode", "Movie")
     assert api.modes()["current"] == "Movie"
-    assert api.delete_mode("Movie") == {"ok": True}
+    assert api.delete_mode("Movie")["ok"]
     assert api.modes()["modes"] == []
 
 

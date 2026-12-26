@@ -10,6 +10,7 @@
     ["computers", "Computers"],
     ["themes", "Themes"],
     ["customize", "Customize"],
+    ["shortcuts", "Shortcuts"],
     ["general", "General"],
     ["abdoh", "Abdoh"],
   ];
@@ -170,10 +171,10 @@
       el("button", { class: "btn small", type: "button", onclick: async () => { const r = await call("codoh_cloud_setup", a.agent); if (r && !r.ok) toast(r.error, true); } }, a.ready ? "Open" : "Set up"))));
     if (state.cloudAgents) draw(state.cloudAgents);
     const ask = () => call("codoh_cloud_agents").then((agents) => { if (Array.isArray(agents)) { state.cloudAgents = agents; draw(agents); } });
-    ask();
+    if (!state.looking) ask();  // not when it's only drawn to see what's on it
     // back from setting one up in another window: how it is now
     const back = () => { if (rows.isConnected) ask(); else window.removeEventListener("focus", back); };
-    window.addEventListener("focus", back);
+    if (!state.looking) window.addEventListener("focus", back);
     return el("div", { class: "card" },
       el("h3", {}, "In the cloud"),
       el("p", { class: "lead" }, "A chat can run on the agent's own cloud, with the same plan, on a copy of your work in a temporary GitHub branch. Each needs GitHub connected once."),
@@ -1022,10 +1023,63 @@
           await refreshData();
         })
       ),
+      textSizeRow(),
+      backupRow(),
       updateRow(info, settings, upd)
     );
 
-    return el("div", {}, generalCard);
+    return el("div", {}, generalCard, deletedCard());
+  }
+
+  /* The text size: the window's zoom, as in a browser (Ctrl and +, − or 0). */
+  function textSizeRow() {
+    const now = el("b", { class: "st-zoom", "aria-live": "polite" }, `${textPercent()} %`);
+    const by = async (step) => { await call("text_size", step); };
+    return el("div", { class: "row" },
+      el("div", { class: "label" }, el("b", {}, "Text size"), el("small", {}, "How big everything in this window is. Also Ctrl with +, − or the mouse wheel, and Ctrl+0 for the usual size.")),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn small", type: "button", "aria-label": "Smaller", onclick: () => by(-1) }, "−"), now,
+        el("button", { class: "btn small", type: "button", "aria-label": "Bigger", onclick: () => by(1) }, "+")));
+  }
+  /* What you set up here, in one file (ABDOH_EPIC_27.md). */
+  function backupRow() {
+    const loaded = async () => { App.settings = (await call("get_settings")) || App.settings; if (state.dialog) { await refreshData(); renderTab(); } };
+    const undo = (id) => async () => { const got = await call("backup_undo", id); await loaded(); return got; };
+    return el("div", { class: "row" },
+      el("div", { class: "label" }, el("b", {}, "Backup"), el("small", {}, "What you set up here in one file: settings, themes, layout and shortcuts. Never keys, passwords or chats.")),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn small", type: "button", onclick: () => need("backup.js").then(() => Backup.save()) }, "Save…"),
+        el("button", { class: "btn small", type: "button", onclick: () => need("backup.js").then(() => Backup.load({ loaded, undo })) }, "Load…")));
+  }
+
+  function layoutChanged() {
+    renderTabsBar();
+    for (const now of document.querySelectorAll(".st-zoom")) now.textContent = `${textPercent()} %`;
+  }
+
+  /* Chats you deleted lately: back, or gone for good (ABDOH_EPIC_27.md). */
+  function deletedCard() {
+    const lead = el("p", { class: "lead" }, "A chat you delete can be brought back for two weeks.");
+    const rows = el("div", {});
+    const draw = async () => {
+      const r = await call("codoh_trash");
+      if (!r || !rows.isConnected) return;
+      const again = async (name, id, said) => {
+        const done = await call(name, id);
+        if (done && done.ok) toast(said); else toast((done && done.error) || "That didn't work.", true);
+        if (window.Codoh) window.Codoh.refresh();
+        draw();
+      };
+      rows.replaceChildren(...r.chats.map((c) => el("div", { class: "row" },
+        el("div", { class: "label" }, el("b", {}, c.title || "New chat"), el("small", {}, `${String(c.folder).split(/[\\/]/).filter(Boolean).pop() || ""} · deleted ${ago(c.at)}`)),
+        el("button", { class: "btn small", type: "button", onclick: () => again("codoh_trash_restore", c.id, `“${c.title}” is back.`) }, "Restore"),
+        el("button", { class: "btn small danger", type: "button", onclick: async () => {
+          if (await confirmBox(`Delete “${c.title}” for good? It can't be brought back then.`, "Delete for good", true)) again("codoh_trash_forget", c.id, "It's gone for good.");
+        } }, "Delete for good"))));
+      lead.textContent = `A chat you delete can be brought back for two weeks.${r.chats.length ? "" : " There's none now."}`;
+    };
+    if (!state.looking) setTimeout(draw, 0);  // once it's on the page
+    return el("div", { class: "card" }, el("h3", {}, "Recently deleted"), lead, rows);
   }
 
   /* Codoh's version and its update: found, downloaded with a bar and installed here, as in
@@ -1099,18 +1153,91 @@
     );
   }
 
+  function renderShortcutsTab() {
+    const box = el("div", {});
+    need("shortcuts.js").then(() => box.replaceChildren(el("div", { class: "card" },
+      el("h3", {}, "Shortcuts"), el("p", { class: "lead" }, "Every key that does something. Change one by pressing the new keys."), Shortcuts.list())),
+    () => toast("Couldn't load the list. Open it again.", true));
+    return box;
+  }
+
+  const DRAW = {
+    ai: renderAiTab, voice: renderVoiceTab, phone: renderPhoneTab, computers: () => window.CodohMachines.settings(),
+    themes: renderThemesTab, customize: renderCustomizeTab, shortcuts: renderShortcutsTab, general: renderGeneralTab, abdoh: renderAbdohTab,
+  };
+
   function renderTab() {
-    if (!state.content) return;
-    let body;
-    if (state.tab === "ai") body = renderAiTab();
-    else if (state.tab === "voice") body = renderVoiceTab();
-    else if (state.tab === "phone") body = renderPhoneTab();
-    else if (state.tab === "computers") body = window.CodohMachines.settings();
-    else if (state.tab === "themes") body = renderThemesTab();
-    else if (state.tab === "customize") body = renderCustomizeTab();
-    else if (state.tab === "abdoh") body = renderAbdohTab();
-    else body = renderGeneralTab();
-    state.content.replaceChildren(body);
+    if (state.content) state.content.replaceChildren(DRAW[state.tab]());
+  }
+
+  /* ---------- the search (ABDOH_EPIC_27.md) ---------- */
+
+  /* Tabs that ask something when they're drawn: what's on them, instead of drawing them to see. */
+  const ON_TAB = {
+    computers: ["Your computers", "Link a computer", "Show a code here"],
+    themes: ["Your themes", "Dark themes", "Light themes", "Follow Windows"],
+    customize: ["Arrange it yourself", "Ask your AI", "Your changes"],
+  };
+  /* Other names people look for (the names on the tabs are found by themselves). */
+  const ALSO = {
+    "Microphone": "mic headset input", "Speech-to-text model": "whisper parakeet dictation language", "Spoken alerts": "voice sound mute silent notifications",
+    "In the cloud": "claude code codex antigravity github remote", "Account priority order": "fallback first", "Automatic account fallback": "limit switch",
+    "Go on when a limit resets": "usage 5 hour continue", "Pair a new phone": "mobile iphone android qr", "Start at login": "startup autostart boot sign in",
+    "Look for updates": "version new", "Link a computer": "laptop pc", "Follow Windows": "system light dark", "Voice engine": "piper speak off",
+    "Your themes": "colours dark light make", "Ask your AI": "change codoh mods", "Tailscale HTTPS share": "phone network", "Link with Abdoh": "bridge assistant",
+    "Shortcuts": "keyboard keys hotkey", "Text size": "zoom font bigger smaller larger letters",
+    "Backup": "export import transfer new computer save load", "Recently deleted": "trash bin restore undo chats back",
+  };
+
+  /* Everything there is to find. The open tab first; the others are drawn once, off the page, one
+     per idle moment. */
+  function findable(give) {
+    let all = [];
+    ON_TAB.shortcuts = Keys.list().map((s) => s.label);
+    const add = (id, label, items) => { all = [...all, ...items.map((i) => ({ ...i, tab: id, line: [label, i.line].filter(Boolean).join(" · ") }))]; };
+    const left = [];
+    for (const [id, label] of TABS) {
+      add(id, "", [{ title: label, line: "", words: "" }]);
+      if (id === state.tab && !ON_TAB[id]) add(id, label, Find.rows(state.content, ALSO));
+      else if (!ON_TAB[id]) left.push([id, label]);
+      else add(id, label, ON_TAB[id].map((title) => ({ title, line: "", words: ALSO[title] || "" })));
+    }
+    add("themes", "Themes", CodohThemes.list.concat(CodohThemes.custom()).map((t) => ({ title: t.name, line: "", words: "theme" })));
+    give(state.found || all);  // what was found last time, until this time is through
+    const next = () => {
+      const tab = left.shift();
+      if (!state.dialog) return;
+      if (!tab) { state.found = all; give(all); return; }
+      state.looking = true;
+      try { add(...tab, Find.rows(DRAW[tab[0]](), ALSO)); } finally { state.looking = false; }
+      if (!state.found) give(all);
+      (window.requestIdleCallback || setTimeout)(next);
+    };
+    (window.requestIdleCallback || setTimeout)(next);
+  }
+
+  Keys.add({ id: "settings.find", group: "Settings", label: "Search the settings", keys: "ctrl+f",
+    when: () => Boolean(state.dialog) && [...document.querySelectorAll(".modal")].pop() === state.dialog.modal,
+    run: () => state.dialog.modal.querySelector(".find-input").focus() });
+
+  /* To one of them: its tab, and the row lit once it's there (some tabs ask for theirs first). */
+  function goToFound(item) {
+    state.tab = item.tab;
+    renderTabsBar();
+    renderTab();
+    state.content.scrollTop = 0;
+    const until = Date.now() + 2000;
+    const look = () => {
+      if (!state.dialog || state.tab !== item.tab) return;
+      const same = [...state.content.querySelectorAll("h3, b, .field > label, .row > label, .st-theme > span")].filter((n) => Find.named(n) === item.title);
+      const node = same[item.nth || 0] || same[0];
+      if (!node) { if (Date.now() < until) setTimeout(look, 60); return; }
+      const target = node.closest(".row, .field, .st-theme, .st-mod") || node.closest(".card") || node;
+      target.scrollIntoView({ block: "center" });
+      target.classList.add("st-lit");
+      setTimeout(() => target.classList.remove("st-lit"), 2600);
+    };
+    if (item.title !== TABS.find(([id]) => id === item.tab)[1]) look();
   }
 
   async function open(tab = "ai") {
@@ -1128,6 +1255,7 @@
     renderTabsBar();
     state.dialog = openModal({
       title: "Codoh Settings",
+      head: Find.field({ label: "Search settings", items: findable, pick: goToFound }),
       wide: true,
       body: wrap,
       actions: [
@@ -1140,6 +1268,7 @@
         state.content = null;
         state.tabBar = null;
         state.pairInfo = null;
+        state.found = null;
       },
     });
     await refreshData();
@@ -1149,7 +1278,7 @@
   window.CodohSettings = {
     open,
     tabs: TABS,
-    layoutChanged: renderTabsBar,
+    layoutChanged,
     modelGroups,
     onDownload(dl) {
       if (state.data.voiceModels && dl) {

@@ -170,7 +170,7 @@ thing to do, so "play rock and roll" or "remind me to buy milk and eggs" stay on
 gray = paused, red = a problem. Click it to open the window; right-click for the menu: pause or
 resume listening, stop speaking, voice replies on/off, edit commands, start at login, and quit.
 
-**The hotkey** (`Ctrl+Alt+Space`, set `hotkey` in `config.yaml`) works from any app: press it
+**The hotkey** (`Ctrl+Alt+Space`, change it in Settings → Shortcuts) works from any app: press it
 and talk, no wake word needed (it works even while listening is paused). Press it while Abdoh
 is talking to stop it. Windows only for now.
 
@@ -995,7 +995,7 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   session goes on). Codoh never deletes a skill: delete its folder for that.
 - **What a reply changed, and Edit from here** (in a git project): before and after each reply
   Codoh keeps a snapshot of the project's files, in hidden refs (`refs/codoh/checkpoints/...`)
-  that leave your branch, index and stash alone; they go when the chat is deleted, or after 30
+  that leave your branch, index and stash alone; they go when the chat is deleted for good, or after 30
   days. Under a reply that changed files, **N files changed +a −r** shows what that reply did,
   file by file. Hover one of your messages for the pencil, **Edit from here**: the chat goes
   back to before that message, which comes back to the box to change and send again. **Take
@@ -1451,6 +1451,51 @@ the top of Home, or on the phone in Controls → **Wake-up calls**.
 - It isn't made for emergencies: don't rely on it alone. They're kept in `wakeups.json` in Abdoh's data
   folder, and a restart in the middle goes on calling.
 
+### Finding a setting
+
+Settings has a search on top (**Ctrl+F** goes there): type "microphone", "headset" or a few words of what
+a setting does. ↑↓ to choose, Enter opens its card and lights the setting up. Cards you have hidden are
+found too. **Codoh's settings** have the same search, across all tabs and themes.
+
+### Undo after deleting
+
+A command, mode, role, memory or day you delete on Abdoh's pages comes back with **Undo** in the line
+at the bottom (about nine seconds), as it was and where it was. In **Codoh** a deleted chat also stays
+under Settings → General → **Recently deleted** for two weeks, with its files and checkpoints: Restore,
+or Delete for good. Removing a project has Undo too, for all its chats. Codoh only asks before deleting
+a chat that's working, or one on a linked computer whose Codoh is older and has no Undo.
+
+### Text size
+
+**Ctrl +** and **Ctrl −** make the text bigger or smaller in both apps, **Ctrl 0** is the usual size.
+Abdoh steps through the four sizes of its look. Codoh has seven steps (80 to 175 %), also under
+Settings → General → **Text size** and with Ctrl and the mouse wheel, and opens with the size you had.
+By voice in Codoh: "make the text bigger", "undo that".
+
+### Shortcuts
+
+**Ctrl+/** (or Settings → **Shortcuts**) lists every shortcut of the window, in Abdoh and in Codoh.
+**Change**, press the new keys, done: they work at once, the hotkey to talk too. ✕ takes the keys away
+and ↺ brings the usual ones back. When keys are taken it says by what and asks; copy, paste, undo, Enter
+and Esc always stay. On keyboards with AltGr (German, French ...) it warns when the keys would type a
+sign: Ctrl+Alt+Q is @ there. By voice: "change the shortcut for the terminal to Ctrl+J", "what's the
+shortcut for the side panel?", "undo that". Only what you changed is kept, in `shortcuts.json` beside
+the settings (the hotkey to talk stays in `config.yaml`).
+
+### Backup
+
+Settings → General → **Backup** in both apps puts what you set up in one file: **Save…**, tick what
+goes in, choose where. In Abdoh that's the settings, what Abdoh may do, commands, modes, roles, the
+layout and look, shortcuts and routines (and the memory, when you tick it); in Codoh the settings, your
+themes, layout and shortcuts, not the chats. **Never in it:** API keys and anything else of `.env`,
+sign-ins, paired phones and computers, and folders of this PC. A command that looks like it holds a
+password is shown and stays out unless you tick it.
+
+**Load…** shows what's in a file first. **Add** brings what's missing and keeps yours, **Replace** makes
+it as in the file. It says which commands start programs. What lets Abdoh or an agent do more has a tick
+of its own, off, and routines that change things by themselves come in paused. **Undo** takes it all
+back, and what you had before is also in the `backups` folder (the last three).
+
 ### Your look
 
 **Customize** (at the bottom of the sidebar, or **Ctrl+Shift+E**) opens a bar under the window.
@@ -1697,7 +1742,7 @@ setting, lit for a moment; asked on the phone, the window only shows the new val
   by Abdoh without Claude, so something Claude read (a web page, an email) can't switch it on.
   Turning things off needs no yes. The phone's settings can't skip the yes either.
 - A setting that's used after a restart (languages, Arabic speech recognition, wake words, the
-  hotkey, the kind of voice) is saved, and Abdoh asks "Should I restart now?"; a yes restarts
+  kind of voice) is saved, and Abdoh asks "Should I restart now?"; a yes restarts
   it. (With `--headless` it only says so.)
 - API keys aren't settings: they're entered in Abdoh's window and stay in `.env`.
 - It goes through the same checks as the Settings page. **Change its own commands, modes and
@@ -2583,7 +2628,7 @@ right; Canary 180M Flash made the most mistakes.
 ## Configuration
 
 Most of these are on the window's **Settings** and **Permissions** pages, which save to
-`config.yaml` and keep its comments. Changes apply right away; the hotkey, wake words, speech
+`config.yaml` and keep its comments. Changes apply right away; the wake words, speech
 model and language need a restart (the Settings page offers a **Restart now** button).
 
 `config.yaml` (created from `config.example.yaml`; set `ABDOH_HOME` to keep these files elsewhere):

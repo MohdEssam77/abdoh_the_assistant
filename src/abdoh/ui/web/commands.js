@@ -104,9 +104,8 @@
     const foot = [];
     if (editing) {
       foot.push(el("button", { class: "btn danger", onclick: async () => {
-        if (!(await confirmBox(`Delete the command “${editing}”?`, "Delete", true))) return;
         const result = await call("delete_command", editing);
-        if (result && result.ok) { dialog.close(); toast("Deleted."); load(); }
+        if (result && result.ok) { dialog.close(); undoToast(`“${editing}” is deleted.`, result.undo, load); load(); }
         else if (result) toast(result.error, true);
       } }, el("span", { html: svg("trash") }), "Delete"));
     }

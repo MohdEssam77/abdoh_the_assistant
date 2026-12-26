@@ -752,6 +752,28 @@ class RoutinesStore:
         except OSError:
             log.warning("Couldn't keep what routine %s saw", routine_id, exc_info=True)
 
+    def read_again(self) -> None:
+        """The file was put back."""
+        with self._lock:
+            self._routines = self._load()
+
+    def take_in(self, items: list[dict], replace: bool = False) -> int:
+        """Routines of a backup, as new ones: they first look in a minute, tasks on their day."""
+        with self._lock:
+            new = []
+            for item in items:
+                r = Routine.from_dict({**item, "id": ""})
+                r.schedule = normalize_schedule(r.schedule, r.shortest) or "every 2h"
+                r.added = self._now()
+                r.next_at = (compute_next_at(r.schedule, r.added, r.shortest)
+                             if r.kind == "task" else r.added + 60)  # fmt: skip
+                new.append(r)
+            mine = [] if replace else self._routines
+            new = new[: MAX_ROUTINES - len(mine)]
+            self._routines = [*mine, *new]
+            self._save()
+            return len(new)
+
     # ----- the list -----
 
     def list_routines(self) -> list[Routine]:

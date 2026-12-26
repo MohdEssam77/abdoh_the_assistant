@@ -3,6 +3,7 @@
 Also serves requests from the UI (typed text, pause, set key, ...) on a second thread.
 """
 
+import functools
 import logging
 import math
 import random
@@ -305,6 +306,7 @@ class Daemon:
         self._last_tick = self._last_warm = self._last_prune = None  # housekeeping
         self._interrupted = threading.Event()  # "stop speaking" for the current request
         self._listen_now = threading.Event()  # the hotkey was pressed
+        self.hotkeys = None  # keys that work in every app (start_hotkeys)
         self._capture: dict | None = None  # a recording for your voice check (record_voice)
         self.voice_scorer = None  # makes the wake word model the voice check trains with
         self._via_hotkey = False
@@ -369,6 +371,7 @@ class Daemon:
         router.on_save_picture = self._save_picture
         router.on_setting = self._claude_setting
         router.on_layout = self._claude_layout
+        router.on_shortcut = self._claude_shortcut
         router.on_connector_form = self._connector_form  # "connect GitHub": its token form
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
@@ -1746,6 +1749,14 @@ class Daemon:
         }
         return SelfLayout(self.cfg.app_dir, lists, self.router.ask_first).do(arg)
 
+    def _claude_shortcut(self, arg: str) -> tuple[bool, str]:
+        """Claude: ACTION shortcut: other keys for something (abdoh/shortcuts.py). (done, what to
+        say)."""
+        how, said = self.shortcuts.do(arg)
+        if how == "ask":
+            self.router.ask_first(lambda: self.shortcuts.do(arg, sure=True)[1])
+        return how == "done", said
+
     def _role_items(self) -> list[dict]:
         from abdoh.roles.store import RoleStore
 
@@ -1786,6 +1797,7 @@ class Daemon:
         from abdoh.config import load_config
         from abdoh.self_settings import SettingError, changes, find, needs_yes, shown, value_of
         from abdoh.settings import SettingsError, save_settings
+        from abdoh_core.shortcuts import plain, why_not
 
         try:
             knob = find(key)
@@ -1793,10 +1805,17 @@ class Daemon:
             value = value_of(knob, value, saved)
             if not yes and needs_yes(knob, value, saved):
                 raise SettingError("That one needs your yes to Abdoh, or Abdoh's window.")
+            if key == "hotkey" and value:
+                value = plain(value)
+                if error := why_not(value, True) or self.use_hotkeys({"talk": value}).get("talk"):
+                    self.use_hotkeys()  # the one it had
+                    raise SettingError(error)
             new = save_settings(self.cfg.app_dir, changes(knob, value))
         except (SettingError, SettingsError) as e:
             return {"ok": False, "error": str(e)}
         self.apply_settings(new)
+        if key == "hotkey":
+            self.shortcuts.tell()
         text = shown(knob, value)
         log.info("Changed a setting: %s", text)
         if show:
@@ -2087,7 +2106,7 @@ class Daemon:
             self.stop_event.wait(0.2)
 
     def apply_settings(self, new: Config) -> None:
-        """Use changed settings right away. Some (like the hotkey or the speech model) are
+        """Use changed settings right away. Some (like the wake words or the languages) are
         only read when Abdoh starts; the app says those need a restart."""
         from abdoh.claude.brain import make_brain
 
@@ -2109,6 +2128,7 @@ class Daemon:
         if self.chat is not None:
             self.chat.save()  # "Keep conversations" went on or off
         self._show_listening()  # in lessons or not (lesson_listen_seconds)
+        self.use_hotkeys()
         configure = getattr(self.speaker, "configure", None)
         if configure:
             changes = {"rate": self._speech_rate(), "voice": self.cfg.tts_voice}
@@ -2726,6 +2746,35 @@ class Daemon:
                 log.info("Cancelled a timer or reminder from the phone")
                 return True
         return self.wake is not None and self.wake.store.cancel(key)
+
+    # ----- keys that work in every app (ABDOH_EPIC_27.md) -----
+
+    def start_hotkeys(self) -> None:
+        """From now on Abdoh listens to its hotkeys (the app only: nothing else asks for them)."""
+        from abdoh_core.win_events import Hotkeys
+
+        self.hotkeys = Hotkeys(self._hotkey_pressed)
+        self.use_hotkeys()
+
+    def use_hotkeys(self, changed: dict[str, str] | None = None) -> dict[str, str]:
+        """The hotkeys as they're set now, with `changed` ones tried out. {name: why not}."""
+        if self.hotkeys is None:
+            return {}
+        errors = self.hotkeys.set({**self.shortcuts.everywhere(), **(changed or {})})
+        for name, error in errors.items():
+            log.warning("No hotkey for %s: %s", name, error)
+        return errors
+
+    @functools.cached_property
+    def shortcuts(self):
+        """Every shortcut, and yours (abdoh/shortcuts.py)."""
+        from abdoh.shortcuts import book
+
+        return book(self.cfg, self.use_hotkeys, lambda view: self.bus.emit("shortcuts", view))
+
+    def _hotkey_pressed(self, name: str) -> None:
+        if name == "talk":
+            self.push_to_talk()
 
     def push_to_talk(self) -> None:
         """The hotkey: stop a reply that's being spoken, otherwise listen for one request."""
@@ -4588,6 +4637,9 @@ class Daemon:
         elif kind == "forget_today":  # the Memory page deleted today's conversation
             self.router.forget_today()
             self.bus.emit("chat_clear")
+        elif kind == "today_back":  # ... and took it back: the chat's lines
+            self.router.today_back()
+            self.bus.emit("chat_back", list(value or []))
         elif kind == "listen":
             self.push_to_talk()  # the window's Talk button
         elif kind == "voice":

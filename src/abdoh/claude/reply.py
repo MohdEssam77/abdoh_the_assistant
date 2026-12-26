@@ -147,6 +147,8 @@ SAVE_ITEM, DELETE_ITEM, UNDO_CHANGE = "save_item", "delete_item", "undo_change"
 SETTING = "setting"
 # ... and how its window is arranged (abdoh/self_layout.py).
 LAYOUT = "layout"
+# ... and its keyboard shortcuts (abdoh/shortcuts.py).
+SHORTCUT = "shortcut"
 # A wake-up call: Abdoh calls again and again until the user answers (abdoh/wakeup_calls.py).
 WAKE_UP = "wake_up"
 SELF_EDIT_ACTIONS = (SAVE_ITEM, DELETE_ITEM, UNDO_CHANGE)

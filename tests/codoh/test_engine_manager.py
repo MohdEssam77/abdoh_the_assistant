@@ -29,6 +29,7 @@ def test_folders_chats_persistence_and_remove_project(world):
     assert reloaded.state()["folders"][0]["exists"] is True
 
     removed = reloaded.remove_project(str(world.project))
+    assert removed.pop("undo")
     assert removed == {"ok": True, "chats": 1, "stopped": 0}
     assert reloaded.state()["chats"] == []
     assert reloaded.state()["folders"] == []

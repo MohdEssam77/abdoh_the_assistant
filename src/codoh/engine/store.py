@@ -5,21 +5,25 @@ each chat (for the chats list; made again from the chats when it's damaged or go
 chats/<id>.json: a whole chat: what the page shows (items),
 which agent, account and model, and each agent's session (Claude Code's session id, the ChatGPT
 items to send again). Chats from before agents (story 169) are brought up to date on loading.
+trash/<id>/: a deleted chat with its attachments, for TRASH_DAYS (ABDOH_EPIC_27.md).
 """
 
 import json
 import logging
+import os
+import shutil
 import threading
 import time
 import uuid
 from pathlib import Path
 
-from abdoh_core.files import read_saved, write_atomic
+from abdoh_core.files import SWAP_WAITS, read_saved, write_atomic
 
 log = logging.getLogger(__name__)
 
 FOLDER = "codoh"
 MAX_FOLDERS = 20
+TRASH_DAYS = 14
 # What the chats list needs of each chat (the rest stays in its own file).
 SUMMARY = ("id", "title", "title_by", "folder", "agent", "account", "model", "mode", "effort",
            "where", "cloud_running", "created", "updated", "theme", "goes_on_at",
@@ -91,6 +95,7 @@ class CodohStore:
         # chats are saved from several threads (agents, naming): index.json is read, changed
         # and written by one at a time
         self._index_lock = threading.Lock()
+        self._gone: set[str] = set()  # deleted while Codoh runs: a late save leaves them alone
 
     # ----- folders -----
 
@@ -180,9 +185,14 @@ class CodohStore:
         return migrate(data) if isinstance(data, dict) and data.get("id") == chat_id else None
 
     def save(self, chat: dict) -> None:
+        if chat["id"] in self._gone:
+            return
         chat["updated"] = chat.get("updated") or self._clock()
         _write(self._chat_path(chat["id"]), chat)
         with self._index_lock:
+            if chat["id"] in self._gone:  # deleted while this was written
+                self._chat_path(chat["id"]).unlink(missing_ok=True)
+                return
             index = self._index()
             index[chat["id"]] = _row(chat)
             _write(self.root / "index.json", index)
@@ -193,3 +203,81 @@ class CodohStore:
             index = self._index()
             if index.pop(chat_id, None) is not None:
                 _write(self.root / "index.json", index)
+
+    # ----- deleted chats: kept a while (ABDOH_EPIC_27.md) -----
+
+    def _trash_dir(self, chat_id: str) -> Path:
+        return self.root / "trash" / self._chat_path(chat_id).stem
+
+    def trash(self, chat_id: str) -> bool:
+        """Take a chat out of the list; its file and attachments only move, so it's as quick
+        for a big one. False: there was no such chat."""
+        path, kept = self._chat_path(chat_id), self._trash_dir(chat_id)
+        with self._index_lock:
+            index = self._index()
+            row = index.pop(chat_id, None)
+            if not path.exists():
+                if row is not None:
+                    _write(self.root / "index.json", index)
+                return False
+            self._gone.add(chat_id)
+            shutil.rmtree(kept, ignore_errors=True)
+            kept.mkdir(parents=True)
+            _write(kept / "gone.json", {"id": chat_id, "at": self._clock(), "row": row})
+            _move(path, kept / "chat.json")
+            _write(self.root / "index.json", index)
+        files = self.root / "attachments" / path.stem
+        if files.is_dir():
+            try:
+                _move(files, kept / "attachments")
+            except OSError:  # one is open in another program: they stay where they are
+                log.warning("Couldn't move the attachments of %s", chat_id, exc_info=True)
+        return True
+
+    def restore(self, chat_id: str) -> bool:
+        """A deleted chat is back as it was. False: it isn't there any more."""
+        path, kept = self._chat_path(chat_id), self._trash_dir(chat_id)
+        with self._index_lock:
+            if not (kept / "chat.json").exists() or path.exists():
+                return False
+            row = (read_saved(kept / "gone.json", {}) or {}).get("row")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _move(kept / "chat.json", path)
+            self._gone.discard(chat_id)
+            index = self._index()
+            index[chat_id] = row or _row(self.load(chat_id) or {"id": chat_id})
+            _write(self.root / "index.json", index)
+        if (kept / "attachments").is_dir():
+            (self.root / "attachments").mkdir(exist_ok=True)
+            _move(kept / "attachments", self.root / "attachments" / path.stem)
+        shutil.rmtree(kept, ignore_errors=True)
+        return True
+
+    def trashed(self) -> list[dict]:
+        """The deleted chats that are still kept, the latest first: {id, at, title, folder}."""
+        found = []
+        for path in (self.root / "trash").glob("*/gone.json"):
+            gone = read_saved(path, {})
+            if isinstance(gone, dict) and gone.get("id"):
+                row = gone.get("row") or {}
+                about = {key: row.get(key) or "" for key in ("title", "folder")}
+                found.append({"id": gone["id"], "at": gone.get("at") or 0, **about})
+        return sorted(found, key=lambda one: one["at"], reverse=True)
+
+    def forget(self, chat_id: str) -> None:
+        """A deleted chat goes for good."""
+        shutil.rmtree(self._trash_dir(chat_id), ignore_errors=True)
+        files = self.root / "attachments" / self._chat_path(chat_id).stem
+        if files.is_dir() and not self._chat_path(chat_id).exists():
+            shutil.rmtree(files, ignore_errors=True)
+
+
+def _move(source: Path, target: Path) -> None:
+    """Rename a file or folder; one another program looks at just now is waited for."""
+    for wait in SWAP_WAITS:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(source, target)

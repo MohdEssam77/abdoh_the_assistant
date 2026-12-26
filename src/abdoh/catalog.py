@@ -988,7 +988,10 @@ FEATURES: list[dict] = [
             "Press Done.",
         ],
         "where": {"page": "home", "label": "Customize, in the sidebar"},
-        "tips": ["The text size on your phone stays the phone's own."],
+        "tips": [
+            "Ctrl + and Ctrl − change the text size too, and Ctrl 0 is the usual one.",
+            "The text size on your phone stays the phone's own.",
+        ],
     },
     {
         "id": "home-cards",
@@ -1014,6 +1017,67 @@ FEATURES: list[dict] = [
         ],
         "where": {"page": "home", "label": "Customize → Cards"},
         "tips": ["The music card works whatever is playing on your computer."],
+    },
+    {
+        "id": "undo-delete",
+        "section": "abdoh",
+        "title": "Undo after deleting",
+        "icon": "refresh",
+        "line": "Deleted the wrong thing? One click brings it back.",
+        "what": "After you delete a command, mode, role, memory or day here, Undo brings it back as it "
+        "was. Codoh keeps deleted chats for two weeks (its Settings, General, Recently deleted).",
+        "say": ["Undo that"],
+        "steps": ["Delete something on its page.", "Press Undo in the line at the bottom."],
+        "where": {"page": "commands", "label": "Commands, Modes, Act as and Memory"},
+        "tips": ["What Abdoh changed for you by voice goes back with “undo that”."],
+    },
+    {
+        "id": "shortcuts",
+        "section": "abdoh",
+        "title": "Your shortcuts",
+        "icon": "keyboard",
+        "line": "Every key in one list. Change one by pressing the new keys.",
+        "what": "The list has every shortcut of the window, and the hotkey to talk from any app. New "
+        "keys work at once. When they're taken, Abdoh says by what and asks. ↺ brings the usual "
+        "ones back.",
+        "say": [
+            "Change your hotkey to Ctrl+Alt+J",
+            "What's the shortcut for bigger text?",
+            "In Codoh, change the shortcut for the terminal to Ctrl+J",
+        ],
+        "steps": ["Press Ctrl+/.", "Press Change, then the new keys."],
+        "where": {"page": "settings", "label": "Settings → Shortcuts"},
+        "tips": ["Codoh has the same list, also with Ctrl+/."],
+    },
+    {
+        "id": "backup",
+        "section": "abdoh",
+        "title": "Backup",
+        "icon": "file",
+        "line": "Everything you set up, in one file.",
+        "what": "Settings, commands, modes, roles, your layout, shortcuts and routines go into one "
+        "file, for another computer or just in case. Your memory only when you tick it; keys and "
+        "sign-ins never. Loading shows what's in a file first, and Undo takes it back.",
+        "say": ["How do I move my settings to another computer?"],
+        "steps": ["Open Settings, General.", "Press Save… or Load… beside Backup."],
+        "where": {"page": "settings", "label": "Settings → General → Backup"},
+        "tips": ["Codoh has its own backup, in its Settings, General."],
+    },
+    {
+        "id": "find-setting",
+        "section": "abdoh",
+        "title": "Search in Settings",
+        "icon": "search",
+        "line": "Type a word, and go straight to the setting.",
+        "what": "The search on top of Settings finds every setting by its name, by what it does, or by "
+        'another word for it ("headset" finds the microphone).',
+        "say": ["Where can I change the voice speed?"],
+        "steps": [
+            "Open Settings and press Ctrl+F, or click the search.",
+            "Type a word; ↑↓ to choose, Enter to go there.",
+        ],
+        "where": {"page": "settings", "label": "Settings, on top"},
+        "tips": ["Codoh's settings have the same search, across all of its tabs."],
     },
     {
         "id": "layout",

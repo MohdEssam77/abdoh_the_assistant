@@ -28,6 +28,18 @@ const Bridge = (() => {
       };
     })();
     let demoTimers = [{ id: "t1", kind: "timer", text: "Pasta", at: Date.now() / 1000 + 512 }, { id: "r1", kind: "reminder", text: "Call Lina", at: Date.now() / 1000 + 5400 }];
+    const demoKeys = { own: {}, everywhere: [{ id: "talk", group: "In every app", label: "Talk to Abdoh, or stop it", keys: ["ctrl+alt+space"], usual: ["ctrl+alt+space"] }] };
+    const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
+    const demoShortcut = (id, keys, sure) => {  // as abdoh_core/shortcuts.py, in short
+      const all = [...demoKeys.everywhere, ...Keys.list()], one = all.find((s) => s.id === id), wanted = keys === null ? one.usual : [keys].filter(Boolean);
+      if (/^ctrl\+[cvxaz]$/.test(keys || "")) return { ok: false, error: `${Keys.words(keys)} is for text: copy, paste, undo.` };
+      const other = all.find((s) => s.id !== id && (s.group === "Settings") === (one.group === "Settings") && keysOf(s).some((k) => wanted.includes(k)));
+      if (other && !sure) return { ok: false, ask: `${Keys.words(wanted[0])} is “${other.label}”. Use it for this instead?` };
+      if (other) demoKeys.own[other.id] = "";
+      if (keys === null) delete demoKeys.own[id]; else demoKeys.own[id] = keys;
+      for (const s of demoKeys.everywhere) s.keys = keysOf(s);
+      return { ok: true, own: { ...demoKeys.own }, everywhere: demoKeys.everywhere };
+    };
     let demoLayout = { turn: 0, places: JSON.parse(params.get("layout") || "{}") };
     let paused = false;
     let demoControl = false;
@@ -234,6 +246,8 @@ const Bridge = (() => {
     };
     const talkList = () => Object.entries(demoTalks).map(([date, d]) => ({ date, label: d.label, count: d.exchanges.length, summary: !!d.summary, headline: d.headline || "",
       month: `${date.startsWith("2026-10") ? "October" : "November"} 2026` }));
+    const undos = {};  // what was deleted here, to put back
+    const undoable = (put) => { const id = String(Object.keys(undos).length + 1); undos[id] = put; return id; };
     const memoryChanged = (result) => {
       if (result.ok) push("memory", null);
       return result;
@@ -401,8 +415,30 @@ const Bridge = (() => {
         push("layout", demoLayout);
         return demoLayout;
       },
+      shortcut_set: async (id, keys, sure) => {
+        const got = demoShortcut(id, keys, sure);
+        if (got.ok) push("shortcuts", got);
+        return got;
+      },
+      shortcuts_rest: async () => true,
+      backup_offer: async () => [
+        { id: "settings", title: "Settings", count: 60, ticked: true, note: "", secrets: [] },
+        { id: "trust", title: "What Abdoh may do", count: 14, ticked: true, note: "", secrets: [] },
+        { id: "commands", title: "Commands", count: 8, ticked: true, note: "", secrets: ["Sign in to the router"] },
+        { id: "modes", title: "Modes", count: 4, ticked: true, note: "", secrets: [] },
+        { id: "layout", title: "Layout and look", count: 3, ticked: true, note: "", secrets: [] },
+        { id: "memory", title: "Memory", count: 12, ticked: false, note: "What Abdoh remembers about you: private.", secrets: [] },
+      ],
+      backup_save: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Abdoh backup 2026-12-25.zip" }),
+      backup_look: async () => ({ ok: true, name: "Abdoh backup 2026-12-20.zip", made: "2026-12-20T10:12", version: "0.25.0", parts: [
+        { id: "settings", title: "Settings", count: 60, names: [], ticked: true, warn: "" },
+        { id: "trust", title: "What Abdoh may do", count: 14, names: [], ticked: false, warn: "Abdoh may then do more: Run programs and commands on this computer: on." },
+        { id: "commands", title: "Commands", count: 8, names: ["Good morning", "Work music", "Tidy desk", "Open the mail", "Lights off", "Gym", "Backup"], ticked: true, warn: "3 commands start programs: Good morning, Tidy desk, Backup." },
+        { id: "modes", title: "Modes", count: 4, names: ["Work", "Movie", "Sleep", "Gaming"], ticked: true, warn: "" },
+      ] }),
+      backup_load: async (picked) => ({ ok: true, undo: "demo", problems: [], done: picked.map((id) => ({ id, title: { commands: "Commands", modes: "Modes", settings: "Settings" }[id], count: 3 })) }),
       boot: async () => ({
-        layout: demoLayout, version: "0.24.1", platform: "win32", demo: true, settings,
+        shortcuts: demoKeys, layout: demoLayout, version: "0.24.1", platform: "win32", demo: true, settings,
         state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, wake_call: params.get("demo") === "wake" ? { id: "w1", title: "Wake-up call", text: "Good morning! It's 7 AM. Time to get up. Say “I'm up”, or “ten more minutes”.", snooze: true, round: 1, check: false } : null, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async (wait) => {  // as the app does: it waits until there's something
@@ -451,8 +487,9 @@ const Bridge = (() => {
         return { ok: true, command };
       },
       delete_command: async (name) => {
+        const before = commands;
         commands = commands.filter((c) => c.name !== name);
-        return { ok: true };
+        return { ok: true, undo: undoable(() => { commands = before; }) };
       },
       open_commands_file: async () => {},
       modes: async () => ({ ok: true, modes, templates: modeTemplates, current: currentMode, displays, outputs: ["Speakers", "C34H89x"], icons: MODE_ICONS, roles: roles.map((r) => r.name) }),
@@ -463,7 +500,8 @@ const Bridge = (() => {
         roles = roles.filter((r) => r.name !== oldName && r.name !== role.name).concat([{ ...role, saved: true }]);
         return { ok: true, role };
       },
-      delete_role: async (name) => { roles = roles.filter((r) => r.name !== name); return { ok: true }; },
+      delete_role: async (name) => { const before = roles; roles = roles.filter((r) => r.name !== name); return { ok: true, undo: undoable(() => { roles = before; }) }; },
+      undelete: async (id) => { if (!undos[id]) return { ok: false, error: "That can't be taken back any more." }; undos[id](); delete undos[id]; return { ok: true }; },
       start_role: async (name) => { currentRole = name; push("role", name); push("listening", { on: true, now: true }); push("history", `Abdoh: Acting as ${name}.`); },
       stop_role: async () => { currentRole = ""; push("board", null); push("role", ""); push("listening", { on: false, now: false }); push("history", "Abdoh: Stopped acting."); },
       memory: async () => ({ ok: true, entries: memory, max_entries: 60, max_chars: 4000, chars: memory.reduce((n, e) => n + e.text.length, 0) }),
@@ -496,11 +534,12 @@ const Bridge = (() => {
         const words = text.toLowerCase().split(/\s+/).filter(Boolean);
         return { ok: true, dates: Object.entries(demoTalks).filter(([, d]) => words.every((w) => JSON.stringify(d).toLowerCase().includes(w))).map(([date]) => date) };
       },
-      delete_conversation_day: async (date) => { delete demoTalks[date]; return { ok: true }; },
+      delete_conversation_day: async (date) => { const before = demoTalks; demoTalks = { ...demoTalks }; delete demoTalks[date]; return { ok: true, undo: undoable(() => { demoTalks = before; }) }; },
       forget_conversations: async () => { const n = Object.keys(demoTalks).length; demoTalks = {}; return { ok: true, days: n }; },
       forget_memory: async (text) => {
+        const before = memory;
         memory = memory.filter((e) => e.text !== text);
-        return memoryChanged({ ok: true });
+        return memoryChanged({ ok: true, undo: undoable(() => { memory = before; memoryChanged({ ok: true }); }) });
       },
       keep_listening: async (on) => push("listening", { on: !!on, now: !!on }),
       clear_board: async () => push("board", null),
@@ -509,7 +548,7 @@ const Bridge = (() => {
         modes = modes.filter((m) => m.name !== oldName && m.name !== mode.name).concat([mode]);
         return { ok: true, mode };
       },
-      delete_mode: async (name) => { modes = modes.filter((m) => m.name !== name); return { ok: true }; },
+      delete_mode: async (name) => { const before = modes; modes = modes.filter((m) => m.name !== name); return { ok: true, undo: undoable(() => { modes = before; }) }; },
       activate_mode: async (name) => { currentMode = name; push("mode", name); push("history", `Abdoh: ${name} mode.`); },
       end_mode: async () => { currentMode = ""; push("mode", ""); push("history", "Abdoh: Back to normal."); },
       displays: async () => ({ displays }),
@@ -525,7 +564,7 @@ const Bridge = (() => {
           if (key === "claude") Object.assign(settings.claude, value);
           else settings[key] = value;
         }
-        const restart = ["hotkey", "wake_words", "whisper_model", "languages", "speech_engine", "arabic_speech", "tts_engine"].filter((k) => k in changes);
+        const restart = ["wake_words", "whisper_model", "languages", "speech_engine", "arabic_speech", "tts_engine"].filter((k) => k in changes);
         if ("speech_model" in changes) demoSwitch(changes.speech_model);
         return { ok: true, settings, restart };
       },

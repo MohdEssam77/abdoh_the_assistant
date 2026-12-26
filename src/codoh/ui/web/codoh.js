@@ -1060,7 +1060,10 @@
       box.setSelectionRange(end, end);
     };
     put();
-    requestAnimationFrame(put);  // after the page has dealt with the click
+    requestAnimationFrame(() => {  // after the page has dealt with the click; a box opened meanwhile keeps the cursor
+      const now = document.activeElement;
+      if (!now || now === document.body || !now.matches("input, textarea")) put();
+    });
   }
 
   function hideReplyButton() {
@@ -2179,7 +2182,8 @@
           if (C.chat && C.chat.folder === folder.path) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
           await refreshState();
           render();
-          toast(result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`);
+          const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
+          if (result.undo) undoToast(said, async () => { if (await undelete(result.undo)) render(); }); else toast(said);
         } }, chats.length ? "Remove project and chats" : "Remove project")],
     });
   }
@@ -3174,21 +3178,6 @@
   const PAL_KINDS = { chat: "Chat", project: "Project", file: "File", run: "Run", command: "Command", setting: "Settings" };
   const PAL_ORDER = ["chat", "command", "project", "run", "setting", "file"];
 
-  /* How well `text` answers `q`: the whole of it first, then its start, a word's start,
-     anywhere in it, its letters in order; 0: not at all. */
-  function palScore(text, q) {
-    const t = String(text || "").toLowerCase();
-    if (!q) return 1;
-    if (t === q) return 100;
-    if (t.startsWith(q)) return 80;
-    const esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (new RegExp("(^|[\\s/._-])" + esc).test(t)) return 60;
-    if (t.includes(q)) return 40;
-    let at = 0;
-    for (const ch of q) { at = t.indexOf(ch, at); if (at < 0) return 0; at += 1; }
-    return q.length > 2 ? 15 : 0;
-  }
-
   function palEntries() {
     const st = C.state || {};
     const folderName = (f) => String(f || "").split(/[\\/]/).filter(Boolean).pop() || f;
@@ -3227,7 +3216,7 @@
     const draw = () => {
       const q = box.value.trim().toLowerCase();
       const all = [...base, ...runs, ...(q ? files : [])];
-      shown = all.map((e) => ({ e, s: Math.max(palScore(e.title, q), e.also ? Math.min(30, palScore(e.also, q)) : 0) }))
+      shown = all.map((e) => ({ e, s: Math.max(Find.score(e.title, q), e.also ? Math.min(30, Find.score(e.also, q)) : 0) }))
         .filter((x) => x.s > 0)
         .sort((a, b) => b.s - a.s || PAL_ORDER.indexOf(a.e.kind) - PAL_ORDER.indexOf(b.e.kind) || (b.e.when || 0) - (a.e.when || 0))
         .slice(0, q ? 40 : 14).map((x) => x.e);
@@ -3625,15 +3614,6 @@
     if (take) count();
     const cancel = el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel");
     const dialog = openModal({ title: "Edit from here", body, actions: [cancel, el("span", { class: "spacer" }), keep, take].filter(Boolean) });
-  }
-
-  function undoToast(text, undo) {
-    const host = $("#toasts");
-    if (!host) return;
-    const node = el("div", { class: "toast with-action" }, el("span", {}, text),
-      el("button", { class: "btn small", type: "button", onclick: () => { node.remove(); undo(); } }, "Undo"));
-    host.append(node);
-    setTimeout(() => node.remove(), 9000);
   }
 
   /* ---------- Skills (story 308) ---------- */
@@ -7256,22 +7236,43 @@
     setTimeout(() => { input.focus(); input.select(); }, 30);
   }
 
+  /* A deleted chat is back with Undo, or from Settings → General for two weeks: it only asks when
+     something would be lost (work that's going on, or an older Codoh on the other computer). */
   function removeChat(chat) {
+    const working = chat.running || (C.chatId === chat.id && C.chat && C.chat.running);
+    if (!working && CM.can(CM.idOf(chat.id), "undelete")) { deleteChat(chat); return; }
     const dialog = openModal({
       title: "Delete this chat?",
-      body: el("p", {}, `“${chat.title}” goes from Codoh. Changes it made to your files stay.`),
+      body: el("p", {}, `“${chat.title}” goes from Codoh.${working ? " It's working, and will be stopped." : ""} Changes it made to your files stay.`),
       actions: [el("div", { class: "spacer" }),
         el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
         el("button", { class: "btn danger-fill", type: "button", onclick: async () => {
-          await call("codoh_delete", chat.id);
-          drafts.keep(chat.id);
           dialog.close();
-          if (C.chatId !== chat.id) { refreshState(); return; }  // another one: the open chat stays
-          C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", "");
-          await refreshState();
-          render();
+          deleteChat(chat);
         } }, "Delete")],
     });
+  }
+
+  async function deleteChat(chat) {
+    const result = await call("codoh_delete", chat.id);
+    if (!result || !result.ok) { toast((result && result.error) || "Couldn't delete it.", true); return; }
+    const open = C.chatId === chat.id;
+    const draft = setTimeout(() => drafts.keep(chat.id), 10000);  // what you were typing goes when Undo does
+    if (open) { C.chat = null; C.chatId = ""; store("abdoh.codoh.chat", ""); }
+    await refreshState();
+    if (open) render();
+    if (!result.undo) { toast(`“${chat.title}” is deleted.`); return; }
+    undoToast(`“${chat.title}” is deleted.`, async () => {
+      clearTimeout(draft);
+      if (await undelete(result.undo) && open && !C.chatId) openChat(chat.id);
+    });
+  }
+
+  async function undelete(id) {
+    const back = await call("codoh_undelete", id);
+    if (!back || !back.ok) { toast((back && back.error) || "Couldn't bring it back.", true); return false; }
+    await refreshState();
+    return true;
   }
 
   async function show() {
@@ -7329,51 +7330,37 @@
     if (C.visible) C.area = e.target.closest && e.target.closest("#cx-pane-preview") ? "preview" : e.target.closest && e.target.closest("#cx-find") ? C.area : "chat";
   }, true);
   window.addEventListener("resize", placeFind);
-  document.addEventListener("keydown", (e) => {
-    if (C.visible && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k" && !document.querySelector(".modal")) {
-      e.preventDefault();
-      openPalette();
-      return;
-    }
-    if (!C.visible || !C.chat) return;
-    const key = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "l" && addSelected()) {
-      e.preventDefault();
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && key === "f" && !document.querySelector(".modal")) {
-      e.preventDefault();
-      openFind(C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" ? "preview" : "chat");
-    } else if (e.key === "F3" && C.find) {
-      e.preventDefault();
-      findStep(e.shiftKey ? -1 : 1);
-    } else if (e.ctrlKey && e.key === "Tab" && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && C.pv) {
-      e.preventDefault();
-      pvMove(e.shiftKey ? -1 : 1);
-    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "w" && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && C.pv) {
-      e.preventDefault();
-      const g = pvGroup();
-      if (g && g.active) pvClose(C.pv.at, g.active);
-    } else if ((e.key === "F5" || ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === "r"))
-      && C.changesOpen && document.activeElement && document.activeElement.closest && document.activeElement.closest("#cx-changes")) {
-      e.preventDefault();  // the side panel's tab, never the whole window (story 303)
-      refreshInspector();
-    } else if (e.ctrlKey && !e.shiftKey && key === "b") {
-      e.preventDefault();
-      if (e.altKey) { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); } else toggleSide();
-    } else if (e.ctrlKey && !e.altKey && (e.key === "`" || e.code === "Backquote")) {
-      e.preventDefault();
-      toggleTerminal();
-    } else if (e.key === "Escape" && C.inspMax && !document.querySelector(".modal, .cx-menu")) {
-      toggleExpand(false);
-    }
-  });
+  const noDialog = () => !document.querySelector(".modal");
+  const inChat = () => C.visible && Boolean(C.chat);
+  const inPreview = () => inChat() && C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" && Boolean(C.pv);
+  const inPanel = () => inChat() && C.changesOpen && Boolean(document.activeElement && document.activeElement.closest && document.activeElement.closest("#cx-changes"));
+  Keys.add(
+    { id: "palette", group: "Codoh", label: "Search everything", keys: "ctrl+k", when: () => C.visible && noDialog(), run: () => openPalette() },
+    { id: "side", group: "Codoh", label: "Show or hide the chats", keys: "ctrl+b", when: inChat, run: () => toggleSide() },
+    { id: "panel", group: "Codoh", label: "Show or hide the side panel", keys: "ctrl+alt+b", when: inChat,
+      run: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); } },
+    { id: "terminal", group: "Codoh", label: "Show or hide the terminal", keys: "ctrl+`", when: inChat, run: () => toggleTerminal() },
+    { id: "quote", group: "The open chat", label: "Add what's selected to your message", keys: "ctrl+l", when: inChat, run: () => addSelected() },
+    { id: "find", group: "The open chat", label: "Find in the chat, or in the open file", keys: "ctrl+f", when: () => inChat() && noDialog(),
+      run: () => openFind(C.area === "preview" && C.changesOpen && C.inspectorTab === "preview" ? "preview" : "chat") },
+    { id: "find.next", group: "The open chat", label: "Next match", keys: "f3", when: () => inChat() && Boolean(C.find), run: () => findStep(1) },
+    { id: "find.back", group: "The open chat", label: "Match before", keys: "shift+f3", when: () => inChat() && Boolean(C.find), run: () => findStep(-1) },
+    { id: "tab.next", group: "Files", label: "Next open file", keys: "ctrl+tab", when: inPreview, run: () => pvMove(1) },
+    { id: "tab.back", group: "Files", label: "Open file before", keys: "ctrl+shift+tab", when: inPreview, run: () => pvMove(-1) },
+    { id: "tab.close", group: "Files", label: "Close the open file", keys: "ctrl+w", when: inPreview,
+      run: () => { const g = pvGroup(); if (g && g.active) pvClose(C.pv.at, g.active); } },
+    // the side panel's tab, never the whole window (story 303)
+    { id: "refresh", group: "Files", label: "Read the side panel again", keys: ["f5", "ctrl+r"], when: inPanel, run: () => { refreshInspector(); } },
+    { id: "shrink", fixed: true, group: "Files", label: "Leave the whole-page panel", keys: "esc", soft: true,
+      when: () => inChat() && C.inspMax && !document.querySelector(".modal, .cx-menu"), run: () => { toggleExpand(false); } },
+  );
   window.addEventListener("resize", () => { if (C.visible) applySizes(); });
 
   registerPage("codoh", { show, hide });
   // Abdoh by voice: the page, the chat (a new one is in the list now too)
   window.Codoh = {
     chatsChanged,
+    refresh: refreshState,
     icon,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
     layoutChanged() {

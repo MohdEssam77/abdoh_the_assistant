@@ -8,6 +8,7 @@ raise to the UI for expected user or environment errors.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import shutil
@@ -25,13 +26,16 @@ from abdoh_core.ai import accounts as ai_accounts
 from abdoh_core.ai.agents import agy_setup, codex_setup
 from abdoh_core.audio.devices import windows_snapshot
 from abdoh_core.audio.mic import input_devices, same_name
+from abdoh_core.backup import BackupDesk
 from abdoh_core.env import MUNSIT_KEY, save_api_key
 from abdoh_core.events import Bus
 from abdoh_core.ipc import LocalBridgeClient
 from abdoh_core.layout import LayoutStore
 from abdoh_core.page_feed import PageFeed
 from abdoh_core.proc import NO_WINDOW
-from codoh import __version__, custom_themes
+from abdoh_core.undo import Undos
+from abdoh_core.webview_util import zoom_step
+from codoh import __version__, backup, custom_themes
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, save_config
 from codoh.engine import workspace
@@ -39,6 +43,8 @@ from codoh.engine.manager import CodohManager, lean
 from codoh.machines import Machines, unmark
 from codoh.ui import autostart_config
 from codoh.voice_service import CodohVoiceService
+
+LOOK = "look"  # the place in your layout for the text size
 
 log = logging.getLogger(__name__)
 
@@ -153,6 +159,7 @@ class CodohApi:
             else CodohUiState(voice_notify=cfg.voice_notify, theme=cfg.theme)
         )
         self._window = window
+        self._zoom = 0  # how big the window shows the page, once it was changed
         self._phone = phone_server
         machines = getattr(phone_server, "machines", None)
         self._machines = machines if isinstance(machines, Machines) else None
@@ -233,8 +240,40 @@ class CodohApi:
     def _layout(self) -> LayoutStore:
         store = LayoutStore.of(self._cfg.app_dir)
         if store.changed is None:
-            store.changed = lambda view: self._state.feed("layout", view)
+            store.changed = self._layout_changed
         return store
+
+    def _layout_changed(self, view: dict) -> None:
+        self._state.feed("layout", view)
+        percent = self.text_percent()  # also when everything is reset, or by voice
+        if percent != self._zoom and hasattr(self._window, "set_zoom"):
+            self._zoom = percent
+            self._window.set_zoom(percent)
+
+    # ----- the text size: the window's zoom, kept with the layout (ABDOH_EPIC_27.md) -----
+
+    def text_percent(self) -> int:
+        kept = self._layout().place(LOOK).get("options", {}).get("text")
+        return int(kept) if str(kept).isdecimal() and 25 <= int(kept) <= 500 else 100
+
+    def text_size(self, by: int = 0) -> int:
+        """A step bigger (1) or smaller (-1), or 0: as usual. How many percent it is then."""
+        now = self.text_percent()
+        self._keep_text(zoom_step(now, int(by)) if by else 100)
+        return self.text_percent()
+
+    def text_turned(self, percent: int) -> None:
+        """Ctrl and the mouse wheel zoomed the window: it's kept."""
+        if percent != self.text_percent():
+            self._zoom = percent  # it is that big already
+            self._keep_text(percent)
+
+    def _keep_text(self, percent: int) -> None:
+        store = self._layout()
+        options = {**store.place(LOOK).get("options", {}), "text": str(percent)}
+        if percent == 100:
+            del options["text"]
+        store.save(LOOK, {"options": options} if options else None)
 
     def layout(self) -> dict:
         return self._layout().view()
@@ -244,6 +283,59 @@ class CodohApi:
         store = self._layout()
         store.save(str(place or ""), value)
         return store.view()
+
+    # ----- every shortcut, and yours (ABDOH_EPIC_27.md) -----
+
+    def shortcuts(self) -> dict:
+        self._manager.shortcuts.changed = lambda view: self._state.feed("shortcuts", view)
+        return self._manager.shortcuts.view()
+
+    def shortcut_set(self, name: str, keys: str | None = None, sure: bool = False) -> dict:
+        """New keys for one ("": none, None: the usual). See ShortcutBook.set."""
+        keys = None if keys is None else str(keys)
+        return self._manager.shortcuts.set(str(name or ""), keys, bool(sure))
+
+    def shortcuts_rest(self, on: bool = True) -> None:
+        """The page waits for new keys. Codoh has no keys that work in every app."""
+
+    # ----- a backup (ABDOH_EPIC_27.md; abdoh_core/backup.py) -----
+
+    @functools.cached_property
+    def _backup(self) -> BackupDesk:
+        def parts():
+            book, layout = self._manager.shortcuts, self._layout()
+            return backup.parts(self._cfg, self.save_settings, book, layout)
+
+        return BackupDesk("Codoh", __version__, self._cfg.app_dir, parts, Undos(),
+                          lambda: self._state.feed("settings"))  # fmt: skip
+
+    def backup_undo(self, undo_id: str) -> dict:
+        return self._backup.undos.undo(str(undo_id or ""))
+
+    def backup_offer(self) -> list[dict]:
+        """What there is to save, for the ticks."""
+        return self._backup.offer()
+
+    def backup_save(self, picked=(), secrets=()) -> dict:
+        """The picked parts into a file you choose. {"ok": False} without an error: closed."""
+        path = self._pick_backup(self._backup.file_name())
+        if not path:
+            return {"ok": False}
+        return self._backup.save(Path(path), list(picked or ()), list(secrets or ()))
+
+    def backup_look(self) -> dict:
+        """You choose a backup: what's in it."""
+        path = self._pick_backup()
+        return self._backup.look(Path(path)) if path else {"ok": False}
+
+    def backup_load(self, picked=(), replace=False) -> dict:
+        """The picked parts of the backup that was looked at."""
+        return self._backup.load(list(picked or ()), bool(replace))
+
+    def _pick_backup(self, save_as: str = "") -> str:
+        if self._window is None or not hasattr(self._window, "pick_backup"):
+            return ""
+        return self._window.pick_backup(save_as)
 
     def page_shown(self, name: str = "codoh") -> None:
         self._manager.page_open = str(name or "codoh") == "codoh"
@@ -564,6 +656,20 @@ class CodohApi:
 
     def codoh_delete(self, chat_id: str) -> dict:
         return self._desk.delete(str(chat_id))
+
+    def codoh_undelete(self, undo_id: str) -> dict:
+        """The Undo after deleting a chat or removing a project."""
+        return self._desk.undelete(str(undo_id))
+
+    def codoh_trash(self) -> dict:
+        """The chats deleted lately on this computer (Settings → General)."""
+        return self._manager.trash()
+
+    def codoh_trash_restore(self, chat_id: str) -> dict:
+        return self._manager.restore(str(chat_id))
+
+    def codoh_trash_forget(self, chat_id: str) -> dict:
+        return self._manager.forget_deleted(str(chat_id))
 
     def codoh_changes(self, folder: str, repo: str = "") -> dict:
         return self._desk.changes(str(folder), str(repo or ""))

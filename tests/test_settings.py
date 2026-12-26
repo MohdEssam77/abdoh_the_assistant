@@ -145,8 +145,10 @@ def test_your_own_values_survive_the_upgrade(app_dir):
 
 def test_restart_is_needed_only_for_some_settings(app_dir):
     old = load_config(app_dir)
-    new = save_settings(app_dir, {"hotkey": "ctrl+shift+a", "tts_rate": 220})
-    assert restart_needed(old, new) == ["hotkey"]
+    new = save_settings(
+        app_dir, {"wake_words": ["computer"], "hotkey": "ctrl+shift+a", "tts_rate": 220}
+    )
+    assert restart_needed(old, new) == ["wake_words"]
 
 
 def test_render_without_a_template_writes_everything():
