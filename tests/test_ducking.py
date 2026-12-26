@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from abdoh.audio.ducking import Ducker
+from abdoh.audio.ducking import Ducker, abdohs_ducker
 from abdoh.winaudio import AppSession
 
 OWN = 100
@@ -445,3 +445,18 @@ def test_the_other_app_is_left_alone():
     ducker.duck(30, media_action="pause")
     ducker.release()
     assert presses == []  # only Abdoh was talking: Play/Pause would have started the music
+
+
+def test_codohs_own_voice_isnt_lowered_while_it_talks():
+    """Codoh asks for quiet, then starts to talk: with the microphone open it looked like a call."""
+    mixer = Mixer(app("music", "brave", pid=2), app("meeting", "zoom", pid=3))
+    ducker = abdohs_ducker(
+        sessions=mixer.list, set_volume=mixer.set, own_pid=OWN, follow_seconds=None,
+        capture_pids=lambda: {7}, toggle_media=lambda: None, sounding=lambda: {"music"},
+    )  # fmt: skip
+    ducker.duck(25, media_action="pause", call_action="duck")
+    mixer.sessions["codoh"] = app("codoh", "Codoh", pid=7)
+    assert ducker.refresh() == 0
+    ducker.release()
+    assert (mixer.volume("codoh"), mixer.volume("meeting")) == (100, 100)
+    assert all(changed != "codoh" for changed, _ in mixer.changes)

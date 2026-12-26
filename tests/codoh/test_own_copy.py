@@ -2,7 +2,9 @@
 
 import os
 import shutil
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -308,7 +310,10 @@ def test_a_deleted_chat_keeps_its_copy_as_long_as_the_trash(own):
 
 @pytest.mark.skipif(os.name != "nt", reason="only Windows holds a folder in use")
 def test_one_in_use_is_tried_again_later(own, monkeypatch):
-    monkeypatch.setattr(own_copy.copies.time, "sleep", lambda _: None)
+    # Only there: without time.sleep itself, threads other tests left behind never rest, and
+    # this took minutes
+    quick = SimpleNamespace(**{**vars(time), "sleep": lambda _: None})
+    monkeypatch.setattr(own_copy.copies, "time", quick)
     cid, folder = own.copied()
     own.reply(cid)
     with open(folder / "app.py", "rb"):
