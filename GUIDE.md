@@ -1641,7 +1641,7 @@ back, and what you had before is also in the `backups` folder (the last three).
 
 ### Your look
 
-**Customize** (at the bottom of the sidebar, or **Ctrl+Shift+E**) opens a bar under the window.
+**Customize** (at the bottom of the sidebar, or **Ctrl+Shift+E**) opens a bar under the window. Its
 **Look** has seven looks (Abdoh, Ocean, Twilight, Raspberry, Ember, Honey, Graphite), each for
 light and dark, and **Your own**: pick one colour and Abdoh makes a whole look of it. Beside them
 are light or dark, square to round corners, and four text sizes. The window changes while you try
@@ -1681,8 +1681,8 @@ asks Abdoh what you typed.
 
 **Customize → Cards** puts what you use every day on Home: the clock, timers and reminders, music and
 volume, your lamps, your modes, your commands, the next wake-up call, and a note of your own. None is
-there until you add one. Tap a card to add it or take it away, then drag it by its grip (or use the
-arrow keys on the grip). They stand beside the conversation or above it; in a narrow window they're
+there until you add one. Tap a card to add it or take it away, then drag it where you want it on the
+page, or click its name to give it another. They stand beside the conversation or above it; in a narrow window they're
 always above.
 
 On the timers card, **+5** gives a timer five minutes more (a reminder due within the hour: **+10**).
@@ -1692,20 +1692,29 @@ the computer only, not on the phone.
 
 ### Your layout
 
-**Customize** (at the bottom of the sidebar, then **Pages**; on Home, and on each page) turns on arranging: drag a row
-by its grip, or use the arrows, and hide it with the eye. Keyboard: Space picks a row up, the arrows
-move it, Space drops it. Every change is saved at once; **Undo** and **Reset** take it back. You can
-arrange the sidebar and the page Abdoh opens on, the buttons at the top of Home and its suggestions,
-the cards of Settings, Browser, Connectors, Modes, Memory and Permissions, and your own modes,
-commands, roles and lamps. The phone's Controls have the same button, for that phone only.
+**Customize** (at the bottom of the sidebar, on Home and on each page, or **Ctrl+Shift+E**) leaves the page as
+it is and puts a dashed line around everything you can change:
+
+- the pages in the sidebar, the page's name, its cards (open or closed), and your own modes, commands,
+  roles, lamps, sites and routines
+- on Home the buttons at the top, your cards, the greeting and the suggestions (**Add your own**)
+
+**Drag** something where you want it: a line shows where it lands. **Click a name** to give it your own
+(empty: the usual one again); in the sidebar a click opens the page, and the pencil or a double-click
+renames it. The **eye** hides something: it stays there, faded, until you press **Done**. With the
+keyboard: Tab goes from one to the next, the arrows move it, F2 renames it, Delete hides it, Escape ends.
+Every change is saved at once; **Undo** (Ctrl+Z) takes back one after the other, **Reset** everything
+that's on screen. **Pages** in the bar shows or hides pages and says which one Abdoh opens on. The
+phone's Controls have a list of their own to arrange, for that phone only.
 
 What's hidden still works, by voice and from the Catalog, and **Show** at the bottom of its page brings
 it back. Home and Settings always stay. By voice: "put Modes above Browser", "hide the Lamps page",
-"what have I hidden?", "undo that".
+"call the Modes page Scenes", "what have I hidden?", "undo that".
 
-**Codoh** has it too (Settings → Customize → Arrange it yourself, or ⋯ → **Customize this bar** beside the
-message): the chat's header, the side panel's tabs, and the buttons at the message, where what you
-hide moves into the ⋯ menu. Pin projects and chats to keep them on top, and choose **My order** for the
+**Codoh** has it too (the **⋯** beside its name → **Customize the window**, or Settings → Customize): the
+projects, the chat's buttons at the top, and the buttons at the message, where what's in its ⋯ menu is
+shown above it, to be dragged onto the bar or back. **Right panel**, **Codoh menu** and **Settings tabs** in
+the bar open those, to change them the same way. Pin projects and chats to keep them on top, and choose **My order** for the
 projects. On a call or through Abdoh: "hide the Run button in Codoh", "pin this chat". Your layout is
 applied first and mods after it, so a mod wins. It's kept in `layout.json` in each app's data folder.
 

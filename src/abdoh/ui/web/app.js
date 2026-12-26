@@ -871,6 +871,7 @@ function showPage(name) {
   store("abdoh.page", name);
   const page = App.pages[name];
   if (page && page.show) page.show();
+  if (window.Studio.active()) window.Studio.redraw();
 }
 
 /* ---------- theme ---------- */
@@ -1149,7 +1150,7 @@ function showSetting(section, label) {
     const text = [...h2.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim();
     return text || h2.textContent.trim();
   };
-  const card = cards.find((c) => titleOf(c) === section);
+  const card = cards.find((c) => titleOf(c) === section || c.dataset.usual === section);
   const named = (box) => label && [...box.querySelectorAll(".row")].find((r) => (r.querySelector(".label b") || {}).textContent === label);
   const row = (card && named(card)) || named($(".page.active"));
   if (row || card) goTo(row || card);
@@ -1403,66 +1404,41 @@ function setWake(text) { App.wakeText = text; }  // Settings → "Listening with
 function showTrouble(text) {
   const button = $('.nav button[data-page="settings"]');
   button.classList.toggle("trouble", !!text);
-  button.title = text ? `Settings: ${text}` : "Settings";
+  button.title = text ? `${pageName("settings")}: ${text}` : pageName("settings");
 }
 
 const NAV = $$(".nav button").map((b) => b.dataset.page);  // the usual order of the pages
 const navButton = (name) => $(`.nav button[data-page="${name}"]`);
-const pageName = (name) => navButton(name).querySelector("span").textContent;
+const PAGE_NAMES = Object.fromEntries(NAV.map((name) => [name, navButton(name).querySelector("span").textContent]));
+const NAV_TITLES = Object.fromEntries(NAV.map((name) => [name, navButton(name).title]));
+const pageName = (name) => Arrange.label("sidebar", name, PAGE_NAMES[name]);  // yours, or the usual one
 
 /* The pages in your order. A hidden one shows while it's open (by voice, from the Catalog). */
 function arrangeSidebar() {
   const away = Arrange.hidden("sidebar");
   $(".nav").append(...Arrange.arranged(Arrange.value("sidebar").order, NAV).map(navButton));
-  for (const name of NAV) navButton(name).toggleAttribute("data-away", away.has(name));
+  for (const name of NAV) {
+    navButton(name).toggleAttribute("data-away", away.has(name));
+    titled(navButton(name).querySelector("span"), "sidebar", name);
+    navButton(name).title = pageName(name) === PAGE_NAMES[name] ? NAV_TITLES[name] : pageName(name);
+  }
 }
 
-function customizeSidebar() {
-  const there = NAV.filter((name) => !navButton(name).hidden);
-  const items = there.map((name) => ({ name, label: pageName(name), icon: navButton(name).querySelector("svg").outerHTML, fixed: name === "home" || name === "settings" }));
-  const first = () => Arrange.option("sidebar", "start", "last");
-  const start = () => el("select", { class: "input", "aria-label": "Open Abdoh on" },
-    [["last", "The last page"], ...there.map((name) => [name, pageName(name)])]
-      .map(([value, label]) => el("option", { value, selected: value === first() }, label)));
-  const more = (change) => {
-    const pick = start();
-    pick.addEventListener("change", () => change(["sidebar"], () => Arrange.setOption("sidebar", "start", pick.value)));
-    const line = el("label", { class: "side-start" }, el("span", {}, "Open Abdoh on"), pick);
-    line.redraw = () => { pick.value = first(); };
-    return line;
-  };
-  const opts = {
-    title: "Your pages", lists: [{ place: "sidebar", items, hide: true }],
-    more, changed: arrangeSidebar,
-  };
-  const leave = () => { if (Arrange.hidden("sidebar").has(App.current)) showPage("home"); };
-  if (!$(".brand b").offsetWidth) {  // the sidebar is only icons wide
-    const body = el("div");
-    const dialog = openModal({ title: "Customize", body, onClose: () => { Arrange.stop(); leave(); } });
-    Arrange.start({ ...opts, into: body, done: () => dialog.close() });
-    return;
-  }
-  document.body.classList.add("arranging-side");
-  Arrange.start({ ...opts, host: $(".nav"), narrow: true, done: () => { document.body.classList.remove("arranging-side"); leave(); } });
-}
+const titled = Arrange.title;  // (node, place, name): the title in it, as you call it
 
 /* ---------- arranging a page (its parts are [data-part]) and its lists ---------- */
 
-/* spec: title, parts() -> [{name, label, icon, fixed}] in the usual order, hide (they can be
-   hidden), lists() -> more lists for Arrange, must() -> parts that show now whatever you hid,
-   draw(): the page again. */
+/* spec: parts() -> [{name, label, fixed}] in the usual order, hide (they can be hidden), lists() ->
+   your own lists ({place, items}; each row on the page has its name in data-item), must() -> parts
+   that show now whatever you hid, draw(): the page again. */
 const Customize = {};
 function customizable(page, spec) { Customize[page] = spec; }
 
-const pageLists = (page) => {
-  const spec = Customize[page];
-  const parts = spec.parts ? spec.parts() : [];
-  const lists = (spec.lists ? spec.lists() : []).filter((l) => l.items.length > 1);
-  return [...(parts.length > 1 ? [{ place: page, items: parts, hide: spec.hide, heading: lists.length ? "This page" : "" }] : []), ...lists];
-};
+/* A part's title on the page ("Your sites"), when it has one. */
+const partTitle = (node) => node.querySelector(":scope > summary h2") || node.querySelector("h2");
 
-/* After each drawing of a page: its Customize button, its parts in your order without the hidden
-   ones, and a line that shows those. */
+/* After each drawing of a page: its Customize button, its name and its parts as you arranged and
+   named them, without the hidden ones, and a line that shows those. */
 function pageTools(page) {
   const spec = Customize[page];
   const content = $(`#page-${page} .content`);
@@ -1470,13 +1446,10 @@ function pageTools(page) {
   if (!spec || !head) return;
   let button = head.querySelector(".arr-start");
   if (!button) {
-    button = Arrange.button(() => customizePage(page), "Customize this page");
+    button = Arrange.button(() => window.Studio.open(), "Customize this page");
     head.append(button);
   }
-  const searching = spec.searching && spec.searching();
-  button.hidden = !pageLists(page).length;
-  button.disabled = !!searching;
-  button.title = searching ? "Clear the search to customize this page" : "Customize this page";
+  titled(head.querySelector("h1"), "sidebar", page);
   if (!spec.parts) return;
   const nodes = [...content.querySelectorAll(":scope > [data-part]")];
   if (!nodes.length) return;
@@ -1489,12 +1462,15 @@ function pageTools(page) {
   const away = Arrange.hidden(page);
   const must = new Set(spec.must ? spec.must() : []);
   const hidden = order.filter((n) => away.has(n) && !must.has(n));
-  for (const n of order) by.get(n).toggleAttribute("data-away", hidden.includes(n) && !App.revealed.has(n));
+  for (const n of order) {
+    by.get(n).toggleAttribute("data-away", hidden.includes(n) && !App.revealed.has(n));
+    titled(partTitle(by.get(n)), page, n);
+  }
   const old = content.querySelector(":scope > .away-line");
   if (old) old.remove();
   if (!hidden.length) return;
   const all = hidden.every((n) => App.revealed.has(n));
-  const names = spec.parts().filter((p) => hidden.includes(p.name)).map((p) => p.label).join(", ");
+  const names = spec.parts().filter((p) => hidden.includes(p.name)).map((p) => Arrange.label(page, p.name, p.label)).join(", ");
   by.get(order[order.length - 1]).after(el("p", { class: "away-line" }, `${hidden.length} hidden: ${names} `,
     el("button", { class: "link-btn", type: "button", onclick: () => {
       for (const n of hidden) if (all) App.revealed.delete(n); else App.revealed.add(n);
@@ -1511,20 +1487,6 @@ function reveal(node) {
   part.removeAttribute("data-away");
 }
 
-window.Customizing = { can: (page) => !!Customize[page] && pageLists(page).length > 0 };
-
-function customizePage(page) {
-  const spec = Customize[page];
-  const content = $(`#page-${page} .content`);
-  const scroller = content.closest(".scroll");
-  const top = scroller.scrollTop;
-  Arrange.start({
-    title: spec.title, cls: "content", host: content, lists: pageLists(page),
-    done: () => { spec.draw(); pageTools(page); scroller.scrollTop = top; },
-  });
-  scroller.scrollTop = 0;
-}
-
 /* The buttons at the top of Home, and your suggestions in an empty chat. */
 const TOP = [["control", "Control"], ["browser", "Browser"], ["wakeup", "Wake-up calls"], ["wake", "Wake word"], ["voice", "Voice replies"]];
 const SUGGESTIONS = $$("#suggestions .chip").map((c) => c.textContent);
@@ -1535,50 +1497,27 @@ function arrangeHome() {
   const away = Arrange.hidden("home.top");
   const nodes = Arrange.arranged(Arrange.value("home.top").order, TOP.map(([n]) => n)).map((n) => $(`.topbar [data-part="${n}"]`));
   $("#home-customize").before(...nodes);
-  for (const node of nodes) node.toggleAttribute("data-away", away.has(node.dataset.part));
-  $("#suggestions").replaceChildren(...suggestions().map((text) => el("button", { class: "chip", onclick: () => sendText(text) }, text)));
+  for (const node of nodes) {
+    const name = node.dataset.part;
+    node.toggleAttribute("data-away", away.has(name));
+    if (name !== "wakeup") titled(node.querySelector("span"), "home.top", name);  // that one says when the next is
+  }
+  titled($("#chat-empty h1"), "home.top", "title");
+  const list = suggestions();
+  $("#suggestions").replaceChildren(...list.map((text) => el("button", { class: "chip", "data-item": text, onclick: () => sendText(text) }, text)),
+    ...(window.Studio.active() && list.length < MOST_SUGGESTIONS ? [el("button", { class: "chip chip-add", "data-item": "" }, "Add your own")] : []));
 }
 
-function suggestionRows(change) {
-  const box = el("div", { class: "own-suggestions" });
-  const save = (list) => change(["home.suggestions"], () => Arrange.set("home.suggestions", { zones: { own: list } }));
-  box.redraw = () => {
-    const list = suggestions();
-    const swap = (i, j) => save(list.map((t, k) => (k === i ? list[j] : k === j ? list[i] : t)));
-    const add = el("input", { class: "input", maxlength: 200, placeholder: "Add one: something you often ask", "aria-label": "Add a suggestion" });
-    const put = () => { const text = add.value.trim(); if (text && !list.includes(text)) save([...list, text]); };
-    add.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      put();
-      const next = box.querySelector(".suggestion-add input");
-      if (next) next.focus();
-    });
-    box.replaceChildren(el("h3", { class: "arr-heading" }, "Suggestions in an empty chat"),
-      ...list.map((text, i) => {
-        const input = el("input", { class: "input", value: text, maxlength: 200, "aria-label": `Suggestion ${i + 1}` });
-        input.addEventListener("change", () => {
-          const words = input.value.trim();
-          save(words && !list.includes(words) ? list.map((t, k) => (k === i ? words : t)) : words ? list : list.filter((_, k) => k !== i));
-          input.value = words || text;
-        });
-        return el("div", { class: "suggestion-row" }, input,
-          el("button", { class: "icon-btn", type: "button", title: "Move up", html: svg("up"), disabled: !i, onclick: () => swap(i, i - 1) }),
-          el("button", { class: "icon-btn", type: "button", title: "Move down", html: svg("down"), disabled: i === list.length - 1, onclick: () => swap(i, i + 1) }),
-          el("button", { class: "icon-btn", type: "button", title: "Remove", html: svg("x"), onclick: () => save(list.filter((_, k) => k !== i)) }));
-      }),
-      list.length < MOST_SUGGESTIONS ? el("div", { class: "suggestion-row suggestion-add" }, add,
-        el("button", { class: "btn small", type: "button", onclick: put }, "Add")) : null);
-  };
-  return box;
-}
-
-function customizeHome() {
-  const body = el("div");
-  const dialog = openModal({ title: "Customize Home", body, wide: true, onClose: () => Arrange.stop() });
-  Arrange.start({
-    title: "The buttons at the top", into: body, lists: [{ place: "home.top", hide: true, items: TOP.map(([name, label]) => ({ name, label })) }],
-    also: ["home.suggestions"], more: suggestionRows, changed: arrangeHome, done: () => dialog.close(),
-  });
+/* These places changed while you customize (null: any): what shows them is drawn again. */
+async function drawAgain(places) {
+  const has = (...some) => !places || places.some((p) => some.includes(p));
+  if (has("sidebar")) arrangeSidebar();
+  if (has("home.top", "home.suggestions")) arrangeHome();
+  if (has("home.cards")) window.Cards.draw();
+  const page = App.current, spec = Customize[page];
+  if (!spec) { titled($(`#page-${page} h1`), page === "home" ? "home.top" : "sidebar", page === "home" ? "title" : page); return; }
+  if (spec.lists && has(...spec.lists().map((l) => l.place))) await spec.draw();
+  pageTools(page);
 }
 
 /* Your layout changed by voice or in another window: what shows it is drawn again. */
@@ -1969,7 +1908,7 @@ function bindHome() {
   });
   send.addEventListener("click", () => Box.send());
   $("#home-customize").innerHTML = Arrange.icon("arrange");
-  $("#home-customize").addEventListener("click", customizeHome);
+  $("#home-customize").addEventListener("click", () => window.Studio.open());
   $("#talk").addEventListener("click", () => {
     const busy = App.status === "Thinking..." || App.status === "Speaking";
     call(busy ? "stop_speaking" : "talk");

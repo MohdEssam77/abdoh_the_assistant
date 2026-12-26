@@ -1,6 +1,6 @@
 /* Cards on Home: what you use every day, one tap away beside the conversation. None is there until
-   you add one (Customize → Cards, or "show the lamps card on Home"). While you customize, a card
-   is dragged by its grip, moved with the arrows, or taken away.
+   you add one (Customize → Cards, or "show the lamps card on Home"). While you customize you drag
+   a card, name it or take it away on the page (customize.js).
 
    Which ones, in which order, and where: the place "home.cards" of the layout, with the sides
    `shown` and `away`, and the options `side` (beside the conversation, or above it) and `note`.
@@ -31,6 +31,8 @@
   let data = {};  // what each card shows, as it was asked last
   const shown = () => Arrange.inZones(Arrange.value(PLACE).zones, { shown: [], away: ALL }).shown;
   const side = () => Arrange.option(PLACE, "side", "beside");
+
+  const called = (name) => Arrange.label(PLACE, name, CARDS[name]);
 
   /* ---------- keeping it ---------- */
 
@@ -129,76 +131,9 @@
   /* ---------- on the page ---------- */
 
   function card(name) {
-    const editing = window.Studio.active();
-    const node = el("section", { class: `home-card is-${name}`, "data-card": name, "aria-label": CARDS[name] },
-      el("header", {}, el("span", { class: "card-icon", html: ICONS[name] }), el("h3", {}, CARDS[name]),
-        editing ? el("button", { class: "icon-btn card-off", type: "button", title: "Take away", "aria-label": `Take away ${CARDS[name]}`, html: svg("x"), onclick: () => toggle(name) }) : null),
+    return el("section", { class: `home-card is-${name}`, "data-card": name, "aria-label": called(name) },
+      el("header", {}, el("span", { class: "card-icon", html: ICONS[name] }), el("h3", {}, called(name))),
       el("div", { class: "card-body" }, ...BODY[name]()));
-    if (editing) {
-      const grip = el("button", { class: "card-grip", type: "button", title: "Drag, or use the arrows", "aria-label": `Move ${CARDS[name]}` });
-      grip.addEventListener("keydown", (e) => {
-        const by = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
-        if (!by) return;
-        e.preventDefault();
-        const list = shown();
-        const at = list.indexOf(name), to = at + by;
-        if (to < 0 || to >= list.length) return;
-        [list[at], list[to]] = [list[to], list[at]];
-        keep(list);
-        box.querySelector(`[data-card="${name}"] .card-grip`).focus();
-      });
-      grip.addEventListener("pointerdown", (e) => drag(e, node));
-      node.append(grip);
-    }
-    return node;
-  }
-
-  /* The card follows the mouse; the others make room where it would go. */
-  function drag(e, node) {
-    if (e.button) return;
-    e.preventDefault();
-    const zoom = node.currentCSSZoom || 1;
-    let from = { x: e.clientX, y: e.clientY };
-    node.classList.add("dragged");
-    const place = (ev) => { node.style.transform = `translate(${(ev.clientX - from.x) / zoom}px, ${(ev.clientY - from.y) / zoom}px)`; };
-    const move = (ev) => {
-      place(ev);
-      // past the middle of another one: they change places (not while that one still slides)
-      const others = [...box.querySelectorAll(".home-card")];
-      const mine = others.indexOf(node);
-      const row = getComputedStyle(box).flexDirection === "row";
-      const over = others.find((n, i) => {
-        if (n === node || n.getAnimations().length) return false;
-        const r = n.getBoundingClientRect();
-        if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) return false;
-        const past = row ? ev.clientX - (r.left + r.width / 2) : ev.clientY - (r.top + r.height / 2);
-        return i > mine ? past > 0 : past < 0;
-      });
-      if (!over) return;
-      const was = node.getBoundingClientRect();
-      const before = new Map(others.map((n) => [n, n.getBoundingClientRect()]));
-      if (others.indexOf(over) > others.indexOf(node)) over.after(node); else over.before(node);
-      const now = node.getBoundingClientRect();
-      from = { x: from.x + now.left - was.left, y: from.y + now.top - was.top };
-      place(ev);
-      for (const n of others) {
-        if (n === node) continue;
-        const a = before.get(n), b = n.getBoundingClientRect();
-        if (a.top !== b.top || a.left !== b.left) n.animate([{ transform: `translate(${(a.left - b.left) / zoom}px, ${(a.top - b.top) / zoom}px)` }, { transform: "none" }], { duration: 160, easing: "ease-out" });
-      }
-    };
-    const end = (ev) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      node.classList.remove("dragged");
-      node.style.transform = "";
-      const list = [...box.querySelectorAll(".home-card")].map((n) => n.dataset.card);
-      if (ev.type === "pointerup" && list.join() !== shown().join()) keep(list); else draw();
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
   }
 
   function draw() {
@@ -210,7 +145,7 @@
     const page = $("#page-home");
     page.classList.toggle("has-cards", list.length > 0);
     page.classList.toggle("cards-above", list.length > 0 && side() === "above");
-    if (!box.querySelector(".dragged")) box.replaceChildren(...list.map(card));
+    if (!box.querySelector(".ip-lifted")) box.replaceChildren(...list.map(card));
     clearInterval(ticking);
     ticking = list.length ? setInterval(tick, 1000) : 0;
     for (const name of list) if (ASK[name] && data[name] === undefined) refresh(name);
@@ -223,7 +158,7 @@
     if (!anyway && JSON.stringify(now) === JSON.stringify(data[name])) return;
     data[name] = now;
     const node = box.querySelector(`[data-card="${name}"]`);
-    if (node && !node.classList.contains("dragged")) node.querySelector(".card-body").replaceChildren(...BODY[name]());
+    if (node) node.querySelector(".card-body").replaceChildren(...BODY[name]());
   }
   /* Every card asks: Home is opened, or Abdoh has just done something. */
   const ask = () => shown().forEach((name) => refresh(name));
@@ -248,11 +183,11 @@
     const on = shown();
     return el("div", { class: "look-panel cards-panel", role: "dialog", "aria-label": "Cards on Home" },
       el("div", { class: "card-picks" }, ...ALL.map((name) => el("button", { class: `card-pick${on.includes(name) ? " on" : ""}`, type: "button", "aria-pressed": String(on.includes(name)), "data-choice": name,
-        onclick: () => { toggle(name); window.Studio.redraw(); } }, el("span", { class: "card-icon", html: ICONS[name] }), CARDS[name]))),
+        onclick: () => { toggle(name); window.Studio.redraw(); } }, el("span", { class: "card-icon", html: ICONS[name] }), called(name)))),
       el("div", { class: "look-rows" }, el("div", { class: "look-row" }, el("b", {}, "Where"),
         el("div", { class: "seg", role: "group", "aria-label": "Where the cards are" }, [["beside", "Beside the conversation"], ["above", "Above it"]].map(([value, label]) =>
           el("button", { class: `seg-btn${side() === value ? " on" : ""}`, type: "button", "aria-pressed": String(side() === value), "data-choice": value, onclick: () => { if (side() !== value) { setSide(value); window.Studio.redraw(); } } }, label))))),
-      el("p", { class: "look-hint" }, "Tap one to add it or take it away, then drag the cards on the page by their grip."));
+      el("p", { class: "look-hint" }, "Tap one to add it or take it away, then drag the cards where you want them on the page."));
   }
 
   let busy = false;
@@ -267,5 +202,5 @@
       busy = now;
     },
   });
-  window.Cards = { draw, refresh, panel, CARDS, shown, left, forget: () => { data = {}; } };
+  window.Cards = { draw, refresh, panel, CARDS, shown, keep, toggle, called, left, forget: () => { data = {}; } };
 })();

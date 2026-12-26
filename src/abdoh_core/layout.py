@@ -4,10 +4,10 @@ Kept in `layout.json` beside the settings, one per app, only for the places you 
 
     {"version": 1, "places": {"sidebar": {"order": ["home", "modes"], "hidden": ["lamps"]}}}
 
-A place can have `zones` too (the two sides of Codoh's message box: {"left": [...]}) and `options`
-(how a list is sorted). It's only how things are shown: files that mean something by their order
-(commands.yaml) are never rewritten for it. The page's side is web/arrange.js, which has the same
-`arranged`.
+`names` are your own names for things ({"modes": "Scenes"}). A place can have `zones` too (the two
+sides of Codoh's message box: {"left": [...]}) and `options` (how a list is sorted). It's only how
+things are shown: files that mean something by their order (commands.yaml) are never rewritten for
+it. The page's side is web/arrange.js, which has the same `arranged`.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ VERSION = 1
 MOST_NAMES = 500  # in one place
 MOST_PLACES = 100
 LONGEST = 300  # letters of a name (a project's is its folder)
+LONGEST_OWN = 60  # letters of a name you gave something
 UNDOS = 50
 
 
@@ -38,6 +39,18 @@ def _names(found) -> list[str]:
     return list(dict.fromkeys(kept))[:MOST_NAMES]
 
 
+def _own_names(found) -> dict[str, str]:
+    """What you call things: {name: your name for it}, on one line, none empty."""
+    if not isinstance(found, dict):
+        return {}
+    kept = {
+        k: " ".join(v.split())[:LONGEST_OWN].strip()
+        for k, v in list(found.items())[:MOST_NAMES]
+        if isinstance(k, str) and 0 < len(k) <= LONGEST and isinstance(v, str)
+    }
+    return {k: v for k, v in kept.items() if v}
+
+
 def clean(value) -> dict:
     """One place's layout, whatever it was given as. {}: nothing changed there."""
     if not isinstance(value, dict):
@@ -46,6 +59,8 @@ def clean(value) -> dict:
     for key in ("order", "hidden"):
         if names := _names(value.get(key)):
             done[key] = names
+    if own := _own_names(value.get("names")):
+        done["names"] = own
     zones = value.get("zones")
     if isinstance(zones, dict):
         done["zones"] = {str(k)[:40]: _names(v) for k, v in list(zones.items())[:10]}
@@ -261,6 +276,17 @@ class LayoutStore:
                 return False
             away = [*away, name] if hidden else [n for n in away if n != name]
             self.save(place, {**value, "order": order, "hidden": away})
+            return True
+
+    def call(self, place: str, name: str, own: str) -> bool:
+        """Your own name for something in a place ("": the usual one). False: it's that already."""
+        with self._lock:
+            value = dict(self.place(place))
+            names = {k: v for k, v in value.pop("names", {}).items() if k != name}
+            names |= _own_names({name: own})
+            if names == self.place(place).get("names", {}):
+                return False
+            self.save(place, {**value, "names": names})
             return True
 
     def rename(self, place: str, old: str, new: str) -> None:

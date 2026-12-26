@@ -147,7 +147,7 @@
   }
 
   customizable("permissions", {  // moved only: hiding one could hide something that's allowed
-    title: "Your permission cards", draw: render, searching: () => !!Find.typed("permissions"),
+    draw: render,
     parts: () => $$("#perm-content > [data-part]").length ? PARTS.map((name) => ({ name, label: $(`#perm-content > [data-part="${name}"] h2`).textContent })) : [],
   });
 

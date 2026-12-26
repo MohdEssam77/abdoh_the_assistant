@@ -240,16 +240,12 @@ kbd {
 }
 body { --stage: var(--bg); --stage-text: var(--text); --stage-accent: var(--accent); }
 .nav svg { width: 18px; height: 18px; flex: none; }
-.nav button[data-away]:not(.active) { display: none; }
+body:not(.customizing) .nav button[data-away]:not(.active) { display: none; }
 .nav button.trouble::after { content: ""; width: 8px; height: 8px; margin-left: auto; margin-right: 10px; border-radius: 50%; background: #ffb648; }
 .side-customize { display: flex; align-items: center; gap: 12px; margin: auto 12px 0 0; padding: 9px 12px; border: 0; border-radius: calc(13px * var(--round));
   background: transparent; color: var(--faint); font-weight: 450; cursor: pointer; }
 .side-customize:hover { background: var(--hover); color: var(--text); }
 .side-customize svg { width: 18px; height: 18px; flex: none; }
-body.arranging-side { grid-template-columns: calc(304px * var(--text-size, 1)) minmax(0, 1fr); }
-body.arranging-side .side-customize { display: none; }
-.sidebar .arr { overflow-y: auto; min-height: 0; padding: 2px; margin-right: 12px; }
-.side-start { display: flex; flex-direction: column; gap: 6px; padding: 8px 4px; font-size: 13px; color: var(--muted); }
 
 /* ----- pages ----- */
 main {
@@ -274,12 +270,11 @@ main {
 .page-head .find-field { --find-bg: var(--panel); position: absolute; top: 0; right: 46px; box-shadow: var(--shadow-sm); }
 .page-head .find-field:focus-within { box-shadow: 0 0 0 3px var(--accent-soft); }
 .page-head .arr-start:disabled { opacity: .4; cursor: default; }
-[data-part][data-away] { display: none !important; }
+body:not(.customizing) [data-part][data-away] { display: none !important; }
+body.customizing .away-line { display: none; }
 .away-line { margin: 14px 0 0; text-align: center; font-size: 13px; color: var(--muted); }
 .link-btn { border: 0; background: none; padding: 2px 4px; color: var(--accent-text); font-weight: 550; cursor: pointer; }
 .link-btn:hover { text-decoration: underline; }
-.suggestion-row { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
-.suggestion-row .input { flex: 1; min-width: 0; }
 .page-head p { margin: 8px 0 0; max-width: 68ch; color: var(--muted); font-size: 14px; text-wrap: pretty; }
 
 /* ----- status pill ----- */
@@ -1417,19 +1412,6 @@ body:has(.wake-call:not([hidden]):not(.page:not(.active) *)) { --stage: var(--fr
 .page, .sidebar, .modal, .setup { zoom: var(--text-size, 1); }
 main { transition: margin 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
 body.customizing main { margin-bottom: 78px; box-shadow: 0 0 0 2px var(--side-accent), 0 30px 60px -20px rgba(0, 0, 0, 0.55); }
-.studio { position: fixed; z-index: 20; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: calc(100vw - 24px); }
-.studio-bar {
-  display: flex; align-items: center; gap: 4px; padding: 7px; border-radius: 999px; background: var(--panel); color: var(--text);
-  box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.6), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
-  animation: studio-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2);
-}
-@keyframes studio-in { from { transform: translateY(26px); opacity: 0; } }
-.studio-tool { display: inline-flex; align-items: center; gap: 8px; padding: 8px 15px; border: 0; border-radius: 999px; background: transparent; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.studio-tool:hover { background: var(--field); }
-.studio-tool.on { background: var(--accent-soft); color: var(--accent-text); }
-.studio-tool svg { width: 17px; height: 17px; flex: none; }
-.studio-gap { width: 1px; height: 22px; margin: 0 8px; background: var(--border-strong); }
-.studio-bar .btn { border-radius: 999px; padding: 8px 16px; }
 .look-panel {
   width: min(1010px, calc(100vw - 32px)); max-height: calc(100vh - 120px); overflow-y: auto; padding: 14px 16px 12px; border-radius: calc(26px * var(--round)); background: var(--panel); color: var(--text);
   box-shadow: 0 34px 80px -20px rgba(0, 0, 0, 0.62), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
@@ -1502,22 +1484,16 @@ body.customizing main { margin-bottom: 78px; box-shadow: 0 0 0 2px var(--side-ac
 }
 /* a low window: one slim row of cards without their names, so the conversation keeps its room */
 @media (max-height: 660px) {
-  body:not(.customizing) .home-card { padding: 8px 12px; }
-  body:not(.customizing) .has-cards > .home-cards .home-card { width: auto; max-width: 284px; }
-  body:not(.customizing) .home-card header { display: none; }
-  body:not(.customizing) .card-body { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; height: 38px; overflow: hidden auto; scrollbar-width: none; }
-  body:not(.customizing) .card-body > * { flex: 1 0 auto; margin-top: 0 !important; }
-  body:not(.customizing) .card-line { flex-basis: 100%; }
+  .home-card { padding: 8px 12px; }
+  .has-cards > .home-cards .home-card { width: auto; max-width: 284px; }
+  .home-card header { display: none; }
+  .card-body { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; height: 38px; overflow: hidden auto; scrollbar-width: none; }
+  .card-body > * { flex: 1 0 auto; margin-top: 0 !important; }
+  .card-line { flex-basis: 100%; }
   .card-time { font-size: 24px; }
   .card-key, .card-keys.small .card-key { height: 34px; }
   .has-cards > .home-cards .card-note { min-height: 38px; }
 }
-body.customizing .home-card { outline: 2px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: -2px; }
-body.customizing .card-body { pointer-events: none; opacity: 0.8; }
-.card-grip { position: absolute; inset: 0 44px 0 0; border: 0; border-radius: inherit; background: none; cursor: grab; touch-action: none; }
-.home-card.dragged { z-index: 5; outline-style: solid; box-shadow: 0 26px 50px -16px rgba(0, 0, 0, 0.55); }
-.home-card.dragged .card-grip { cursor: grabbing; }
-.card-off { position: relative; z-index: 1; }
 .card-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 7px; margin-bottom: 12px; }
 .card-pick { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 0; border-radius: calc(15px * var(--round)); background: var(--field); font-weight: 550; text-align: left; cursor: pointer; }
 .card-pick:hover { background: var(--panel-2); }

@@ -2,7 +2,8 @@
    lists in the order you like, and what you don't need hidden. What's arranged is shown as rows in
    its place: drag the grip, or use the arrows (also with the keyboard: Space picks up, the arrows
    move, Space drops), and the eye hides. Every change is saved at once; Undo and Reset take it
-   back. What's saved for a place: {order, hidden, zones, options} (abdoh_core/layout.py). */
+   back. What's saved for a place: {order, hidden, names, zones, options} (abdoh_core/layout.py).
+   In the windows, Customize does it on the page itself (inplace.js); it's kept here too. */
 "use strict";
 
 const Arrange = (() => {
@@ -127,6 +128,21 @@ const Arrange = (() => {
     const found = (value(place).options || {})[name];
     return found === undefined ? usual : found;
   };
+  /* What something is called: the name you gave it, or `usual`. */
+  const label = (place, name, usual) => (value(place).names || {})[name] || usual;
+  /* The title in `node` as you call it: its words only, not the icon or the count beside them. The
+     usual words are kept with them, for when you take your own name back. */
+  function title(node, place, name) {
+    const walk = node && document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    while (walk && walk.nextNode()) {
+      const text = walk.currentNode;
+      if (!text.data.trim()) continue;
+      if (text.usual === undefined || (text.data !== text.shown && text.data !== text.usual)) text.usual = text.data;  // the page wrote it
+      text.shown = label(place, name, "") || text.usual;
+      if (text.data !== text.shown) text.data = text.shown;
+      return;
+    }
+  }
   const any = () => Object.keys(places).length > 0;  // something is arranged
   const zones = (place, usual) => inZones(value(place).zones, usual);
 
@@ -157,6 +173,7 @@ const Arrange = (() => {
   }
 
   function put(place, next) {
+    if (next) next = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
     if (next && Object.keys(next).length) places = { ...places, [place]: next };
     else { const { [place]: _, ...rest } = places; places = rest; }
     saving += 1;
@@ -166,6 +183,11 @@ const Arrange = (() => {
 
   /* One change from outside arranging ("Latest first", a pin). */
   function set(place, change) { put(place, { ...value(place), ...change }); }
+  function rename(place, name, own) {
+    const { [name]: _, ...names } = value(place).names || {};
+    if (own) names[name] = own;
+    set(place, { names: Object.keys(names).length ? names : undefined });
+  }
   function setOption(place, name, to) { set(place, { options: { ...(value(place).options || {}), [name]: to } }); }
 
   /* ----- arranging ----- */
@@ -496,7 +518,7 @@ const Arrange = (() => {
     end();
   }
 
-  return { setup, changed, value, any, hidden, option, zones, list, arranged, inZones, set, setOption, start, stop, button, active: () => !!now, icon: svg };
+  return { setup, changed, value, any, hidden, label, title, rename, put, option, zones, list, arranged, inZones, set, setOption, start, stop, button, active: () => !!now, icon: svg };
 })();
 
 if (typeof module !== "undefined") module.exports = Arrange;

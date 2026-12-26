@@ -1,16 +1,18 @@
-/* Customizing Abdoh in place. "Customize" (the sidebar, or Ctrl+Shift+E) lifts the page and shows a
-   bar under it, on the frame: Look, Pages, and what this page has of its own. You see every change
-   on the real window at once, and Undo takes back one after the other.
+/* Customizing Abdoh in place. "Customize" (the sidebar, a page's own button, or Ctrl+Shift+E) leaves
+   the window as it is and puts a dashed line around everything you can change: the pages in the
+   sidebar, and on the page that's open its name, its cards and your lists. The bar under the page
+   has what's for all of Abdoh: Look, Pages, and on Home the cards.
 
-   The colours are in web/looks.js, the arranging in web/arrange.js; this is the bar and the Look
-   panel. All of it is kept with your layout (layout.json), except light or dark: a setting. */
+   The lines, the dragging and the names are web/inplace.js; the colours web/looks.js; what's kept
+   web/arrange.js. This says what there is to change, and has the bar's panels. All of it is kept with your layout (layout.json), except light or dark: a setting. */
 "use strict";
 
 (() => {
-  const LOOK = "look", CARDS = "cards";
-  let bar = null;
-  let panel = null;
-  let undos = [];
+  const LOOK = "look", CARDS = "cards", PAGES = "pages";
+  let panel = null;  // which one is open over the bar
+  const active = () => Boolean(window.InPlace && window.InPlace.active());
+  const draw = () => { if (active()) window.InPlace.draw(); };
+  const did = (undo) => { if (active()) window.InPlace.did(undo); };
 
   const look = () => Arrange.value(LOOK).options || {};
   const wear = () => window.Looks.wear(look());
@@ -28,12 +30,6 @@
   function put(options) {
     Arrange.set(LOOK, { options: Object.keys(options).length ? options : undefined });
     wear();
-    draw();
-  }
-  function did(undo) { undos.push(undo); if (bar) draw(); }
-  function undo() {
-    const last = undos.pop();
-    if (last) last();
     draw();
   }
 
@@ -90,71 +86,119 @@
     draw();
   }
 
-  /* ---------- the bar ---------- */
+  /* ---------- the Pages panel ---------- */
 
-  const tool = (name, icon, label, onclick, on = false) =>
-    el("button", { class: `studio-tool${on ? " on" : ""}`, type: "button", "data-tool": name, "aria-expanded": name === LOOK || name === CARDS ? String(on) : null, onclick },
-      el("span", { html: icon, style: "display:contents" }), label);
-  const DROP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c4 4.6 6 7.8 6 10.5a6 6 0 0 1-12 0C6 10.8 8 7.6 12 3z"/><path d="M9.5 14.5a2.8 2.8 0 0 0 2.5 2.5"/></svg>';
+  const there = () => NAV.filter((name) => !navButton(name).hidden);
+  const FIXED = ["home", "settings"];  // always in the sidebar
+  function pagesPanel() {
+    const away = Arrange.hidden("sidebar");
+    const first = Arrange.option("sidebar", "start", "last");
+    const pick = el("select", { class: "input", "aria-label": "Open Abdoh on", "data-choice": "start" }, [["last", "The last page"], ...there().map((name) => [name, pageName(name)])]
+      .map(([value, label]) => el("option", { value, selected: value === first }, label)));
+    pick.addEventListener("change", () => InPlace.change(["sidebar"], () => Arrange.setOption("sidebar", "start", pick.value)));
+    const turn = (name) => InPlace.redraw(["sidebar"], () => InPlace.change(["sidebar"], () => {
+      if (!away.delete(name)) away.add(name);
+      Arrange.set("sidebar", { hidden: [...away] });
+    }));
+    return el("div", { class: "look-panel", role: "dialog", "aria-label": "Pages" },
+      el("div", { class: "card-picks" }, ...Arrange.arranged(Arrange.value("sidebar").order, NAV).filter((name) => there().includes(name) && !FIXED.includes(name)).map((name) =>
+        el("button", { class: `card-pick${away.has(name) ? "" : " on"}`, type: "button", "aria-pressed": String(!away.has(name)), "data-choice": name, onclick: () => turn(name) },
+          el("span", { class: "card-icon", html: navButton(name).querySelector("svg").outerHTML }), pageName(name)))),
+      el("div", { class: "look-rows" }, el("label", { class: "look-row" }, el("b", {}, "Open Abdoh on"), pick)),
+      el("p", { class: "look-hint" }, "Tap a page to show or hide it. In the sidebar you drag them into your order, and the pencil gives one your own name."));
+  }
 
-  const PAGES = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M5.8 8.5h.4M5.8 12h.4"/></svg>';
+  /* ---------- what you can change ---------- */
 
-  const CARD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="11" rx="2.5"/><rect x="13" y="3" width="8" height="6" rx="2.5"/><rect x="3" y="16.5" width="8" height="4.5" rx="2"/><rect x="13" y="11.5" width="8" height="9.5" rx="2.5"/></svg>';
+  const svgOf = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const DROP = svgOf('<path d="M12 3c4 4.6 6 7.8 6 10.5a6 6 0 0 1-12 0C6 10.8 8 7.6 12 3z"/><path d="M9.5 14.5a2.8 2.8 0 0 0 2.5 2.5"/>');
+  const SIDE = svgOf('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M5.8 8.5h.4M5.8 12h.4"/>');
+  const CARD = svgOf('<rect x="3" y="3" width="8" height="11" rx="2.5"/><rect x="13" y="3" width="8" height="6" rx="2.5"/><rect x="3" y="16.500" width="8" height="4.500" rx="2"/><rect x="13" y="11.500" width="8" height="9.500" rx="2.5"/>');
+
+  /* The usual words of a title that may have your own now (titled() keeps them). */
+  const usualOf = (title, or = "") => ((InPlace.words(title) || {}).usual || or).trim();
+
+  function sidebar() {
+    return { place: "sidebar", names: NAV, hide: true, cls: "on-frame", pad: -2,
+      items: there().map((name) => ({ name, label: pageName(name), node: navButton(name), title: navButton(name).querySelector("span"), usual: PAGE_NAMES[name],
+        fixed: FIXED.includes(name), open: () => showPage(name) })) };
+  }
+  function pageTitle(page) {
+    const node = $(`#page-${page} h1`);
+    return node && { place: "sidebar", cls: page === "catalog" ? "on-dark" : "", items: [{ name: page, label: `The page's name, ${pageName(page)}`, node, title: node, usual: usualOf(node, PAGE_NAMES[page]), only: true }] };
+  }
+
+  function homeGroups() {
+    const title = $("#chat-empty h1"), names = Object.fromEntries(TOP), S = "home.suggestions";
+    const own = (list) => InPlace.change([S], () => Arrange.set(S, { zones: list.join("\n") === SUGGESTIONS.join("\n") ? undefined : { own: list } }));
+    return [
+      { place: "home.top", names: TOP.map(([name]) => name), hide: true, items: TOP.map(([name, label]) => {
+        const node = $(`.topbar [data-part="${name}"]`);
+        return { name, label: Arrange.label("home.top", name, label), node, title: name === "wakeup" ? null : node.querySelector("span"), usual: names[name] };
+      }) },
+      { place: "home.top", items: [{ name: "title", label: "The greeting", node: title, title, usual: usualOf(title), only: true }] },
+      { place: "home.cards", items: window.Cards.shown().map((name) => {
+        const node = $(`#home-cards [data-card="${name}"]`);
+        return { name, label: window.Cards.called(name), node, title: node && node.querySelector("h3"), usual: window.Cards.CARDS[name] };
+      }), order: window.Cards.shown, store: window.Cards.keep, remove: window.Cards.toggle },
+      { place: S, order: suggestions, store: own, remove: (text) => own(suggestions().filter((t) => t !== text)),
+        rename: (was, text) => own([...new Set(was ? suggestions().map((t) => (t === was ? text : t)) : [...suggestions(), text])]),
+        items: [...suggestions(), ""].map((text) => {
+          const node = [...$("#suggestions").children].find((n) => n.dataset.item === text);
+          return { name: text, label: text || "Add your own suggestion", node, title: node, long: 120, fresh: !text, still: !text, fixed: !text };
+        }) },
+    ];
+  }
+
+  function pageGroups(page) {
+    const spec = Customize[page], content = $(`#page-${page} .content`);
+    if (!spec || !content) return [];
+    const parts = spec.parts ? spec.parts() : [];
+    const partOf = (name) => content.querySelector(`[data-part="${CSS.escape(name)}"]`);
+    return [
+      parts.length ? { place: page, hide: spec.hide, items: parts.map((p) => {
+        const node = partOf(p.name), title = node && partTitle(node);
+        return { name: p.name, label: Arrange.label(page, p.name, p.label), node, title, usual: usualOf(title, p.label), fixed: p.fixed, still: parts.length < 2, pad: node && !node.classList.contains("card") ? 9 : 4,
+          fold: node && node.tagName === "DETAILS" ? () => { node.open = !node.open; } : null };
+      }) } : null,
+      ...(spec.lists ? spec.lists() : []).map(({ within, items, ...list }) => ({ ...list, items: items.map((item) => ({ ...item, still: items.length < 2,
+        node: (within ? partOf(within) || content : content).querySelector(`[data-item="${CSS.escape(String(item.name))}"]`) })) })),
+    ];
+  }
+
+  const groups = () => [sidebar(), ...(App.current === "home" ? homeGroups() : [pageTitle(App.current), ...pageGroups(App.current)])];
+  const places = () => [...new Set(groups().filter(Boolean).map((g) => g.place))];
+
+  /* ---------- on and off ---------- */
+
   const show = (name) => { panel = panel === name ? null : name; draw(); };
+  const tool = (id, icon, label) => ({ id, icon, label, on: panel === id, run: () => show(id) });
 
-  function draw() {
-    if (!bar) return;
-    const held = document.activeElement && bar.contains(document.activeElement)
-      && (document.activeElement.dataset.look || document.activeElement.dataset.choice || document.activeElement.dataset.tool);
-    const page = App.current;
-    const own = page === "home" || (window.Customizing && window.Customizing.can(page));
-    const tools = el("div", { class: "studio-bar", role: "toolbar", "aria-label": "Customize Abdoh" },
-      tool(LOOK, DROP, "Look", () => show(LOOK), panel === LOOK),
-      page === "home" ? tool(CARDS, CARD, "Cards", () => show(CARDS), panel === CARDS) : null,
-      tool("pages", PAGES, "Pages", () => leaveTo(customizeSidebar)),
-      own ? tool("page", Arrange.icon("arrange"), page === "home" ? "Home" : pageName(page), () => leaveTo(() => (page === "home" ? customizeHome() : customizePage(page)))) : null,
-      el("span", { class: "studio-gap" }),
-      el("button", { class: "btn small", type: "button", "data-tool": "undo", disabled: !undos.length, title: "Ctrl+Z", onclick: undo }, "Undo"),
-      el("button", { class: "btn small primary", type: "button", "data-tool": "done", onclick: close }, "Done"));
-    bar.replaceChildren(...[panel === LOOK ? lookPanel() : panel === CARDS ? window.Cards.panel() : null, tools].filter(Boolean));
-    const again = held && bar.querySelector(`[data-look="${held}"], [data-choice="${held}"], [data-tool="${held}"]`);
-    if (again) again.focus({ preventScroll: true });
-  }
-
-  /* Pages and a page's own parts are arranged where they are: the bar makes room for that. */
-  function leaveTo(arrange) { close(); arrange(); }
-
-  function keys(e) {
-    if (e.key === "Escape" && !document.querySelector(".modal-back")) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (panel) { panel = null; draw(); } else close();
-    } else if (e.key.toLowerCase() === "z" && e.ctrlKey && !e.shiftKey && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) {
-      e.preventDefault();
-      undo();
-    }
-  }
-
-  function open(first = LOOK) {
-    if (bar) return close();
-    if (Arrange.active()) Arrange.stop();
-    undos = [];
-    panel = first;
-    bar = el("div", { class: "studio" });
-    document.body.append(bar);
-    document.body.classList.add("customizing");
-    window.Cards.draw();  // with their grips
-    document.addEventListener("keydown", keys, true);
-    draw();
-    bar.querySelector("[data-tool]").focus({ preventScroll: true });
-  }
-  function close() {
-    if (!bar) return;
-    bar.remove();
-    bar = panel = null;
-    document.body.classList.remove("customizing");
-    window.Cards.draw();
-    document.removeEventListener("keydown", keys, true);
+  async function open(first = null) {
+    if (active()) return window.InPlace.close();
+    try { await need("inplace.js"); } catch { return toast("Couldn't open that. Try again.", "bad"); }
+    if (active()) return;
+    if (HomeFind.bar) HomeFind.bar.close(false);
+    App.revealed.clear();
+    panel = typeof first === "string" ? first : null;
+    window.InPlace.open({
+      title: "Customize Abdoh", buttons: "#side-customize, .arr-start, #home-customize", groups, redraw: drawAgain,
+      resets: () => places().filter((p) => p !== "home.cards"), names: () => places().filter((p) => p === "home.cards"),
+      hint: () => "Drag to move, click a name to change it",
+      tools: () => [tool(LOOK, DROP, "Look"), App.current === "home" ? tool(CARDS, CARD, "Cards") : null, tool(PAGES, SIDE, "Pages")],
+      panel: () => {
+        if (panel === CARDS && App.current !== "home") panel = null;
+        return panel === LOOK ? lookPanel() : panel === CARDS ? window.Cards.panel() : panel === PAGES ? pagesPanel() : null;
+      },
+      back: () => { const was = panel; panel = null; if (was) draw(); return Boolean(was); },
+      closed: () => {
+        panel = null;
+        arrangeHome();  // without "Add your own"
+        if (Arrange.hidden("sidebar").has(App.current)) showPage("home");
+      },
+    });
+    arrangeHome();
+    if (Customize[App.current]) pageTools(App.current);
   }
 
   Keys.add({ id: "customize", group: "Abdoh", label: "Make Abdoh yours: pages, cards and looks", keys: "ctrl+shift+e", run: () => { open(); } });
@@ -206,5 +250,5 @@
     framed = colour;
     call("frame_colour", colour);
   });
-  window.Studio = { open, close, wear, did, redraw: draw, active: () => !!bar };
+  window.Studio = { open, wear, did, redraw: draw, active };
 })();
