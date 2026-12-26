@@ -40,8 +40,8 @@ def night(world):  # noqa: F811
 
 def test_nothing_is_said_while_its_quiet_and_no_ai_is_asked(night):
     asked = []
+    here, phone = talked(night), talked(night, "again")  # before there's an AI, which names them
     night.codoh.ask_ai = lambda prompt, seconds=0: asked.append(prompt) or "It changed two files."
-    here, phone = talked(night), talked(night, "again")
     night.said.clear()
     night.at(23)
     night.runs(here, LONG)
