@@ -47,6 +47,7 @@
           el("button", { class: "call-end", type: "button", onclick: stop }, "End call")),
         el("div", { class: "call-hint" }, "Just talk, and talk over Codoh to cut in. Say “hang up” or press Esc to end.")));
     document.body.appendChild(S.root);
+    if (document.activeElement.tagName === "IFRAME") document.activeElement.blur();  // asked for in the chat beside: Esc is for here
     document.addEventListener("keydown", onKey);
     S.ticker = setInterval(clock, 1000);
     draw();

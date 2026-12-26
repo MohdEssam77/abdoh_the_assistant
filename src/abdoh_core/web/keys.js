@@ -10,7 +10,7 @@ const Keys = (() => {
   let by = new Map();  // keys -> its shortcuts, in the order they were added
 
   const NAMED = { " ": "space", Escape: "esc", ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
-  const CODES = { Backquote: "`", NumpadAdd: "+", NumpadSubtract: "-", Equal: "=" };
+  const CODES = { Backquote: "`", Backslash: "\\", NumpadAdd: "+", NumpadSubtract: "-", Equal: "=" };
 
   /* What was pressed, as it may be written: by what the key types here, then by where it is (a
      letter on an Arabic keyboard, ` on a German one). */

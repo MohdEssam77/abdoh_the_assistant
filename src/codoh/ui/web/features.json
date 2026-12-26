@@ -35,6 +35,18 @@
   "selector": "#cx-chat-more",
   "about": "The chat's ⋯ menu button in the top bar"
  },
+ "beside": {
+  "selector": ".cx-beside",
+  "about": "The second chat, side by side with the open one (its own page in a frame)"
+ },
+ "beside.swap": {
+  "selector": "#cx-beside-swap",
+  "about": "The button in the second chat that swaps the two"
+ },
+ "beside.close": {
+  "selector": "#cx-beside-close",
+  "about": "The X that closes the second chat"
+ },
  "box": {
   "selector": "#cx-bar",
   "about": "The whole bar under the message box"

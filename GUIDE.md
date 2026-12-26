@@ -1058,6 +1058,14 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - **The next chat that needs you**: **Ctrl+J** goes to the next chat that waits for you, then to the
   ones that finished since you looked. While others wait, "2 need you" is over the list (and in the
   top bar when the list is hidden); a click does the same. **Ctrl+N** starts a chat in this project.
+- **Two chats side by side**: Ctrl+click a chat in the list, or its ⋯ menu → **Open beside this one**.
+  Drag the border between them; a double-click makes both the same size. The thin line shows the one
+  you use: keys, chats you open and "this chat" by voice go to it. The list, the side panel and the
+  terminal belong to the left one, so opening the changes or the terminal from the right one swaps
+  them first; ⇄ does it by hand. **Ctrl+\\** (Ctrl+# on a German keyboard) closes the second one and
+  brings it back; the chat goes on. In a window under 1,100 px one of them shows, with tabs over it.
+  By voice: "open the login chat beside this one", "swap the two chats". The second chat takes about
+  13 MB while it's open, nothing when it's closed.
 - **Send later**: hold or right-click the send button: in an hour, tonight, tomorrow morning, when
   the limit resets, or a time you pick. **Goes at 2 AM** waits over the box, where you can send it
   now, change it or drop it, and the chats list shows the time. If the computer sleeps by then, tick

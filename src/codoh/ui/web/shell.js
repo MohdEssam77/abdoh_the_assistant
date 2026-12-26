@@ -85,6 +85,9 @@ function toast(text, bad = false) {
 
 function openModal({ title, head = null, body, actions = [], wide = false, onClose }) {
   const back = el("div", { class: "modal-back" });
+  // the keys come here, not to the chat in the frame that asked for it (beside.js); it gets them back
+  const frame = document.activeElement && document.activeElement.tagName === "IFRAME" ? document.activeElement : null;
+  if (frame) frame.blur();
   const onKey = (e) => {
     const top = [...document.querySelectorAll(".modal-back")].pop();
     if (e.key === "Escape" && back === top) close();
@@ -92,6 +95,7 @@ function openModal({ title, head = null, body, actions = [], wide = false, onClo
   function close() {
     back.remove();
     document.removeEventListener("keydown", onKey);
+    if (frame && frame.isConnected && document.activeElement === document.body) frame.focus();
     if (onClose) onClose();
   }
   const modal = el(
@@ -178,6 +182,7 @@ function applyTheme(theme) {
   App.wanted = theme || "system";  // a custom theme not known yet is worn once it is
   App.theme = CodohThemes.apply(theme);
   store("codoh.theme", App.wanted);
+  if (window.CodohBeside) window.CodohBeside.event(["setting_changed", { key: "theme", value: App.wanted }]);
 }
 
 /* The user's own themes changed (an AI is making one): show it now. */
@@ -281,12 +286,14 @@ function layoutChanged() {
 
 /* ----- What happens in Codoh ----- */
 
-const FOR_PANE = new Set(["layout", "shortcuts", "themes", "setting_changed", "voice"]);  // the list of chats goes with codoh.js
+const FOR_PANE = new Set(["layout", "shortcuts", "themes", "voice"]);  // the list of chats goes with codoh.js
 
 function onShellEvent([kind, value]) {
   if (window.CodohBeside && FOR_PANE.has(kind)) window.CodohBeside.event([kind, value]);
   if (kind === "codoh_open" && window.Codoh && window.Codoh.open) {
     window.Codoh.open(value || "");
+  } else if (kind === "codoh_beside" && window.Codoh && window.Codoh.beside) {
+    window.Codoh.beside(value);
   } else if (kind === "chats" && window.Codoh && window.Codoh.chatsChanged) {
     window.Codoh.chatsChanged();
   } else if (kind === "call" && window.CodohCall) {
