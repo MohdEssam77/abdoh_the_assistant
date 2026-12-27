@@ -30,3 +30,10 @@ def test_abdohs_window_loads_the_logos_before_the_pages_that_use_them():
     scripts = re.findall(r'<script src="([^"]+)"', page)
     assert scripts.index("logos.js") < scripts.index("browser.js") < scripts.index("connectors.js")
     assert "Logos.brand(" in (WEB / "connectors.js").read_text(encoding="utf-8")
+
+
+def test_moneo_added_as_custom_has_its_own_logo():
+    assert 'const OWN = { moneo: "moneo" };' in LOGOS
+    assert re.search(r"\n    moneo: \"<svg viewBox=\\\"0 0 24 24\\\"", LOGOS)
+    for page in ("connectors.js", "browser.js"):  # both give the name
+        assert re.search(r"Logos\.brand\([^)]*\.name\)", (WEB / page).read_text(encoding="utf-8"))

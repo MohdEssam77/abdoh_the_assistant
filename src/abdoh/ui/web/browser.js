@@ -49,7 +49,7 @@
 
   /* A connector's logo before its name (story 305B). */
   function mark(conn) {
-    const key = window.Logos ? Logos.brand(conn.kind || conn.id) : "";
+    const key = window.Logos ? Logos.brand(conn.kind || conn.id, conn.name) : "";
     return key ? `<span class="cn-mark" aria-hidden="true">${Logos.svg(key)}</span>` : "";
   }
 
