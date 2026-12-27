@@ -91,6 +91,8 @@ CONTROL_MODE = "control"
 LOGS = "logs"
 # Said after a reply, but meant for someone else in the room: Claude stays quiet.
 IGNORE = "ignore"
+# The board only grows: an empty one before writing about something else (router.BOARD_NOTE).
+BOARD = "board"
 # Yes or no to the question Abdoh just asked (a mode that needs screens that aren't there).
 ANSWER = "answer"
 # Your answer to a question Abdoh asked first (deleting an event, sending mail) wasn't a plain
