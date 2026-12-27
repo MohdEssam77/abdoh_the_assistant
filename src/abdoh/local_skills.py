@@ -4,6 +4,7 @@ front, locking the computer, and opening any installed app. Your own commands co
 
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from abdoh.commands.actions import ActionError
@@ -235,7 +236,12 @@ _STOP_LISTENING = re.compile(
     r"|(?:ill|i will|well|we will) (?:call|wake) you (?:when|if) (?:i|we) need you)"
     rf"{_TAIL}"
 )
-_STOP_LISTENING_IN = re.compile(r"\b(?:stop|quit) listening\b|\bdont listen to (?:me|us)\b")
+_NOT_NEGATED = r"(?<!dont )(?<!do not )(?<!never )(?<!not )"
+# ... not "don't stop listening", and not "stop listening to music".
+_STOP_LISTENING_IN = re.compile(
+    rf"{_NOT_NEGATED}(?<!did you )\b(?:stop|quit) listening\b"
+    r"(?! to (?!(?:me|us|everything|anything|this|that|them)\b))|\bdont listen to (?:me|us)\b"
+)
 # "Pause listening": Abdoh asks first, then hears nothing but "Abdoh, start listening".
 _PAUSE_LISTENING = re.compile(
     rf"{_LEAD}{_ASK}(?:pause (?:your )?listening|(?:turn|switch) (?:off )?your (?:mic|microphone"
@@ -327,14 +333,19 @@ def stop_request(text: str, loose: bool = False) -> str:
 
 
 # While Abdoh watches the screen: "stop looking at the screen", "you can stop watching me",
-# "end the session", "that's enough watching", "I'm done, no need to keep checking".
+# "end the session", "that's enough watching", "I'm done, no need to keep checking". What is
+# stopped must be the watching itself: "I'm done, check my answer" and "stop the video and watch
+# this" ask for something. Other wordings are the AI's to understand (ACTION watch: off).
 _WATCH_TARGET = (
-    r"(?:look(?:ing)?|watch(?:ing)?|check(?:ing)?|monitor(?:ing)?|observ(?:e|ing)|the session"
-    r"|this session|the screen|my screen|screen ?shar(?:e|ing))"
+    r"(?:(?:looking|watching|checking|monitoring|observing)"
+    # ... and after it nothing, or only who or what is watched: not "checking my spelling"
+    r"(?=$| (?:me|at me|(?:at )?(?:the|my) screen|what (?:im|i am) doing|now|please|thanks"
+    r"|thank you|ok|okay|and|then|anymore|any more|for (?:now|today|tonight|a bit))\b)"
+    r"|(?:the|this) session|screen ?shar(?:e|ing)|the watch(?=$| (?:now|please|thanks)\b))"
 )
 _STOP_WATCHING = re.compile(
-    r"\b(?:stop|end|quit|finish|cancel|close|enough|no more|no need to|dont need to|done)\b"
-    rf"(?: \w+){{0,3}} {_WATCH_TARGET}\b"
+    rf"{_NOT_NEGATED}\b(?:stop|end|quit|finish|cancel|close|enough|no more|no need to"
+    rf"|dont need to|done)\b(?: \w+){{0,3}} {_WATCH_TARGET}\b"
 )
 _ASKS = re.compile(
     r"^(?:how|what|whats|why|where|which|when|who|is|are|does|do|did|can i|should i|could i)\b"
@@ -365,9 +376,10 @@ _START_CONTROL = re.compile(
     r")(?: for me| again| right now| now| please| thanks| thank you)*$"
 )
 _STOP_CONTROL = re.compile(
-    r"\b(?:stop|end|quit|exit|leave|cancel|close|turn off|disable|enough|no more|done)\b"
-    r"(?: \w+){0,3} "
-    r"(?:controll?(?:ing)?|control mode"
+    rf"{_NOT_NEGATED}\b(?:stop|end|quit|exit|leave|cancel|close|turn off|disable|enough|no more"
+    r"|done)\b(?: \w+){0,3} "
+    # not "close the Control Panel" or "cancel my remote control"
+    r"(?:(?<!remote )controll?(?:ing)?(?! (?:panel|cent(?:er|re)))|control mode"
     r"|using (?:my |the )?(?:mouse|keyboard|laptop|computer|screen))"
     r"\b|\bcontrol mode off\b"
 )
@@ -389,6 +401,27 @@ def stop_control(text: str) -> bool:
     if not words or len(words.split()) > 14 or _ASKS.match(words):
         return False
     return bool(_STOP_CONTROL.search(words))
+
+
+# "Play the video and stop controlling": where one thing asked ends and the next begins.
+_AND_THEN = re.compile(r"((?:[.,;!?]+\s*|\s+)(?:and then|and|then)\s+|[.;!?]+\s+|,\s+)", re.I)
+_ASKS_FOR = re.compile(
+    r"(?:(?:please|also|just|now|can you|could you|would you|i want you to) )*"
+    rf"(?:{_REQUEST_START.pattern}|(?:click|press|scroll|write|save|look|check|explain|switch)\b)"
+)
+
+
+def besides_stopping(text: str, stops: Callable[[str], bool]) -> str:
+    """What else was asked along with being told to stop watching or controlling ("" when
+    nothing was): `text` without the parts `stops` is true of."""
+    pieces = _AND_THEN.split(text.strip())
+    parts, joins = pieces[::2], ["", *pieces[1::2]]
+    kept = [(join, part) for join, part in zip(joins, parts, strict=True) if not stops(part)]
+    if len(kept) == len(parts):  # the words to stop are spread over the parts: only that
+        return ""
+    if not any(_ASKS_FOR.match(normalize(part)) for _, part in kept):
+        return ""  # "okay, thanks, stop watching"
+    return "".join([kept[0][1], *(join + part for join, part in kept[1:])]).strip(" ,")
 
 
 _KEEP_GOING = re.compile(

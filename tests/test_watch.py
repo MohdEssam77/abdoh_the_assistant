@@ -103,6 +103,9 @@ def test_notes_and_time():
         "That's enough watching.",
         "Okay stop looking at my screen please",
         "quit monitoring",
+        "Stop looking at my screen and tell me the time.",
+        "That's enough watching for today.",
+        "Stop the screen sharing.",
     ],
 )
 def test_stop_watching_phrases(said):
@@ -117,6 +120,12 @@ def test_stop_watching_phrases(said):
         "stop",
         "what should I click next",
         "I stopped at the second page, look at this, what does the error mean and why",
+        "I'm done, check my answer.",
+        "Done. Look at this.",
+        "Stop the video and watch this.",
+        "Don't stop watching.",
+        "Stop checking my spelling.",
+        "Cancel that and look again.",
     ],
 )
 def test_not_stop_watching(said):
