@@ -2433,7 +2433,9 @@ or paste something there and **Send to the computer**.
 **The board.** "Explain merge sort on the board": what Abdoh shows instead of only saying it
 (steps, code, math, tables, drawings, pictures) appears on the phone, written out while it
 explains. It opens by itself (on a call too: the call goes on as a bar on top); the "On the
-board" card in the conversation opens it again. To
+board" card in the conversation opens it again. The board keeps what's on it for the day, so
+before writing about something else there the AI asks whether to clear it or go on below; "clear
+the board first" or "add it to the board" answers that in advance. To
 keep it, tap **Save as PDF** on the board (all of it), or just ask ("send me the board as a PDF",
 "can I keep this?"; the newest card on it): the computer makes the PDF the way its window does,
 from the phone's board (never from what the laptop's chat shows), and it comes as a file card to

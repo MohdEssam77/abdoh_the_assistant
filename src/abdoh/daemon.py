@@ -252,6 +252,8 @@ class Daemon:
         )  # fmt: skip
         self.chat_apps, self.away = self._make_chat_apps()  # WhatsApp, Telegram (story 319)
         self._board_text = ""  # and what's on it
+        self._board_cards: dict[int, str] = {}  # all of a board that stays (a role's, a phone's)
+        self._board_day = date.today()  # ... which starts empty each day, as the phone's does
         self._turn_board: dict[int, str] = {}  # what this reply put on the board (card: text)
         self._pictures_asked: set[str] = set()  # the board's pictures being found or found
         self._pictures = None  # abdoh.pictures.Pictures, made when first needed
@@ -392,6 +394,8 @@ class Daemon:
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
+        router.board_titles = self._board_titles
+        router.on_board_clear = self._clear_board
         router.on_watch = self._watch_changed  # watching the screen began or ended
         self._ink = None  # the overlay Abdoh draws on (abdoh/overlay), made when first needed
         router.on_draw = self._draw_on_screen  # ACTION draw (ABDOH_EPIC_20.md story 267)
@@ -4882,6 +4886,7 @@ class Daemon:
         elif kind == "phone_board_pdf":  # the phone's Save as PDF on its board: {"phone"}
             self._save_board(phone=str((value or {}).get("phone") or "") or True, whole=True)
         elif kind == "board_cleared":  # the Act as page's Clear button
+            self._board_cards.clear()
             self._board_shown = False
         elif kind == "keep_listening":  # the Act as page: listen without the wake word or not
             if self.acting is not None:
@@ -5280,6 +5285,7 @@ class Daemon:
             except Exception:
                 log.exception("Couldn't change the voice speed")
         self.bus.emit("board", None)  # a new role (or none): a clean board
+        self._board_cards.clear()
         self._pictures_asked.clear()
         self.bus.emit("role", role.name if role is not None else "")
         self._board_shown = False
@@ -5331,10 +5337,36 @@ class Daemon:
                 self.bus.emit("show")
                 self.bus.emit("page", "roles")
         self._board_text = text
+        self._board_cards[card] = text
         self._turn_board[card] = text
         self._board_shown = True
         self._find_pictures(text)
         self._pause(min(len(new) / self.BOARD_CHARS_PER_SECOND, self.BOARD_WAIT_MAX))
+
+    def _board_titles(self) -> list[str]:
+        """The first line of each card on the board this request would add to: a role's or a
+        phone's. None for the chat, where each answer has its own."""
+        if date.today() != self._board_day:
+            self._board_cards.clear()
+            self._board_day = date.today()
+        acting = getattr(self.acting, "current", None) if self.acting is not None else None
+        if acting is None and not self._phone_turn:
+            return []
+        firsts = (
+            next((ln.strip("#*`>[]- ") for ln in text.splitlines() if ln.strip("#*`>[]- ")), "")
+            for text in self._board_cards.values()
+        )
+        return [first[:60] for first in firsts if first][-5:]
+
+    def _clear_board(self) -> None:
+        """ACTION board: clear. What this reply already wrote stays."""
+        self.bus.emit("board", None)
+        self._board_cards = dict(self._turn_board)
+        self._pictures_asked.clear()
+        for card, text in self._board_cards.items():
+            self.bus.emit("board", {"id": card, "text": text})
+            self._find_pictures(text)
+        self._board_shown = bool(self._board_cards)
 
     def _on_chat_card(self, card: int, text: str, show: bool) -> None:
         """Outside a role, what the AI shows (a table, math, code, a chart...) goes into the
