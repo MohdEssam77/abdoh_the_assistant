@@ -1126,7 +1126,7 @@ body.customizing .modal-back { padding-bottom: 78px; }
   .cx-main { margin: 8px; }
   .codoh:not(:has(.cx-head)) .cx-main { margin-left: 0; }
   .codoh.side-open .cx-side { transform: none; }
-  .codoh:not(:has(.cx-head)) .cx-side { position: relative; transform: none; box-shadow: none; }
+  .codoh:not(:has(.cx-head)) .cx-side { position: relative; width: auto; transform: none; box-shadow: none; }
   .codoh:not(:has(.cx-head)) { grid-template-columns: 240px minmax(0, 1fr); }
   .cx-side-toggle { display: inline-grid; }
   .cx-changes { position: absolute; z-index: 20; top: 0; bottom: 0; right: 0; width: var(--cx-insp-w); max-width: 92%; box-shadow: var(--shadow); }
