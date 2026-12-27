@@ -301,6 +301,8 @@ body.customizing .away-line { display: none; }
 .status[data-kind="error"] .dot { background: var(--danger); }
 .status-hint { flex: 1000 1 0; min-width: 0; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+/* a wait under way ("Waiting for Google") */
+.cx-orb { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
 
 /* ----- switches ----- */
 .switch-row { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; white-space: nowrap; flex-shrink: 0; }
@@ -895,6 +897,7 @@ select.input.compact { width: 280px; max-width: 46vw; }
 .mode-chip-end svg { width: 13px; height: 13px; }
 .cmd.on { box-shadow: 0 0 0 2px var(--accent), var(--shadow-sm); }
 .mode-sets { display: flex; flex-wrap: wrap; gap: 6px; }
+.mode-sets .tag { white-space: normal; }  /* "By itself when Visual Studio Code opens, …" */
 .icon-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .icon-pick button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: calc(10px * var(--round)); box-shadow: var(--shadow-sm); background: var(--panel); color: var(--text); cursor: pointer; }
 .icon-pick button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
