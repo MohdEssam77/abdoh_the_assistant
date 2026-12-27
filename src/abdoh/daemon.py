@@ -118,13 +118,13 @@ PHONE_SHOT_SECONDS = 2.5  # (kept for older callers: an opening's wait)
 DONE_WORDS = {"board_pdf": "saving the board as a PDF"}
 # The window was asked to save the board and didn't answer in this long (the save itself takes
 # a few seconds: drawings, then Edge).
-BOARD_PDF_SECONDS = 60.0  # Abdoh's AI names it first (up to 15 s), then Edge prints
+BOARD_PDF_SECONDS = 90.0  # Abdoh's AI names it first (up to 15 s), then Edge prints (60 s seen)
 BOARD_PDF_SILENT = (
-    "I couldn't save the board: my window didn't answer. Try the Save as PDF button on the "
-    "Act as page."
+    "Saving the board is taking long. If no PDF comes, try the Save as PDF button on the Act "
+    "as page."
 )
 BOARD_PDF_SILENT_PHONE = (
-    "The board couldn't be made into a PDF: Abdoh's window on the computer didn't answer."
+    "The PDF is taking longer than usual. It comes here if the computer manages to make it."
 )
 
 
@@ -1956,7 +1956,7 @@ class Daemon:
     def _board_pdf_silent(self) -> None:
         log.warning("The window didn't answer the request to save the board as a PDF")
         self._board_wait = None
-        phone, self._board_pdf_phone = getattr(self, "_board_pdf_phone", False), False
+        phone = getattr(self, "_board_pdf_phone", False)  # kept: a late PDF still goes there
         if phone:
             self.bus.emit("phone_note", {"text": BOARD_PDF_SILENT_PHONE, "for": _phone_id(phone)})
             return
