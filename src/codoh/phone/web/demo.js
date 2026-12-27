@@ -132,7 +132,7 @@
   }
 
   const MODELS = [
-    { account: "claude", name: "Claude (Max plan)", ready: true, models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }] },
+    { account: "claude", name: "Claude (Max plan)", ready: true, models: [{ id: "opus", name: "Opus", efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "sonnet", name: "Sonnet", efforts: ["low", "medium", "high", "max"] }] },
     { account: "chatgpt", name: "ChatGPT (Plus)", ready: true, models: [{ id: "gpt-5.5-codex", name: "GPT-5.5 Codex" }] },
   ];
   const TREE = {
