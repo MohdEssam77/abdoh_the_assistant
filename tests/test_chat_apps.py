@@ -233,7 +233,8 @@ class FakePage:
         self.keyboard = SimpleNamespace(insert_text=self.typed.append, press=self.pressed.append)
 
     def evaluate(self, script, arg=None):
-        answer = self.answers[self.names[script]]
+        name = self.names[script]
+        answer = self.answers.get(name) if name == "popup" else self.answers[name]
         return answer(arg) if callable(answer) else answer
 
     def locator(self, selector):
@@ -370,6 +371,57 @@ def test_a_chat_found_by_searching_stays_open(tmp_path):
     with pytest.raises(ChatAppError, match="couldn't open"):
         app.send(Chat("Nobody", "Nobody"), "hi")
     assert page.pressed[-1] == "Escape"  # a search that found nothing is cleared
+
+
+def popup_over(tmp_path, closes_on):
+    """A page with a popup that takes every click until `closes_on` ("Escape", "button" or
+    "nothing") is done."""
+    state = {"open": "", "popup": True}
+
+    def mark(name):
+        state["open"] = name
+        return True
+
+    app, page = web_app(tmp_path, {
+        "current": lambda a: {"name": "" if state["popup"] else state["open"], "kind": "private"},
+        "mark": mark, "messages": [],
+        "popup": lambda a: {"text": "What's new", "button": closes_on == "button"}
+        if state["popup"] else None})  # fmt: skip
+    plain = page.locator
+
+    def locator(selector):
+        def click(timeout=0):
+            if selector == '[data-abdoh-dismiss="1"]':
+                state["popup"] = False
+            elif state["popup"]:
+                raise TimeoutError("<div data-wds-dialog-overlay> intercepts pointer events")
+            page.clicked.append(selector)
+
+        return SimpleNamespace(first=SimpleNamespace(click=click, screenshot=plain))
+
+    def press(key):
+        page.pressed.append(key)
+        if key == closes_on:
+            state["popup"] = False
+
+    page.locator, page.keyboard.press = locator, press
+    app._status = LINKED
+    return app, page
+
+
+@pytest.mark.parametrize("closes_on", ["Escape", "button"])
+def test_a_popup_is_closed_before_a_chat_is_clicked(tmp_path, closes_on):
+    app, page = popup_over(tmp_path, closes_on)
+    chat, messages = app.read(Chat("Sam", "Sam"))
+    assert chat.name == "Sam" and messages == []
+    assert page.clicked[-1] == '[data-abdoh-target="1"]'
+
+
+def test_a_popup_that_cant_be_closed_is_said(tmp_path):
+    app, page = popup_over(tmp_path, "nothing")
+    with pytest.raises(ChatAppError, match="popup I couldn't close"):
+        app.read(Chat("Sam", "Sam"))
+    assert page.clicked == []
 
 
 def test_stopped_while_opening_closes_the_page(tmp_path):

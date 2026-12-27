@@ -50,6 +50,7 @@ REOPEN_SECONDS = (15.0, 30.0, 60.0, 120.0, 300.0)  # a page that couldn't open, 
 LOOKS_FAILED = 5  # looks in a row that failed: the page died
 OPEN_SECONDS = 6.0  # the most opening a chat may take
 SENT_SECONDS = 15.0  # the most a message may take to show it was sent
+POPUPS = 3  # popups closed one after another before giving up
 VIEW = {"width": 1280, "height": 2200}  # tall: the chat list shows more chats at once
 
 
@@ -65,7 +66,9 @@ class Site:
     # chats() -> [{id, name, unread, preview, kind}] or null when the page changed;
     # current() -> {name, kind, composer} of the open chat; messages(limit) -> [{id, from_me,
     # sender, at, text, kind}]; sent(text) -> sent|pending|""; watch() -> true once watching;
-    # mark(name) -> true when the chat's row is marked to be clicked.
+    # mark(name) -> true when the chat's row is marked to be clicked; popup() (a site that has
+    # them) -> null, or {text, button} of the popup over the page, `button` true when the one
+    # that dismisses it is marked.
     js: dict[str, str] = field(default_factory=dict)
 
 
@@ -281,6 +284,42 @@ class WebChatApp(ChatApp):
         if self._status != status or self._tab is None:
             raise ChatAppError(f"{self.name} isn't ready.")
 
+    def _close_popups(self, page) -> bool:
+        """Close what the site shows over the page ("What's new" and the like), which would
+        take the clicks meant for what's under it. Whether there was one. Esc first, then the
+        popup's own way out; never a button that agrees to something."""
+        script = self.site.js.get("popup")
+        if not script:
+            return False
+        popup = page.evaluate(script)
+        if not popup:
+            return False
+        for _ in range(POPUPS):
+            page.keyboard.press("Escape")  # only with a popup: else Esc closes the open chat
+            page.wait_for_timeout(500)
+            popup = page.evaluate(script)
+            if popup and popup.get("button"):
+                page.locator('[data-abdoh-dismiss="1"]').first.click(timeout=5000)
+                page.wait_for_timeout(500)
+                popup = page.evaluate(script)
+            if not popup:
+                log.info("Closed a popup on %s Web", self.name)
+                return True
+        log.warning("Couldn't close a popup on %s Web: %r", self.name,
+                    str(popup.get("text") or "")[:120])  # fmt: skip
+        raise ChatAppError(f"{self.name} Web is showing a popup I couldn't close. Restart Abdoh; "
+                           f"if it stays, unlink {self.name} and link it again.")  # fmt: skip
+
+    def _click(self, page, selector: str) -> None:
+        self._close_popups(page)
+        target = page.locator(selector).first
+        try:
+            target.click(timeout=5000)
+        except Exception:
+            if not self._close_popups(page):  # one that showed just now: once more
+                raise
+            target.click(timeout=5000)
+
     def _open_chat(self, name: str) -> dict:
         """Open the chat named exactly `name` (from the list, else by searching): its
         `current()`. Never opens a chat it couldn't identify by its name."""
@@ -288,7 +327,7 @@ class WebChatApp(ChatApp):
         def click(page) -> bool:
             if not page.evaluate(self.site.js["mark"], name):
                 return False
-            page.locator('[data-abdoh-target="1"]').first.click(timeout=5000)
+            self._click(page, '[data-abdoh-target="1"]')
             return True
 
         with self._page:
@@ -299,8 +338,7 @@ class WebChatApp(ChatApp):
             if not found:  # not in view: search for it
 
                 def search(page) -> bool:
-                    box = page.locator(self.site.search).first
-                    box.click(timeout=5000)
+                    self._click(page, self.site.search)
                     page.keyboard.press("Control+A")
                     page.keyboard.insert_text(name)
                     page.wait_for_timeout(1500)
@@ -348,7 +386,7 @@ class WebChatApp(ChatApp):
                 raise ChatAppError(f"I can't write in {chat.name} in {self.name}.")
 
             def type_it(page) -> None:
-                page.locator(self.site.composer).first.click(timeout=5000)
+                self._click(page, self.site.composer)
                 for n, line in enumerate(text.splitlines()):
                     if n:
                         page.keyboard.press("Shift+Enter")
