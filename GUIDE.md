@@ -748,6 +748,7 @@ restart. The search on top looks in every plan. The phone app has the same menu.
 ("Gemini 3 Pro (High)", "(Low)") is one model in the list with its efforts: picking an effort
 picks that variant. A model with no effort setting says so; switching to a model without your
 effort picks the nearest one and tells you.
+The phone's **New chat** has an **Effort** chip too, for the chat you're about to start.
 
 **The box's ⋯** (next to the paper clip) holds what belongs to talking with the agent: **Usage**,
 **Context**, **Compact now**, **Skills**, **Commands** (the `/` menu) and **Start afresh** (`/clear`).

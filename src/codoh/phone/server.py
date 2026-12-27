@@ -288,6 +288,7 @@ class CodohPhoneApp(PhoneHTTPBase):
                     pick["model"],
                     pick["mode"],
                     data.get("copy") is True,
+                    None if data.get("effort") is None else str(data["effort"]),
                 )
                 if made.get("chat"):
                     self.hub.codoh_sent(str(made["chat"]), phone["id"])
