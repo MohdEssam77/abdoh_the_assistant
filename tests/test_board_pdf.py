@@ -414,3 +414,20 @@ def test_the_app_saves_the_pdf_under_the_ai_name(tmp_path, monkeypatch):
 def test_the_page_says_whose_board_it_is():
     assert "Chef board, Abdoh, " in page([CARD], "Weekly meal plan", kind="Chef board, Abdoh")
     assert "Abdoh's board, " in page([CARD], "Weekly meal plan")
+
+
+def test_the_pdf_is_made_after_the_board_the_same_reply_writes(tmp_path):
+    """ "Only Codoh, as a PDF": the save line came first, and the old card was printed."""
+    from abdoh.commands.registry import CommandRegistry
+    from abdoh.config import Config
+    from abdoh.router import Router
+
+    path = tmp_path / "commands.yaml"
+    path.write_text("[]", encoding="utf-8")
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(path))
+    seen = []
+    router.on_board = lambda card, text: seen.append(text)
+    router.on_board_pdf = lambda: seen.append("pdf")
+    router.brain = FakeBrain(("ACTION board_pdf: now\n", "[board]\nCodoh only\n[/board]\n"))
+    " ".join(router.handle("only Codoh on it, as a PDF"))
+    assert seen[-1] == "pdf" and seen[-2] == "Codoh only" and seen.count("pdf") == 1

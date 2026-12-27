@@ -1522,7 +1522,7 @@ class Router:
                 turn.actions.append((SHOW_SCREEN, arg))
                 return
             if kind == BOARD_PDF:
-                self.on_board_pdf()
+                pdf.append(arg)  # printed when the reply is whole: its board may come after
                 turn.actions.append((BOARD_PDF, arg))
                 return
             if kind == MAIL:
@@ -1743,6 +1743,8 @@ class Router:
         if safe_only:
             allowed = _after_reading(allowed)
 
+        pdf: list[str] = []  # asked to save the board as a PDF
+
         def heard(chunks) -> Iterator[str]:
             """One answer of the AI: its sentences, each after what its actions had to say."""
             for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board(),
@@ -1860,6 +1862,8 @@ class Router:
                 close()  # stops Claude if we were interrupted
             if runs:
                 runs[0].close()
+            if pdf and not turn.ignored:
+                self.on_board_pdf()
             turn.answer = " ".join(spoken)
             turn.finished_at = time.monotonic()
             if not turn.background:  # one that went on in the background isn't the last one
