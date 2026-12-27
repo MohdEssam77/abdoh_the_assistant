@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
+import pytest
 import yaml
 from browser_fakes import FakeBackend, FakeBrain
 from fakes import FakeTranscriber, FakeWakeWord
@@ -426,3 +428,14 @@ def test_a_routine_is_added_from_the_page_with_everything_the_dialog_asks(tmp_pa
         answer = api.routine_add(what, sources, wrong)
         assert not answer["ok"] and why in answer["error"]
     assert len(api.routines_list()) == 2
+
+
+@pytest.mark.parametrize("asked", ["web.whatsapp.com", "https://web.whatsapp.com/", "WhatsApp"])
+def test_a_linked_chat_apps_page_isnt_opened_signed_out(tmp_path, asked):
+    daemon, backend, *_ = make(tmp_path)
+    daemon.router.chat_apps = SimpleNamespace(linked=lambda: ["whatsapp"])
+    assert "would be signed out" in daemon._browser_action(f"open | {asked}")
+    assert backend.opened == []
+    daemon.router.chat_apps = SimpleNamespace(linked=lambda: [])
+    assert daemon._browser_action("open | web.whatsapp.com") == ""
+    assert backend.opened[-1][1] == "https://web.whatsapp.com"

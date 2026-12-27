@@ -1377,6 +1377,11 @@ class Daemon:
         mgr = self.browser_manager()
         if head.lower() == "open":
             site = mgr.vault.find(rest) if rest else None
+            app = self._linked_chat_app(site.url if site is not None else rest)
+            if app:
+                return (f"{app} is linked in a hidden page of its own, so my browser's window "
+                        f"would be signed out. I can read and answer your {app} chats for you, "
+                        f"or say “open {app}” for the app itself.")  # fmt: skip
             res = self.open_browser(site.url if site is not None else rest)
             return "" if res.get("ok") else res.get("error") or "Abdoh's browser didn't open."
         if head.lower() in ("approve", "yes", "ok"):
@@ -1425,6 +1430,22 @@ class Daemon:
             return f"{site.name} is blocked in Abdoh's browser."
         self._browse(site, raw)
         return ""
+
+    def _linked_chat_app(self, target: str) -> str:
+        """The name of the linked chat app `target` (its web address, or its name) is, or "".
+        Its link lives in the profile Abdoh keeps it open with, never in the window's."""
+        from urllib.parse import urlparse
+
+        from abdoh.chat_apps import APPS, ChatApps
+
+        hub = self.router.chat_apps
+        if hub is None or not target:
+            return ""
+        address = target if "://" in target else "https://" + target
+        host = (urlparse(address).hostname or "").lower()
+        hosts = {"web.whatsapp.com": "whatsapp", "web.telegram.org": "telegram"}
+        app_id = hosts.get(host) or ChatApps.app_id(target)
+        return APPS[app_id] if app_id in hub.linked() else ""
 
     def _browse(self, site, task: str, granted: dict | None = None) -> None:
         """Do `task` on one of the user's sites, in the background; Abdoh says how it went.

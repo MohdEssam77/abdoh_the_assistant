@@ -2185,6 +2185,10 @@ app (WhatsApp Web, Telegram Web) in its own browser, in the background, with a p
 (WhatsApp: Settings → Linked devices; Telegram: Settings → Devices). Your phone stays the main
 device.
 
+That hidden page is the only place the link lives. Abdoh's browser window (the Browser page,
+"open your browser") is another profile, so asked by voice to open web.whatsapp.com or
+web.telegram.org while the app is linked, Abdoh says so instead of showing a signed-out page.
+
 > **The risk.** WhatsApp's terms don't allow unofficial tools, and it can ban an account that uses
 > one. Abdoh only does what you'd do in WhatsApp Web, at a person's pace, but the risk is yours:
 > Abdoh says so once before you link. Telegram allows it.
