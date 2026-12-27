@@ -598,6 +598,8 @@ def test_control_mode_voice_toggle_fast_screen_and_quiet_chat(tmp_path):
     assert stop_control("stop controlling")
     assert stop_control("turn off control mode")
     assert not stop_control("how do I stop controlling the volume?")
+    for said in ("don't stop controlling", "close the Control Panel", "cancel my remote control"):
+        assert not stop_control(said), said
 
     daemon, router, _, bus = make_daemon(
         tmp_path,

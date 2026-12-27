@@ -677,6 +677,7 @@ class Router:
         if not request:
             return prefix
         self._requests += 1
+        said = remove_wake_words(text, self.wake_words) or request
         if self.watching:
             from abdoh.local_skills import stop_watching
 
@@ -684,7 +685,7 @@ class Router:
             if stop_watching(request):
                 log.info("Told to stop watching the screen")
                 self.end_watch()
-                return STOPPED_WATCHING
+                return self._and_the_rest(STOPPED_WATCHING, said, stop_watching, aside, woken)
         if self.control_mode:
             from abdoh.local_skills import stop_control
 
@@ -692,7 +693,7 @@ class Router:
             if stop_control(request):
                 log.info("Told to stop control mode")
                 self.end_control_mode()
-                return STOPPED_CONTROLLING
+                return self._and_the_rest(STOPPED_CONTROLLING, said, stop_control, aside, woken)
         else:
             from abdoh.local_skills import start_control
 
@@ -741,6 +742,20 @@ class Router:
             reply = f"{prefix} {reply}".strip()
             return Question(reply) if asks else reply
         return _prepend(prefix, reply) if prefix else reply
+
+    def _and_the_rest(self, stopped: str, said: str, stops, aside, woken) -> Reply:
+        """Stopping was done: what else was asked with it ("play the video and ...") is done
+        too, after saying so."""
+        from abdoh.local_skills import besides_stopping
+
+        rest = besides_stopping(said, stops)
+        if not rest:
+            return stopped
+        reply = self.handle(rest, aside, woken)
+        if not isinstance(reply, str):
+            return _prepend(stopped, reply)
+        both = f"{stopped} {reply}".strip()
+        return Question(both) if isinstance(reply, Question) else both
 
     def ask_first(self, on_yes: Callable[[], str], question: str = "",
                   choices: tuple = ()) -> None:  # fmt: skip
