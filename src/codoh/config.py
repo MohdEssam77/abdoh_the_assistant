@@ -128,6 +128,7 @@ class CodohConfig:
     quiet_on: bool = False  # nothing is said, and the phone doesn't ring, in quiet_hours
     quiet_hours: str = quiet.USUAL
     listen_after_notice: str = "always"  # always | questions | off: hears your answer to a notice
+    speak_during_calls: bool = True  # off: no notice while another app uses the microphone
     media_while_talking: str = "pause"  # pause | duck | nothing: music during a notice, when
     # Abdoh isn't there to do it its own way
     run_where: str = "local"  # local | cloud | auto: where new chats run their agent

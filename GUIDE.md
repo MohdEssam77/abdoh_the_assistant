@@ -845,6 +845,9 @@ stops it.
   for an answer.
 - Codoh doesn't listen while another program uses the microphone (a call, a meeting, a recording),
   while another notice waits to be said, or without a speech model on the computer. The log says so.
+- Settings → Voice → "Speak up during calls" (on) off: no notice is said while another program uses
+  the microphone. The notification comes as always, and a few seconds after the call you hear the
+  notice, or how many chats had news. What you're told on a call with Codoh itself stays.
 - Settings → Voice → "Hear your answer": after every alert (the default), only when it asks
   something, or off.
 - Music and videos pause while Codoh says a notice and come back after it, whether Abdoh runs or

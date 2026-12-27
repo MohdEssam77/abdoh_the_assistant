@@ -51,7 +51,7 @@
     steps_at_once: false,
     default_mode: "ask",
     default_effort: "",
-    voice_notify: true, quiet_on: false, quiet_hours: "23:00-07:30",
+    voice_notify: true, speak_during_calls: true, quiet_on: false, quiet_hours: "23:00-07:30",
     call_barge_in: true,
     call_agent: true,
     command_limit_minutes: 10,
