@@ -24,6 +24,7 @@ from abdoh.claude.reply import (
     ANSWER,
     ASK_AGAIN,
     BACKGROUND,
+    BOARD,
     BOARD_PDF,
     BROWSER,
     CALENDAR,
@@ -318,6 +319,16 @@ ASKED_NOTE = (
     "Abdoh asks them once more. If they mean no, say in a few words that you left it. Otherwise "
     "handle it as a new request.)\n"
 )
+# A board that stays (the phone's, a role's) and already has something on it: the AI asks
+# before mixing something else into it.
+BOARD_NOTE = (
+    "(The board already has: {titles}. It only grows: what you write there goes below that. If "
+    "you're about to write there about something else and they haven't said what to do, don't "
+    "write on the board yet: ask in one short question whether to clear it and start on an "
+    "empty one, or go on below. When they want it cleared, or want only the new thing on it, "
+    "write the line ACTION board: clear before your [board]. If it plainly carries on what's "
+    "there (the next step, more of the same), just go on.)\n"
+)
 # Abdoh heard you talk after its wake word but no words came out (daemon: heard_unclear).
 UNCLEAR = "(Just before this, Abdoh heard the user speak but couldn't make out any words.)\n"
 UNCLEAR_SECONDS = 60.0
@@ -518,6 +529,9 @@ class Router:
         self.on_board: Callable[[int, str], None] | None = None
         # "Save the board": the page sends the board to be printed (it has the drawings).
         self.on_board_pdf: Callable[[], None] = lambda: None
+        # What's on a board that stays (first lines), and emptying it (daemon).
+        self.board_titles: Callable[[], list[str]] = list
+        self.on_board_clear: Callable[[], None] = lambda: None
         # ACTION mail: show | <id>: the whole email, as it looks, in the chat (story 189)
         self.on_mail_view: Callable[[dict], bool] | None = None
         # The cards' numbers: later ones than those still in the chat from before a restart
@@ -1243,6 +1257,9 @@ class Router:
         elif self.sent_files:
             prompt = self._files_note() + prompt
         prompt = self._background_note() + prompt
+        titles = self.board_titles() if self.on_board is not None else []
+        if titles:
+            prompt = BOARD_NOTE.format(titles="; ".join(f'"{t}"' for t in titles)) + prompt
         question = self.modes.open_question() if self.modes is not None else None
         if question:
             prompt = ANSWER_NOTE.format(question=question) + prompt
@@ -1521,8 +1538,12 @@ class Router:
                 self.on_show_screen(arg)
                 turn.actions.append((SHOW_SCREEN, arg))
                 return
+            if kind == BOARD:
+                if arg.strip().lower() == "clear":
+                    self.on_board_clear()
+                return
             if kind == BOARD_PDF:
-                self.on_board_pdf()
+                pdf.append(arg)  # printed when the reply is whole: its board may come after
                 turn.actions.append((BOARD_PDF, arg))
                 return
             if kind == MAIL:
@@ -1716,6 +1737,8 @@ class Router:
             allowed.append(CONNECTOR)  # any AI uses the connected services
         if self.chat_apps is not None and self.chat_apps.linked():
             allowed.append(CHAT)  # WhatsApp and Telegram
+        if self.on_board is not None and self.board_titles():
+            allowed.append(BOARD)  # it may empty the board that stays
         if self.phone:
             allowed.append(SHOW_SCREEN)  # only the phone gets pictures of the screen
         if BOARD_PDF not in allowed:
@@ -1742,6 +1765,8 @@ class Router:
                 allowed.append(LISTEN)
         if safe_only:
             allowed = _after_reading(allowed)
+
+        pdf: list[str] = []  # asked to save the board as a PDF
 
         def heard(chunks) -> Iterator[str]:
             """One answer of the AI: its sentences, each after what its actions had to say."""
@@ -1860,6 +1885,8 @@ class Router:
                 close()  # stops Claude if we were interrupted
             if runs:
                 runs[0].close()
+            if pdf and not turn.ignored:
+                self.on_board_pdf()
             turn.answer = " ".join(spoken)
             turn.finished_at = time.monotonic()
             if not turn.background:  # one that went on in the background isn't the last one
@@ -2940,7 +2967,7 @@ ASKED_FOR = (RECALL, LOGS, CODOH_STATE, WORK, LOOK)
 # on with it later.
 ASK_AFTER_READING = ("open_url", REMEMBER, CODOH, WATCH_FOR, BROWSER, SEND_FILE)
 # ... and these are done: changes there ask by themselves, and the rest can't do harm.
-FINE_AFTER_READING = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, IGNORE, ANSWER,
+FINE_AFTER_READING = (MAIL, CALENDAR, CONTACTS, CONNECTOR, CHAT, BOARD_PDF, BOARD, IGNORE, ANSWER,
                       ASK_AGAIN, LOOK, RECALL, LOGS, CODOH_STATE, DRAW, BACKGROUND, ALREADY_OPEN,
                       SHOW_SCREEN, SAVE_PICTURE, FIND_PHONE)  # fmt: skip
 # An action the AI may not use here, although it says it's done: Abdoh says it isn't.

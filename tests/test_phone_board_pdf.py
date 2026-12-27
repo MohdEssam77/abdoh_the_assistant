@@ -149,3 +149,13 @@ def test_asked_from_the_phone_it_prints_the_phones_newest_card(monkeypatch):
         board,  # in a role: its board
         [old],  # one card's own button
     ]
+
+
+def test_a_late_pdf_still_reaches_the_phone(monkeypatch, tmp_path):
+    """Edge took over a minute once: the phone heard it failed, and the PDF was never sent."""
+    daemon, _ = watched_daemon(monkeypatch)
+    seen = Recorder(daemon.bus)
+    daemon.handle_request("phone_board_pdf", {"phone": "p1"})
+    time.sleep(0.2)  # past the watchdog
+    daemon.handle_request("board_pdf_done", {"ok": True, "path": str(tmp_path / "Board.pdf")})
+    assert seen.of("phone_file") == [{"path": str(tmp_path / "Board.pdf"), "for": "p1"}]
