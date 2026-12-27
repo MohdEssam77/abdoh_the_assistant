@@ -536,6 +536,8 @@ class Router:
         # "Save the board": the page sends the board to be printed (it has the drawings).
         self.on_board_pdf: Callable[[], None] = lambda: None
         self.on_call: Callable[[], bool] = lambda: False  # another app records now (daemon)
+        # ... and whether to say so about words heard while watching the screen (a setting)
+        self.warn_watching: Callable[[], bool] = lambda: False
         # What's on a board that stays (first lines), and emptying it (daemon).
         self.board_titles: Callable[[], list[str]] = list
         self.on_board_clear: Callable[[], None] = lambda: None
@@ -1001,12 +1003,15 @@ class Router:
             prompt = self._codoh() + prompt
             if self.control_mode and self.cfg.claude.allow_screen and self.cfg.claude.allow_control:
                 # Live Control Mode: screenshot + elements go immediately on Turn 1
-                prompt = self._notes() + CONTROL_MODE_NOTE + prompt
+                call = ON_CALL if aside and not self.phone and self.warn_watching() else ""
+                prompt = self._notes() + CONTROL_MODE_NOTE + call + prompt
                 return self._ask(prompt, original, screen=True, aside=True)
             if self.watching and self.cfg.claude.allow_screen:
                 # Watching the screen: what they say comes with a picture of it
                 # said without the name, or after a wake word that may be a mistake
                 note = self._watching_note() if aside else self._heard_note(False, woken)
+                if aside and not self.phone and self.warn_watching():
+                    note += ON_CALL
                 prompt = self._notes() + note + prompt
                 return self._ask(prompt, original, screen=True, aside=True)
             note = self._heard_note(aside, woken)

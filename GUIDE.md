@@ -273,7 +273,9 @@ Downloads › **Sent to Abdoh** first. Keys, sign-in files and Abdoh's own files
   allowed Codoh's command on the page meanwhile).
 - **Calls**: while another app uses the microphone, the AI is told you're in a call and answers
   only what's clearly for it. Settings → **Wake during calls** (on) off: "Hey Abdoh" does nothing
-  then; the hotkey still works.
+  then; the hotkey still works. While Abdoh watches or controls your screen it listens without the
+  wake word, also in a call; Settings → **Watching the screen during calls** can tell the AI about
+  the call, or wait for the wake word instead.
 - **Interrupt with the wake word**: say "Hey Abdoh" while it's talking (or press the hotkey) to
   stop it and say something new.
 - **Other sounds stay down for the whole conversation**: from the wake word (or whenever Abdoh
@@ -2874,6 +2876,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `lesson_listen_seconds` | `120` | In a lesson (a role explaining on the board, the window open), no wake word until this long passes quietly (0 = off) |
 | `confirm_actions` | `sound` | After it does something for you: `sound` (a short sound) or `words` (says what it did) |
 | `wake_word_interrupts` | `true` | Saying the wake word stops a reply (needs the trained wake word model) |
+| `watching_in_calls` | `listen` | Watching or controlling your screen in a call: `listen` as usual, `warn` (tell the AI about the call) or `stop` listening without the wake word |
 | `wake_during_calls` | `true` | Off: the wake word does nothing while another app uses the microphone |
 | `keep_unclear_clips` | `false` | Keep what Abdoh heard after its name but couldn't make out, or a sound it didn't take for speech, for a day, in `voice/` (to find out why) |
 | `voice_interrupts` | `true` | Just start talking to stop a reply (no wake word) |

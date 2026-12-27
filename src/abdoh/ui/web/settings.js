@@ -541,6 +541,10 @@
       })() : null,
       row("Wake during calls", "Off: while you're in a call or meeting (another app uses the microphone), “Hey Abdoh” does nothing. The hotkey still works.",
         toggle(settings.wake_during_calls, (on, input) => save({ wake_during_calls: on }, input, on), "Wake during calls")),
+      row("Watching the screen during calls",
+        "While Abdoh watches or controls your screen, it listens without “Hey Abdoh”. During a call it can go on as usual, tell the AI you're in a call, or wait for the wake word.",
+        select([["listen", "Listen as usual"], ["warn", "Tell the AI I'm in a call"], ["stop", "Wait for the wake word"]],
+          settings.watching_in_calls || "listen", (value) => saveSettings({ watching_in_calls: value }), "Watching the screen during calls")),
       row("Interrupt with the wake word", "Say “Hey Abdoh” while Abdoh is talking to stop it and say something new.",
         toggle(settings.wake_word_interrupts, (on, input) => save({ wake_word_interrupts: on }, input, on), "Interrupt with the wake word")));
   }

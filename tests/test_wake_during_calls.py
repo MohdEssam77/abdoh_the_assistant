@@ -78,3 +78,30 @@ def test_a_wake_word_while_watching_may_be_a_mistake_too(tmp_path):
     router._ask = lambda prompt, *a, **k: asked.append(prompt) or ""
     router._ask_claude("we go on friday", "we go on friday", woken=True)
     assert "Said right after your wake word" in asked[0]
+
+
+def test_watching_in_a_call_listens_as_ever_unless_set_to_stop():
+    for setting, listens in (("listen", True), ("warn", True), ("stop", False)):
+        daemon = daemon_on_a_call(watching_in_calls=setting)
+        daemon._watch_on = lambda: True
+        assert daemon._talks_freely() is listens, setting
+    daemon._others_recording = lambda: []  # the call is over
+    daemon._call_seen = (float("-inf"), True)
+    assert daemon._talks_freely()
+
+
+def test_the_ai_is_told_about_a_call_while_watching_when_set(tmp_path):
+    from abdoh.commands.registry import CommandRegistry
+    from abdoh.router import Router
+
+    path = tmp_path / "commands.yaml"
+    path.write_text("[]", encoding="utf-8")
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(path))
+    router.watch = SimpleNamespace(active=True, suggest=False, goal="the form")
+    router.brain = object()
+    asked = []
+    router._ask = lambda prompt, *a, **k: asked.append(prompt) or ""
+    router._ask_claude("next page", "next page", aside=True)  # as it is by default
+    router.warn_watching = lambda: True
+    router._ask_claude("next page", "next page", aside=True)
+    assert [("in a call or meeting" in p) for p in asked] == [False, True]

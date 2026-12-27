@@ -21,6 +21,7 @@ from abdoh.config import (
     THEMES,
     WAKE_CALL_ACTIONS,
     WAKE_MEDIA_ACTIONS,
+    WATCH_CALL_ACTIONS,
     ClaudeConfig,
     Config,
     load_config,
@@ -91,6 +92,7 @@ _CHOICES = {
     "theme": THEMES,
     "wake_media_action": WAKE_MEDIA_ACTIONS,
     "wake_call_action": WAKE_CALL_ACTIONS,
+    "watching_in_calls": WATCH_CALL_ACTIONS,
     "claude.effort": ("", "low", "medium", "high", "max"),
     "ink_color": INK_COLORS,
 }
@@ -135,6 +137,7 @@ LABELS = {
     "duck_percent": "Other sounds while Abdoh listens",
     "wake_media_action": "Music and videos on wake",
     "wake_call_action": "Live calls on wake",
+    "watching_in_calls": "Watching the screen during calls",
     "mail_send_without_asking": "Send emails without asking first",
     "allow_run": "Run programs and commands on this computer",
     "allow_power": "Sleep, shut down and restart the computer",

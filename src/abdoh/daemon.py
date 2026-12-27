@@ -114,6 +114,8 @@ SPEECH_MODEL_FAILED = "the speech recognition model couldn't be loaded"
 PHONE_SETTLE = {"open_app": 2.5, "open_url": 2.5, "play_youtube": 2.5, "focus_app": 1.0,
                 "window": 1.0}  # fmt: skip
 PHONE_SHOT_SECONDS = 2.5  # (kept for older callers: an opening's wait)
+# How often it's looked up whether another app records (a call), while listening freely.
+CALL_CHECK_SECONDS = 2.0
 # What Claude's action is called in "Done: ...", where its own words would read badly.
 DONE_WORDS = {"board_pdf": "saving the board as a PDF"}
 # The window was asked to save the board and didn't answer in this long (the save itself takes
@@ -240,6 +242,7 @@ class Daemon:
         self.acting = None  # abdoh.roles.acting.Acting (see use_roles)
         # Other apps using the microphone now (a call); the real one is set in create()
         self._others_recording: Callable[[], list[str]] = list
+        self._call_seen = (float("-inf"), False)  # when it was looked up, and the answer
         self._board_card = 0  # the board card the window last came up for
         self._chat_card = 0  # ... and the chat card (story 188)
         self._mails_shown = 0  # emails shown in the chat (story 189)
@@ -397,6 +400,7 @@ class Daemon:
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
         router.on_call = lambda: bool(self._others_recording())
+        router.warn_watching = lambda: self.cfg.watching_in_calls == "warn" and router.on_call()
         router.board_titles = self._board_titles
         router.on_board_clear = self._clear_board
         router.on_watch = self._watch_changed  # watching the screen began or ended
@@ -5465,6 +5469,14 @@ class Daemon:
         wake-up call goes on, until it's answered. Otherwise, as usual: the wake word."""
         return self._talks_freely() or self._call_listens()
 
+    def _on_call_now(self) -> bool:
+        """Another app records, looked up at most every few seconds: this is asked for every
+        block of the microphone."""
+        now = time.monotonic()
+        if now - self._call_seen[0] >= CALL_CHECK_SECONDS:
+            self._call_seen = (now, bool(self._others_recording()))
+        return self._call_seen[1]
+
     def _call_listens(self) -> bool:
         """A wake-up call goes on here: Abdoh listens for your answer, between the rounds too."""
         return self.wake is not None and self.wake.listens()
@@ -5474,7 +5486,8 @@ class Daemon:
 
     def _talks_freely(self) -> bool:
         if self._watch_on() or self._control_mode_on():
-            return True  # watching or controlling the screen: talk directly, no wake word
+            # watching or controlling the screen: talk directly, no wake word
+            return not (self.cfg.watching_in_calls == "stop" and self._on_call_now())
         acting = self.acting
         quiet = float(self.cfg.lesson_listen_seconds or 0)
         return bool(
