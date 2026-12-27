@@ -276,7 +276,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   max-height: calc(100% - 12px - var(--safe-top)); overflow-y: auto; overscroll-behavior: contain;
   transition: transform 0.2s ease-out;
 }
-.sheet.dragging { transition: none !important; will-change: transform; }
+.sheet.dragging, .codoh-view.dragging { transition: none !important; will-change: transform; }
 @keyframes up { from { transform: translateY(30px); opacity: 0; } }
 .sheet-head {
   position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 8px 0 8px; margin: 0 -16px 4px;
@@ -558,6 +558,16 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .board-top span { flex: 1; color: var(--muted); font-size: 13px; }
 .board-top .viewer-button { color: var(--text); background: var(--panel-2); }
 .board-view .board { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+/* ----- a page of its own: Abdoh's settings, Add to Siri ----- */
+.codoh-view {
+  position: fixed; inset: 0; z-index: 7; display: flex; flex-direction: column; background: var(--bg);
+  animation: up 0.18s ease-out; transition: transform 0.2s ease-out;
+}
+.board-top .codoh-title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; color: var(--text); font-size: inherit; }
+.codoh-title b { font-size: 18px; }
+.codoh-title small { color: var(--muted); font-size: 12.5px; }
+.codoh-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 12px calc(12px + var(--safe-bottom)); display: flex; flex-direction: column; gap: 10px; }
+.codoh-body > * { flex-shrink: 0; }
 .board-empty { margin: 24px 8px; color: var(--muted); text-align: center; font-size: 15px; }
 .board-item { padding: 16px 18px; border-radius: calc(22px * var(--round)); background: var(--panel); font-size: 15.5px; line-height: 1.55; overflow-wrap: anywhere; }
 .board-item > :first-child { margin-top: 0; }
@@ -671,7 +681,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .call-bar-key[aria-pressed="true"] .slash { display: inline; }
 .call-bar-key.end { background: #e5484d; }
 .call-docked .live { padding-top: calc(66px + var(--safe-top)); }
-.call-docked .board-view { padding-top: 58px; }
+.call-docked .board-view, .call-docked .codoh-view { padding-top: 58px; }
 
 /* ----- Abdoh's own settings (story 157) ----- */
 .prefs-group { display: flex; flex-direction: column; border-radius: calc(22px * var(--round)); background: var(--panel); }
