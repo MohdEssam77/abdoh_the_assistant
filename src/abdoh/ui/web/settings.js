@@ -539,6 +539,8 @@
         duckRange.addEventListener("change", () => saveSettings({ duck_percent: Number(duckRange.value) }));
         return row("Lowered volume limit", duckText, duckRange);
       })() : null,
+      row("Wake during calls", "Off: while you're in a call or meeting (another app uses the microphone), “Hey Abdoh” does nothing. The hotkey still works.",
+        toggle(settings.wake_during_calls, (on, input) => save({ wake_during_calls: on }, input, on), "Wake during calls")),
       row("Interrupt with the wake word", "Say “Hey Abdoh” while Abdoh is talking to stop it and say something new.",
         toggle(settings.wake_word_interrupts, (on, input) => save({ wake_word_interrupts: on }, input, on), "Interrupt with the wake word")));
   }

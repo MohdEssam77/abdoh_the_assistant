@@ -87,6 +87,9 @@ KNOBS: tuple[Knob, ...] = (
     Knob("voice_interrupt_sensitivity", "How easily your voice stops Abdoh", "Conversation",
          "Higher reacts sooner; lower is for loud rooms.", "choice",
          (("low", "Low"), ("medium", "Medium"), ("high", "High"))),
+    Knob("wake_during_calls", "Wake during calls", "Conversation",
+         "Off: while you're in a call or meeting, “Hey Abdoh” does nothing. The hotkey still "
+         "works.", "bool"),
     Knob("wake_word_interrupts", "Interrupt with the wake word", "Conversation",
          "Say “Hey Abdoh” while it talks to stop it.", "bool"),
     Knob("wake_media_action", "Music and videos on wake", "Conversation",

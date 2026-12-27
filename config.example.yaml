@@ -31,6 +31,7 @@ watch_seconds: 5                 # watching your screen: a look when it changed,
 watch_minutes: 20                # ... and the watch ends after this many quiet minutes (0 = never)
 lesson_listen_seconds: 120       # in a lesson (a role explaining on the board), no wake word until this long is quiet; 0 = off
 wake_word_interrupts: true       # say the wake word while Abdoh is talking to stop it
+wake_during_calls: true          # false: during a call or meeting the wake word does nothing
 keep_unclear_clips: false        # keep what it heard but couldn't make out (one day, to check why)
 voice_interrupts: true           # or just start talking: Abdoh goes quiet and listens
 voice_interrupt_sensitivity: medium  # low | medium | high: how easily your voice stops Abdoh

@@ -25,7 +25,7 @@ SETTINGS = (
     "calendar_heads_up_minutes",
     "morning_brief", "morning_brief_spoken", "lesson_listen_seconds", "watch_seconds",
     "watch_minutes", "watch_live", "draw_on_screen", "ink_color", "ink_seconds",
-    "wake_word_interrupts", "keep_unclear_clips", "voice_interrupts",
+    "wake_word_interrupts", "wake_during_calls", "keep_unclear_clips", "voice_interrupts",
     "voice_interrupt_sensitivity", "duck_others", "duck_percent", "wake_media_action",
     "wake_call_action", "memory", "keep_conversations", "conversation_days", "day_summaries",
     "summary_days", "max_record_seconds", "tts_engine", "piper_voice_en", "piper_voice_de",

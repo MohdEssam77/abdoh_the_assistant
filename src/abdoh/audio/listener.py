@@ -82,6 +82,7 @@ def listen_for_request(
     fast_speech: Callable[[], bool] = lambda: False,
     on_speech_end: Callable[[], None] = lambda: None,
     only_here: Callable[[], bool] = lambda: False,
+    may_wake: Callable[[], bool] = lambda: True,
 ) -> str | None:
     """Wait for the wake word and return the request that was said, or None if stopped.
 
@@ -129,6 +130,9 @@ def listen_for_request(
         return _push_to_talk(
             mic, engine, transcriber, cfg, vad, on_listen, PUSH_TO_TALK_WAIT_SECONDS, on_nothing
         )
+    if not may_wake():
+        engine.reset()
+        return None
     on_wake()
     return _after_wake_word(
         mic, engine, transcriber, speaker, cfg, vad, on_listen, on_unclear, on_missed

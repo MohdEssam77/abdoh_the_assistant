@@ -238,6 +238,8 @@ class Daemon:
         self.model_switch = None  # the model chosen in Settings → Advanced (abdoh/models.py)
         self.modes = None  # abdoh.modes.engine.ModeEngine (see use_modes)
         self.acting = None  # abdoh.roles.acting.Acting (see use_roles)
+        # Other apps using the microphone now (a call); the real one is set in create()
+        self._others_recording: Callable[[], list[str]] = list
         self._board_card = 0  # the board card the window last came up for
         self._chat_card = 0  # ... and the chat card (story 188)
         self._mails_shown = 0  # emails shown in the chat (story 189)
@@ -5744,6 +5746,16 @@ class Daemon:
     def _listening_changed(self, on: bool) -> None:
         self._show_listening()
 
+    def _may_wake(self) -> bool:
+        """With "wake during calls" off, the wake word does nothing while another app uses the
+        microphone (a call, a meeting). A wake-up call that's ringing still hears it."""
+        if self.cfg.wake_during_calls or (self.wake is not None and self.wake.calling()):
+            return True
+        others = self._others_recording()
+        if others:
+            log.info("Wake word ignored: %s uses the microphone", ", ".join(others))
+        return not others
+
     def _on_wake(self) -> None:
         self._warm_speech()  # back in memory by the time you've finished talking
         self._wake_heard = getattr(self.engine, "last_wake", None)
@@ -5803,6 +5815,7 @@ class Daemon:
                 fast_speech=lambda: self._control_mode_on() or self._for_call,
                 on_speech_end=self._on_control_speech_end,
                 only_here=lambda: self._for_call,
+                may_wake=self._may_wake,
             )
         except MicrophoneError:
             raise
@@ -6346,6 +6359,9 @@ class Daemon:
             ducker=abdohs_ducker(),
         )
         daemon._start_chat()
+        from abdoh.winaudio import others_recording
+
+        daemon._others_recording = others_recording
         router.computer = Computer(
             timers=Timers(announce=daemon.announce, phone_now=daemon.phone_now),
             apps=AppIndex(),
