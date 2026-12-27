@@ -162,6 +162,8 @@ EXIT_PLAN = "That's your plan: stop here. The next step carries it out."
 LIMIT_STAYS = "Its limit is used up, and no other account is ready."
 # OpenRouter's models (agents/opencode.py): paid from the user's credit
 OUTPUT_ALONG = 300  # characters of a step's output that come with the chat; see lean()
+TITLE_ALONG = 400  # ... and of its title (a long command): more than one line shows
+READ_LATER = 500  # items: a chat this long is written to disk after it's handed over; _read()
 NEWS_WAIT = 25.0  # seconds a call may wait for a change (chat, news)
 NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a name, a model)
 # A used-up limit, and no other plan ready: the chat goes on by itself when it resets.
@@ -539,12 +541,18 @@ def _copied(item: dict) -> dict:
 
 
 def lean(item: dict) -> dict:
-    """An item without its step's long output: three quarters of a long chat, and only shown
-    when the step is opened (Codoh.output gives it then)."""
-    output = item.get("output")
-    if item.get("kind") != "tool" or not output or len(output) <= OUTPUT_ALONG:
+    """A step without what isn't seen until it's asked for: its long output, shown when the step
+    is opened, and the rest of a long command, of which one line shows. Together most of a long
+    chat (Codoh.output and Codoh.step_title give them)."""
+    if item.get("kind") != "tool":
         return item
-    return {**item, "output": "", "output_size": len(output)}
+    less = {}
+    output, title = item.get("output"), item.get("title")
+    if output and len(output) > OUTPUT_ALONG:
+        less.update(output="", output_size=len(output))
+    if isinstance(title, str) and len(title) > TITLE_ALONG:
+        less.update(title=title[:TITLE_ALONG] + "…", title_cut=True)
+    return {**item, **less} if less else item
 
 
 _ACTIVE = None  # the app's Codoh (the latest made)
@@ -2121,6 +2129,7 @@ class Codoh:
         and the last answer's `mark` in `seen`, it waits until anything about the chat changes,
         that many seconds at most."""
         end = time.monotonic() + min(max(float(wait or 0), 0.0), NEWS_WAIT)
+        unsaved: list[Chat] = []
         if look and chat_id not in self.shown and self._chat(chat_id) is not None:
             self.viewing = chat_id  # just opened: the page tells the rest (show())
         while True:
@@ -2129,15 +2138,36 @@ class Codoh:
                 return {"ok": False, "error": "That chat is gone."}
             if chat.data.get("unread") and not chat.running and (not look or self.seen(chat_id)):
                 chat.data.pop("unread")  # read, here or on the phone
-                self._save(chat, touch=False)
+                self._read(chat, unsaved)
                 self._chat_changed()
             rev = chat.rev
             found = self._chat_now(chat, since)
             left = end - time.monotonic()
             news = found["mark"] != seen if seen else since <= 0 or found["rev"] > since
             if news or left <= 0 or self._closing:
+                for one in unsaved:
+                    threading.Thread(target=self._save_read, args=(one,), name="codoh-read").start()
                 return found
             self._until(lambda: chat.rev != rev, min(left, NEWS_LOOK))  # noqa: B023
+
+    def _read(self, chat: Chat, unsaved: list) -> None:
+        """A chat was read: keep that. A long one's file takes a while to write (0.3 s for
+        26 MB), so the list hears at once and the file is written once the chat is handed over."""
+        if len(chat.items) < READ_LATER:
+            self._save(chat, touch=False)
+            return
+        self.store.mark_read(chat.data["id"])
+        unsaved.append(chat)
+
+    def _save_read(self, chat: Chat) -> None:
+        with chat.lock:
+            self._save(chat, touch=False)
+
+    def step_title(self, chat_id: str, item_id: str) -> str:
+        """A step's whole title (a long command): asked for when the step is opened."""
+        chat = self._chat(chat_id)
+        item = chat.by_id.get(item_id) if chat is not None else None
+        return str((item or {}).get("title") or "")
 
     def output(self, chat_id: str, item_id: str) -> str:
         """What a step of the chat gave back, whole: the page asks when the step is opened."""

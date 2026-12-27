@@ -53,7 +53,7 @@ _MARKED = re.compile(r"~([0-9a-f]{8})~(.*)", re.S)
 CHAT_CALLS = frozenset(
     """chat output commands context skills add_skill send reroute side_to_agent queue_edit
     queue_hold queue_move queue_send_now queue_resume queue_remove queue_clear go_on
-    attach_project_file attachment_view attach_data where_hint where_info cloud_do stop
+    attach_project_file attachment_view attach_data where_hint where_info cloud_do stop step_title
     rewind_preview rewind
     rewind_undo fork runs run_save run_delete run_start clear steps_edit steps_action answer
     configure rename name_with_ai delete undelete archive mute export_text send_later
@@ -70,10 +70,10 @@ OTHER_CALLS = frozenset({"models", "search_chats", "archived", "load"})
 MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)
 # Asked again when the connection broke: they change nothing.
 LOOKS = frozenset(
-    """chat output commands context skills attachment_view where_info rewind_preview runs term_list
-    term_poll folder_info changes diff tree tree_many tree_stamps git_stamp read_document read_image
-    read_file paths find_files search_text search_chats archived later_times export_text models
-    move_look move_job move_known load""".split()
+    """chat output step_title commands context skills attachment_view where_info rewind_preview
+    runs term_list term_poll folder_info changes diff tree tree_many tree_stamps git_stamp
+    read_document read_image read_file paths find_files search_text search_chats archived
+    later_times export_text models move_look move_job move_known load""".split()
 )
 OFF = {"ok": False, "offline": True}
 REFUSED = {
@@ -780,7 +780,7 @@ class Desk:
                 return here(first, *args, **kw)
             kw.pop("offer", None)  # a link to a file here: from there it comes along whole
             got = self._machines.call(machine, name, there, *args, **kw)
-            if name == "output":
+            if name in ("output", "step_title"):
                 return got if isinstance(got, str) else ""
             if name in ("remove_project", "archive_older", "later_do"):
                 return self._undoable(machine, got)

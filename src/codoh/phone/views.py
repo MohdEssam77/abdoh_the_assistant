@@ -44,7 +44,17 @@ KEEP = {
     ),
     "side": ("parent", "text", "state", "tier", "sent"),
     "assistant": ("text", "by"),
-    "tool": ("kind_of", "title", "detail", "diff", "output", "output_size", "ok", "status"),
+    "tool": (
+        "kind_of",
+        "title",
+        "title_cut",
+        "detail",
+        "diff",
+        "output",
+        "output_size",
+        "ok",
+        "status",
+    ),
     "approval": (
         "tool",
         "kind_of",
@@ -409,7 +419,10 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
                     str(q("seen") or ""), outputs=not q("lean"))  # fmt: skip
     if route == "/api/codoh/output":  # a step was opened
         output = codoh.output(str(q("id") or ""), str(q("item") or ""))
-        return {"ok": True, "output": _cut(output, OPENED, end=True)}
+        out = {"ok": True, "output": _cut(output, OPENED, end=True)}
+        if q("title"):  # the whole of a long command too
+            out["title"] = _cut(codoh.step_title(str(q("id") or ""), str(q("item") or "")), OPENED)
+        return out
     if route == "/api/codoh/models":
         return models(codoh, str(q("place") or ""))
     if route == "/api/codoh/move_look":  # to another computer: what goes along

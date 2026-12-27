@@ -111,3 +111,16 @@ def test_the_phones_list_shows_what_needs_you_at_once(world, chat):
     thread.join(5)
     assert got and time.monotonic() - began < 2
     assert [n["title"] for n in got[0]["live"][0]["needs"]] == ["npm test"]
+
+
+def test_a_long_command_comes_whole_when_its_step_is_opened(world, chat):
+    """One line of it shows: the rest was most of what was left of a big chat."""
+    command = "echo " + "x" * 5_000
+    world.engines[-1].on_event({"type": "tool", "id": "t1", "name": "Bash",
+                                "input": {"command": command}})  # fmt: skip
+    listed = views.get(world.codoh, "/api/codoh/chat", {"id": chat, "lean": "1"}, False)["items"]
+    (step,) = [i for i in listed if i["kind"] == "tool"]
+    assert step["title_cut"] and len(step["title"]) < 500
+    asked = {"id": chat, "item": step["id"], "title": "1"}
+    whole = views.get(world.codoh, "/api/codoh/output", asked, False)["title"]
+    assert whole == world.codoh.step_title(chat, step["id"]) and command in whole

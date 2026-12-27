@@ -1549,7 +1549,7 @@ window.PhoneCodoh = (() => {
         keptPictures = known ? [...known.node.querySelectorAll(".pc-md-pic")] : [];  // more words came: its pictures don't blink
         known = { sig, node: blockNode(b) };
         keptPictures = [];
-        if (open) known.node.open = true;
+        if (open) { known.node.open = true; if (known.node.fill) known.node.fill(); }
         blockNodes.set(b.key, known);
       }
       nodes.push(known.node);
@@ -1686,13 +1686,21 @@ window.PhoneCodoh = (() => {
     });
     const live = items.find((t) => t.status === "running" || t.status === "waiting");
     const failed = items.some((t) => t.ok === false);
-    return el("details", { class: `pc-tools${live ? " live" : ""}${failed ? " failed" : ""}` },
+    // its steps are made when it's opened: a long chat has thousands, nearly all left closed
+    const list = el("div", { class: "pc-tool-list" });
+    const fill = () => {
+      if (!list.childNodes.length) list.append(...items.map((t) => el("button", { class: `pc-tool ${t.status || ""}${t.ok === false ? " failed" : ""}`, type: "button", onclick: () => toolSheet(t) },
+        el("span", { class: "pc-tool-kind" }, (DID[t.kind_of] || DID.other)[0]), el("span", { class: "pc-tool-title" }, t.title || ""),
+        t.diff ? el("small", { class: "pc-plusminus" }, plusMinus(t.diff)) : null, icon("chev"))));
+    };
+    const box = el("details", { class: `pc-tools${live ? " live" : ""}${failed ? " failed" : ""}` },
       el("summary", {}, live ? el("i", { class: "pc-spin" }) : icon(failed ? "x" : "check"),
         el("span", { class: "pc-tools-line" }, live ? `${DOING[live.kind_of] || "Working"} ${live.title}` : parts.join(" · ")),
         icon("down", "pc-caret")),
-      el("div", { class: "pc-tool-list" }, items.map((t) => el("button", { class: `pc-tool ${t.status || ""}${t.ok === false ? " failed" : ""}`, type: "button", onclick: () => toolSheet(t) },
-        el("span", { class: "pc-tool-kind" }, (DID[t.kind_of] || DID.other)[0]), el("span", { class: "pc-tool-title" }, t.title || ""),
-        t.diff ? el("small", { class: "pc-plusminus" }, plusMinus(t.diff)) : null, icon("chev")))));
+      list);
+    box.addEventListener("toggle", () => { if (box.open) fill(); });
+    box.fill = fill;
+    return box;
   }
 
   function plusMinus(diff) {
@@ -1702,15 +1710,20 @@ window.PhoneCodoh = (() => {
 
   function toolSheet(t) {
     const output = t.output || t.output_size ? el("pre", { class: "pc-output" }, t.output || "…") : null;
-    if (output && !t.output) {  // a long one doesn't come with the chat: it's asked for now
-      tryCall("GET", `/api/codoh/output?${q({ id: P.chatId, item: t.id })}`).then((r) => { t.output = (r && r.output) || ""; output.textContent = t.output; });
+    const whole = t.title_cut ? el("pre", { class: "pc-cmd" }, t.title) : null;
+    if (whole || (output && !t.output)) {  // long ones don't come with the chat: they're asked for now
+      tryCall("GET", `/api/codoh/output?${q({ id: P.chatId, item: t.id, title: whole ? 1 : "" })}`).then((r) => {
+        if (output && !t.output) { t.output = (r && r.output) || ""; output.textContent = t.output; }
+        if (whole && r && r.title) whole.textContent = r.title;
+      });
     }
     const body = el("div", { class: "pc-tool-detail" },
+      whole,
       t.detail ? el("p", { class: "pc-muted" }, t.detail) : null,
       t.diff ? diffBlock(t.diff) : null,
       output,
       !t.diff && !output ? el("p", { class: "pc-muted" }, t.status === "running" ? "Still working…" : "Nothing more to show.") : null);
-    sheet(`${(DID[t.kind_of] || DID.other)[0]} ${t.title || ""}`, body, { tall: true });
+    sheet(`${(DID[t.kind_of] || DID.other)[0]} ${t.title_cut ? "" : t.title || ""}`.trim(), body, { tall: true });
   }
 
   /* What changed in a file: a picture as it was and as it is, then its lines, or why there's

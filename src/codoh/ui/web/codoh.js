@@ -444,10 +444,23 @@
 
   /* ---------- the chat's items ---------- */
 
+  /* A finished step starts as an empty card: most are folded away and never looked at, and a long
+     chat has thousands (drawn whole, one made 70,000 elements). drawGroupHead fills them when its
+     steps are shown. */
   function toolNode(item) {
     const kind = item.kind_of || "other";
     const [added, removed] = MN.diffCounts(item.diff);
     const state = item.status || "done";
+    const node = el("div", { class: `cx-tool ${state}`, "data-kind": kind, "data-id": item.id, "data-added": String(added), "data-removed": String(removed) });
+    const old = C.nodes.get(item.id);
+    const fill = () => fillStep(node, item, kind, state, added, removed);
+    if (state === "running" || state === "waiting" || (old && old.classList.contains("open"))) fill();
+    else node.fill = fill;
+    return node;
+  }
+
+  function fillStep(node, item, kind, state, added, removed) {
+    delete node.fill;
     const mark = state === "running" ? el("span", { class: "cx-spin" })
       : state === "waiting" ? el("span", { class: "cx-wait-dot", title: "Waiting for you" })
         : state === "failed" ? icon("x", "bad") : state === "stopped" ? icon("stop", "faint") : icon("check", "good");
@@ -469,7 +482,7 @@
       item.diff ? plusMinus(added, removed) : null,
       mark,
       hasMore ? icon("chev", "chev") : null);
-    const node = el("div", { class: `cx-tool ${state}`, "data-kind": kind, "data-id": item.id, "data-added": String(added), "data-removed": String(removed) }, head);
+    node.append(head);
     if (hasMore) {
       const body = el("div", { class: "cx-tool-body", hidden: true });
       const toggle = () => {
@@ -481,11 +494,11 @@
       head.addEventListener("click", (e) => { if (!e.target.closest(".cx-file-link")) toggle(); });
       head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
       node.append(body);
-      if (C.items.get(item.id) && C.nodes.get(item.id) && C.nodes.get(item.id).classList.contains("open")) {
+      const old = C.nodes.get(item.id);
+      if (old && old !== node && old.classList.contains("open")) {
         fillTool(body, item); body.hidden = false; node.classList.add("open");
       }
     }
-    return node;
   }
 
   /* ---------- the steps, folded (story 249) ----------
@@ -529,6 +542,7 @@
     const added = tools.reduce((n, t) => n + Number(t.dataset.added || 0), 0);
     const removed = tools.reduce((n, t) => n + Number(t.dataset.removed || 0), 0);
     const open = !group.querySelector(":scope > .cx-steps-body").hidden;
+    if (open) for (const t of tools) if (t.fill) t.fill();
     // folded is folded: a quick command's name would only come and go here. What runs now is in the tooltip
     const now = running && running.querySelector(".cx-tool-head");
     head.title = now ? `Now: ${[...now.querySelectorAll(".cx-tool-verb, .cx-tool-title, .cx-file-link")].map((n) => n.textContent).join(" ")}` : "Show or hide what it did on the way";
