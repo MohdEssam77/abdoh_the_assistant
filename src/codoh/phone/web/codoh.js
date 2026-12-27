@@ -689,19 +689,33 @@ window.PhoneCodoh = (() => {
 
   function newChatSheet(folder = "") {
     const h = P.home || { folders: [] };
-    const pick = { folder: folder || store.get("lastFolder", "") || ((h.folders || [])[0] || {}).path || "", account: "", model: "", name: "Default model", mode: store.get("mode", "ask"), files: [], copy: false };
+    const pick = { folder: folder || store.get("lastFolder", "") || ((h.folders || [])[0] || {}).path || "", account: "", model: "", name: "Default model", mode: store.get("mode", "ask"), effort: "", files: [], copy: false };
     if (!(h.folders || []).some((f) => f.path === pick.folder)) pick.folder = ((h.folders || [])[0] || {}).path || "";
     /* What the project's new chats start with; what you pick here counts more. */
     const preset = () => {
       const d = ((h.folders || []).find((f) => f.path === pick.folder) || {}).defaults || {};
-      Object.assign(pick, { account: "", model: "", name: d.account ? d.name || d.model || "Default model" : "Default model", mode: d.mode || store.get("mode", "ask"), own: Boolean(d.mode) });
+      Object.assign(pick, { account: "", model: "", name: d.account ? d.name || d.model || "Default model" : "Default model", effort: d.effort || "", effortPicked: false, mode: d.mode || store.get("mode", "ask"), own: Boolean(d.mode) });
     };
     preset();
     const text = el("textarea", { class: "pc-input pc-prompt", rows: 4, placeholder: "What should Codoh do?", "aria-label": "What should Codoh do?" });
     const chips = el("div", { class: "pc-chips" });
     const files = el("div", { class: "pc-atts" });
+    /* The efforts the model picked takes; every one when it didn't say (or none is picked). */
+    const effortsFor = async (by) => {
+      const d = ((h.folders || []).find((f) => f.path === pick.folder) || {}).defaults || {};
+      const { account, model } = by.model ? by : d;
+      const group = model ? (await loadModels(pick.folder)).find((g) => g.account === account) : null;
+      const found = group && group.models.find((m) => m.id === model || (m.ids || []).includes(model));
+      return found && found.efforts ? EFFORTS.filter((e) => !e[0] || found.efforts.includes(e[0])) : EFFORTS;
+    };
+    const pickEffort = async () => {
+      const list = await effortsFor(pick);
+      if (list.length < 2) return toast("This model has no effort setting.");
+      choose("Effort", list.map((e) => ({ label: e[1], on: e[0] === pick.effort, run: () => { pick.effort = e[0]; pick.effortPicked = true; draw(); } })));
+    };
     const draw = () => {
       const f = (h.folders || []).find((x) => x.path === pick.folder);
+      const effort = EFFORTS.find((e) => e[0] === pick.effort) || EFFORTS[0];
       const mode = MODES.find((m) => m[0] === pick.mode) || MODES[0];
       chips.replaceChildren(
         el("button", { class: "pc-chip", type: "button", onclick: () => choose("Project", (h.folders || []).map((x) => ({ label: x.name, line: x.on ? `On ${x.on}` : x.path, icon: x.on ? "monitor" : "folder", on: x.path === pick.folder, run: () => {
@@ -711,7 +725,12 @@ window.PhoneCodoh = (() => {
           if (other || had || x.defaults) preset();
           draw();
         } }))) }, icon(f && f.on ? "monitor" : "folder"), f ? [f.name, f.on].filter(Boolean).join(" · ") : "Pick a project"),
-        el("button", { class: "pc-chip", type: "button", onclick: async () => modelSheet(await loadModels(pick.folder), pick, (m) => { Object.assign(pick, m); draw(); }) }, icon("sparkle"), pick.name),
+        el("button", { class: "pc-chip", type: "button", onclick: async () => modelSheet(await loadModels(pick.folder), pick, async (m) => {
+          Object.assign(pick, m);
+          if (pick.effort && !(await effortsFor(pick)).some((e) => e[0] === pick.effort)) Object.assign(pick, { effort: "", effortPicked: true });
+          draw();
+        }) }, icon("sparkle"), pick.name),
+        el("button", { class: "pc-chip", type: "button", onclick: pickEffort }, icon("clock"), pick.effort ? `Effort: ${effort[1]}` : "Effort"),
         el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; pick.own = false; draw(); } }))) }, mode[1]),
         el("button", { class: `pc-chip${pick.copy ? " mode-auto_edit" : ""}`, type: "button", onclick: () => choose("Where it works", [
           { label: "In your project", line: "As usual", icon: "folder", on: !pick.copy, run: () => { pick.copy = false; draw(); } },
@@ -734,7 +753,7 @@ window.PhoneCodoh = (() => {
           if (!pick.own) store.set("mode", pick.mode);  // your pick, not the project's
           await mic.said();  // still dictating: with those words
           const said = text.value.trim();
-          const made = await tryCall("POST", "/api/codoh/new", { folder: pick.folder, account: pick.account, model: pick.model, mode: pick.mode, copy: pick.copy, text: pick.files.length ? "" : said });
+          const made = await tryCall("POST", "/api/codoh/new", { folder: pick.folder, account: pick.account, model: pick.model, mode: pick.mode, copy: pick.copy, text: pick.files.length ? "" : said, ...(pick.effortPicked ? { effort: pick.effort } : {}) });
           if (!made || !made.chat) { button.disabled = false; return; }
           if (made.note) toast(made.note);
           const files = [];

@@ -299,7 +299,12 @@ def models(codoh, place: str = "") -> dict:
                 "ready": bool(g.get("ready")),
                 "why": g.get("why", ""),
                 "models": [
-                    {"id": m.get("id", ""), "name": m.get("name", "") or m.get("id", "")}
+                    {
+                        "id": m.get("id", ""),
+                        "name": m.get("name", "") or m.get("id", ""),
+                        # which efforts it takes, when its agent said
+                        **{k: m[k] for k in ("efforts", "ids") if k in m},
+                    }
                     for m in (g.get("models") or [])[:80]
                     if isinstance(m, dict)
                 ],
@@ -316,9 +321,11 @@ def new_chat(
     model: str = "",
     mode: str = "",
     own_copy: bool = False,
+    effort: str | None = None,
 ) -> dict:
     """Create a new chat in a known Codoh folder and optionally send the opening prompt. With
-    `own_copy` it works in its own copy of the project."""
+    `own_copy` it works in its own copy of the project. `effort`: picked on the phone (""
+    the model's own); None leaves the project's or the usual one."""
     try:
         known_folder(codoh, folder)
     except LookupError as e:
@@ -329,6 +336,8 @@ def new_chat(
     chat_id = made["chat"]["id"]
     if unmark(folder)[0]:  # another computer's: this one's list has it
         pins.hide(codoh.layout, str(folder), False)
+    if effort is not None:  # before the first message, so it runs with it
+        codoh.configure(chat_id, {"effort": effort})
     if own_copy:
         copied = codoh.copy_start(chat_id)
         if not copied.get("ok"):

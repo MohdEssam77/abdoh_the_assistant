@@ -383,6 +383,15 @@ def test_chats_long_poll_send_routes_and_approvals(tmp_path):
         ).body
     )
     assert made["ok"] is True and made["chat"] == "c2"
+    assert not [c for c in mgr.calls if c[0] == "configure"]  # no effort picked: its own
+
+    # An effort picked on the phone is set before the first message runs
+    mgr.calls.clear()
+    pick = {"folder": str(project), "text": "hello", "effort": "high"}
+    srv.app.handle("POST", "/api/codoh/new", auth, json.dumps(pick).encode("utf-8"))
+    done = [c[0] for c in mgr.calls if c[0] in ("configure", "send")]
+    assert done == ["configure", "send"]
+    assert {"effort": "high"} in [c[2] for c in mgr.calls if c[0] == "configure"]
 
     # Long-poll home_wait wakes when pulse changes
     current_pulse = views.home(mgr)["pulse"]
