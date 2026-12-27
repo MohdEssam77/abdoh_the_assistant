@@ -2701,7 +2701,7 @@ GitHub Actions (`.github/workflows/release.yml`) runs the tests, builds
 `Abdoh-Setup.exe` and `Codoh-Setup.exe` on Windows and publishes both in one GitHub Release. The
 download pages and the apps' update checks always point at the latest release. The wake word model it bundles is `assets/hey_abdoh.onnx`
 (or `models/hey_abdoh.onnx` when that exists). Each release also has the installer as
-`Xanthos-Setup.exe` and `Abdoh-Setup.exe`, the names older versions look for when they check
+`Krekos-Setup.exe` and `Xanthos-Setup.exe`, the names older versions look for when they check
 for updates.
 
 Abdoh checks for a new release once a day (Settings → **Updates**, or **Check now**; it only
