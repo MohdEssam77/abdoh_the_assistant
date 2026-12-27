@@ -495,6 +495,16 @@
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "Speak up during calls"),
+          el("small", {}, "Off: nothing is said while another app uses the microphone, like a call or a meeting. You still get the notification, and hear what happened after the call.")
+        ),
+        switchControl(settings.speak_during_calls !== false, async (on) => {
+          await call("save_settings", { speak_during_calls: on });
+          await refreshData();
+        })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Quiet times"),
           el("small", {}, "Nothing is said and the phone doesn't ring; the list still shows everything. A chat you write to then still tells you, and afterwards you hear in one sentence what happened.")
         ),

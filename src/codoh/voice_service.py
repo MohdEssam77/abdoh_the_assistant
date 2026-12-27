@@ -12,7 +12,8 @@ after 3 minutes without a word from Codoh (it may have crashed).
 
 After a notice Codoh hears what you answer for a few seconds ("Codoh wants to run a command. Allow
 it?" "Yes."), as a short call about that chat (`talk`: codoh/call.py). On a call the notice is said
-in the call; while you dictate it waits.
+in the call; while you dictate it waits. While another app uses the microphone (a call, a meeting)
+it's kept until that's over, if you want that (the setting ``speak_during_calls``).
 
 What hears you is the speech model Abdoh has loaded, when it's the one Codoh would load too
 (abdohs_ears.py); otherwise Codoh's own, let go of once nobody used it for an hour.
@@ -77,6 +78,8 @@ DICTATION_TICK = 0.25
 DICTATION_WAIT_SECONDS = 180.0  # a notice waits at most this long for the end of your dictation
 # After a notice: how long you have to begin your answer. To a question, or to other news.
 ANSWER_SECONDS, REMARK_SECONDS = 9.0, 6.0
+CALL_LOOK_SECONDS = 2.0  # with a notice kept for after your call: how often it's looked up
+CALL_OVER_SECONDS = 5.0  # ... and it's over once no app has recorded for this long
 MIC_STARTS = 8.0  # seconds until a microphone is heard: a Bluetooth headset switches over first
 MIC_GONE = 2.5  # ... and between two blocks of sound: then it was unplugged, or switched off
 KEEP_MODEL_SECONDS = 3600.0  # Codoh's own speech model stays loaded this long after its last use
@@ -137,7 +140,11 @@ class CodohVoiceService:
 
         self._speaker = None
         self._speaker_lock = threading.Lock()
+        # What's to be said: (text, still true?, chat, by itself). Then what came in a call of
+        # yours, for after it.
         self._queue: queue.Queue = queue.Queue()
+        self._kept: list[tuple] = []
+        self._call_seen = 0.0
         self._worker: threading.Thread | None = None
         self._worker_lock = threading.Lock()
         self._closed = threading.Event()
@@ -285,7 +292,7 @@ class CodohVoiceService:
                 return False
 
         self._ensure_worker()
-        self._queue.put((sentence, still, chat))
+        self._queue.put((sentence, still, chat, True))
         return True
 
     def test_voice(self, text: str = "Codoh voice is ready.") -> dict:
@@ -296,11 +303,12 @@ class CodohVoiceService:
         if self._closed.is_set():
             return {"ok": False, "error": "Voice service is closed."}
         self._ensure_worker()
-        self._queue.put((sentence, None, ""))
+        self._queue.put((sentence, None, "", False))
         return {"ok": True}
 
     def stop_speaking(self) -> None:
         """Stop current local speech (and hearing an answer to it), drop any queued notices."""
+        self._kept.clear()
         while True:
             try:
                 item = self._queue.get_nowait()
@@ -368,11 +376,15 @@ class CodohVoiceService:
 
     def _speech_loop(self) -> None:
         while True:
-            item = self._queue.get()
+            try:
+                item = self._queue.get(timeout=CALL_LOOK_SECONDS if self._kept else None)
+            except queue.Empty:
+                self._after_call()
+                continue
             try:
                 if item is _SENTINEL or self._closed.is_set():
                     return
-                text, still, chat = item
+                text, still, chat, by_itself = item
                 if still is not None:
                     try:
                         if not still():
@@ -392,6 +404,10 @@ class CodohVoiceService:
                             continue
                     except Exception:
                         continue
+                if by_itself and self._silent_now():
+                    log.info("Kept until your call is over: %s", text)
+                    self._kept.append(item)
+                    continue
                 try:
                     self._maybe_auto_download_piper()
                     speaker = self._get_speaker()
@@ -404,6 +420,37 @@ class CodohVoiceService:
                 if self._queue.empty():  # else the next one is said first
                     self._give_music_back()
                 self._queue.task_done()
+
+    def _silent_now(self) -> bool:
+        """With "speak up during calls" off, no notice is said while another app uses the
+        microphone (a call, a meeting). The notification and the chats list show it."""
+        if getattr(self.cfg, "speak_during_calls", True) or not self._others_recording():
+            return False
+        self._call_seen = time.monotonic()
+        return True
+
+    def _after_call(self) -> None:
+        """Your call is over: the notice that was kept is said now, or in one sentence how many
+        chats had something. Only what's still true, and of each chat the last."""
+        if self._silent_now() or time.monotonic() - self._call_seen < CALL_OVER_SECONDS:
+            return
+        kept, self._kept = self._kept, []
+        last = {}
+        for item in kept:
+            text, still, chat, _ = item
+            try:
+                if still is None or still():
+                    last[chat or text] = item
+            except Exception:
+                log.debug("Notice staleness check failed after a call", exc_info=True)
+        if len(last) == 1:
+            self._queue.put(*last.values())
+        elif last:
+            said = f"While you were in a call, {len(last)} chats had news."
+            needs = sum(still is not None for _, still, _, _ in last.values())
+            if needs:
+                said += f" {needs} {'needs' if needs == 1 else 'need'} you."
+            self._queue.put((said, None, "", True))
 
     def _talked(self, text: str, still: Callable[[], bool] | None, chat: str) -> bool:
         """The notice was said where you can answer it: in a short call of its own, or in the

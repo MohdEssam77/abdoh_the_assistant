@@ -722,6 +722,70 @@ def test_a_notice_waits_while_you_dictate(tmp_path):
         svc.close()
 
 
+# ----- a call with others (speak_during_calls) -----
+
+
+@pytest.fixture
+def in_call(tmp_path, monkeypatch):
+    """Codoh with "speak up during calls" off while Discord records; `others.clear()`: over."""
+    monkeypatch.setattr("codoh.voice_service.CALL_LOOK_SECONDS", 0.02)
+    monkeypatch.setattr("codoh.voice_service.CALL_OVER_SECONDS", 0.05)
+    speaker, others = FakeSpeaker(), ["Discord"]
+    svc = CodohVoiceService(
+        CodohConfig(app_dir=tmp_path, abdoh_bridge=False, speak_during_calls=False),
+        ipc_client=FakeIpcClient(),
+        speaker_factory=lambda _c: speaker,
+        others_recording=lambda: list(others),
+    )
+    yield svc, speaker, others
+    svc.close()
+
+
+def _spoken(speaker, wait=3.0):
+    end = time.monotonic() + wait
+    while not speaker.spoken and time.monotonic() < end:
+        time.sleep(0.01)
+    return speaker.spoken
+
+
+def test_by_default_a_notice_is_said_during_a_call(said):
+    assert CodohConfig().speak_during_calls
+    assert said(others=["Discord"])[1] == ["Codoh is done."]
+
+
+def test_a_notice_in_a_call_is_said_after_it(in_call):
+    svc, speaker, others = in_call
+    svc.speak_notice("Codoh is done.", chat="c1")
+    assert _spoken(speaker, 0.3) == []
+    svc.test_voice("Hello.")  # you pressed the button
+    assert _spoken(speaker) == ["Hello."]
+    others.clear()
+    speaker.spoken.clear()
+    assert _spoken(speaker) == ["Codoh is done."]
+
+
+def test_after_a_call_several_chats_are_one_sentence(in_call):
+    svc, speaker, others = in_call
+    waiting = {"b": True, "c": True}
+    svc.speak_notice("Codoh is done: one.", chat="a")
+    svc.speak_notice("Codoh is done: two.", chat="a")
+    svc.speak_notice("Allow it?", lambda: waiting["b"], "b")
+    svc.speak_notice("Allow that?", lambda: waiting["c"], "c")
+    assert _spoken(speaker, 0.2) == []
+    waiting["c"] = False  # you answered on the page meanwhile
+    others.clear()
+    assert _spoken(speaker) == ["While you were in a call, 2 chats had news. 1 needs you."]
+
+
+def test_stopping_the_voice_drops_what_was_kept_for_after_the_call(in_call):
+    svc, speaker, others = in_call
+    svc.speak_notice("Codoh is done.", chat="a")
+    assert svc.wait_idle(2.0)
+    svc.stop_speaking()
+    others.clear()
+    assert _spoken(speaker, 0.3) == []
+
+
 def test_a_call_a_meeting_or_a_recording_of_another_program():
     from abdoh_core import winaudio
 

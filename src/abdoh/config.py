@@ -54,6 +54,8 @@ INK_COLORS = ("cyan", "violet", "green", "amber", "pink", "white", "blue", "teal
 THEMES = ("system", "light", "dark")
 WAKE_MEDIA_ACTIONS = ("nothing", "duck", "pause")
 WAKE_CALL_ACTIONS = ("nothing", "duck")
+# Watching or controlling the screen during a call: hear as ever, tell the AI, or wake word only
+WATCH_CALL_ACTIONS = ("listen", "warn", "stop")
 # 2: `languages` replaced `language`. 3: Claude got more actions. (Both Abdoh 0.4.)
 # 6: Abdoh became Xanthos (new wake words and wake word model). 7: Claude can switch lamps.
 # 8: Xanthos became Krekos (new wake words and wake word model again).
@@ -210,6 +212,11 @@ class Config:
     ink_color: str = "cyan"
     ink_seconds: float = 15.0
     wake_word_interrupts: bool = True  # saying the wake word stops a reply
+    # Off: the wake word does nothing while another app uses the microphone (the hotkey works)
+    wake_during_calls: bool = True
+    # Off: in a call Abdoh says nothing by itself (news, reminders); it's shown, and said after
+    speak_during_calls: bool = True
+    watching_in_calls: str = "listen"  # WATCH_CALL_ACTIONS
     keep_unclear_clips: bool = False  # keep "heard you but no words" recordings for a day
     voice_interrupts: bool = True  # just start talking to stop a reply (no wake word)
     voice_interrupt_sensitivity: str = "medium"  # low | medium | high
@@ -425,6 +432,9 @@ def load_config(app_dir: Path | None = None, broken: list | None = None) -> Conf
     if cfg.wake_media_action not in WAKE_MEDIA_ACTIONS:
         log.warning("Unknown wake_media_action %r; using 'pause'", cfg.wake_media_action)
         cfg.wake_media_action = "pause"
+    if cfg.watching_in_calls not in WATCH_CALL_ACTIONS:
+        log.warning("Unknown watching_in_calls %r; using 'listen'", cfg.watching_in_calls)
+        cfg.watching_in_calls = "listen"
     if cfg.wake_call_action not in WAKE_CALL_ACTIONS:
         log.warning("Unknown wake_call_action %r; using 'duck'", cfg.wake_call_action)
         cfg.wake_call_action = "duck"

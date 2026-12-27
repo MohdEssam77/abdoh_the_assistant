@@ -271,6 +271,15 @@ Downloads › **Sent to Abdoh** first. Keys, sign-in files and Abdoh's own files
   went) waits until it's finished talking, you've finished talking, and it isn't waiting for
   your answer; it's shown in the conversation too, and left out if it's no longer true (you
   allowed Codoh's command on the page meanwhile).
+- **Calls**: while another app uses the microphone, the AI is told you're in a call and answers
+  only what's clearly for it. Settings → **Wake during calls** (on) off: "Hey Abdoh" does nothing
+  then; the hotkey still works. **Speak up during calls** (on) off: Abdoh says nothing by itself
+  then (news from routines, calendar events, finished work, remarks about your screen, the spoken
+  morning brief). It shows in the chat at once, and a few seconds after the call you hear it, or
+  how many things came up. Timers and reminders still ring, but are only shown; wake-up calls ring
+  and talk as ever. While Abdoh watches or controls your screen it listens without the
+  wake word, also in a call; Settings → **Watching the screen during calls** can tell the AI about
+  the call, or wait for the wake word instead.
 - **Interrupt with the wake word**: say "Hey Abdoh" while it's talking (or press the hotkey) to
   stop it and say something new.
 - **Other sounds stay down for the whole conversation**: from the wake word (or whenever Abdoh
@@ -836,6 +845,9 @@ stops it.
   for an answer.
 - Codoh doesn't listen while another program uses the microphone (a call, a meeting, a recording),
   while another notice waits to be said, or without a speech model on the computer. The log says so.
+- Settings → Voice → "Speak up during calls" (on) off: no notice is said while another program uses
+  the microphone. The notification comes as always, and a few seconds after the call you hear the
+  notice, or how many chats had news. What you're told on a call with Codoh itself stays.
 - Settings → Voice → "Hear your answer": after every alert (the default), only when it asks
   something, or off.
 - Music and videos pause while Codoh says a notice and come back after it, whether Abdoh runs or
@@ -2871,6 +2883,9 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `lesson_listen_seconds` | `120` | In a lesson (a role explaining on the board, the window open), no wake word until this long passes quietly (0 = off) |
 | `confirm_actions` | `sound` | After it does something for you: `sound` (a short sound) or `words` (says what it did) |
 | `wake_word_interrupts` | `true` | Saying the wake word stops a reply (needs the trained wake word model) |
+| `watching_in_calls` | `listen` | Watching or controlling your screen in a call: `listen` as usual, `warn` (tell the AI about the call) or `stop` listening without the wake word |
+| `wake_during_calls` | `true` | Off: the wake word does nothing while another app uses the microphone |
+| `speak_during_calls` | `true` | Off: while another app uses the microphone Abdoh says nothing by itself; it's shown, and said after the call |
 | `keep_unclear_clips` | `false` | Keep what Abdoh heard after its name but couldn't make out, or a sound it didn't take for speech, for a day, in `voice/` (to find out why) |
 | `voice_interrupts` | `true` | Just start talking to stop a reply (no wake word) |
 | `voice_interrupt_sensitivity` | `medium` | `low`, `medium` or `high`: how easily your voice stops a reply |

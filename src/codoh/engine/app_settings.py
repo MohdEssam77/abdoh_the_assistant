@@ -162,6 +162,7 @@ SETTINGS = (
     Setting("listen_after_notice", "hear my answer",
             "after every notice, when it asks something, or off", _listen,
             lambda v: LISTEN_SAID.get(v, str(v))),
+    Setting("speak_during_calls", "notices during calls", SWITCH, _switch),
     Setting("media_while_talking", "music during a notice", "pause, quieter or play on", _music,
             lambda v: MUSIC_SAID.get(v, str(v))),
     Setting("tts_engine", "voice", "natural, Windows or off", _voice,

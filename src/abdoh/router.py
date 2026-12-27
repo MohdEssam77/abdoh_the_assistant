@@ -300,6 +300,12 @@ WOKEN = (
     "If it could be a request or a question for you, answer it: when the user called you "
     "clearly in their own voice, it is meant for you.)\n"
 )
+# ... said or after the wake word while another app uses the microphone.
+ON_CALL = (
+    "(The user is in a call or meeting right now: another app uses the microphone. What was "
+    "heard is most likely said to the people there. Answer only if it's clearly a request to "
+    "you, their assistant; if in doubt, write only the line ACTION ignore: not for me.)\n"
+)
 # How the wake word's score reads to Claude: at least CLEAR_WAKE is "clearly", at least
 # FAIR_WAKE "fairly clearly", below that "faintly".
 CLEAR_WAKE, FAIR_WAKE = 0.8, 0.5
@@ -529,6 +535,9 @@ class Router:
         self.on_board: Callable[[int, str], None] | None = None
         # "Save the board": the page sends the board to be printed (it has the drawings).
         self.on_board_pdf: Callable[[], None] = lambda: None
+        self.on_call: Callable[[], bool] = lambda: False  # another app records now (daemon)
+        # ... and whether to say so about words heard while watching the screen (a setting)
+        self.warn_watching: Callable[[], bool] = lambda: False
         # What's on a board that stays (first lines), and emptying it (daemon).
         self.board_titles: Callable[[], list[str]] = list
         self.on_board_clear: Callable[[], None] = lambda: None
@@ -977,6 +986,13 @@ class Router:
         # 5. Ask Claude
         return self._ask_claude(request, original, aside, woken)
 
+    def _heard_note(self, aside: bool | str, woken: Wake) -> str:
+        """What the AI is told about words that may not have been meant for it."""
+        if not (aside or woken):
+            return ""
+        note = _aside_note(aside) if aside else woken_note(woken)
+        return note + (ON_CALL if not self.phone and self.on_call() else "")
+
     def _ask_claude(
         self, request: str, original: str, aside: bool = False, woken: Wake = False
     ) -> Reply:
@@ -987,14 +1003,18 @@ class Router:
             prompt = self._codoh() + prompt
             if self.control_mode and self.cfg.claude.allow_screen and self.cfg.claude.allow_control:
                 # Live Control Mode: screenshot + elements go immediately on Turn 1
-                prompt = self._notes() + CONTROL_MODE_NOTE + prompt
+                call = ON_CALL if aside and not self.phone and self.warn_watching() else ""
+                prompt = self._notes() + CONTROL_MODE_NOTE + call + prompt
                 return self._ask(prompt, original, screen=True, aside=True)
             if self.watching and self.cfg.claude.allow_screen:
                 # Watching the screen: what they say comes with a picture of it
-                note = self._watching_note() if aside else ""
+                # said without the name, or after a wake word that may be a mistake
+                note = self._watching_note() if aside else self._heard_note(False, woken)
+                if aside and not self.phone and self.warn_watching():
+                    note += ON_CALL
                 prompt = self._notes() + note + prompt
                 return self._ask(prompt, original, screen=True, aside=True)
-            note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
+            note = self._heard_note(aside, woken)
             if (
                 not self.phone
                 and self.cfg.claude.allow_screen
@@ -1163,7 +1183,7 @@ class Router:
                 if not isinstance(reply, str):
                     answer = reply
                     if answer is None:
-                        note = _aside_note(aside) if aside else woken_note(woken) if woken else ""
+                        note = self._heard_note(aside, woken)
                         prompt = STEP.format(request=original, step=part)
                         prompt = self._notes() + note + prompt
                         answer = self._ask(prompt, part, aside=bool(aside or woken))
