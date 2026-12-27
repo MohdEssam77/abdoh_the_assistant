@@ -40,3 +40,24 @@ def test_the_listener_drops_a_wake_word_it_may_not_take():
         may_wake=lambda: False,
     )
     assert heard is None and woke == []
+
+
+def test_the_ai_is_told_about_the_call(tmp_path):
+    from abdoh.commands.registry import CommandRegistry
+    from abdoh.router import Router
+
+    class Brain:
+        def stream(self, prompt, image=None):
+            prompts.append(prompt)
+            yield "ACTION ignore: not for me\n"
+
+    prompts: list[str] = []
+    path = tmp_path / "commands.yaml"
+    path.write_text("[]", encoding="utf-8")
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(path))
+    router.brain = Brain()
+    router.on_call = lambda: True
+    assert " ".join(router.handle("we could do it on friday", woken=True)) == ""
+    assert "in a call or meeting" in prompts[-1]
+    " ".join(router.handle("tell me about friday"))  # typed: surely meant for Abdoh
+    assert "in a call or meeting" not in prompts[-1]

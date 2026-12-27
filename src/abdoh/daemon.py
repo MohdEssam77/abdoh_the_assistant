@@ -394,6 +394,7 @@ class Daemon:
         router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
+        router.on_call = lambda: bool(self._others_recording())
         router.on_watch = self._watch_changed  # watching the screen began or ended
         self._ink = None  # the overlay Abdoh draws on (abdoh/overlay), made when first needed
         router.on_draw = self._draw_on_screen  # ACTION draw (ABDOH_EPIC_20.md story 267)
