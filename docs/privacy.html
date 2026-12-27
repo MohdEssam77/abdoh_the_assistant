@@ -20,6 +20,7 @@ p,li{color:var(--text)}
 a{color:var(--accent)}
 ul{padding-left:22px}
 .back{display:inline-block;margin-bottom:18px;color:var(--muted);text-decoration:none}
+a, code { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -27,13 +28,13 @@ ul{padding-left:22px}
 <a class="back" href="./">← Abdoh</a>
 <div class="card">
 <h1>Privacy policy</h1>
-<p class="muted">Abdoh, a voice assistant for Windows. Last updated 8 December 2026.</p>
+<p class="muted">Abdoh, a voice assistant for Windows. Last updated 27 December 2026.</p>
 
 <h2>The short version</h2>
 <p>Abdoh runs on your own computer. It has no servers of its own and no accounts: nothing you say, type or connect is sent to the people who make Abdoh. What Abdoh reads for you goes only to the AI service you chose to answer you, under your own account, at the moment you ask.</p>
 
 <h2>Your voice</h2>
-<p>Listening for “Hey Abdoh” and turning your speech into text happen on your computer. If you choose Munsit for Arabic speech recognition in Settings, your recording is sent to Munsit to be written out. Abdoh doesn't keep recordings.</p>
+<p>Listening for “Hey Abdoh” and turning your speech into text happen on your computer. If you choose Munsit for Arabic speech recognition in Settings, your recording is sent to Munsit to be written out. Abdoh doesn't keep recordings, unless you switch on “keep unclear clips” to find out why it misheard you: then those are kept on your computer for a day.</p>
 
 <h2>Your requests and the AI</h2>
 <p>When a request needs an AI, Abdoh sends its text (and a picture of your screen, only when it needs to look and you allow it) to the AI you connected: Claude, ChatGPT, Gemini or a model through OpenRouter. That service's own privacy policy applies to what it receives.</p>
@@ -52,8 +53,14 @@ ul{padding-left:22px}
 <h2>Your email</h2>
 <p>If you connect your email, Abdoh signs in to your own mail server (IMAP and SMTP) with an app password you make for it. The password is kept encrypted on your computer. Emails Abdoh finds for a request go to the AI that answers you; Abdoh keeps no copy. It reads an email back and waits for your yes before sending.</p>
 
+<h2>WhatsApp and Telegram</h2>
+<p>If you link WhatsApp or Telegram, Abdoh opens its web app in a hidden browser on your computer, with a profile of its own. The messages it reads for a request or a routine go to the AI that answers you. Abdoh asks before it sends a message, unless you allow it to send. <b>Unlink</b> signs that browser out and deletes its profile.</p>
+
+<h2>Connected services and websites</h2>
+<p>If you connect a service (like GitHub, Notion or Home Assistant), Abdoh talks to it directly from your computer, and what it finds for a request or a routine goes to the AI that answers you. Tokens and sign-ins are kept encrypted on your computer, for your Windows user only. Websites you sign in to in Abdoh's own browser stay signed in only in that browser's profile on your computer; Abdoh never types into a password field.</p>
+
 <h2>What stays on your computer</h2>
-<p>Your settings, commands, the short notes on the Memory page and your recent conversations are kept in <code>%APPDATA%\Abdoh</code> on your computer. You can edit or delete them in the app, or delete that folder.</p>
+<p>Your settings, commands, the short notes on the Memory page, your recent conversations with a summary of each day, your routines and their reports are kept in <code>%APPDATA%\Abdoh</code> on your computer. You can edit or delete them in the app, or delete that folder.</p>
 
 <h2>Your phone</h2>
 <p>If you use Abdoh from your phone, the phone talks to your computer directly through Tailscale, privately. Nothing is opened to the internet, and only phones you paired can connect.</p>
