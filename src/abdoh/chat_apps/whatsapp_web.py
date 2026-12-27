@@ -12,6 +12,29 @@ from __future__ import annotations
 
 from abdoh.chat_apps.web import Site
 
+# What several scripts need. `textOf`: an element's text with its emoji, which WhatsApp draws as
+# pictures. `rowsOf`: the open chat's messages. `mine`: whether one is the user's own (it has
+# ticks, a tail on the right or "You:"; older pages said so in its `data-id`).
+HELPERS = r"""
+  const textOf = n => !n ? '' : n.nodeType === 3 ? n.textContent : n.nodeName === 'IMG' ? (n.getAttribute('alt') || '') : n.nodeName === 'BR' ? '\n' : [...n.childNodes].map(textOf).join('');
+  const idOf = e => e.getAttribute('data-id') || (e.getAttribute('data-testid') || '').replace(/^conv-msg-/, '');
+  const rowsOf = main => {
+    const now = [...main.querySelectorAll('[data-testid^="conv-msg-"]')];
+    return now.length ? now : [...main.querySelectorAll('[data-id]')].filter(e => /^(true|false)_/.test(e.getAttribute('data-id') || ''));
+  };
+  const ticks = el => {
+    const meta = el.querySelector('[data-testid="msg-meta"]') || el;
+    const icons = [...meta.querySelectorAll('[data-icon]')].map(e => e.getAttribute('data-icon'));
+    const titles = [...meta.querySelectorAll('svg title')].map(e => e.textContent);
+    return [...icons, ...titles].filter(t => /check|read|deliver|sent|pending|time|clock/i.test(t)).join(' ');
+  };
+  const mine = el => {
+    const id = idOf(el);
+    if (/^(true|false)_/.test(id)) return id.startsWith('true_');
+    return !!(el.querySelector('[data-testid="tail-out"], [data-icon="tail-out"], span[aria-label="You:"]') || ticks(el));
+  };
+"""
+
 STATE = r"""() => {
   if (document.querySelector('canvas[aria-label*="QR" i], canvas[aria-label*="scan" i], [data-ref] canvas')) return 'qr';
   const side = document.querySelector('#pane-side');
@@ -43,19 +66,23 @@ CHATS = r"""() => {
     }
     const rest = titled.filter(t => t !== title);
     const preview = rest.length ? (rest[rest.length - 1].getAttribute('title') || '') : '';
-    const group = !!row.querySelector('[data-icon="default-group"], [data-icon="default-community"]');
+    const group = !!row.querySelector('[data-icon="default-group"], [data-icon="default-community"]')
+      || [...row.querySelectorAll('svg title')].some(t => /^(wds-)?ic-group-filled$/.test(t.textContent));
     out.push({id: name, name, unread, preview, kind: group ? 'group' : 'unknown'});
   }
   if (rows.length && !out.length) return null;
   return out;
 }"""
 
-CURRENT = r"""() => {
+CURRENT = (
+    r"""() => {"""
+    + HELPERS
+    + r"""
   const main = document.querySelector('#main');
   if (!main) return null;
   const header = main.querySelector('header');
-  const head = header && (header.querySelector('span[dir="auto"][title]') || header.querySelector('span[dir="auto"]'));
-  const name = head ? (head.getAttribute('title') || head.textContent || '').trim() : '';
+  const head = header && (header.querySelector('[data-testid="conversation-info-header-chat-title"]') || header.querySelector('span[dir="auto"][title]') || header.querySelector('span[dir="auto"]'));
+  const name = head ? (head.getAttribute('title') || textOf(head)).trim() : '';
   const ids = [...main.querySelectorAll('[data-id]')].map(e => e.getAttribute('data-id') || '');
   const one = ids.find(i => /^(true|false)_[^_]*@/.test(i)) || '';
   const jid = one.split('_')[1] || '';
@@ -66,46 +93,57 @@ CURRENT = r"""() => {
   if (/\(you\)\s*$/i.test(name) || /message yourself/i.test(header ? header.innerText : '')) kind = 'self';
   return {name, kind, composer: !!main.querySelector('footer [contenteditable="true"]')};
 }"""
+)
 
-MESSAGES = r"""(limit) => {
+MESSAGES = (
+    r"""(limit) => {"""
+    + HELPERS
+    + r"""
   const main = document.querySelector('#main');
   if (!main) return null;
-  const rows = [...main.querySelectorAll('[data-id]')].filter(e => /^(true|false)_/.test(e.getAttribute('data-id') || ''));
   const out = [];
-  for (const el of rows.slice(-limit)) {
-    const id = el.getAttribute('data-id');
-    const mine = id.startsWith('true_');
+  let other = '';
+  for (const el of rowsOf(main).slice(-limit)) {
+    const own = mine(el);
     const pre = el.querySelector('[data-pre-plain-text]');
     const meta = pre ? pre.getAttribute('data-pre-plain-text') || '' : '';
     const m = /^\[([^\]]*)\]\s*(.*?):\s*$/.exec(meta);
-    const holder = el.querySelector('.selectable-text') || (pre && pre.querySelector('span[dir]'));
-    const text = holder ? holder.innerText.trim() : '';
+    const label = [...el.querySelectorAll('span[aria-label$=":"]')].map(e => e.getAttribute('aria-label').slice(0, -1))[0] || '';
+    if (!own) other = (m && m[2]) || label || other;
+    const holder = el.querySelector('span.selectable-text, div.selectable-text') || (pre && pre.querySelector('span[dir]'));
+    const text = textOf(holder).trim();
     let kind = 'text';
     if (!text) {
-      if (el.querySelector('[data-icon*="audio"], [data-icon*="ptt"], [aria-label*="voice message" i]')) kind = 'voice';
-      else if (el.querySelector('[data-icon*="video"]')) kind = 'video';
-      else if (el.querySelector('img[src^="blob:"], img[src^="data:"]')) kind = 'photo';
-      else if (el.querySelector('[data-icon*="document"], [data-icon*="doc"]')) kind = 'file';
+      if (el.querySelector('[data-testid^="ptt"], [data-icon*="audio"], [data-icon*="ptt"], [aria-label*="voice message" i]')) kind = 'voice';
+      else if (el.querySelector('[data-testid*="video"], [data-icon*="video"]')) kind = 'video';
+      else if (el.querySelector('[data-testid="image-thumb"], img[src^="blob:"], img[src^="data:"]')) kind = 'photo';
+      else if (el.querySelector('[data-testid^="document"], [data-icon*="document"], [data-icon*="doc"]')) kind = 'file';
       else kind = 'other';
     }
-    out.push({id, from_me: mine, sender: mine ? 'me' : (m ? m[2] : ''), at: m ? m[1] : '', text, kind});
+    const time = el.querySelector('[data-testid="msg-meta"]');
+    out.push({id: idOf(el), from_me: own, sender: own ? 'me' : other, at: m ? m[1] : textOf(time).trim(), text, kind});
   }
   return out;
 }"""
+)
 
-SENT = r"""(text) => {
+SENT = (
+    r"""(text) => {"""
+    + HELPERS
+    + r"""
   const main = document.querySelector('#main');
   if (!main) return '';
-  const rows = [...main.querySelectorAll('[data-id^="true_"]')];
+  const rows = rowsOf(main).filter(mine);
   const last = rows[rows.length - 1];
   if (!last) return '';
-  const got = ((last.querySelector('.selectable-text') || last).innerText || '').replace(/\s+/g, ' ');
+  const got = textOf(last.querySelector('span.selectable-text, div.selectable-text') || last).replace(/\s+/g, ' ');
   const want = String(text).replace(/\s+/g, ' ').trim().slice(0, 40);
   if (!got.includes(want)) return '';
-  if (last.querySelector('[data-icon="msg-time"]')) return 'pending';
-  if (last.querySelector('[data-icon^="msg-check"], [data-icon^="msg-dblcheck"]')) return 'sent';
-  return 'pending';
+  const state = ticks(last);
+  if (/pending|time|clock/i.test(state)) return 'pending';
+  return /check|read|deliver|sent/i.test(state) ? 'sent' : 'pending';
 }"""
+)
 
 WATCH = r"""() => {
   const side = document.querySelector('#pane-side');

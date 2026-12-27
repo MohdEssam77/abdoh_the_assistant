@@ -424,6 +424,15 @@ def test_a_popup_that_cant_be_closed_is_said(tmp_path):
     assert page.clicked == []
 
 
+@pytest.mark.parametrize(("senders", "kind"), [(["Sam"], "private"), (["Lee", "Sam"], "group"),
+                                                ([], "unknown")])  # fmt: skip
+def test_who_wrote_tells_what_a_chat_is_when_the_page_doesnt(tmp_path, senders, kind):
+    rows = [{"sender": s, "text": "hi", "from_me": False} for s in senders]
+    app, _ = web_app(tmp_path, {"current": {"name": "Sam", "kind": "unknown"}, "messages": rows})
+    app._status = LINKED
+    assert app.read(Chat("Sam", "Sam"))[0].kind == kind
+
+
 def test_stopped_while_opening_closes_the_page(tmp_path):
     made = []
 
