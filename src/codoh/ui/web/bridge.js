@@ -72,7 +72,7 @@
     has_munsit_key: false,
     autostart: false, explorer_menu: false,
     app_dir: "~/.codoh",
-    version: "0.25.2",
+    version: "0.25.3",
   };
 
   // the user's own themes (Settings > Themes): one made with AI already
@@ -1302,7 +1302,7 @@ function demoRoute(chat, text, route) {
         { id: "shortcuts", title: "Shortcuts", count: 2, ticked: true, note: "", secrets: [] },
       ],
       backup_save: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Codoh backup 2026-12-25.zip" }),
-      backup_look: async () => ({ ok: true, name: "Codoh backup 2026-12-20.zip", made: "2026-12-20T10:12", version: "0.25.2", parts: [
+      backup_look: async () => ({ ok: true, name: "Codoh backup 2026-12-20.zip", made: "2026-12-20T10:12", version: "0.25.3", parts: [
         { id: "settings", title: "Settings", count: 30, names: [], ticked: true, warn: "" },
         { id: "trust", title: "What agents may do in new chats", count: 2, names: [], ticked: false, warn: "Agents may then do more: new chats start with Full access." },
         { id: "themes", title: "Your themes", count: 1, names: ["Forest"], ticked: true, warn: "" },
