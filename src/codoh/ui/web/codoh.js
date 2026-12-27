@@ -435,6 +435,13 @@
   const plusMinus = (added, removed) => el("span", { class: "cx-pm" },
     added ? el("b", { class: "plus" }, `+${added}`) : null, removed ? el("b", { class: "minus" }, `−${removed}`) : null);
 
+  /* Beside a chat's name: the logo of who answers in it (it blinks while the chat works). */
+  function chatLogo(chat, running = false) {
+    const key = window.Logos.of(chat);
+    return el("span", { class: `cx-chat-logo logo-${key}${window.Logos.mono(key) ? " mono" : ""}${running ? " running" : ""}`,
+      title: agentName(chat.agent), html: window.Logos.svg(key) });
+  }
+
   /* ---------- the chat's items ---------- */
 
   function toolNode(item) {
@@ -1925,7 +1932,7 @@
     foundBox.replaceChildren(...(!look.on() ? [] : [
       el("div", { class: "cx-found-head" }, "In the messages", look.busy ? el("span", { class: "cx-spin" }) : null),
       ...look.chats.map((c) => el("div", { class: "cx-found-chat" },
-        el("div", { class: "cx-found-title" }, el("span", { class: `cx-dot ${c.agent}` }), el("b", {}, c.title || "New chat"),
+        el("div", { class: "cx-found-title" }, chatLogo(c), el("b", {}, c.title || "New chat"),
           c.archived ? el("small", { class: "cx-found-archived" }, "Archived") : null, el("small", {}, folderOf(c.folder))),
         ...c.hits.map((hit) => row(c, hit)))),
       !look.busy && !look.chats.length ? el("p", { class: "cx-side-empty" }, "Nothing in the messages.") : null,
@@ -2234,7 +2241,7 @@
             class: `cx-chat${chat.id === C.chatId ? " active" : window.CodohBeside && window.CodohBeside.has(chat.id) ? " beside" : ""}${mark === "done" ? " done" : ""}`, type: "button", "data-chat": chat.id,
             onclick: (e) => { if (e.ctrlKey || e.metaKey) openBeside(chat); else go(chat.id); },
           }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
-            : el("span", { class: `cx-dot ${chat.agent}${chat.running ? " running" : ""}`, title: agentName(chat.agent) }),
+            : chatLogo(chat, chat.running),
           pins("chats").includes(chat.id) ? el("span", { class: "cx-pinned", title: "Pinned" }, icon("pin", "small")) : null,
           chat.muted ? el("span", { class: "cx-pinned cx-muted-mark", title: "Muted: nothing is said about it" }, icon("mute", "small")) : null,
           el("span", { class: `cx-chat-title${fresh(chat) ? " cx-name-in" : ""}` }, chat.title),
@@ -2298,7 +2305,7 @@
     const draw = (busy) => {
       chats.sort((a, b) => (b.updated || 0) - (a.updated || 0));
       list.replaceChildren(...chats.map((c) => el("div", { class: "cx-archive-row" },
-        el("button", { class: "cx-archive-open", type: "button", onclick: () => { dialog.close(); go(c.id); } }, el("span", { class: `cx-dot ${c.agent}` }), el("b", {}, c.title || "New chat"),
+        el("button", { class: "cx-archive-open", type: "button", onclick: () => { dialog.close(); go(c.id); } }, chatLogo(c), el("b", {}, c.title || "New chat"),
           el("small", {}, `${folderOf(c.folder)}${CM.idOf(c.id) ? ` · ${CM.nameOf(CM.idOf(c.id))}` : ""} · ${ago(c.updated)}`)),
         el("button", { class: "btn small", type: "button", onclick: async () => { if (await archiveChat(c, false)) { chats.splice(chats.indexOf(c), 1); if (chats.length) draw(); else dialog.close(); } } }, "Bring back"))),
       ...(chats.length ? [] : [el("p", { class: "cx-side-empty" }, busy ? "Looking…" : "Nothing is archived.")]));
@@ -4236,7 +4243,7 @@
           el("button", { class: "cx-icon-btn", type: "button", title: "Close", "aria-label": "Close", onclick: () => closeMenu() }, icon("x", "small"))),
         el("small", { class: "cx-am-count" }, `${all.length} agent${all.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}`),
         el("button", { class: `cx-am-row main${C.running ? " running" : ""}`, type: "button", onclick: () => { closeMenu(); jumpToLatest(); } },
-          el("span", { class: `cx-dot ${chat.agent || ""}${C.running ? " running" : ""}` }),
+          chatLogo(chat, C.running),
           el("span", { class: "cx-am-text" }, el("b", {}, chat.title || "This chat"),
             el("small", {}, ["Main agent", modelName(chat), ctx ? `${tok(ctx.used)} tokens in context` : ""].filter(Boolean).join(" · "))),
           icon("chev", "small")),
@@ -7807,7 +7814,7 @@
     setInterval(() => {
       if (document.hidden) return;
       beat = (beat + 1) % BLINK.length;
-      for (const dot of document.querySelectorAll(".cx-dot.running, .cx-wait-dot")) dot.style.opacity = BLINK[beat];
+      for (const dot of document.querySelectorAll(".cx-dot.running, .cx-chat-logo.running, .cx-wait-dot")) dot.style.opacity = BLINK[beat];
     }, 350);
   }
 

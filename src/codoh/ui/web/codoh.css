@@ -76,6 +76,10 @@
 .cx-dot.codex { background: var(--cx-codex); }
 .cx-dot.antigravity { background: var(--cx-antigravity); }
 .cx-dot.opencode { background: var(--cx-opencode); }
+/* the maker's logo beside a chat's name */
+.cx-chat-logo { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; }
+.cx-chat-logo svg, .cx-chat-logo img { width: 16px; height: 16px; }
+.cx-chat > .cx-wait-dot { margin: 0 4px; }  /* in line with the logos */
 /* .cx-dot.running and .cx-wait-dot blink by a timer (codoh.js): an endless animation of a small dot
    keeps the whole window drawing, for as long as a chat works or waits for you */
 @keyframes cx-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
