@@ -75,6 +75,19 @@ class Site:
 Opener = Callable[[Path, str, Callable[[], None]], object]  # PlaywrightBackend.open_app
 
 
+def _kind(chat: Chat, page_says: str, messages: list[Message]) -> str:
+    """What the open chat is: what the page says, else what its list row did, else by who wrote
+    in it (only the chat's own name: a private chat; anyone else: a group)."""
+    if page_says != "unknown":
+        return page_says
+    if chat.kind != "unknown":
+        return chat.kind
+    senders = {m.sender for m in messages if not m.from_me and m.sender}
+    if not senders:
+        return "unknown"
+    return "private" if senders == {chat.name} else "group"
+
+
 class WebChatApp(ChatApp):
     def __init__(self, site: Site, opener: Opener, profiles: Path,
                  clock: Callable[[], float] = time.monotonic,
@@ -367,12 +380,12 @@ class WebChatApp(ChatApp):
             rows = self._js("messages", int(limit))
         if rows is None:
             raise ChatAppError(f"{self.name} Web changed: Abdoh needs an update.")
-        chat.kind = str(now.get("kind") or chat.kind)
         chat.unread = 0
         messages = [Message(chat=chat.name, sender=str(r.get("sender") or ""),
                             text=str(r.get("text") or ""), at=str(r.get("at") or ""),
                             from_me=bool(r.get("from_me")), kind=str(r.get("kind") or "text"),
                             id=str(r.get("id") or "")) for r in rows]  # fmt: skip
+        chat.kind = _kind(chat, str(now.get("kind") or "unknown"), messages)
         return chat, messages
 
     def send(self, chat: Chat, text: str) -> None:

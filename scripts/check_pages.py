@@ -2773,7 +2773,7 @@ async def check_chat_sites(browser, gate: asyncio.Semaphore) -> list[str]:
         messages = await page.evaluate(wa.js["messages"], 3)
         same([[m["sender"], m["text"], m["kind"], m["from_me"]] for m in messages],
              [["me", "Hi Sam", "text", True], ["Sam Example", "Are you coming tonight?", "text",
-                                                  False], ["", "", "voice", False]],
+                                                  False], ["Sam Example", "", "voice", False]],
              "whatsapp messages(3)")  # fmt: skip
         same(await page.evaluate(wa.js["sent"], "Hi Sam"), "sent", "whatsapp sent()")
         same(await page.evaluate(wa.js["mark"], "Football Group"), True, "whatsapp mark()")
@@ -2782,6 +2782,18 @@ async def check_chat_sites(browser, gate: asyncio.Semaphore) -> list[str]:
         same(await page.evaluate(wa.js["watch"]), True, "whatsapp watch()")
         await page.set_content((CHAT_FIXTURES / "whatsapp_group.html").read_text("utf-8"))
         same(await page.evaluate(wa.js["sent"], "I'll be late"), "pending", "whatsapp pending")
+        await page.set_content((CHAT_FIXTURES / "whatsapp_2026.html").read_text("utf-8"))
+        chats = await page.evaluate(wa.js["chats"])
+        same([[c["name"], c["kind"]] for c in chats], [["Sam 🌸", "unknown"],
+                                                       ["Football", "group"]],
+             "whatsapp chats() of 2026")  # fmt: skip
+        current = await page.evaluate(wa.js["current"])
+        same(current["name"], "Sam 🌸", "whatsapp current() name with an emoji")
+        messages = await page.evaluate(wa.js["messages"], 10)
+        same([[m["sender"], m["text"], m["kind"], m["from_me"], m["at"][:5]] for m in messages],
+             [["Sam 🌸", "Hey 👋", "text", False, "00:42"], ["me", "Hi Sam", "text", True, "00:59"],
+              ["Sam 🌸", "", "voice", False, "01:00"]], "whatsapp messages() of 2026")  # fmt: skip
+        same(await page.evaluate(wa.js["sent"], "Hi Sam"), "sent", "whatsapp sent() of 2026")
         await page.set_content((CHAT_FIXTURES / "telegram_list.html").read_text("utf-8"))
         chats = await page.evaluate(tg.js["chats"])
         same([[c["name"], c["unread"], c["kind"], c["preview"]] for c in chats],
