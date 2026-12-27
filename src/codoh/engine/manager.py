@@ -3558,11 +3558,12 @@ class Codoh:
             question = chat.by_id.get(user_id, {}).get("text", "")
             lines = codoh_side.lines(chat.items)
             status, tools = chat.status, codoh_side.recent(chat.items)
-        answer = codoh_side.first_tier(self.ask_ai, lines, status, tools, question)
+        working = self._working_as(chat)  # "which model is it?" isn't about who answers here
+        answer = codoh_side.first_tier(self.ask_ai, lines, status, tools, question, working)
         tier = "ai"
         if codoh_side.needs_code(answer):
             tier = "helper"
-            answer = self._side_helper(chat, card_id, question)
+            answer = self._side_helper(chat, card_id, question, working)
         with chat.lock:
             card, user = chat.by_id.get(card_id), chat.by_id.get(user_id)
             if card is None or user is None:
@@ -3582,7 +3583,15 @@ class Codoh:
         quick = {"claude": "haiku"}.get(data["account"], data.get("model") or "")
         return {"account": data["account"], "agent": data["agent"], "model": quick}
 
-    def _side_helper(self, chat: Chat, card_id: str, question: str) -> str:
+    def _working_as(self, chat: Chat) -> str:
+        """The chat's agent and model, in words: "Claude Code, with the model Sonnet 5.6"."""
+        by = chat.by
+        entry = self._model_entry(f"{by['account']}:{by['model']}") if by["model"] else None
+        model = entry["name"] if entry else by["model"]
+        agent = NAMES.get(by["agent"], by["agent"])
+        return f"{agent}, with the model {model}" if model else f"{agent}, with its default model"
+
+    def _side_helper(self, chat: Chat, card_id: str, question: str, working: str = "") -> str:
         """The second tier: a read-only helper (Plan only, its own session) reads the project
         and answers; its words stream into the card. One per chat at a time."""
         with chat.lock:
@@ -3617,7 +3626,7 @@ class Codoh:
             holder.append(proc)
             with chat.lock:
                 chat.helper = proc
-            proc.send(codoh_side.HELPER_PROMPT.format(question=question))
+            proc.send(codoh_side.HELPER_PROMPT.format(question=question, working=working))
             finished.wait(codoh_side.HELPER_SECONDS)
         except Exception:
             log.info("Codoh: the side helper couldn't answer", exc_info=True)
