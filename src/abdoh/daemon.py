@@ -116,6 +116,9 @@ PHONE_SETTLE = {"open_app": 2.5, "open_url": 2.5, "play_youtube": 2.5, "focus_ap
 PHONE_SHOT_SECONDS = 2.5  # (kept for older callers: an opening's wait)
 # How often it's looked up whether another app records (a call), while listening freely.
 CALL_CHECK_SECONDS = 2.0
+# What was kept for after a call is said once no app has recorded for this long.
+CALL_OVER_SECONDS = 5.0
+AFTER_CALL = "While you were in a call, {n} things came up. They're in the chat."
 # What Claude's action is called in "Done: ...", where its own words would read badly.
 DONE_WORDS = {"board_pdf": "saving the board as a PDF"}
 # The window was asked to save the board and didn't answer in this long (the save itself takes
@@ -352,8 +355,11 @@ class Daemon:
         # One voice at a time: a reply's sentences, a filler ("Just a second"), a notice.
         self._voice_lock = threading.RLock()
         self._said: deque[tuple[float, str]] = deque(maxlen=8)  # what Abdoh said lately
-        # Notices said when Abdoh is free (say_later): (text, still true?, when queued, sound).
-        self._later: deque[tuple[str, Callable[[], bool] | None, float, str]] = deque()
+        # Notices said when Abdoh is free (say_later): (text, still true?, when queued, sound,
+        # shown in the conversation already).
+        self._later: deque[tuple[str, Callable[[], bool] | None, float, str, bool]] = deque()
+        # ... and those that came in a call, shown but not said (speak_during_calls off).
+        self._after_call: list[tuple[str, Callable[[], bool] | None]] = []
         self._later_event = threading.Event()
         self._later_thread: threading.Thread | None = None
         # Work going on in the background (abdoh/jobs.py, story 187); in a job's own thread,
@@ -2008,11 +2014,12 @@ class Daemon:
         """Say this once Abdoh is free: not talking, not hearing you, not waiting for your
         answer (Codoh's notices, where the board's PDF went). Never over another reply.
         `still()`: it's still true then (Codoh still waits for that OK), else it's left out.
-        It's shown in the conversation too."""
+        It's shown in the conversation too. `sound`: played before it, for what comes by itself;
+        in a call that's only shown until the call is over, if you want that."""
         if not text:
             return
         log.info("Abdoh will say when free: %s", text)
-        self._later.append((text, still, time.monotonic(), sound))
+        self._later.append((text, still, time.monotonic(), sound, False))
         self._later_event.set()
         thread = self._later_thread
         if thread is None or not thread.is_alive():
@@ -2048,14 +2055,58 @@ class Daemon:
             or time.monotonic() - self._quiet_since < LATER_GAP_SECONDS
         )
 
+    def _silent_now(self) -> bool:
+        """With "speak up during calls" off, Abdoh says nothing by itself while another app uses
+        the microphone (a call, a meeting): it's shown. What you ask is answered as ever."""
+        return not self.cfg.speak_during_calls and self._on_call_now()
+
+    def _say_or_show(self, text: str) -> None:
+        """Something nobody asked for just now (a timer is over): only shown in a call."""
+        if self._silent_now():
+            log.info("Shown, not said (you're in a call): %s", text)
+            self.bus.emit("history", f"Abdoh: {text}")
+        else:
+            self.say(text)
+
+    def _keep_for_after_call(self) -> None:
+        """In a call: what came by itself is shown at once, and said when the call is over."""
+        for _ in range(len(self._later)):
+            item = self._later.popleft()
+            text, still, _queued, sound, shown = item
+            if not sound:  # about what you just asked for
+                self._later.append(item)
+                continue
+            if still is not None and not _still_true(still):
+                log.info("No longer true, not said: %s", text)
+                continue
+            log.info("Kept until your call is over: %s", text)
+            if not shown:
+                self.bus.emit("history", f"Abdoh: {text}")
+            self._after_call.append((text, still))
+
+    def _call_is_over(self) -> None:
+        """What was kept is said now: the one thing, or in a sentence how many there are."""
+        kept = [(t, s) for t, s in self._after_call if s is None or _still_true(s)]
+        self._after_call.clear()
+        if not kept:
+            return
+        text, still = kept[0] if len(kept) == 1 else (AFTER_CALL.format(n=len(kept)), None)
+        self._later.appendleft((text, still, time.monotonic(), "notice", len(kept) == 1))
+
     def _say_when_free(self) -> None:
+        in_call = 0.0  # when a call was last seen
         while not self.stop_event.is_set():
+            if (self._later or self._after_call) and self._silent_now():
+                in_call = time.monotonic()
+                self._keep_for_after_call()
+            elif self._after_call and time.monotonic() - in_call >= CALL_OVER_SECONDS:
+                self._call_is_over()
             if not self._later:
                 self._later_event.clear()
                 if not self._later:
                     self._later_event.wait(1.0)
                 continue
-            text, still, queued, sound = self._later[0]
+            text, still, queued, sound, shown = self._later[0]
             if time.monotonic() - queued > LATER_SECONDS:
                 self._later.popleft()
                 log.info("Too late to say: %s", text)
@@ -2074,7 +2125,8 @@ class Daemon:
                 # voice taken for that) never starts the thinking tick or continues a request.
                 self._answered = True
                 log.info("Abdoh: %s", text)
-                self.bus.emit("history", f"Abdoh: {text}")
+                if not shown:
+                    self.bus.emit("history", f"Abdoh: {text}")
                 if sound:
                     self.earcons.play(sound)  # even when voice replies are off or paused
                     self.stop_event.wait(self.NOTICE_SECONDS)
@@ -2720,7 +2772,7 @@ class Daemon:
             self._interrupted.clear()
             self.earcons.play("alarm")  # even when voice replies are off
             self.stop_event.wait(self.ALARM_SECONDS)  # let the alarm finish before speaking
-            self.say(text)
+            self._say_or_show(text)
             self._unduck_unless_listening()
             self._status_idle()
 
@@ -4544,6 +4596,8 @@ class Daemon:
             return
         if self.wake is not None and self.wake.calling():
             return  # first you get up
+        if self._silent_now():
+            return  # after the call
         threading.Thread(target=self.handle_text, args=(ASK,), daemon=True,
                          name="morning-brief").start()  # fmt: skip
 
@@ -5642,7 +5696,7 @@ class Daemon:
             if limit > 0 and watch.quiet_for() > limit:
                 self._watch_timed_out()
                 return
-            if self._watch_busy():
+            if self._watch_busy() or self._silent_now():
                 continue
             try:
                 shot = watch.look(SETTLE if live else 0.0)
@@ -5699,7 +5753,7 @@ class Daemon:
             return
         with self._handle_lock:
             self._interrupted.clear()
-            self.say(
+            self._say_or_show(
                 f"I stopped watching your screen: you haven't said anything for {minutes:g} "
                 "minutes. Ask me again if you need me."
             )

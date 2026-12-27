@@ -90,6 +90,9 @@ KNOBS: tuple[Knob, ...] = (
     Knob("wake_during_calls", "Wake during calls", "Conversation",
          "Off: while you're in a call or meeting, “Hey Abdoh” does nothing. The hotkey still "
          "works.", "bool"),
+    Knob("speak_during_calls", "Speak up during calls", "Conversation",
+         "Off: while you're in a call or meeting, Abdoh says nothing by itself (news, reminders, "
+         "finished work). It shows in the chat, and is said after the call.", "bool"),
     Knob("watching_in_calls", "Watching the screen during calls", "Conversation",
          "While it watches or controls your screen it listens without the wake word. In a "
          "call: the same, the AI is told about the call, or only the wake word.", "choice",

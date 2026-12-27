@@ -1,7 +1,10 @@
-"""With "wake during calls" off, the wake word does nothing while another app records."""
+"""In a call (another app records): the wake word, the AI knowing, and speaking up by itself."""
 
+import threading
+import time
 from types import SimpleNamespace
 
+import pytest
 from test_daemon import StubRouter, make_daemon
 
 from abdoh.config import Config
@@ -105,3 +108,108 @@ def test_the_ai_is_told_about_a_call_while_watching_when_set(tmp_path):
     router.warn_watching = lambda: True
     router._ask_claude("next page", "next page", aside=True)
     assert [("in a call or meeting" in p) for p in asked] == [False, True]
+
+
+# ----- speaking up by itself in a call (speak_during_calls) -----
+
+
+@pytest.fixture
+def silent(monkeypatch):
+    """Abdoh with "speak up during calls" off, on a call; `silent.over()` ends the call."""
+    monkeypatch.setattr("abdoh.daemon.CALL_CHECK_SECONDS", 0.0)
+    monkeypatch.setattr("abdoh.daemon.CALL_OVER_SECONDS", 0.05)
+    monkeypatch.setattr("abdoh.daemon.LATER_GAP_SECONDS", 0.0)
+    daemon = daemon_on_a_call(speak_during_calls=False)
+    daemon.NOTICE_SECONDS = daemon.ALARM_SECONDS = 0.0
+    daemon.shown = []
+    emit = daemon.bus.emit
+
+    def watch(kind, value=None):
+        if kind == "history":
+            daemon.shown.append(value)
+        emit(kind, value)
+
+    daemon.bus.emit = watch
+    daemon.over = lambda: setattr(daemon, "_others_recording", lambda: [])
+    yield daemon
+    daemon.stop_event.set()
+
+
+def wait_for(condition):
+    for _ in range(400):
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_by_default_it_speaks_up_during_a_call(silent):
+    assert Config().speak_during_calls
+    silent.cfg.speak_during_calls = True
+    silent.say_later("New in tech news.", sound="notice")
+    assert wait_for(lambda: silent.speaker.said == ["New in tech news."])
+
+
+def test_news_in_a_call_is_shown_at_once_and_said_after_it(silent):
+    silent.say_later("New in tech news.", sound="notice")
+    assert wait_for(lambda: silent.shown == ["Abdoh: New in tech news."])
+    time.sleep(0.2)
+    assert silent.speaker.said == []
+    silent.over()
+    assert wait_for(lambda: silent.speaker.said == ["New in tech news."])
+    assert silent.shown == ["Abdoh: New in tech news."]  # not a second time
+
+
+def test_after_a_call_several_things_are_one_sentence_without_what_is_past(silent):
+    event = {"ahead": True}
+    silent.say_later("Swimming starts soon.", lambda: event["ahead"], sound="notice")
+    silent.say_later("New in tech news.", sound="notice")
+    silent.say_later("Done with the analysis.", sound="notice")
+    assert wait_for(lambda: len(silent.shown) == 3)
+    event["ahead"] = False
+    silent.over()
+    said = "While you were in a call, 2 things came up. They're in the chat."
+    assert wait_for(lambda: silent.speaker.said == [said])
+
+
+def test_what_you_asked_for_is_said_in_a_call(silent):
+    silent.say_later("The PDF is in your Downloads.")
+    assert wait_for(lambda: silent.speaker.said == ["The PDF is in your Downloads."])
+
+
+def test_a_timer_in_a_call_rings_and_is_shown(silent):
+    rung = []
+    silent.earcons.play = rung.append
+    silent.announce("The pasta is ready.")
+    assert rung == ["alarm"] and silent.shown == ["Abdoh: The pasta is ready."]
+    assert silent.speaker.said == []
+    silent.over()
+    silent.announce("The pasta is ready.")
+    assert silent.speaker.said == ["The pasta is ready."]
+
+
+def test_in_a_call_no_remarks_about_the_screen(silent):
+    looks = []
+    silent.cfg.watch_live = False
+    silent.WATCH_MIN_SECONDS = silent.cfg.watch_seconds = 0.01
+    silent.router.watch = SimpleNamespace(
+        generation=1, active=True, quiet_for=lambda: 0.0, look=lambda settle: looks.append(1)
+    )
+    threading.Thread(target=silent._watch_loop, args=(1,), daemon=True).start()
+    time.sleep(0.2)
+    assert looks == []
+    silent.over()
+    assert wait_for(lambda: looks)
+
+
+def test_the_spoken_morning_brief_waits_for_the_end_of_the_call(silent, monkeypatch):
+    asked = []
+    monkeypatch.setattr(silent, "handle_text", asked.append)
+    monkeypatch.setattr(silent._brief, "due", lambda now: True)
+    silent.cfg.morning_brief_spoken = True
+    silent._brief_by_itself()
+    time.sleep(0.05)
+    assert asked == []
+    silent.over()
+    silent._brief_by_itself()
+    assert wait_for(lambda: len(asked) == 1)

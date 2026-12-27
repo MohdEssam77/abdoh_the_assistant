@@ -214,6 +214,8 @@ class Config:
     wake_word_interrupts: bool = True  # saying the wake word stops a reply
     # Off: the wake word does nothing while another app uses the microphone (the hotkey works)
     wake_during_calls: bool = True
+    # Off: in a call Abdoh says nothing by itself (news, reminders); it's shown, and said after
+    speak_during_calls: bool = True
     watching_in_calls: str = "listen"  # WATCH_CALL_ACTIONS
     keep_unclear_clips: bool = False  # keep "heard you but no words" recordings for a day
     voice_interrupts: bool = True  # just start talking to stop a reply (no wake word)
