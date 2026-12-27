@@ -44,7 +44,17 @@ KEEP = {
     ),
     "side": ("parent", "text", "state", "tier", "sent"),
     "assistant": ("text", "by"),
-    "tool": ("kind_of", "title", "detail", "diff", "output", "output_size", "ok", "status"),
+    "tool": (
+        "kind_of",
+        "title",
+        "title_cut",
+        "detail",
+        "diff",
+        "output",
+        "output_size",
+        "ok",
+        "status",
+    ),
     "approval": (
         "tool",
         "kind_of",
@@ -418,7 +428,10 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
                     str(q("seen") or ""), outputs=not q("lean"))  # fmt: skip
     if route == "/api/codoh/output":  # a step was opened
         output = codoh.output(str(q("id") or ""), str(q("item") or ""))
-        return {"ok": True, "output": _cut(output, OPENED, end=True)}
+        out = {"ok": True, "output": _cut(output, OPENED, end=True)}
+        if q("title"):  # the whole of a long command too
+            out["title"] = _cut(codoh.step_title(str(q("id") or ""), str(q("item") or "")), OPENED)
+        return out
     if route == "/api/codoh/models":
         return models(codoh, str(q("place") or ""))
     if route == "/api/codoh/move_look":  # to another computer: what goes along
@@ -566,8 +579,15 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         op, entry = str(d("op") or ""), str(d("entry") or "")
         if op not in QUEUE_OPS:
             raise ValueError("That isn't something the queue does.")
+        files = d("attachments")  # only when the edit changed them
+        if isinstance(files, list):
+            files = [a for a in files if isinstance(a, dict)]
+        else:
+            files = None
         return {
-            "edit": lambda: codoh.queue_edit(chat_id, entry, str(d("text") or "")),
+            "edit": lambda: codoh.queue_edit(
+                chat_id, entry, str(d("text") or ""), *([] if files is None else [files])
+            ),
             "hold": lambda: codoh.queue_hold(chat_id, entry, True),
             "release": lambda: codoh.queue_hold(chat_id, entry, False),
             "move": lambda: codoh.queue_move(chat_id, entry, _int(d("index"))),

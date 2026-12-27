@@ -221,6 +221,13 @@ class CodohStore:
             index[chat["id"]] = _row(chat)
             _write(self.root / "index.json", index)
 
+    def mark_read(self, chat_id: str) -> None:
+        """The chat's line in the list isn't unread (its own file is saved by the caller)."""
+        with self._index_lock:
+            index = self._index()
+            if (index.get(chat_id) or {}).pop("unread", None):
+                _write(self.root / "index.json", index)
+
     def delete(self, chat_id: str) -> None:
         self.chat_path(chat_id).unlink(missing_ok=True)
         with self._index_lock:

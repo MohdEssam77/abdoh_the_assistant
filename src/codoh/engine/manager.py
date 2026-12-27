@@ -126,6 +126,14 @@ oldest first, each part with who did it. Look at the files on disk for how they 
 (End of the summary.)
 
 """
+# A new cloud task after the last one's changes were brought back: its first words come under
+# "Your task:", so what was done already mustn't read as part of it
+DONE_BEFORE = """(For context only: what happened in this chat before this task, oldest first.
+It's done, and the files have the result, so don't do it again. The task to do now comes after.)
+{lines}
+(End of the context. The task to do now:)
+
+"""
 WHICH_MODEL = "Which one: {names}?"
 # Claude Code's and OpenRouter's model lists are asked again after this, so a new model shows
 # in the menu without an update (the owner, 2026-12-22: Opus 5.6 was out and the menu kept the
@@ -162,6 +170,8 @@ EXIT_PLAN = "That's your plan: stop here. The next step carries it out."
 LIMIT_STAYS = "Its limit is used up, and no other account is ready."
 # OpenRouter's models (agents/opencode.py): paid from the user's credit
 OUTPUT_ALONG = 300  # characters of a step's output that come with the chat; see lean()
+TITLE_ALONG = 400  # ... and of its title (a long command): more than one line shows
+READ_LATER = 500  # items: a chat this long is written to disk after it's handed over; _read()
 NEWS_WAIT = 25.0  # seconds a call may wait for a change (chat, news)
 NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a name, a model)
 # A used-up limit, and no other plan ready: the chat goes on by itself when it resets.
@@ -272,6 +282,7 @@ def summary(
     chars: int = SUMMARY_CHARS,
     rejoin: bool = False,
     again: bool = False,
+    template: str = "",
 ) -> str:
     """The chat in lines, for the agent that takes it over (the latest kept), each part with
     who did it. `rejoin`: for an agent that worked on it before (only what came since);
@@ -297,7 +308,7 @@ def summary(
         if total > chars:
             break
         text.append(line)
-    template = AGAIN if again else REJOIN if rejoin else HANDOFF
+    template = template or (AGAIN if again else REJOIN if rejoin else HANDOFF)
     return template.format(before=before, lines="\n".join(reversed(text)))
 
 
@@ -539,12 +550,18 @@ def _copied(item: dict) -> dict:
 
 
 def lean(item: dict) -> dict:
-    """An item without its step's long output: three quarters of a long chat, and only shown
-    when the step is opened (Codoh.output gives it then)."""
-    output = item.get("output")
-    if item.get("kind") != "tool" or not output or len(output) <= OUTPUT_ALONG:
+    """A step without what isn't seen until it's asked for: its long output, shown when the step
+    is opened, and the rest of a long command, of which one line shows. Together most of a long
+    chat (Codoh.output and Codoh.step_title give them)."""
+    if item.get("kind") != "tool":
         return item
-    return {**item, "output": "", "output_size": len(output)}
+    less = {}
+    output, title = item.get("output"), item.get("title")
+    if output and len(output) > OUTPUT_ALONG:
+        less.update(output="", output_size=len(output))
+    if isinstance(title, str) and len(title) > TITLE_ALONG:
+        less.update(title=title[:TITLE_ALONG] + "…", title_cut=True)
+    return {**item, **less} if less else item
 
 
 _ACTIVE = None  # the app's Codoh (the latest made)
@@ -2121,6 +2138,7 @@ class Codoh:
         and the last answer's `mark` in `seen`, it waits until anything about the chat changes,
         that many seconds at most."""
         end = time.monotonic() + min(max(float(wait or 0), 0.0), NEWS_WAIT)
+        unsaved: list[Chat] = []
         if look and chat_id not in self.shown and self._chat(chat_id) is not None:
             self.viewing = chat_id  # just opened: the page tells the rest (show())
         while True:
@@ -2129,15 +2147,36 @@ class Codoh:
                 return {"ok": False, "error": "That chat is gone."}
             if chat.data.get("unread") and not chat.running and (not look or self.seen(chat_id)):
                 chat.data.pop("unread")  # read, here or on the phone
-                self._save(chat, touch=False)
+                self._read(chat, unsaved)
                 self._chat_changed()
             rev = chat.rev
             found = self._chat_now(chat, since)
             left = end - time.monotonic()
             news = found["mark"] != seen if seen else since <= 0 or found["rev"] > since
             if news or left <= 0 or self._closing:
+                for one in unsaved:
+                    threading.Thread(target=self._save_read, args=(one,), name="codoh-read").start()
                 return found
             self._until(lambda: chat.rev != rev, min(left, NEWS_LOOK))  # noqa: B023
+
+    def _read(self, chat: Chat, unsaved: list) -> None:
+        """A chat was read: keep that. A long one's file takes a while to write (0.3 s for
+        26 MB), so the list hears at once and the file is written once the chat is handed over."""
+        if len(chat.items) < READ_LATER:
+            self._save(chat, touch=False)
+            return
+        self.store.mark_read(chat.data["id"])
+        unsaved.append(chat)
+
+    def _save_read(self, chat: Chat) -> None:
+        with chat.lock:
+            self._save(chat, touch=False)
+
+    def step_title(self, chat_id: str, item_id: str) -> str:
+        """A step's whole title (a long command): asked for when the step is opened."""
+        chat = self._chat(chat_id)
+        item = chat.by_id.get(item_id) if chat is not None else None
+        return str((item or {}).get("title") or "")
 
     def output(self, chat_id: str, item_id: str) -> str:
         """What a step of the chat gave back, whole: the page asks when the step is opened."""
@@ -2854,7 +2893,11 @@ class Codoh:
             if any(i.get("kind") == "user" for i in since):
                 data["handoff"] = summary(since, "the cloud", rejoin=True)
         elif "handoff" not in data and any(i.get("kind") == "assistant" for i in past):
-            data["handoff"] = summary(past, who(chat.by), chars=CLOUD_SUMMARY_CHARS)
+            brought = (data.get("cloud") or {}).get("state") == cloud.BROUGHT
+            template = DONE_BEFORE if fresh and brought else ""
+            data["handoff"] = summary(
+                past, who(chat.by), chars=CLOUD_SUMMARY_CHARS, template=template
+            )
         if place != before:
             data["place"], data["place_at"] = place, len(past)
 
@@ -3515,11 +3558,12 @@ class Codoh:
             question = chat.by_id.get(user_id, {}).get("text", "")
             lines = codoh_side.lines(chat.items)
             status, tools = chat.status, codoh_side.recent(chat.items)
-        answer = codoh_side.first_tier(self.ask_ai, lines, status, tools, question)
+        working = self._working_as(chat)  # "which model is it?" isn't about who answers here
+        answer = codoh_side.first_tier(self.ask_ai, lines, status, tools, question, working)
         tier = "ai"
         if codoh_side.needs_code(answer):
             tier = "helper"
-            answer = self._side_helper(chat, card_id, question)
+            answer = self._side_helper(chat, card_id, question, working)
         with chat.lock:
             card, user = chat.by_id.get(card_id), chat.by_id.get(user_id)
             if card is None or user is None:
@@ -3539,7 +3583,15 @@ class Codoh:
         quick = {"claude": "haiku"}.get(data["account"], data.get("model") or "")
         return {"account": data["account"], "agent": data["agent"], "model": quick}
 
-    def _side_helper(self, chat: Chat, card_id: str, question: str) -> str:
+    def _working_as(self, chat: Chat) -> str:
+        """The chat's agent and model, in words: "Claude Code, with the model Sonnet 5.6"."""
+        by = chat.by
+        entry = self._model_entry(f"{by['account']}:{by['model']}") if by["model"] else None
+        model = entry["name"] if entry else by["model"]
+        agent = NAMES.get(by["agent"], by["agent"])
+        return f"{agent}, with the model {model}" if model else f"{agent}, with its default model"
+
+    def _side_helper(self, chat: Chat, card_id: str, question: str, working: str = "") -> str:
         """The second tier: a read-only helper (Plan only, its own session) reads the project
         and answers; its words stream into the card. One per chat at a time."""
         with chat.lock:
@@ -3574,7 +3626,7 @@ class Codoh:
             holder.append(proc)
             with chat.lock:
                 chat.helper = proc
-            proc.send(codoh_side.HELPER_PROMPT.format(question=question))
+            proc.send(codoh_side.HELPER_PROMPT.format(question=question, working=working))
             finished.wait(codoh_side.HELPER_SECONDS)
         except Exception:
             log.info("Codoh: the side helper couldn't answer", exc_info=True)
@@ -3611,16 +3663,19 @@ class Codoh:
 
     # ... the queue
 
-    def queue_edit(self, chat_id: str, entry_id: str, text: str) -> dict:
+    def queue_edit(self, chat_id: str, entry_id: str, text: str,
+                   attachments: list[dict] | None = None) -> dict:  # fmt: skip
+        """A queued message's new words. `attachments`: its files now (None: as they were)."""
         chat = self._chat(chat_id)
         text = str(text or "").strip()
-        if chat is None or not text:
+        if chat is None or not (text or attachments):
             return {"ok": False, "error": "Nothing to keep."}
+        text = text or "Please inspect the attached file(s)."
         with chat.lock:
             entry = next((q for q in chat.queue if q["id"] == entry_id), None)
             if entry is None:
                 chat.held.pop(entry_id, None)
-                return {"ok": False, "error": "That one was sent already."}
+                return {"ok": False, "error": "That one was sent already.", "gone": True}
             named = entry.get("match") is not None and entry["raw"] != entry["text"]
             match, rest, refused = self._mention(chat, text)
             if refused is not None:  # "@gpt" may be several: it stays as it was, still held
@@ -3628,11 +3683,28 @@ class Codoh:
             entry["text"], entry["raw"] = text, rest
             if match is not None or named:  # "@opus" changed, or gone from it
                 entry["match"] = match
+            if attachments is not None:
+                entry["attachments"] = self._kept_or_found(chat, entry, attachments)
             hidden = chat.by_id.get(entry.get("item", ""))
             if hidden is not None:
                 hidden["text"] = text
+                if attachments is not None:
+                    hidden["attachments"] = [
+                        {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")}
+                        for a in entry["attachments"]
+                    ]
             self._queue_changed(chat)
         return self.queue_hold(chat_id, entry_id, False)
+
+    def _kept_or_found(self, chat: Chat, entry: dict, files: list[dict]) -> list[dict]:
+        """An edited message's files: the ones it had, and any added now."""
+        from codoh.engine import attachments as codoh_attachments
+
+        had = {a.get("id"): a for a in entry.get("attachments") or []}
+        files = [had.get(f.get("id"), f) for f in files if isinstance(f, dict)]
+        return codoh_attachments.normalize(
+            codoh_attachments.located(self.store.root, chat.data["id"], chat.data["folder"], files)
+        )
 
     def queue_hold(self, chat_id: str, entry_id: str, on: bool) -> dict:
         """A queued message being edited waits: the reply ending doesn't send the queue until

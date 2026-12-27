@@ -89,6 +89,24 @@ def test_an_edited_message_keeps_the_model_it_was_queued_for(world):
     assert codoh._chat(cid).queue[0]["match"]["model"] == "sonnet"
 
 
+def test_an_edited_message_can_change_its_files(world):
+    codoh = world.codoh
+    cid = busy(world)
+    for name in ("first.txt", "second.txt"):
+        (world.project / name).write_text(name)
+    first, second = ({"id": n, "name": n, "rel": n} for n in ("first.txt", "second.txt"))
+    codoh.send(cid, "read these", attachments=[first], route="after")
+    entry = codoh.chat(cid)["queue_items"][0]
+    assert codoh.queue_edit(cid, entry["id"], "read these")["ok"]  # the words alone: files stay
+    assert [a["name"] for a in codoh.chat(cid)["queue_items"][0]["attachments"]] == ["first.txt"]
+    assert codoh.queue_edit(cid, entry["id"], "read this", [second])["ok"]
+    assert [a["name"] for a in codoh.chat(cid)["queue_items"][0]["attachments"]] == ["second.txt"]
+    world.engines[-1].on_event({"type": "done"})
+    assert "second.txt" in world.engines[-1].sent[-1]
+    assert "first.txt" not in world.engines[-1].sent[-1]
+    assert codoh.queue_edit(cid, entry["id"], "too late")["gone"]
+
+
 @pytest.mark.parametrize("how", ["send now", "stop and send"])
 def test_it_goes_when_the_reply_ends_just_as_you_say_so(world, monkeypatch, how):
     codoh = world.codoh

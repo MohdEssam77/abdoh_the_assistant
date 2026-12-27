@@ -23,6 +23,8 @@ HELPER_PROMPT = """(You are a read-only helper. Another agent is working on this
 now; don't change any file, and don't run anything that changes things. Read what you need, \
 then answer the user's question briefly and plainly.)
 
+The agent working on the task (not you): {working}
+
 The question: {question}"""
 
 
@@ -67,11 +69,12 @@ def recent(items: list[dict]) -> str:
     return text
 
 
-def prompt(chat_lines: str, status: str, tools: str, question: str) -> str:
+def prompt(chat_lines: str, status: str, tools: str, question: str, working: str = "") -> str:
     return (
         "You answer a question on the side while a coding agent works. Don't disturb it; "
         "answer from what you see here. Be brief (a few sentences, Markdown is fine).\n"
         f"If you can't answer without reading the project's code, answer exactly {NEED_CODE}.\n\n"
+        f"The agent working on the task (not you): {working or '(unknown)'}\n\n"
         f"The chat so far:\n{chat_lines[-6000:] or '(empty)'}\n\n"
         f"What the agent is doing now: {status or '(unknown)'}\n\n"
         f"Its recent steps:\n{tools or '(none)'}\n\n"
@@ -84,12 +87,15 @@ def needs_code(answer: str) -> bool:
     return not text or text.strip("`*. ").upper() == NEED_CODE
 
 
-def first_tier(ask_ai, chat_lines: str, status: str, tools: str, question: str) -> str:
+def first_tier(
+    ask_ai, chat_lines: str, status: str, tools: str, question: str, working: str = ""
+) -> str:
     """The quick answer, or NEED_CODE when the code is needed (or the AI isn't there)."""
     if ask_ai is None:
         return NEED_CODE
     try:
-        answer = str(ask_ai(prompt(chat_lines, status, tools, question), AI_SECONDS) or "")
+        asked = prompt(chat_lines, status, tools, question, working)
+        answer = str(ask_ai(asked, AI_SECONDS) or "")
     except Exception:
         return NEED_CODE
     return NEED_CODE if needs_code(answer) else answer.strip()

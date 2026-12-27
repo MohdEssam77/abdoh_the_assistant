@@ -33,7 +33,7 @@
 
   /* The service's own logo (logos.js, story 305B); Custom ones keep a letter on their colour. */
   function tile(item, big = false) {
-    const key = window.Logos ? Logos.brand(item.kind || item.id) : "";
+    const key = window.Logos ? Logos.brand(item.kind || item.id, item.name) : "";
     if (key) return el("span", { class: `cn-tile logo${big ? " big" : ""}`, "aria-hidden": "true", html: Logos.svg(key) });
     return el("span", { class: big ? "cn-tile big" : "cn-tile", style: `--tile:${item.color || "#64748b"}`, "aria-hidden": "true" },
       (item.name || "?").trim()[0].toUpperCase());

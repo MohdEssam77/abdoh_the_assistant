@@ -1,5 +1,7 @@
 """The list of chats on the computer and the phone: what works, waits or finished shows there."""
 
+import time
+
 import pytest
 
 from codoh.phone import views
@@ -78,3 +80,17 @@ def test_the_page_hears_what_changes_in_the_list_once(world, chat):
     assert heard() == []
     ends(world)
     assert heard() == ["chats"]
+
+
+def test_reading_a_long_chat_doesnt_wait_for_its_file(world, chat, monkeypatch):
+    """The list hears at once; the file (0.3 s for a big one) is written after."""
+    monkeypatch.setattr("codoh.engine.manager.READ_LATER", 0)
+    looking(world, False)
+    ends(world)
+    looking(world, True)
+    world.codoh.chat(chat)
+    assert not row(world, chat).get("unread")
+    end = time.monotonic() + 5
+    while world.codoh.store.load(chat).get("unread") and time.monotonic() < end:
+        time.sleep(0.01)
+    assert not world.codoh.store.load(chat).get("unread")

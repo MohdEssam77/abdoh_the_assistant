@@ -124,3 +124,18 @@ def test_a_long_row_of_letters_doesnt_hold_it_up():
     assert triage.rules("k" * 400 + "?") is None
     assert triage.rules("👍" * 200 + " no") is None
     assert time.monotonic() - started < 1
+
+
+def test_a_side_answer_is_told_which_model_does_the_task():
+    asked = []
+    side.first_tier(
+        lambda p, s: asked.append(p) or "Opus.",
+        chat_lines="",
+        status="",
+        tools="",
+        question="Which model is working?",
+        working="Claude Code, with the model Opus",
+    )
+    assert "(not you): Claude Code, with the model Opus" in asked[0]
+    helper = side.HELPER_PROMPT.format(question="q", working="Codex, with its default model")
+    assert "(not you): Codex, with its default model" in helper

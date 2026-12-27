@@ -1016,6 +1016,7 @@ def test_brought_back_the_next_message_starts_a_new_task_that_knows_the_chat(clo
     cloudy.codoh.send(cid, "And a test")
     sent = FakeCloud.made[-1].sent[-1]
     assert "User: Fix it" in sent and sent.endswith("And a test")
+    assert "don't do it again" in sent and "another coding assistant" not in sent
     assert len(items(cloudy, cid, "cloud")) == 2
 
 
