@@ -126,6 +126,14 @@ oldest first, each part with who did it. Look at the files on disk for how they 
 (End of the summary.)
 
 """
+# A new cloud task after the last one's changes were brought back: its first words come under
+# "Your task:", so what was done already mustn't read as part of it
+DONE_BEFORE = """(For context only: what happened in this chat before this task, oldest first.
+It's done, and the files have the result, so don't do it again. The task to do now comes after.)
+{lines}
+(End of the context. The task to do now:)
+
+"""
 WHICH_MODEL = "Which one: {names}?"
 # Claude Code's and OpenRouter's model lists are asked again after this, so a new model shows
 # in the menu without an update (the owner, 2026-12-22: Opus 5.6 was out and the menu kept the
@@ -274,6 +282,7 @@ def summary(
     chars: int = SUMMARY_CHARS,
     rejoin: bool = False,
     again: bool = False,
+    template: str = "",
 ) -> str:
     """The chat in lines, for the agent that takes it over (the latest kept), each part with
     who did it. `rejoin`: for an agent that worked on it before (only what came since);
@@ -299,7 +308,7 @@ def summary(
         if total > chars:
             break
         text.append(line)
-    template = AGAIN if again else REJOIN if rejoin else HANDOFF
+    template = template or (AGAIN if again else REJOIN if rejoin else HANDOFF)
     return template.format(before=before, lines="\n".join(reversed(text)))
 
 
@@ -2884,7 +2893,11 @@ class Codoh:
             if any(i.get("kind") == "user" for i in since):
                 data["handoff"] = summary(since, "the cloud", rejoin=True)
         elif "handoff" not in data and any(i.get("kind") == "assistant" for i in past):
-            data["handoff"] = summary(past, who(chat.by), chars=CLOUD_SUMMARY_CHARS)
+            brought = (data.get("cloud") or {}).get("state") == cloud.BROUGHT
+            template = DONE_BEFORE if fresh and brought else ""
+            data["handoff"] = summary(
+                past, who(chat.by), chars=CLOUD_SUMMARY_CHARS, template=template
+            )
         if place != before:
             data["place"], data["place_at"] = place, len(past)
 
