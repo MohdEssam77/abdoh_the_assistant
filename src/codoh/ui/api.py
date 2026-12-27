@@ -530,8 +530,11 @@ class CodohApi:
     def codoh_side_to_agent(self, chat_id: str, card_id: str, how: str) -> dict:
         return self._desk.side_to_agent(str(chat_id or ""), str(card_id or ""), str(how or ""))
 
-    def codoh_queue_edit(self, chat_id: str, entry_id: str, text: str) -> dict:
-        return self._desk.queue_edit(str(chat_id or ""), str(entry_id or ""), str(text or ""))
+    def codoh_queue_edit(self, chat_id: str, entry_id: str, text: str, files=None) -> dict:
+        ids = str(chat_id or ""), str(entry_id or ""), str(text or "")
+        if files is None:  # unchanged (also what an older linked computer takes)
+            return self._desk.queue_edit(*ids)
+        return self._desk.queue_edit(*ids, list(files))
 
     def codoh_queue_hold(self, chat_id: str, entry_id: str, on: bool) -> dict:
         return self._desk.queue_hold(str(chat_id or ""), str(entry_id or ""), bool(on))

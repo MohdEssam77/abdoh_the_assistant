@@ -404,6 +404,13 @@ export function useTheme() {
     if (p === "/api/codoh/attach") {
       return { ok: true, attachment: { id: `att${Date.now()}`, name: body.name, rel: "", path: body.name, mime: body.mime, kind: /^image/.test(body.mime || "") ? "image" : "file", size: Math.round((body.data || "").length * 0.75) } };
     }
+    if (p === "/api/codoh/queue") {
+      const d = chatOf(body.id), q = d.queue.find((e) => e.id === body.entry);
+      if (body.op === "edit" && q) Object.assign(q, { text: body.text }, body.attachments ? { attachments: body.attachments } : {});
+      if (body.op === "remove") d.queue = d.queue.filter((e) => e !== q);
+      if (body.op === "clear") d.queue = [];
+      return { ok: true };
+    }
     if (p === "/api/codoh/git" && body.op === "ai_message") return { ok: true, message: "feat: dark mode toggle in Settings" };
     if (p === "/api/codoh/new") {
       const id = `c${CHATS.length + 10}`;

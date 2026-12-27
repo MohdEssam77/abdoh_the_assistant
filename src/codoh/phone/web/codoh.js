@@ -1080,7 +1080,7 @@ window.PhoneCodoh = (() => {
   function keepDraft() {
     clearTimeout(P.draftTimer);
     P.draftTimer = 0;
-    if (P.chatId && P.reply && document.getElementById("pc-input")) drafts.keep(P.chatId, P.reply.message(), P.attachments);
+    if (P.chatId && P.reply && !P.editing && document.getElementById("pc-input")) drafts.keep(P.chatId, P.reply.message(), P.attachments);
   }
 
   function draftSoon() {
@@ -1169,7 +1169,7 @@ window.PhoneCodoh = (() => {
       jumpButtons();
     }, { passive: true });
     setTimeout(() => drawChatHead(), 0);
-    return { node, gone: () => { keepDraft(); keepSeen(); if (P.mic) P.mic.leave(P.chatId); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
+    return { node, gone: () => { leaveEdit(); keepDraft(); keepSeen(); if (P.mic) P.mic.leave(P.chatId); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
   }
 
   function drawChatHead() {
@@ -1974,6 +1974,8 @@ window.PhoneCodoh = (() => {
       el("div", { class: "pc-queue", id: "pc-later", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-copy", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-queue", hidden: true }),
+      el("div", { class: "pc-editing", id: "pc-editing", hidden: true }, icon("file"), el("span", {}, "Editing a queued message"),
+        el("span", { class: "pc-spacer" }), el("button", { class: "pc-b small", type: "button", onclick: () => cancelEdit() }, "Cancel")),
       el("div", { class: "pc-mentions", id: "pc-mentions", hidden: true }),
       el("div", { class: "pc-routes", id: "pc-routes", hidden: true }),
       el("div", { class: "pc-atts", id: "pc-atts", hidden: true }),
@@ -2093,19 +2095,21 @@ window.PhoneCodoh = (() => {
     const button = document.getElementById("pc-send");
     if (!box || !button) return;
     const typed = Boolean(typedWords() || P.attachments.length || document.querySelector(".pc-box .pc-btn.rec"));
-    const stopping = P.running && !typed;
+    const stopping = P.running && !typed && !P.editing;
     const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop (story 316)
     button.classList.toggle("stop", stopping && !there);
     button.classList.toggle("stop-there", Boolean(there));
-    button.replaceChildren(icon(there ? "external" : stopping ? "stop" : "send"));
-    button.setAttribute("aria-label", there ? `Stop on ${there.site || "its page"}` : stopping ? "Stop" : P.running ? ROUTES[P.route][0] : "Send");
+    button.replaceChildren(icon(there ? "external" : stopping ? "stop" : P.editing ? "check" : "send"));
+    button.setAttribute("aria-label", there ? `Stop on ${there.site || "its page"}` : stopping ? "Stop" : P.editing ? "Save" : P.running ? ROUTES[P.route][0] : "Send");
     box.placeholder = P.reply && P.reply.current().quote ? "Write about this part…"
+      : P.editing ? "The queued message…"
       : P.running ? "Codoh is working… add, ask, or queue" : "Tell Codoh… (@ files, / commands)";
     const name = document.getElementById("pc-model-name");
     if (name) name.textContent = modelName(P.chat);
     const routes = document.getElementById("pc-routes");
     if (!P.running) P.route = "auto";
-    routes.hidden = !P.running;
+    routes.hidden = !P.running || Boolean(P.editing);
+    document.getElementById("pc-editing").hidden = !P.editing;
     if (P.running) {
       routes.replaceChildren(...["auto", "steer", "side", "after", "stop"].map((k) => el("button", {
         class: `pc-route${P.route === k ? " on" : ""}${k === "stop" ? " danger" : ""}`, type: "button",
@@ -2150,6 +2154,7 @@ window.PhoneCodoh = (() => {
       composerState();
       if (P.chatId !== chatId) return;  // left meanwhile: it waits there
     }
+    if (P.editing) { saveEdit(); return; }  // a queued message, back to its place
     if (!P.reply || (!typedWords() && !P.attachments.length)) return;
     const text = P.reply.message().trim();
     const own = /^\/(\w+)$/.exec(text) && PHONE_COMMANDS.find((c) => c.name === text.slice(1).toLowerCase());
@@ -2237,7 +2242,7 @@ window.PhoneCodoh = (() => {
 
   async function laterSheet() {
     const chatId = P.chatId;
-    if (!P.reply || (!typedWords() && !P.attachments.length)) return;
+    if (!P.reply || P.editing || (!typedWords() && !P.attachments.length)) return;
     const got = await tryCall("GET", `/api/codoh/later?${q({ id: chatId })}`);
     if (!got || !got.ok || P.chatId !== chatId) return;
     choose("Send later", [
@@ -2297,33 +2302,114 @@ window.PhoneCodoh = (() => {
     }));
   }
 
+  /* A queued message is edited in the message box, with everything the box has: its files,
+     mentions, dictation. What you were writing waits and comes back after, and the message
+     waits too: the reply ending doesn't send the queue until the edit is saved or cancelled. */
+  const queueOp = (id, body) => tryCall("POST", "/api/codoh/queue", { id, ...body });
+
+  function editQueued(e) {
+    if (!P.reply) return;
+    keepDraft();
+    const edit = P.editing = { chatId: P.chatId, id: e.id, text: e.text, files: e.attachments || [], had: { text: P.reply.message(), files: P.attachments } };
+    const hold = () => queueOp(edit.chatId, { op: "hold", entry: e.id });
+    hold();
+    edit.holding = setInterval(hold, 60000);  // for as long as it's in the box
+    fillBox(e.text, [...edit.files]);
+    drawQueue();
+    document.getElementById("pc-input").focus();
+  }
+
+  function fillBox(text, files) {
+    P.attachments = files;
+    if (text) P.reply.set(text); else P.reply.clear();
+    composerState();
+  }
+
+  function edited(edit) {
+    const text = P.reply.message().trim(), files = [...P.attachments];
+    const names = (list) => list.map((f) => f.id).join();
+    const newFiles = names(files) !== names(edit.files);
+    return { text, files, newFiles, changed: Boolean(text || files.length) && (text !== edit.text || newFiles) };
+  }
+
+  const saveQueued = (edit, now) => queueOp(edit.chatId, now.changed
+    ? { op: "edit", entry: edit.id, text: now.text, ...(now.newFiles ? { attachments: now.files } : {}) }
+    : { op: "release", entry: edit.id });
+
+  /* The box is yours again: with what you were writing before, or what's given. */
+  function closeEdit(text = null, files = null) {
+    const edit = P.editing;
+    if (!edit) return;
+    P.editing = null;
+    clearInterval(edit.holding);
+    fillBox(text === null ? edit.had.text : text, files || edit.had.files);
+    drawQueue();
+    keepDraft();
+  }
+
+  function cancelEdit() {
+    const edit = P.editing;
+    if (!edit) return;
+    closeEdit();
+    queueOp(edit.chatId, { op: "release", entry: edit.id });
+  }
+
+  async function saveEdit() {
+    const edit = P.editing;
+    if (!edit || edit.saving) return;
+    const now = edited(edit);
+    if (!now.text && !now.files.length) return;
+    edit.saving = true;
+    const r = await saveQueued(edit, now);
+    edit.saving = false;
+    if (P.editing !== edit) return;
+    if (r && !r.ok && r.gone) keepWords(edit, now);
+    else if (r && r.ok) closeEdit();  // else the box keeps it: tryCall said why
+  }
+
+  /* It went (or was removed) before your changes were saved: they stay in the box. */
+  function keepWords(edit, now) {
+    if (!now.changed) { closeEdit(); return; }
+    closeEdit(RP.before(now.text, edit.had.text), [...now.files, ...edit.had.files].slice(0, RP.FILES));
+    toast("That queued message is gone already. Your changes stay in the box.");
+  }
+
+  /* Out of the chat while one is edited: what it has now is kept. */
+  function leaveEdit() {
+    const edit = P.editing;
+    if (!edit) return;
+    const now = edited(edit);
+    closeEdit();
+    saveQueued(edit, now).then((r) => {
+      if (r && !r.ok && now.changed) drafts.back(edit.chatId, now.text, now.files);
+    });
+  }
+
   function drawQueue() {
     const strip = document.getElementById("pc-queue");
     if (!strip) return;
+    const edit = P.editing && P.editing.chatId === P.chatId ? P.editing : null;
+    if (edit && !edit.saving && !P.queue.some((e) => e.id === edit.id)) { keepWords(edit, edited(edit)); return; }
     strip.hidden = !P.queue.length;
     if (!P.queue.length) { strip.replaceChildren(); return; }
-    const op = (body) => tryCall("POST", "/api/codoh/queue", { id: P.chatId, ...body });
+    const op = (body) => queueOp(P.chatId, body);
     const waits = P.paused && P.chat && P.chat.goes_on_at;  // for a limit to reset
     strip.replaceChildren(
       el("div", { class: "pc-queue-head" }, icon(P.paused && !waits ? "stop" : "clock"),
         el("span", {}, waits ? `${plural(P.queue.length, "message")} after that` : P.paused ? `Stopped · ${plural(P.queue.length, "message")} waiting` : `${plural(P.queue.length, "message")} after this reply`),
         el("span", { class: "pc-spacer" }),
         P.paused && !waits ? el("button", { class: "pc-b small primary", type: "button", onclick: () => op({ op: "resume" }) }, "Send next") : null,
-        el("button", { class: "pc-b small", type: "button", onclick: () => op({ op: "clear" }) }, "Clear")),
-      ...P.queue.map((e, n) => el("div", { class: "pc-queued" },
+        el("button", { class: "pc-b small", type: "button", onclick: () => { closeEdit(); op({ op: "clear" }); } }, "Clear")),
+      ...P.queue.map((e, n) => el("div", { class: `pc-queued${edit && edit.id === e.id ? " editing" : ""}` },
         el("small", {}, e.now ? "Next" : `#${n + 1}`), queueWords(e.text),
-        e.id ? el("button", { class: "pc-btn", type: "button", "aria-label": "Options", onclick: () => choose((RP.brief(e.text).words || e.text).slice(0, 60), [
+        e.id && !(edit && edit.id === e.id) ? el("button", { class: "pc-btn", type: "button", "aria-label": "Options", onclick: () => choose((RP.brief(e.text).words || e.text).slice(0, 60), [
           P.running ? { label: "Send now", line: "Add it to the running task", icon: "up", run: () => op({ op: "send_now", entry: e.id }) } : null,
-          { label: "Edit", icon: "file", run: async () => {
-            await op({ op: "hold", entry: e.id });
-            const t = await ask("Edit the message", e.text, "", true);
-            if (t && t.trim() && t.trim() !== e.text) op({ op: "edit", entry: e.id, text: t });
-            else op({ op: "release", entry: e.id });
-          } },
+          { label: "Edit", line: "In the message box", icon: "file", run: () => { leaveEdit(); editQueued(e); } },
           n > 0 ? { label: "Move up", icon: "up", run: () => op({ op: "move", entry: e.id, index: n - 1 }) } : null,
           n < P.queue.length - 1 ? { label: "Move down", icon: "arrow", run: () => op({ op: "move", entry: e.id, index: n + 1 }) } : null,
           { label: "Remove", icon: "trash", danger: true, run: () => op({ op: "remove", entry: e.id }) },
         ].filter(Boolean)) }, icon("dots")) : null)));
+    composerState();
   }
 
   async function loadPaths(force = false) {

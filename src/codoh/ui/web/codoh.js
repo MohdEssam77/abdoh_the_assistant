@@ -1694,7 +1694,7 @@
       agents.length ? { label: "Agent map", icon: "agents", run: () => openAgents(anchor),
         line: `${agents.length} agent${agents.length === 1 ? "" : "s"}${working ? ` · ${working} working` : ""}` } : null,
       ...names.map((name) => line[name]),
-      typedMessage().trim() ? { label: "Send later…", icon: "clock", line: "Or right-click the send button", run: () => laterMenu(anchor) } : null,
+      !C.editing && typedMessage().trim() ? { label: "Send later…", icon: "clock", line: "Or right-click the send button", run: () => laterMenu(anchor) } : null,
       typedMessage().trim() ? { label: "Save as a prompt", icon: "bookmark", line: "What's in the box, to use again", run: () => promptForm({ text: typedMessage() }) } : null,
       { label: "Your prompts", icon: "bookmark", line: "Texts you use often: change them, or save a new one", run: () => openPrompts() },
       { label: "Customize this bar", icon: "arrange", line: "Move its buttons, or hide them in here", run: () => CL.open() },
@@ -3015,6 +3015,7 @@
         return;
       }
       if (e.key === "Escape" && tidyHere()) { e.preventDefault(); dropTidy(); return; }
+      if (e.key === "Escape" && C.editing && !C.dictating) { e.preventDefault(); e.stopPropagation(); cancelEdit(); return; }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {  // while it works: the route pill's way (story 240)
         e.preventDefault();
         sendTyped(!C.running ? "" : e.ctrlKey || e.metaKey ? "steer" : e.altKey ? "after" : C.route);
@@ -3028,6 +3029,7 @@
       el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
       el("div", { class: "cx-ctx-hint", id: "cx-ctx-hint", hidden: true }),
       el("div", { class: "cx-tidied", id: "cx-tidied", hidden: true }),
+      el("div", { class: "cx-editing", id: "cx-editing", hidden: true }),
       el("div", { class: "cx-atts", id: "cx-attachments", hidden: !C.attachments.length }),
       el("div", { class: "cx-parts", id: "cx-parts" }, above,
         el("div", { class: "cx-input-wrap" }, el("div", { class: "cx-input-mirror", id: "cx-input-mirror", "aria-hidden": "true" }), box), below),
@@ -3052,7 +3054,7 @@
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
         el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => {
           if (wordsComing()) { sendWhenIn(); return; }
-          if (C.running && !typedWords() && !C.attachments.length) stop(); else sendTyped(C.running ? C.route : "");
+          if (C.running && !C.editing && !typedWords() && !C.attachments.length) stop(); else sendTyped(C.running ? C.route : "");
         } }, icon("send"))));
     holdFor(wrap.querySelector("#cx-send"), laterMenu);
     wrap.addEventListener("dragover", (e) => { e.preventDefault(); wrap.classList.add("drop-over"); });
@@ -3264,7 +3266,7 @@
     const box = $("#cx-input");
     if (!button || !box) return;
     const typed = Boolean(typedWords() || C.attachments.length || wordsComing());
-    const stopping = C.running && !typed;  // typed while it works: where the route pill says
+    const stopping = C.running && !typed && !C.editing;  // typed while it works: where the route pill says
     const route = ROUTES[C.queueTarget ? "after" : C.route] || ROUTES.auto;
     const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop
     button.classList.toggle("stop", stopping && !there);
@@ -3272,19 +3274,21 @@
     button.title = C.sendWhenTidy ? "Sends when your words are in"
       : there ? `Codoh can't stop ${agentName(there.agent)}'s cloud task: stop it on ${there.site || "its page"}`
       : stopping ? "Stop (Esc)"
+      : C.editing ? "Save it in the queue (Enter) · Esc to cancel"
       : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter)${stuckInCloud() ? "" : " · Esc to stop"}`
       : "Send (Enter) · Shift+Enter for a new line · right-click or hold: later";
-    button.setAttribute("aria-label", there ? `Stop on ${there.site || "its page"}` : stopping ? "Stop" : "Send");
-    button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(there ? "external" : stopping ? "stop" : C.running && C.route !== "auto" ? route.icon : "send"));
-    button.disabled = !C.running && !typed;
+    button.setAttribute("aria-label", there ? `Stop on ${there.site || "its page"}` : stopping ? "Stop" : C.editing ? "Save" : "Send");
+    button.replaceChildren(C.sendWhenTidy ? el("span", { class: "cx-spin" }) : icon(there ? "external" : stopping ? "stop" : C.editing ? "check" : C.running && C.route !== "auto" ? route.icon : "send"));
+    button.disabled = (!C.running || Boolean(C.editing)) && !typed;
     const pill = $("#cx-route-pill");
     if (pill) {
-      pill.hidden = !C.running || Boolean(C.queueTarget);
+      pill.hidden = !C.running || Boolean(C.queueTarget) || Boolean(C.editing);
       pill.className = `cx-pill cx-route-pill route-${C.route}`;
       pill.replaceChildren(icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small"));
       pill.setAttribute("aria-label", `Where a message goes while Codoh works: ${ROUTES[C.route].label}`);
     }
     box.placeholder = C.reply && C.reply.current().quote ? "Write about this part… or select another one to add it below"
+      : C.editing ? "The queued message…"
       : C.running ? "Codoh is working… add to the task, ask, or queue what's next"
       : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files, / for commands)`;
     refit();
@@ -3293,7 +3297,7 @@
   /* Fit the row again when what's on it changed (not on every key). */
   function refit() {
     const pill = $("#cx-route-pill");
-    const sig = [pill && pill.hidden, C.route, C.dictating, Boolean(C.queueTarget)].join("|");
+    const sig = [pill && pill.hidden, C.route, Boolean(C.editing), C.dictating, Boolean(C.queueTarget)].join("|");
     if (sig === C.fitSig) return;
     C.fitSig = sig;
     requestAnimationFrame(fitBar);
@@ -4000,6 +4004,7 @@
     };
     const go = async (withFiles) => {
       dialog.close();
+      cancelEdit();
       const had = [typedMessage(), C.attachments];
       const res = await call("codoh_rewind", chatId, item.id, withFiles, [...also]);
       if (!res || !res.ok) { toast((res && res.error) || "Couldn't go back.", true); return; }
@@ -4539,6 +4544,7 @@
 
   /* What you typed goes along. */
   async function forkToCopy() {
+    cancelEdit();  // a queued message being edited isn't what you typed
     const typed = typedMessage(), files = [...C.attachments];
     const res = await call("codoh_copy_fork", C.chatId, "");
     if (!res || !res.ok) { toast((res && res.error) || "Couldn't fork the chat.", true); return; }
@@ -4571,6 +4577,7 @@
 
   /* A chat with nothing in it yet: another one, in a project that's on the other computer already. */
   async function startThere(folder) {
+    cancelEdit();
     const empty = C.items.size ? "" : C.chatId, typed = typedMessage();
     await newChat(folder);
     if (!empty || C.chatId === empty) return;
@@ -7233,8 +7240,10 @@
       C.sendWhenTidy = false;
       sendTyped(C.running ? C.route : "");
     }
+    leaveEdit();  // a queued message in the box goes back to its queue
     keepDraft();  // it waits for this chat (story 313)
     recall.stop();
+    C.queued = [];
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
     C.chatId = id;
@@ -7284,7 +7293,7 @@
     clearTimeout(C.draftTimer);
     C.draftTimer = 0;
     const box = $("#cx-input");
-    if (box && C.reply && !C.dictating && box.dataset.chat === C.chatId) drafts.keep(C.chatId, typedMessage(), C.attachments);
+    if (box && C.reply && !C.dictating && !C.editing && box.dataset.chat === C.chatId) drafts.keep(C.chatId, typedMessage(), C.attachments);
   }
 
   function draftSoon() {
@@ -7585,7 +7594,7 @@
   /* Right-click or hold Send: when the message in the box goes. */
   async function laterMenu(anchor) {
     const chatId = C.chatId;
-    if (!chatId || (!typedWords() && !C.attachments.length)) return;
+    if (!chatId || C.editing || (!typedWords() && !C.attachments.length)) return;
     if (away() && !knows(C.chat.folder, "later")) { toast(`Update Codoh on ${CM.nameOf(away())} for this.`, true); return; }
     const got = await call("codoh_later_times", chatId);
     if (C.chatId !== chatId || !anchor.isConnected) return;
@@ -7679,12 +7688,14 @@
     const strip = $("#cx-queue");
     if (!strip) return;
     const items = (queued || []).map((q) => (typeof q === "string" ? { id: "", text: q, target: null, attachments: [] } : q));
+    C.queued = items;
+    const edit = C.editing && C.editing.chatId === C.chatId ? C.editing : null;
+    if (edit && !edit.saving && !items.some((q) => q.id === edit.id)) { keepWords(edit, edited(edit)); return; }
     strip.hidden = !items.length;
     strip.classList.toggle("paused", C.paused && !(C.chat && C.chat.goes_on_at));
     if (!items.length) { strip.replaceChildren(); return; }
-    if (strip.querySelector(".cx-queue-edit")) return;  // not while one is being edited
     const nodes = [];
-    const clear = el("button", { class: "btn small", type: "button", onclick: async () => { await call("codoh_queue_clear", C.chatId); poll(true); } }, "Clear");
+    const clear = el("button", { class: "btn small", type: "button", onclick: async () => { closeEdit(); await call("codoh_queue_clear", C.chatId); poll(true); } }, "Clear");
     if (C.paused && C.chat && C.chat.goes_on_at) {
       nodes.push(el("div", { class: "cx-queue-head" }, icon("clock", "small"),
         el("span", {}, `${plural(items.length, "message")} follow${items.length === 1 ? "s" : ""} when it goes on`), el("span", { class: "spacer" }), clear));
@@ -7697,18 +7708,20 @@
         el("span", {}, `${items.length} queued · they go together when this reply ends`), el("span", { class: "spacer" }), clear));
     }
     items.forEach((q, n) => {
-      const row = el("div", { class: `cx-queue-item${q.now ? " now" : ""}`, draggable: q.id ? "true" : "false", "data-id": q.id },
+      const editing = Boolean(edit && edit.id === q.id);
+      const row = el("div", { class: `cx-queue-item${q.now ? " now" : ""}${editing ? " editing" : ""}`, draggable: q.id ? "true" : "false", "data-id": q.id },
         q.id ? el("span", { class: "cx-queue-grip", title: "Drag to reorder" }, icon("grip", "small")) : null,
         el("small", { class: "cx-queue-n" }, q.now ? "Next" : `#${n + 1}`),
         q.target ? el("span", { class: "cx-queue-target", title: `Queued for ${q.target.name}` },
           el("span", { class: `cx-dot ${q.target.agent || q.target.account}` }), q.target.name) : null,
-        el("span", { class: "cx-queue-text", title: `${q.text}${q.id ? "\n\nDouble-click to edit" : ""}`, ondblclick: (e) => q.id && editQueued(e.currentTarget, q) }, ...queueWords(q.text)),
+        el("span", { class: "cx-queue-text", title: `${q.text}${q.id ? "\n\nDouble-click to edit" : ""}`, ondblclick: () => q.id && editQueued(q) }, ...queueWords(q.text)),
         (q.attachments || []).length ? el("small", {}, `+${q.attachments.length} file${q.attachments.length === 1 ? "" : "s"}`) : null,
-        q.id && !q.now && C.running ? el("button", { class: "cx-icon-btn", type: "button", title: "Send now: add it to the running task",
+        editing ? el("small", { class: "cx-queue-editing" }, "in the box below") : null,
+        q.id && !q.now && C.running && !editing ? el("button", { class: "cx-icon-btn", type: "button", title: "Send now: add it to the running task",
           onclick: async () => { const r = await call("codoh_queue_send_now", C.chatId, q.id); if (r && !r.ok && r.error) toast(r.error, true); poll(true); } }, icon("bolt", "small")) : null,
-        q.id ? el("button", { class: "cx-icon-btn", type: "button", title: "Edit", onclick: (e) => editQueued(e.currentTarget.parentNode.querySelector(".cx-queue-text"), q) }, icon("pencil", "small")) : null,
+        q.id && !editing ? el("button", { class: "cx-icon-btn", type: "button", title: "Edit", onclick: () => editQueued(q) }, icon("pencil", "small")) : null,
         q.id ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove from queue",
-          onclick: async () => { await call("codoh_queue_remove", C.chatId, q.id); poll(true); } }, icon("x", "small")) : null);
+          onclick: async () => { if (editing) closeEdit(); await call("codoh_queue_remove", C.chatId, q.id); poll(true); } }, icon("x", "small")) : null);
       if (q.id) {
         row.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/x-codoh-queue", q.id); row.classList.add("dragging"); });
         row.addEventListener("dragend", () => row.classList.remove("dragging"));
@@ -7733,40 +7746,113 @@
     return [el("span", { class: "cx-queue-quotes" }, icon("quote", "small"), quotes > 1 ? String(quotes) : null), words];
   }
 
-  /* While it's edited the message waits: the reply ending doesn't send the queue until the
-     edit is kept (Enter, or clicking away) or dropped (Esc). Its lines stay lines. */
-  function editQueued(span, q) {
-    if (!span || span.closest(".cx-queue").querySelector(".cx-queue-edit")) return;
-    const input = el("textarea", { class: "input cx-queue-edit", rows: 1, "aria-label": "Edit the queued message" });
-    const fit = () => { RP.fitBox(input, 180, 2); };
-    input.value = q.text;
-    input.addEventListener("input", fit);
-    const chatId = C.chatId;
-    let finished = false;
-    call("codoh_queue_hold", chatId, q.id, true);
-    const done = async (keep) => {
-      if (finished) return;
-      finished = true;
-      const text = input.value.trim();
-      if (input.isConnected) input.replaceWith(span);
-      if (keep && text && text !== q.text) {
-        span.replaceChildren(...queueWords(text));
-        const r = await call("codoh_queue_edit", chatId, q.id, text);
-        if (r && !r.ok && r.error) toast(r.error, true);
-      } else {
-        await call("codoh_queue_hold", chatId, q.id, false);
+  /* A queued message is edited in the message box, with everything the box has: its files,
+     mentions, dictation. What you were writing waits, and comes back after. The message waits
+     too: the reply ending doesn't send the queue until the edit is saved or cancelled. */
+  function editQueued(q) {
+    if (!C.reply || !$("#cx-input")) return;
+    if (C.dictating) { toast("Finish dictating first."); return; }
+    if (C.editing) {
+      if (C.editing.id === q.id) { focusComposer(); return; }
+      leaveEdit();  // the other one is kept first
+    }
+    if (C.pending) dropTidy();
+    keepDraft();  // what you were writing is kept, also if Codoh is closed meanwhile
+    recall.stop();
+    const edit = C.editing = { chatId: C.chatId, id: q.id, text: q.text, files: q.attachments || [], had: { text: typedMessage(), files: C.attachments } };
+    const hold = () => call("codoh_queue_hold", edit.chatId, edit.id, true);
+    hold();
+    edit.holding = setInterval(hold, 60000);  // for as long as it's in the box
+    fillBox(q.text, [...edit.files]);
+    drawEditing();
+    focusComposer();
+  }
+
+  function fillBox(text, files) {
+    if (text) C.reply.set(text, true); else C.reply.clear();
+    C.attachments = files;
+    renderAttachments();
+    updateSend();
+  }
+
+  /* What the box has now, and whether it's other than the queued message was. */
+  function edited(edit) {
+    const text = typedMessage().trim(), files = [...C.attachments];
+    const names = (list) => list.map((f) => f.id).join();
+    const newFiles = names(files) !== names(edit.files);
+    return { text, files, newFiles, changed: Boolean(text || files.length) && (text !== edit.text || newFiles) };
+  }
+
+  const saveQueued = (edit, now) => (now.changed
+    ? call("codoh_queue_edit", edit.chatId, edit.id, now.text, now.newFiles ? now.files : null)
+    : call("codoh_queue_hold", edit.chatId, edit.id, false));
+
+  /* The box is yours again: with what you were writing before, or what's given. */
+  function closeEdit(text = null, files = null) {
+    const edit = C.editing;
+    if (!edit) return;
+    C.editing = null;
+    clearInterval(edit.holding);
+    if (C.chatId === edit.chatId && C.reply) fillBox(text === null ? edit.had.text : text, files || edit.had.files);
+    drawEditing();
+    keepDraft();
+  }
+
+  function cancelEdit() {
+    const edit = C.editing;
+    if (!edit) return;
+    closeEdit();
+    call("codoh_queue_hold", edit.chatId, edit.id, false).then(() => poll(true));
+  }
+
+  /* Enter or the send button: it goes back to its place in the queue. */
+  async function saveEdit() {
+    const edit = C.editing;
+    if (!edit || edit.saving) return;
+    const now = edited(edit);
+    if (!now.text && !now.files.length) return;
+    edit.saving = true;
+    const r = await saveQueued(edit, now);
+    edit.saving = false;
+    if (C.editing !== edit) return;  // cancelled, or another chat meanwhile
+    if (r && !r.ok && r.gone) { keepWords(edit, now); return; }
+    if (r && !r.ok && r.error) { toast(r.error, true); return; }  // "@gpt" may be several: still in the box
+    if (r) closeEdit();
+    poll(true);
+  }
+
+  /* It went (or was removed) before your changes were saved: they stay in the box. */
+  function keepWords(edit, now) {
+    if (!now.changed) { closeEdit(); return; }
+    closeEdit(RP.before(now.text, edit.had.text), [...now.files, ...edit.had.files].slice(0, RP.FILES));
+    toast("That queued message is gone already. Your changes stay in the box.", true);
+  }
+
+  /* Another chat, or another queued message, while one is edited: what it has now is kept. */
+  function leaveEdit() {
+    const edit = C.editing;
+    if (!edit) return;
+    const now = edited(edit);
+    closeEdit();
+    saveQueued(edit, now).then((r) => {
+      if (r && !r.ok && now.changed) {
+        drafts.back(edit.chatId, now.text, now.files);
+        if (r.error) toast(r.error, true);
       }
       poll(true);
-    };
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(true); }
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
     });
-    input.addEventListener("blur", () => { if (input.isConnected) done(true); });
-    span.replaceWith(input);
-    fit();
-    input.focus();
-    input.select();
+  }
+
+  function drawEditing() {
+    const bar = $("#cx-editing");
+    if (!bar) return;
+    bar.hidden = !C.editing;
+    if (C.editing) {
+      bar.replaceChildren(icon("pencil", "small"), el("span", {}, "Editing a queued message"), el("span", { class: "spacer" }),
+        el("button", { class: "btn small", type: "button", title: "Leave it as it was (Esc)", onclick: cancelEdit }, "Cancel"));
+    } else bar.replaceChildren();
+    queueStrip(C.queued);
+    updateSend();
   }
 
   function working(thread) {
@@ -7839,6 +7925,7 @@
 
   /* What's in the message box, sent. */
   function sendTyped(route = "") {
+    if (C.editing) return saveEdit();  // a queued message, back to its place
     if (!C.chatId || !C.reply || (!typedWords() && !C.attachments.length)) return Promise.resolve();
     const text = typedMessage().trim();
     if (!C.attachments.length && !C.reply.any() && slashTyped(text)) return Promise.resolve();

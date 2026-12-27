@@ -1268,7 +1268,11 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   yourself with the chips above the box, **Ctrl+Enter** (add to task) or **Alt+Enter** (send
   after); **Change** under a message moves it, **Stop & send** stops and sends it. A message
   written while an approval waits goes with your Allow or Deny. Queued messages are numbered:
-  edit, drag to reorder, ⚡ send now, or remove them; several go as one numbered turn. **Stop**
+  edit, drag to reorder, ⚡ send now, or remove them; several go as one numbered turn. **Edit**
+  (or double-click) puts the message in the message box, with its files and everything the box
+  does (mentions, dictation, …): **Enter** puts it back in its place, **Esc** leaves it as it
+  was, and what you were writing before comes back. It waits while you edit, on the computer
+  and the phone. **Stop**
   keeps the queue ("Stopped. 2 waiting.": **Send next** or **Clear**), and so does closing or
   updating Codoh. By voice it's the same
   ("tell Codoh to also run the linter"), and Abdoh says where it went. It all works while a plan's

@@ -2145,24 +2145,56 @@ async def check_phone_commit(browser, gate: asyncio.Semaphore, at: dict[str, str
 
 
 async def check_queue_edit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
-    """A queued message of several lines keeps them when it's edited."""
+    """A queued message is edited in the message box: it keeps its lines, and what was being
+    written comes back afterwards."""
     async with gate:
         context = await browser.new_context(viewport={"width": 1300, "height": 900})
         page = await context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(f"Codoh: script error: {error}"))
         await page.goto(f"{at['codoh']}?demo&chat=demo-busy", wait_until="networkidle")
         await page.evaluate(SETTLED)
-        words, editor = page.locator(".cx-queue-text").first, page.locator(".cx-queue-edit")
+        words, box = page.locator(".cx-queue-text").first, page.locator("#cx-input")
+        await box.fill("Half written")
         await words.dblclick()
-        await editor.fill("The first line")
-        await editor.press("End")
-        await editor.press("Shift+Enter")
+        await box.fill("The first line")
+        await box.press("Shift+Enter")
         await page.keyboard.type("and the second")
         await page.keyboard.press("Enter")
+        await page.wait_for_timeout(600)
+        after = await box.input_value()
         await words.dblclick()
-        text = await editor.input_value()
+        text = await box.input_value()
+        await box.fill("Never mind")
+        await box.press("Escape")
+        await words.dblclick()
+        kept = await box.input_value()
+        await context.close()
+        context = await browser.new_context(viewport={"width": 390, "height": 844})
+        phone = await context.new_page()
+        phone.on("pageerror", lambda error: errors.append(f"Codoh phone: script error: {error}"))
+        await phone.goto(f"{at['codoh_phone']}?demo&chat=c1", wait_until="networkidle")
+        await phone.evaluate(SETTLED)
+        said = phone.locator("#pc-input")
+        await said.fill("Half written")
+        await phone.locator(".pc-queued [aria-label=Options]").first.click()
+        await phone.locator(".pc-choice", has_text="Edit").click()
+        was = await said.input_value()
+        await said.fill(f"{was}, please")
+        await phone.locator("#pc-send").click()
+        await phone.wait_for_timeout(1700)
+        on_phone = [was, await phone.locator(".pc-queued > span").first.inner_text()]
+        on_phone.append(await said.input_value())
         await context.close()
     want = "The first line\nand the second"
-    return [] if text == want else [f"Codoh: an edited queued message became {text!r}"]
+    found = list(errors)
+    if text != want or kept != want:
+        found.append(f"Codoh: an edited queued message became {text!r}, then {kept!r}")
+    if after != "Half written":
+        found.append(f"Codoh: after editing a queued message the box has {after!r}")
+    if not on_phone[0] or on_phone[1:] != [f"{on_phone[0]}, please", "Half written"]:
+        found.append(f"Codoh phone: editing a queued message gave {on_phone}")
+    return found
 
 
 async def check_limit(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:

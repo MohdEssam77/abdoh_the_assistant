@@ -570,8 +570,15 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         op, entry = str(d("op") or ""), str(d("entry") or "")
         if op not in QUEUE_OPS:
             raise ValueError("That isn't something the queue does.")
+        files = d("attachments")  # only when the edit changed them
+        if isinstance(files, list):
+            files = [a for a in files if isinstance(a, dict)]
+        else:
+            files = None
         return {
-            "edit": lambda: codoh.queue_edit(chat_id, entry, str(d("text") or "")),
+            "edit": lambda: codoh.queue_edit(
+                chat_id, entry, str(d("text") or ""), *([] if files is None else [files])
+            ),
             "hold": lambda: codoh.queue_hold(chat_id, entry, True),
             "release": lambda: codoh.queue_hold(chat_id, entry, False),
             "move": lambda: codoh.queue_move(chat_id, entry, _int(d("index"))),

@@ -3641,16 +3641,19 @@ class Codoh:
 
     # ... the queue
 
-    def queue_edit(self, chat_id: str, entry_id: str, text: str) -> dict:
+    def queue_edit(self, chat_id: str, entry_id: str, text: str,
+                   attachments: list[dict] | None = None) -> dict:  # fmt: skip
+        """A queued message's new words. `attachments`: its files now (None: as they were)."""
         chat = self._chat(chat_id)
         text = str(text or "").strip()
-        if chat is None or not text:
+        if chat is None or not (text or attachments):
             return {"ok": False, "error": "Nothing to keep."}
+        text = text or "Please inspect the attached file(s)."
         with chat.lock:
             entry = next((q for q in chat.queue if q["id"] == entry_id), None)
             if entry is None:
                 chat.held.pop(entry_id, None)
-                return {"ok": False, "error": "That one was sent already."}
+                return {"ok": False, "error": "That one was sent already.", "gone": True}
             named = entry.get("match") is not None and entry["raw"] != entry["text"]
             match, rest, refused = self._mention(chat, text)
             if refused is not None:  # "@gpt" may be several: it stays as it was, still held
@@ -3658,11 +3661,28 @@ class Codoh:
             entry["text"], entry["raw"] = text, rest
             if match is not None or named:  # "@opus" changed, or gone from it
                 entry["match"] = match
+            if attachments is not None:
+                entry["attachments"] = self._kept_or_found(chat, entry, attachments)
             hidden = chat.by_id.get(entry.get("item", ""))
             if hidden is not None:
                 hidden["text"] = text
+                if attachments is not None:
+                    hidden["attachments"] = [
+                        {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")}
+                        for a in entry["attachments"]
+                    ]
             self._queue_changed(chat)
         return self.queue_hold(chat_id, entry_id, False)
+
+    def _kept_or_found(self, chat: Chat, entry: dict, files: list[dict]) -> list[dict]:
+        """An edited message's files: the ones it had, and any added now."""
+        from codoh.engine import attachments as codoh_attachments
+
+        had = {a.get("id"): a for a in entry.get("attachments") or []}
+        files = [had.get(f.get("id"), f) for f in files if isinstance(f, dict)]
+        return codoh_attachments.normalize(
+            codoh_attachments.located(self.store.root, chat.data["id"], chat.data["folder"], files)
+        )
 
     def queue_hold(self, chat_id: str, entry_id: str, on: bool) -> dict:
         """A queued message being edited waits: the reply ending doesn't send the queue until
