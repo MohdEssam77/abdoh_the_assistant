@@ -137,6 +137,22 @@ MARK = r"""(name) => {
   return false;
 }"""
 
+# A popup over the whole page: its overlay takes every click. The button marked is one that only
+# closes it; "Continue" counts only when it's the popup's one button (an announcement).
+POPUP = r"""() => {
+  document.querySelectorAll('[data-abdoh-dismiss]').forEach(e => e.removeAttribute('data-abdoh-dismiss'));
+  const overlay = [...document.querySelectorAll('[data-wds-dialog-overlay="true"]')].find(e => e.getClientRects().length);
+  if (!overlay) return null;
+  const box = overlay.querySelector('button, [role="button"]') ? overlay : (document.querySelector('[role="dialog"]') || overlay.parentElement);
+  const buttons = [...box.querySelectorAll('button, [role="button"]')];
+  const words = b => (b.innerText || b.textContent || '').trim().toLowerCase();
+  const closes = buttons.find(b => /^close$/i.test(b.getAttribute('aria-label') || '') || b.querySelector('[data-icon="x"], [data-icon^="x-"], [data-icon^="ic-close"]'))
+    || buttons.find(b => /^(not now|got it|ok|okay|dismiss|close|cancel|later|maybe later|no thanks|skip)$/.test(words(b)))
+    || (buttons.length === 1 && words(buttons[0]) === 'continue' ? buttons[0] : null);
+  if (closes) closes.setAttribute('data-abdoh-dismiss', '1');
+  return {text: (box.innerText || '').replace(/\s+/g, ' ').trim(), button: !!closes};
+}"""
+
 SITE = Site(
     id="whatsapp",
     name="WhatsApp",
@@ -152,5 +168,6 @@ SITE = Site(
         "sent": SENT,
         "watch": WATCH,
         "mark": MARK,
+        "popup": POPUP,
     },  # fmt: skip
 )

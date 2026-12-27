@@ -2206,6 +2206,9 @@ device.
 - A linked app that needs you (its phone offline, signed out, a page Abdoh no longer knows after
   an update by WhatsApp) says so on its card, and Abdoh tells you. When there's no internet (just
   after the computer started, say), Abdoh keeps trying by itself.
+- A popup WhatsApp Web puts over its page ("What's new" and the like) is closed before Abdoh
+  clicks anything. It never presses a button that agrees to something; if it can't close one, it
+  says so (restart Abdoh; if it stays, unlink and link again).
 - Signal, Messenger and Discord aren't offered: none has a web app Abdoh could use safely.
 - **Unlink** signs Abdoh's browser out and deletes its profile; also remove it from your phone's
   linked devices.
