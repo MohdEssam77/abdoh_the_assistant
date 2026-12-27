@@ -991,7 +991,8 @@ class Router:
                 return self._ask(prompt, original, screen=True, aside=True)
             if self.watching and self.cfg.claude.allow_screen:
                 # Watching the screen: what they say comes with a picture of it
-                note = self._watching_note() if aside else ""
+                # said without the name, or after a wake word that may be a mistake
+                note = self._watching_note() if aside else self._heard_note(False, woken)
                 prompt = self._notes() + note + prompt
                 return self._ask(prompt, original, screen=True, aside=True)
             note = self._heard_note(aside, woken)

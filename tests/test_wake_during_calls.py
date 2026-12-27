@@ -1,5 +1,7 @@
 """With "wake during calls" off, the wake word does nothing while another app records."""
 
+from types import SimpleNamespace
+
 from test_daemon import StubRouter, make_daemon
 
 from abdoh.config import Config
@@ -61,3 +63,18 @@ def test_the_ai_is_told_about_the_call(tmp_path):
     assert "in a call or meeting" in prompts[-1]
     " ".join(router.handle("tell me about friday"))  # typed: surely meant for Abdoh
     assert "in a call or meeting" not in prompts[-1]
+
+
+def test_a_wake_word_while_watching_may_be_a_mistake_too(tmp_path):
+    from abdoh.commands.registry import CommandRegistry
+    from abdoh.router import Router
+
+    path = tmp_path / "commands.yaml"
+    path.write_text("[]", encoding="utf-8")
+    router = Router(Config(app_dir=tmp_path), CommandRegistry(path))
+    router.watch = SimpleNamespace(active=True, suggest=False, goal="the form")
+    router.brain = object()
+    asked = []
+    router._ask = lambda prompt, *a, **k: asked.append(prompt) or ""
+    router._ask_claude("we go on friday", "we go on friday", woken=True)
+    assert "Said right after your wake word" in asked[0]
