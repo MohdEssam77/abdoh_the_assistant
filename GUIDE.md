@@ -2072,6 +2072,11 @@ addresses. On an **ask first** site, before anything that would change something
 solution"), it stops and asks: a card with a picture of the page on the Browser page, a
 notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or say "yes" / "no".
 
+**The same settings on both.** Settings on the phone and on the computer follow each other: change
+one while the other is open and it moves there too, without losing your place. The computer also has
+the longest spoken answer, and how many seconds Abdoh keeps listening after a reply. A new model or
+effort you ask for in the middle of an answer waits until the answer is done.
+
 **Quiet hours.** Settings → General (or the phone's Settings): a switch, and the two times you like, over
 midnight or in the day. Meanwhile routines keep their normal news; timers, reminders and wake-up calls
 ring as always. By voice: "quiet hours from 11 to 8", "turn off quiet hours" (the times are kept).
@@ -3030,7 +3035,9 @@ whether it works. Without Edge or Chrome, press **Install Chromium** on the Brow
 opens Notepad.
 
 **See what's happening.** Logs are in `~/.abdoh/abdoh.log`. For more detail, including timing
-for each stage (recording, transcription, reply), run `python -m abdoh -v run`.
+for each stage (recording, transcription, reply), run `python -m abdoh -v run`. With your Claude
+plan, each reply also says what it used: "Tokens: 312 new, 40487 from the cache, 25 answered".
+Tokens from the cache cost your plan little.
 
 ## Development
 
@@ -3053,7 +3060,12 @@ Developer scripts:
 - `scripts/build_installer.py`: builds the app, then packs it into `Abdoh-Setup.exe` (needs Inno Setup 6).
 - `scripts/build_codoh_app.py`, `scripts/build_codoh_installer.py`: the same for Codoh.
 - `scripts/take_screenshots.py`: retakes the download pages' screenshots from the demo pages.
-- `scripts/check_pages.py`: opens every demo page of both apps and looks for broken ones.
+- `scripts/check_pages.py`: opens every demo page of both apps and looks for broken ones, a few at
+  once. `python scripts/check_pages.py check_git_chip` runs just the checks you name.
+- `scripts/measure_apps.py`: how fast both apps start, and their memory and CPU when idle.
+- `scripts/measure_chats.py`: how long Codoh takes to open big (made-up) chats.
+- `scripts/measure_usage.py`: tokens, speed and answers of 30 requests to Abdoh. It uses your Claude
+  plan, so it only runs with `--yes`.
 - `scripts/make_phone_icons.py`: draws the phone's home-screen icons from Abdoh's logo.
 
 Every pull request and push to `main` runs ruff and the tests on Windows on GitHub (the Tests
