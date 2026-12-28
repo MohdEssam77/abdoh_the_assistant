@@ -703,6 +703,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 /* Fork (story 310) */
 .cx-done-fork { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 6px; border: 0; border-radius: 6px; background: none; color: var(--faint); font: inherit; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .cx-done:hover .cx-done-fork, .cx-done-fork:focus-visible { opacity: 1; }
+[data-all] .cx-done-fork { opacity: 1; }
 .cx-done-fork:hover { color: var(--text); background: var(--hover); }
 /* Checkpoints (story 309) */
 .cx-msg.user { position: relative; }
@@ -2021,3 +2022,12 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-arranging { flex: 1; min-height: 0; overflow-y: auto; padding: 0 2px 4px; }
 .cx-list-sort { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px; font-size: 12.5px; color: var(--muted); }
 .cx-list-sort select { width: auto; }
+
+/* What you hid in Customize that only shows or doesn't (arrange.js: parts). A chat that works
+   keeps its logo in the list, and a reply its tick. */
+[data-off~="done.time"] .cx-done-time, [data-off~="done.files"] .cx-reply-changes, [data-off~="done.fork"] .cx-done-fork,
+[data-off~="said.name"] .cx-ai-by, [data-off~="said.picture"] .cx-msg.ai > .cx-avatar > span,
+[data-off~="chats.logo"] .cx-chat > .cx-chat-logo:not(.running), [data-off~="chats.time"] .cx-chat > small[data-at], [data-off~="chats.draft"] .cx-chat-draft,
+[data-off~="scm.repos"] #cx-changes-repos, [data-off~="scm.fetch"] .cx-scm-fetch, [data-off~="scm.ai"] .cx-commit-ai { display: none; }
+[data-off~="said.picture"] .cx-msg.ai[data-lane] > .cx-avatar { background: none; }
+[data-off~="said.picture"] .cx-msg.ai[data-lane] > .cx-avatar::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2.5px var(--lane); }

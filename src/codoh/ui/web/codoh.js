@@ -987,7 +987,7 @@
         return cloudNode(item);
       case "done":
         if (item.reacted) return el("div", { class: "cx-msg-hidden", hidden: true });  // the reaction was the whole reply
-        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${elapsed(item.seconds)}`,
+        return el("div", { class: "cx-done" }, icon("check"), el("span", { class: "cx-done-time" }, `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${elapsed(item.seconds)}`),
           el("button", { class: "cx-done-fork", type: "button", title: "A new chat with the conversation up to here; this one stays as it is",
             onclick: () => forkChat(item.id) }, icon("branch", "small"), "Fork from here"));
       case "steps":
@@ -1025,6 +1025,14 @@
       copy: { title: "Copy this answer", run: (item) => copy(item.text) },
     },
   };
+  /* What only shows or doesn't, and where it is (Arrange.parts and codoh.css: data-off). */
+  const PARTS = {
+    done: { time: ".cx-done-time", files: ".cx-reply-changes-btn", fork: ".cx-done-fork" },
+    said: { picture: ".cx-msg.ai > .cx-avatar > span", name: ".cx-ai-by" },
+    chats: { logo: ".cx-chat > .cx-chat-logo", time: ".cx-chat > small[data-at]", draft: ".cx-chat-draft" },
+    scm: { repos: "#cx-changes-repos", fetch: ".cx-scm-fetch", ai: ".cx-commit-ai" },
+  };
+  Arrange.parts(Object.keys(PARTS));
   const NOT_YET = ["queued", "pending", "deciding", "on_card"];  // the agent doesn't have it yet
 
   /* An answer's first words, which say which one is meant: the agent has the rest of it. */
@@ -6270,7 +6278,7 @@
     if (!st || !box || !list) return;
     const canPush = st.ahead > 0 || (!st.upstream && st.has_commits && st.remotes.length && !st.detached);
     const sync = (label, ic, title, op, primary = false, badge = "") => el("button", {
-      class: `cx-scm-btn${primary ? " primary" : ""}`, type: "button", title, onclick: (e) => syncOp(op, e.currentTarget),
+      class: `cx-scm-btn cx-scm-${op}${primary ? " primary" : ""}`, type: "button", title, onclick: (e) => syncOp(op, e.currentTarget),
     }, icon(ic, "small"), label, badge ? el("span", { class: "cx-ab" }, badge) : null);
     const head = el("div", { class: "cx-scm-head" },
       el("button", { class: "cx-scm-branch", type: "button", title: "Switch or create a branch", onclick: (e) => branchMenu(e.currentTarget) },
@@ -8598,6 +8606,7 @@
       arrangeBar();
       fillPills();
       arrangeTools();
+      Arrange.parts(Object.keys(PARTS), CL.active());
       drawList();
     },
     /* What Customize needs of the window (customize.js). */
@@ -8606,6 +8615,14 @@
       projects: projectsInPlace,
       pill: (name) => barNode(name),
       tool: (place, name) => $(`#cx-thread [data-place="${place}"] [data-tool="${name}"]`),
+      /* One of the simple parts (PARTS): the last that's in sight. */
+      part: (place, name) => {
+        const all = [...document.querySelectorAll(PARTS[place][name])].filter((n) => n.offsetWidth).reverse();
+        const s = place === "done" || place === "said" ? $("#cx-scroll") : null, bar = s && $(".cx-composer");
+        if (!s || !bar) return all.pop() || null;  // the first in the list
+        const top = s.getBoundingClientRect().top + 20, bottom = bar.getBoundingClientRect().top - 200;
+        return all.find((n) => { const y = n.getBoundingClientRect().top; return y > top && y < bottom; }) || all[0] || null;
+      },
       panel: () => Boolean(C.changesOpen && C.chat),
       openPanel: openInspector,
       togglePanel: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); },

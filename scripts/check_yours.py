@@ -405,7 +405,40 @@ async def check_boxes_phone(browser, gate: asyncio.Semaphore, at: dict[str, str]
     return found
 
 
+async def check_parts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What only shows or doesn't (the time in the list, the end of a reply): each thing Customize
+    has is there, gone once hidden, and shown again, faded, while you customize."""
+    found: list[str] = []
+    seen = """() => Object.fromEntries(['done', 'said', 'chats', 'scm'].flatMap((place) =>
+      CodohLayout[place.toUpperCase()].map(([name]) =>
+        [`${place}.${name}`, Boolean(Codoh.arranging.part(place, name))])))"""
+    async with gate:
+        context, page = await fresh(
+            browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh", (1500, 1000)
+        )
+        await page.evaluate("Codoh.parts.openInspector('changes')")
+        await page.locator(".cx-commit-ai").wait_for()
+        there = [k for k, on in (await page.evaluate(seen)).items() if on]
+        if len(there) < 9:
+            found.append(f"Codoh: only {there} can be hidden here")
+        await page.evaluate("""() => { for (const place of ['done', 'said', 'chats', 'scm'])
+          Arrange.set(place, { hidden: CodohLayout[place.toUpperCase()].map((x) => x[0]) }); }""")
+        if left := [k for k, on in (await page.evaluate(seen)).items() if on]:
+            found.append(f"Codoh: hidden, but still there: {left}")
+        if not await page.locator(".cx-chat", has_text="Needs you").first.is_visible():
+            found.append("Codoh: “Needs you” went with what was hidden in the list")
+        await page.evaluate("CodohLayout.open()")
+        away = "[...document.querySelectorAll('.ip-frame.away')].map((f) => f.dataset.place)"
+        await page.wait_for_function(f"({away}).includes('done')")
+        if not {"done", "said", "chats", "scm"} <= set(await page.evaluate(away)):
+            found.append("Codoh: Customize doesn't show what's hidden")
+        await page.evaluate("CodohLayout.open()")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_parts,
     check_boxes,
     check_boxes_phone,
     check_message_menu,

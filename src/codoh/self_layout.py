@@ -31,6 +31,15 @@ PLACES = (
     Place("answer", "the answers' buttons", (("reply", "Reply"),
           ("here", "Reply here"), ("react", "React"), ("fork", "Fork from here"),
           ("copy", "Copy")), words=("answers", "an answer", "the agent's messages")),
+    Place("done", "the end of a reply", (("time", "How long it took"),
+          ("files", "Changed files"), ("fork", "Fork from here")),
+          words=("reply end", "end of a reply")),
+    Place("said", "an answer's top", (("picture", "Picture"), ("name", "Name")),
+          words=("answer", "agent's name", "agent's picture")),
+    Place("chats", "the chat list", (("logo", "Logo"), ("time", "Time"), ("draft", "Draft")),
+          words=("list", "a chat in the list")),
+    Place("scm", "the Changes tab", (("repos", "Repositories"), ("fetch", "Fetch"),
+          ("ai", "Write the message with AI")), words=("changes tab", "git")),
     Place("app", "the Codoh menu", (("phone", "Phone app"), ("abdoh", "Abdoh"),
           ("alerts", "Spoken alerts"), ("spending", "Spending"), ("themes", "Themes"),
           ("customize", "Customize the window"), ("settings", "Settings")),
@@ -54,7 +63,7 @@ WISH = re.compile(
 )
 KINDS = {"chip": ("head",), "tab": ("panel",), "pill": ("box",), "button": ("head", "box"),
          "icon": ("head", "box")}  # fmt: skip
-ON_MESSAGES = ("mine", "answer")  # "the fork button" is the one on all of them
+ON_MESSAGES = ("mine", "answer", "done")  # "the fork button" is the one on all of them
 
 
 def words(layout: LayoutStore) -> LayoutWords:
@@ -114,4 +123,5 @@ def _on_messages(layout: LayoutStore, how: str, named: str) -> str:
     if not where:
         return tried[0][0][1]
     what = there[0][2]
-    return f"{what} is {'hidden' if how == 'hide' else 'back'} on {' and '.join(where)}."
+    where = " and ".join(", ".join(where).rsplit(", ", 1))
+    return f"{what} is {'hidden' if how == 'hide' else 'back'} on {where}."

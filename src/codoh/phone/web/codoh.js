@@ -497,9 +497,9 @@ window.PhoneCodoh = (() => {
         onclick: () => (c.offline ? toast(`${c.on} can't be reached. Is it on, with Codoh open?`) : openChat(c.id)) },
         logo({ agent: c.agent, account: c.account, model: c.model }, state === "running"),
         el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.pinned ? icon("pin", "pc-pinned") : null, c.muted ? icon("mute", "pc-pinned") : null, c.title),
-          el("small", { class: goesOnAt(c) || (c.later_at && !state) ? "pc-goes-on" : null }, line)),
+          el("small", { class: goesOnAt(c) || (c.later_at && !state) ? "pc-goes-on" : c.moved || c.offline || (live && live.status) ? null : "pc-chat-ai" }, line)),
         el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null,
-          el("small", { class: state === "done" ? "pc-chat-done" : unsent ? "pc-chat-draft" : null }, state === "done" ? "Done" : unsent ? "Draft" : ago(c.updated)))));
+          el("small", { class: state === "done" ? "pc-chat-done" : unsent ? "pc-chat-draft" : "pc-chat-time" }, state === "done" ? "Done" : unsent ? "Draft" : ago(c.updated)))));
     swipeRow(row);
     return row;
   }
@@ -1677,7 +1677,7 @@ window.PhoneCodoh = (() => {
       case "wait": return limitCard(item);
       case "cloud": return cloudCard(item);
       case "copy": return copyCard(item);
-      case "done": return item.reacted ? el("div", { hidden: true }) : el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
+      case "done": return item.reacted ? el("div", { hidden: true }) : el("div", { class: "pc-done" }, icon("check"), el("span", { class: "pc-done-time" }, `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`));
       case "steps": return stepsCard(item.run || {});
       case "step": return stepNode(item);
       case "plan": return el("div", { class: "pc-card plan" }, el("b", {}, item.agreed ? "The plan they agreed on" : "The plan, and what's still open"), markdown(item.text || ""));
@@ -1799,12 +1799,20 @@ window.PhoneCodoh = (() => {
     ]);
   }
 
+  /* What only shows or doesn't (Arrange.parts and codoh.css: data-off), on this phone. */
+  const PARTS = {
+    said: ["An answer", [["picture", "Picture", "sparkle"]]],
+    done: ["The end of a reply", [["time", "How long it took", "clock"]]],
+    chats: ["A chat in the list", [["logo", "Logo", "sparkle"], ["line", "Its AI and model", "sparkle"], ["time", "Time", "clock"], ["draft", "Draft", "note"]]],
+  };
+
   function customizeMessages() {
     const box = el("div", {});
     const s = sheet("", box, { tall: true, gone: () => Arrange.stop() });
-    const list = (place, title) => ({ place, title, hide: true, items: ON_IT[place].map(([name, label, ic]) => ({ name, label, icon: icon(ic).innerHTML })) });
-    Arrange.start({ title: "A long press on a message", into: box, done: () => { if (s.box.parentElement.shut) s.shut(); },
-      lists: [list("mine", "Your messages"), list("answer", "Answers")] });
+    const list = (place, heading, items = ON_IT[place]) => ({ place, heading, hide: true, still: place in PARTS, items: items.map(([name, label, ic]) => ({ name, label, icon: icon(ic).innerHTML })) });
+    Arrange.start({ title: "Messages and chats", into: box, done: () => { if (s.box.parentElement.shut) s.shut(); },
+      lists: [list("mine", "A long press on your message"), list("answer", "A long press on an answer's logo"),
+        ...Object.entries(PARTS).map(([place, [title, items]]) => list(place, title, items))] });
   }
 
   /* One for the whole chat, however long it is. */
@@ -2191,6 +2199,7 @@ window.PhoneCodoh = (() => {
       places = { ...places, [place]: value || undefined };
       store.set("layout", places);
     } });
+    Arrange.parts(Object.keys(PARTS));
   }
 
   function arrangeRow(footer = document.querySelector(".pc-composer")) {
