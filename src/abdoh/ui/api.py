@@ -2061,6 +2061,10 @@ class AppApi:
         """The Gemini models: your plan's (Antigravity's) and your key's."""
         return self._claude().gemini_models(self._config())
 
+    def claude_models(self, which="code") -> dict:
+        """Claude's models and their efforts: your plan's, or your API key's ("api")."""
+        return self._claude().claude_models(self._config(), "api" if which == "api" else "code")
+
     def openrouter_models(self) -> dict:
         """The models on OpenRouter (its public list), to pick one in Settings."""
         return self._claude().openrouter_models()

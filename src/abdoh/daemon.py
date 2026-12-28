@@ -1792,7 +1792,27 @@ class Daemon:
         from abdoh.config import load_config
         from abdoh.self_settings import view
 
-        return view(load_config(self.cfg.app_dir))
+        cfg = load_config(self.cfg.app_dir)
+        ai = self._ai_settings(cfg)
+        return ([ai] if ai else []) + view(cfg)
+
+    def _ai_settings(self, cfg: Config) -> dict | None:
+        """The model and effort of the AI that answers, for the phone's Settings. Its models are
+        asked for once, meanwhile the other settings are there: the phone reads them again then."""
+        from abdoh.claude import setup
+        from abdoh.self_settings import ai_section
+
+        account = getattr(getattr(self.router, "brain", None), "account_id", "")
+        models = setup.models_known(account)
+        if models is not None or not account:
+            return ai_section(cfg, account, models or [])
+
+        def ask() -> None:
+            if setup.account_models(cfg, account):
+                self.bus.emit("setting_changed", {"key": "claude.effort", "text": ""})
+
+        threading.Thread(target=ask, name="abdoh-ai-models", daemon=True).start()
+        return None
 
     def _claude_setting(self, arg: str) -> str:
         """Claude: ACTION setting (story 157): "" when it's changed, else what to say. One that

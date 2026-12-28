@@ -14,6 +14,7 @@ import sys
 import threading
 from pathlib import Path
 
+from abdoh.claude import effort
 from abdoh.claude.brain import NOT_CONNECTED, BrainError, make_brain
 from abdoh.claude.code import (
     NO_WINDOW,
@@ -21,6 +22,7 @@ from abdoh.claude.code import (
     child_env,
     find_claude_code,
     list_connectors,
+    plan_models,
 )
 from abdoh.config import (
     ANTHROPIC_KEY,
@@ -400,8 +402,10 @@ def gemini_models(cfg: Config) -> dict:
     """The Gemini models to pick from in Settings: the plan's (Antigravity's) and the key's."""
     from abdoh.claude import gemini
     from abdoh_core.ai.agents import agy_setup
+    from abdoh_core.ai.agents.models import fold_efforts
 
-    out = {"ok": True, "plan": agy_setup.shared(cfg.app_dir).models(), "key": []}
+    plan = fold_efforts(agy_setup.shared(cfg.app_dir).models())
+    out = {"ok": True, "plan": plan, "key": []}
     if cfg.gemini_api_key:
         try:
             out["key"] = gemini.key_models(cfg.gemini_api_key)
@@ -415,9 +419,82 @@ def openrouter_models() -> dict:
     from abdoh.claude.openrouter import models
 
     try:
-        return {"ok": True, "models": models()}
+        found = models()
     except BrainError as e:
         return {"ok": False, "error": str(e), "models": []}
+    listed = []
+    for m in found:
+        said = m.get("reasoning") or {}
+        listed.append({**{k: v for k, v in m.items() if k != "reasoning"},
+                       "efforts": effort.openrouter(said),
+                       "default_effort": str(said.get("default_effort") or "")})  # fmt: skip
+    return {"ok": True, "models": effort.learn("openrouter", listed)}
+
+
+_claude_models: dict[tuple, list[dict]] = {}  # kept while Claude Code (or the key) is the same
+
+
+def claude_models(cfg: Config, which: str = "code") -> dict:
+    """Claude's models with their efforts: your plan's ("code", as Claude Code says) or your API
+    key's ("api")."""
+    try:
+        if which == "api":
+            kept = ("api", cfg.anthropic_api_key)
+            ask = lambda: _api_models(cfg.anthropic_api_key)  # noqa: E731
+        else:
+            exe = find_claude_code(cfg.claude.code_path)
+            if exe is None:
+                raise BrainError("Claude Code isn't installed.")
+            kept = ("code", str(exe), exe.stat().st_mtime)
+            ask = lambda: plan_models(exe)  # noqa: E731
+        if kept not in _claude_models:
+            _claude_models[kept] = ask()
+    except (BrainError, OSError) as e:
+        return {"ok": False, "error": str(e), "models": []}
+    return {"ok": True, "models": effort.learn(which, _claude_models[kept])}
+
+
+def _api_models(key: str) -> list[dict]:
+    import anthropic
+
+    try:
+        found = anthropic.Anthropic(api_key=key, timeout=15, max_retries=1).models.list(limit=100)
+    except anthropic.AnthropicError as e:
+        log.info("Couldn't list the API key's models: %s", e)
+        raise BrainError("Couldn't get the models of your Claude API key.") from e
+    return [{"id": m.id, "name": m.display_name, "efforts": effort.claude_api(m.capabilities)}
+            for m in found.data if m.lifecycle != "retired"]  # fmt: skip
+
+
+def account_models(cfg: Config, account: str) -> list[dict]:
+    """The models of one AI account ({"id", "name", "efforts", "default_effort"}); [] when it
+    can't say."""
+    found = _account_models(cfg, account)
+    if found:
+        _models_known[account] = found
+    return found
+
+
+def models_known(account: str) -> list[dict] | None:
+    """What account_models said last; None before it was asked."""
+    return _models_known.get(account)
+
+
+_models_known: dict[str, list[dict]] = {}
+
+
+def _account_models(cfg: Config, account: str) -> list[dict]:
+    if account in ("code", "api"):
+        return claude_models(cfg, account)["models"]
+    if account == "openrouter":
+        return openrouter_models()["models"]
+    if account == "chatgpt":
+        from abdoh.claude import chatgpt
+
+        return chatgpt.models(cfg).get("models") or []
+    if account in ("gemini", "gemini_key"):
+        return gemini_models(cfg)["plan" if account == "gemini" else "key"]
+    return []
 
 
 def openrouter_pictures(cfg: Config) -> dict:

@@ -367,13 +367,17 @@ def test_openai_being_down_keeps_the_tokens(tmp_path):
 def test_the_models_are_the_listed_ones_in_openais_order(tmp_path):
     openai = FakeOpenAI()
     openai.answer(f"{API}/models", Response(data={"models": [
-        {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list"},
+        {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list",
+         "supported_reasoning_levels": [{"effort": "medium"}, {"effort": "low"}],
+         "default_reasoning_level": "medium"},
         {"slug": "internal", "display_name": "Hidden", "visibility": "hide"},
         {"slug": "gpt-6-mini", "display_name": "GPT-6 mini", "visibility": "list"},
     ]}))  # fmt: skip
     found = Session(signed_in(tmp_path), openai).models()
-    assert found == [{"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol"},
-                     {"id": "gpt-6-mini", "name": "GPT-6 mini"}]  # fmt: skip
+    assert found == [{"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "efforts": ["low", "medium"],
+                      "default_effort": "medium"},
+                     {"id": "gpt-6-mini", "name": "GPT-6 mini", "efforts": [],
+                      "default_effort": ""}]  # fmt: skip
     assert openai.calls[0][2]["Authorization"] == "Bearer access-1"
 
 

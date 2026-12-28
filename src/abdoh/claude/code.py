@@ -142,6 +142,39 @@ def list_connectors(exe: Path, run=subprocess.run, workdir: Path = WORKDIR) -> l
     return found
 
 
+def plan_models(exe: Path, popen=subprocess.Popen, workdir: Path = WORKDIR) -> list[dict]:
+    """The models your plan has in Claude Code, each with its efforts ({"id", "name",
+    "efforts"}; "" is Claude Code's default). It says so as it starts: Claude isn't asked
+    anything, and it takes about a quarter of a second."""
+    from abdoh_core.ai.agents.claude import models_from
+
+    brain = ClaudeCodeBrain(Config(), exe, popen=popen, workdir=workdir, folders={},
+                            keep_warm=False)  # fmt: skip
+    session = brain._start(raw=True)
+    limit = threading.Timer(15, session.proc.kill)
+    limit.daemon = True
+    limit.start()
+    ask = {"type": "control_request", "request_id": "abdoh-models"}
+    ask["request"] = {"subtype": "initialize", "hooks": None}
+    try:
+        session.proc.stdin.write(json.dumps(ask) + "\n")
+        session.proc.stdin.flush()
+        for line in session.proc.stdout:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "control_response":
+                found = models_from((event.get("response") or {}).get("response") or {})
+                return [{**m, "id": "" if m["id"] == "default" else m["id"]} for m in found]
+    except (OSError, ValueError):
+        log.debug("Claude Code didn't say its models", exc_info=True)
+    finally:
+        limit.cancel()
+        session.close()
+    raise BrainError("Couldn't ask Claude Code for your plan's models.")
+
+
 def limit_error(resets_at=None) -> BrainError:
     """Claude's usage limit was reached: the message to speak, marked as a limit."""
     try:

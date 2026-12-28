@@ -35,7 +35,9 @@ SETTINGS = (
     "claude.order", "claude.code_model", "claude.model", "claude.max_tokens",
     "claude.openrouter_model", "claude.chatgpt_model", "claude.gemini_model",
     "claude.gemini_key_model", "claude.fallback", "claude.openrouter_image_model",
-    "claude.effort", "claude.timeout_seconds", "claude.background_after_seconds",
+    "claude.effort", "claude.api_effort", "claude.chatgpt_effort", "claude.gemini_effort",
+    "claude.gemini_key_effort", "claude.openrouter_effort", "claude.timeout_seconds",
+    "claude.background_after_seconds",
     "claude.background_minutes", "claude.followup_seconds", "claude.listen_after_question",
     "claude.translate_target", "claude.voice_reply_max_sentences",
 )  # fmt: skip

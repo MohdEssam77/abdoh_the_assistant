@@ -119,6 +119,7 @@ def list_models(fetch: Callable[[], dict] | None = None) -> list[dict]:
                     "images": "image" in (arch.get("input_modalities") or []),
                     "price": _price(m.get("pricing") or {}),
                     "tools": "tools" in (m.get("supported_parameters") or []),
+                    "reasoning": m.get("reasoning") or {},
                 }
             )
         found = [m for m in found if m["id"] and ":batch" not in m["id"]]  # batch: answers late

@@ -312,7 +312,11 @@ def _thinking(cfg: Config, via: str) -> str:
             "you are Claude, through Claude Code with the user's own Claude account "
             f"(model: {model})"
         )
-    effort = c.effort or "default"
+    from abdoh.claude import effort as efforts
+
+    account = via if via in efforts.SETTINGS else "code"
+    effort = efforts.chosen(cfg, account) or "the model's own"
+    where = f"claude.{efforts.SETTINGS[account]}"  # "think harder" changes the right one
     backup = ""
     order = _safe(lambda: _order(cfg), "") if c.backend == "auto" and c.fallback else ""
     if order:
@@ -321,8 +325,8 @@ def _thinking(cfg: Config, via: str) -> str:
             f"reach it), the next of the user's AI accounts does, in this order: {order}."
         )
     return (
-        f"{how}, effort {effort}. Answers are at most {c.voice_reply_max_sentences} "
-        f"sentences.{backup}"
+        f"{how}, effort {effort} (setting {where}). Answers are at most "
+        f"{c.voice_reply_max_sentences} sentences.{backup}"
     )
 
 
