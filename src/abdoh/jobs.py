@@ -188,8 +188,10 @@ class Pump:
     then goes on in the background). Only one sentence is read ahead: Claude's actions run in
     the same order with the speaking as before. The generator is closed in its own thread."""
 
-    def __init__(self, sentences, name: str = "abdoh-reply", local=None):
+    def __init__(self, sentences, name: str = "abdoh-reply", local=None, over=None):
         import queue
+
+        self._over = over  # called when nothing more is read (here or in the background)
 
         self._source = sentences  # closed at the end (a generator stops Claude then)
         self._sentences = iter(sentences)
@@ -225,6 +227,8 @@ class Pump:
                 except Exception:
                     log.debug("Couldn't close a reply", exc_info=True)
             self._got.put(END)  # anyone still waiting: it's over
+            if self._over is not None:
+                self._over()
 
     def ask(self) -> None:
         """Read the next sentence."""

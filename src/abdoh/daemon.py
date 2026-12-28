@@ -245,6 +245,10 @@ class Daemon:
         self.acting = None  # abdoh.roles.acting.Acting (see use_roles)
         # Other apps using the microphone now (a call); the real one is set in create()
         self._others_recording: Callable[[], list[str]] = list
+        self._held: list = []  # the AIs that are answering (_hold)
+        self._leaving: list = []  # ... of those, the ones that are closed after it
+        self._held_lock = threading.Lock()
+        self._reply_brain = None  # the one the last reply came from
         self._call_seen = (float("-inf"), False)  # when it was looked up, and the answer
         self._board_card = 0  # the board card the window last came up for
         self._chat_card = 0  # ... and the chat card (story 188)
@@ -484,9 +488,11 @@ class Daemon:
         tap = getattr(self.voice_watch, "tap", None)
         if tap is not None:
             tap.stop()
-        brain = self.router.brain
-        if brain is not None:
-            brain.close()
+        with self._held_lock:
+            leaving, self._leaving = self._leaving, []
+        for brain in [self.router.brain, *leaving]:
+            if brain is not None:
+                brain.close()
         self._phone_off()
         self._stop_ipc()
         self._close_browser()
@@ -1582,9 +1588,40 @@ class Daemon:
         else:
             self.router.brain = brain
             if old is not None:
-                old.close()
+                self._let_go(old)
             self._connect_brain()
         self._report_claude()
+
+    # A reply belongs to the AI it began with: "change it to Sonnet" is answered to the end by the
+    # one before, also when the reply went on in the background.
+
+    def _hold(self, brain) -> Callable[[], None]:
+        """`brain` is needed until the function this returns is called (once is enough)."""
+        with self._held_lock:
+            self._held.append(brain)
+        done = threading.Event()
+
+        def release() -> None:
+            with self._held_lock:
+                if done.is_set():
+                    return
+                done.set()
+                self._held.remove(brain)
+                close = brain in self._leaving and brain not in self._held
+                if close:
+                    self._leaving.remove(brain)
+            if close:
+                brain.close()
+
+        return release
+
+    def _let_go(self, brain) -> None:
+        """Another AI answers from now on: this one is closed, after what it still says."""
+        with self._held_lock:
+            if brain in self._held:
+                self._leaving.append(brain)
+                return
+        brain.close()
 
     def _connect_brain(self) -> None:
         """Get Claude ready ahead of the first question, and hear what it's doing."""
@@ -2518,7 +2555,8 @@ class Daemon:
 
         spoken: list[str] = []
         first = None
-        pump = Pump(sentences, local=self._job_local)
+        self._reply_brain = getattr(self.router, "brain", None)
+        pump = Pump(sentences, local=self._job_local, over=self._hold(self._reply_brain))
         self._detach_asked = ""
         after = float(self.cfg.claude.background_after_seconds or 0)
         last = time.monotonic()
@@ -2663,8 +2701,7 @@ class Daemon:
             log.info("Too much going on in the background: this reply waits")
             return False
         stops = []
-        brain = getattr(self.router, "brain", None)
-        detach = getattr(brain, "detach", None)
+        detach = getattr(self._reply_brain, "detach", None)
         seconds = max(60.0, float(self.cfg.claude.background_minutes) * 60)
         try:
             stop = detach(seconds) if detach is not None else None
@@ -3168,8 +3205,11 @@ class Daemon:
         stop_work = getattr(self.router, "stop_work", None)
         if stop_work is not None:  # the agent's task too (ACTION work)
             stop_work()
-        stop = getattr(getattr(self.router, "brain", None), "stop_now", None)
-        if stop is not None:  # Claude stops at once, also in the middle of a long search
+        now = getattr(self.router, "brain", None)
+        for brain in [now] if self._reply_brain in (now, None) else [now, self._reply_brain]:
+            stop = getattr(brain, "stop_now", None)
+            if stop is None:  # Claude stops at once, also in the middle of a long search
+                continue
             try:
                 stop()
             except Exception:
@@ -3998,7 +4038,11 @@ class Daemon:
         brain = self.router.brain
         if brain is None:
             raise RuntimeError("No AI is connected.")
-        return "".join(brain.stream(prompt))
+        release = self._hold(brain)
+        try:
+            return "".join(brain.stream(prompt))
+        finally:
+            release()
 
     def _check_routine(self, routine, state):
         """One check of a routine (on its own thread): read its sources, and only when they
