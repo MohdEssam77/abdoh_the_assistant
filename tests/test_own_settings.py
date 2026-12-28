@@ -8,6 +8,7 @@ from test_daemon import StubRouter, make_daemon
 from test_phone import call, make_app, make_hub, paired
 from test_router import FakeAct, FakeBrain, text_of
 
+from abdoh.claude.changing import whole
 from abdoh.commands.registry import CommandRegistry
 from abdoh.config import Config, load_config
 from abdoh.events import Bus
@@ -118,7 +119,7 @@ def test_claude_is_told_every_setting_and_which_need_a_yes():
 
     text = for_claude(Config(languages=["en", "de"]))
     assert "tts_rate: Speed" in text and "allow_run*" in text
-    assert 'languages: list, after a restart; now ["en", "de"]' in text
+    assert 'languages: list, after a restart; now ["en", "de"]' in whole(text)
     assert "anthropic_api_key" not in text and "setup_done" not in text
     prompt = system_prompt(Config())
     assert "ACTION setting:" in prompt and "tts_rate" in prompt

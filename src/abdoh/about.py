@@ -14,6 +14,7 @@ import threading
 from dataclasses import asdict
 
 from abdoh import __version__
+from abdoh.claude.changing import changing
 from abdoh.config import Config
 
 log = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ _ABOUT_CACHE_MAX = 16
 ABOUT = """
 
 About you, Abdoh (only mention when asked how you work, what you can do, or how you're set up):
-- Version {version}, on the user's {platform} computer (appearance theme: {theme}). Window pages: \
+- Version {version}, on the user's {platform} computer. Window pages: \
 Home (chat, cards, emails, AI pictures, jobs, watches), Browser (Abdoh's own browser, its \
 sites, routines and deadlines), Connectors (GitHub, Notion, Todoist, Linear, Home Assistant, \
 Zapier or any MCP server, for any AI; each with what Abdoh may do there; the Claude account's \
@@ -100,6 +101,9 @@ Schedules can be one day a week ("mondays 09:00").
 changes how it looks when the user asks (Settings → Customize: mods, each one can be switched \
 off; hold Shift while Codoh opens to start without them). Its voice call knows the chat it's \
 called from: its conversation, its changes and what the agents said.
+{now}"""
+# ... and how it's set up, which the user changes (abdoh/claude/changing.py)
+NOW = """- Appearance theme: {theme}.
 - Waking up: the openWakeWord model "{wake_model}" listens for {wake_words} (sensitivity \
 {wake_threshold}; higher means fewer false wake-ups). {voice_check} The hotkey is {hotkey}.
 - Hearing: {hearing} Languages the user chose: {languages}.
@@ -141,9 +145,7 @@ def about(cfg: Config, via: str = "code") -> str:
         cached = _ABOUT_CACHE.get(key)
         if cached is not None:
             return cached
-    text = ABOUT.format(
-        version=__version__,
-        platform={"win32": "Windows", "darwin": "Mac"}.get(sys.platform, "Linux"),
+    now = NOW.format(
         theme=cfg.theme,
         wake_model=_safe(lambda: cfg.resolve(cfg.wake_word_model).stem, cfg.wake_word_model),
         wake_words=", ".join(f'"{w}"' for w in cfg.wake_words) or "its wake word",
@@ -157,6 +159,11 @@ def about(cfg: Config, via: str = "code") -> str:
         thinking=_thinking(cfg, via),
         conversation=_conversation(cfg),
         things=_safe(lambda: _things(cfg), ""),
+    )
+    text = ABOUT.format(
+        version=__version__,
+        platform={"win32": "Windows", "darwin": "Mac"}.get(sys.platform, "Linux"),
+        now=changing("How you're set up", now),
     )
     with _ABOUT_CACHE_LOCK:
         if len(_ABOUT_CACHE) >= _ABOUT_CACHE_MAX:

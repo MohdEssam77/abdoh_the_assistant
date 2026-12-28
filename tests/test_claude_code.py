@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from abdoh.claude import changing
 from abdoh.claude.brain import BrainError
 from abdoh.claude.chain import ChainBrain
 from abdoh.claude.code import (
@@ -80,10 +81,19 @@ class FakeStdin:
             if message["type"] != "user":
                 continue
             content = message["message"]["content"]
-            if isinstance(content, list):  # a picture with it (story 265): the text part
-                content = next(b["text"] for b in content if b["type"] == "text")
+            if isinstance(content, list):  # with a picture (story 265), or notes before it
+                content = [b["text"] for b in content if b["type"] == "text"][-1]
             asked.append(content.split("\n", 1)[1])
         return asked
+
+    @property
+    def notes(self):
+        """What Abdoh's instructions got, in front of each message ("": nothing)."""
+        contents = [json.loads(line).get("message", {}).get("content") for line in self.lines
+                    if json.loads(line)["type"] == "user"]  # fmt: skip
+        texts = [[b["text"] for b in c if b["type"] == "text"] if isinstance(c, list) else [c]
+                 for c in contents]  # fmt: skip
+        return ["".join(t[:-1]) for t in texts]
 
     @property
     def images(self):
@@ -439,7 +449,7 @@ def test_stream_sends_the_request_on_stdin(tmp_path, monkeypatch):
     assert "What's the capital of Japan?" not in " ".join(args)
     sent = json.loads(popen.procs[0].stdin.lines[0])
     assert sent["type"] == "user" and sent["message"]["role"] == "user"
-    stamp, prompt = sent["message"]["content"].split("\n", 1)
+    stamp, prompt = sent["message"]["content"][-1]["text"].split("\n", 1)
     assert prompt == "What's the capital of Japan?"
     assert stamp.startswith("[") and stamp.endswith(("AM]", "PM]"))  # the time, every time
     assert "ANTHROPIC_API_KEY" not in kwargs["env"]
@@ -546,6 +556,32 @@ def test_same_setup_keeps_the_conversation_only_if_nothing_changed(tmp_path):
     brain.close()
 
 
+def test_what_changes_in_a_day_leaves_the_instructions_the_same(tmp_path):
+    """Story 383: the very same instructions are read from Claude's cache; one changed letter
+    costs all of them again. The changes go with the message instead."""
+    from abdoh.memory import Memory
+
+    popen = FakePopen(turn("Hi."), turn("Two."), turn("Three."))
+    brain = make_brain(tmp_path, popen)
+    "".join(brain.stream("hello"))
+    first, args = popen.procs[0], popen.calls[0][0]
+    given = Path(args[args.index("--system-prompt-file") + 1]).read_text("utf-8")
+    assert "\x02" not in given and "About you, Abdoh" in given
+    Memory(tmp_path / "memory.yaml").add("The user's cat is called Biscuit")
+    other = make_brain(tmp_path, popen)
+    other.cfg = Config(app_dir=tmp_path, claude=ClaudeConfig(), theme="light", duck_percent=55)
+    assert brain.same_setup(other)  # the conversation goes on
+    brain.adopt(other)
+    assert changing.split(brain._marked())[0].strip() == given.strip()
+    "".join(brain.stream("what's my cat called"))
+    "".join(brain.stream("thanks"))
+    begin, news, later = first.stdin.notes
+    assert begin.startswith(changing.HEAD) and "Biscuit" not in begin
+    assert "Biscuit" in news and "Appearance theme: light" in news and len(news) < 1500
+    assert not later and len(popen.procs) == 1
+    brain.close()
+
+
 def test_what_you_connect_while_it_runs_is_told_with_your_next_words(tmp_path):
     """The conversation is started ahead of time: right after linking WhatsApp, Claude said it
     couldn't read it."""
@@ -565,9 +601,10 @@ def test_what_you_connect_while_it_runs_is_told_with_your_next_words(tmp_path):
         "".join(brain.stream("any new WhatsApps?"))
         "".join(brain.stream("thanks"))
         first, second, third = popen.procs[0].stdin.prompts
-        assert first == "hello" and third == "thanks"  # said once, and only when there's news
-        assert "ACTION chat: read" in second and second.endswith("any new WhatsApps?")
-        assert len(second) < 3500  # what's new, not the whole instructions again
+        assert (first, second, third) == ("hello", "any new WhatsApps?", "thanks")
+        _, news, later = popen.procs[0].stdin.notes
+        assert "ACTION chat: read" in news  # said once, and only when there's news
+        assert len(news) < 3500 and not later  # what's new, not the whole instructions again
         assert len(popen.procs) == 1  # the same conversation goes on
         assert brain.same_setup(make_brain(tmp_path, popen))  # also when a setting is saved
     finally:

@@ -370,6 +370,12 @@ class ChainBrain(Brain):
     def adopt(self, other: "ChainBrain") -> None:
         """Keep this chain (and its open conversation), with the accounts made from `other`'s
         settings from now on: the ones without a conversation are made again when needed."""
+        with self._lock:
+            kept = [(a, b) for a, b in self._links.items() if b is not None and b.remembers]
+        for account, brain in kept:
+            theirs = other.link(account)
+            if theirs is not None:
+                brain.adopt(theirs)
         self._make = other._make
         with self._lock:
             dropped = [b for b in self._links.values() if b is not None and not b.remembers]

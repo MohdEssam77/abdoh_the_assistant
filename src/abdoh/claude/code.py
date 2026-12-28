@@ -37,6 +37,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from abdoh.about import about
+from abdoh.claude import changing
 from abdoh.claude.brain import (
     SEEK,
     SIGNED_OUT,
@@ -45,9 +46,9 @@ from abdoh.claude.brain import (
     BrainError,
     added_since,
     image_type,
+    marked_prompt,
     raw_system,
     stamp,
-    system_prompt,
 )
 from abdoh.config import Config
 from abdoh_core.proc import (
@@ -283,7 +284,9 @@ class _Session:
     def __init__(self, proc, stderr):
         self.proc = proc
         self.stderr = stderr  # a temporary file with what it printed about errors
-        self.told = ""  # the instructions it has (Abdoh's), as they were when it started
+        # The instructions it has (Abdoh's): the fixed ones, and the notes for its first message
+        self.told = ("", "")
+        self.begun = False  # its first message was sent
         self.turns = 0
         self.busy = False
         # The request being read from it (see ClaudeCodeBrain._ask and detach):
@@ -444,8 +447,11 @@ class ClaudeCodeBrain(Brain):
         return args
 
     def instructions(self) -> str:
+        return changing.whole(self._marked())
+
+    def _marked(self) -> str:
         files = self.cfg.claude.allow_files
-        return system_prompt(
+        return marked_prompt(
             self.cfg,
             connectors=self.cfg.claude.connectors,
             about=about(self.cfg, "code"),
@@ -460,7 +466,7 @@ class ClaudeCodeBrain(Brain):
         """Everything a running Claude Code process was started with."""
         return (
             self.command(Path("prompt")),
-            self.instructions(),
+            changing.split(self._marked())[0],
             self.cfg.claude.timeout_seconds,
         )
 
@@ -472,6 +478,11 @@ class ClaudeCodeBrain(Brain):
             and self._started_with is not None
             and self._started_with == other._setup()
         )
+
+    def adopt(self, other: "ClaudeCodeBrain") -> None:
+        """The open conversation goes on; what's new in `other`'s settings goes with the next
+        message (see _added)."""
+        self.cfg, self.folders, self.only = other.cfg, other.folders, other.only
 
     def status(self) -> str:
         self._find_moved()
@@ -497,7 +508,9 @@ class ClaudeCodeBrain(Brain):
             kind = raw if isinstance(raw, str) else "raw"
             name = f"system-prompt-{kind}.txt" if raw else "system-prompt.txt"
             prompt_file = self.workdir / name
-            told = raw_system(self.cfg, raw, connectors=True) if raw else self.instructions()
+            # What changes in a day comes with the first message (abdoh/claude/changing.py)
+            mine = ("", "") if raw else changing.split(self._marked())
+            told = raw_system(self.cfg, raw, connectors=True) if raw else mine[0]
             prompt_file.write_text(told, "utf-8")
         except OSError as e:
             log.error("Couldn't prepare Claude Code workdir (%s): %s", self.workdir, e)
@@ -524,7 +537,7 @@ class ClaudeCodeBrain(Brain):
         session = _Session(proc, stderr)
         if not raw:
             self._started_with = self._setup()
-            session.told = self._started_with[1]
+            session.told = mine
         return session
 
     def _take_session(self) -> _Session:
@@ -613,16 +626,21 @@ class ClaudeCodeBrain(Brain):
     # ----- asking -----
 
     def _added(self, session: _Session) -> str:
-        """What the user connected or changed since this conversation began: it's told now."""
-        if not session.told:
+        """What comes before a message: with the conversation's first one the notes that change
+        (as they are now), later what the user connected or changed since."""
+        if not session.told[0]:
             return ""
-        now = self.instructions()
-        news, session.told = added_since(session.told, now), now
-        if news:
+        now = fixed, notes = changing.split(self._marked())
+        if session.begun:
+            news = added_since("\n".join(session.told), "\n".join(now))
+        else:
+            news = added_since(session.told[0], fixed) + notes
+        if news and session.begun:
             log.info("Told Claude what was added to its instructions")
+        session.told, session.begun = now, True
         if session is self._session and self._started_with is not None:
             command, _, seconds = self._started_with
-            self._started_with = (command, now, seconds)  # it knows them: see same_setup
+            self._started_with = (command, fixed, seconds)  # it knows them: see same_setup
         return news
 
     def _for_new(self, session: _Session, prompt: str) -> str:
@@ -634,11 +652,15 @@ class ClaudeCodeBrain(Brain):
 
     def _send(self, session: _Session, prompt: str, image: bytes | None = None) -> None:
         raw = bool(getattr(self._apart, "raw", False))
-        content = prompt if raw else stamp(self._added(session) + prompt, state=self.state_now())
+        news = "" if raw else self._added(session)
+        content = prompt if raw else stamp(prompt, state=self.state_now())
         if image:  # inline (story 265): no Read tool, no round trip for Claude to see it
             data = base64.standard_b64encode(image).decode("ascii")
             source = {"type": "base64", "media_type": image_type(image), "data": data}
             content = [{"type": "image", "source": source}, {"type": "text", "text": content}]
+        if news:
+            after = content if isinstance(content, list) else [{"type": "text", "text": content}]
+            content = [{"type": "text", "text": news}, *after]
         message = {"type": "user", "message": {"role": "user", "content": content}}
         session.proc.stdin.write(json.dumps(message) + "\n")
         session.proc.stdin.flush()

@@ -16,6 +16,7 @@ aren't settings.
 import json
 from dataclasses import dataclass, fields
 
+from abdoh.claude.changing import changing
 from abdoh.config import ClaudeConfig, Config
 from abdoh_core.quiet import quiet_range
 
@@ -524,7 +525,9 @@ def for_claude(cfg: Config | None = None) -> str:
         shown_now = json.dumps(now, ensure_ascii=False) if not isinstance(now, bool) else now
         if k.key == "claude.instructions" and len(str(now)) > 80:
             shown_now = json.dumps(str(now)[:80] + "...", ensure_ascii=False)
-        lines.append(f"{k.key}{mark}: {what}{after}; now {shown_now}")
+        value = changing("Your settings now", f"; now {shown_now}", instead="",
+                         apart=f"{k.key}: {shown_now}")  # fmt: skip
+        lines.append(f"{k.key}{mark}: {what}{after}{value}")
     more = [k.key for k in _OTHERS.values() if k.key.endswith("_effort")]
     lines.append(f"{', '.join(more)}: the same for the other AI accounts, or none|minimal")
     return "\n".join(lines)

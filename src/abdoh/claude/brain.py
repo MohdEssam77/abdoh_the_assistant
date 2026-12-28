@@ -11,6 +11,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
+from abdoh.claude.changing import changing, whole
 from abdoh.claude.reply import ACTION_HELP
 from abdoh.config import Config
 
@@ -670,12 +671,13 @@ def _your_things(cfg: Config) -> str:
         except Exception:
             names = []
         if names:
-            lines.append(f"The user's modes: {', '.join(names)}.")
+            lines.append(_theirs(f"The user's modes: {', '.join(names)}."))
     if "displays" in cfg.claude.actions:
         screens = _screen_names(cfg.app_dir / "displays.json")
         if screens:
             lines.append(
-                f"Their screens: {screens}. Each message says which are connected and on right "
+                _theirs(f"Their screens: {screens}.")
+                + " Each message says which are connected and on right "
                 "now; never send anything to a screen that isn't connected."
             )
     return "".join(f"\n{line}" for line in lines)
@@ -690,7 +692,11 @@ def _role_names(cfg: Config) -> str:
         names = [r.name for r in RoleStore(cfg.app_dir / "roles.yaml").load()]
     except RolesFileError:
         names = []
-    return f" The user's roles: {', '.join(names)}." if names else ""
+    return " " + _theirs(f"The user's roles: {', '.join(names)}.") if names else ""
+
+
+def _theirs(line: str) -> str:
+    return changing("What the user made", line, instead="")
 
 
 def _role_lamps(cfg: Config) -> str:
@@ -707,7 +713,8 @@ def _memory(cfg: Config) -> str:
 
     entries = Memory(cfg.app_dir / "memory.yaml").entries()
     known = for_claude(entries) or "You don't know anything about the user yet."
-    return MEMORY.format(full=MEMORY_FULL if nearly_full(entries) else "", entries=known)
+    full = changing("Your memory", MEMORY_FULL if nearly_full(entries) else "", instead="")
+    return MEMORY.format(full=full, entries=changing("Your memory", known))
 
 
 def _save_steps(cfg: Config) -> str:
@@ -717,8 +724,19 @@ def _save_steps(cfg: Config) -> str:
     things = _asked_once(cfg) if cfg.memory else ""
     return SAVE_STEPS.format(
         memory=SAVE_STEPS_OR_MEMORY if cfg.memory else SAVE_STEPS_NO_MEMORY,
-        before=BEFORE_MEMORY if things else BEFORE,
-        asked=ASKED_ONCE.format(things=things) if things else "",
+        before=changing(
+            "",
+            BEFORE_MEMORY if things else BEFORE,
+            apart="",
+            instead=BEFORE_MEMORY if cfg.memory else BEFORE,
+        ),
+        asked=changing(
+            "Asked for once before, in earlier conversations",
+            ASKED_ONCE.format(things=things) if things else "",
+            apart=things,
+        )
+        if cfg.memory
+        else "",
     )
 
 
@@ -752,7 +770,7 @@ def _self_edit(cfg: Config) -> str:
             actions=", ".join(actions),
             power=", ".join(POWER_MODES),
             icons=", ".join(ICONS),
-            items=current_items(cfg),
+            items=changing("The user's commands, modes and roles", current_items(cfg)),
         )
         + SETTINGS.format(settings=for_claude(cfg))
         + LAYOUT.format(places=layout_places())
@@ -930,8 +948,17 @@ def _recall(cfg: Config) -> str:
     return RECALL.format(
         days=cfg.conversation_days,
         summaries=", and a summary of each day much longer" if cfg.day_summaries else "",
-        unless="when your notes below don't answer it, " if lately else "",
-        notes=RECALL_NOTES.format(notes=lately) if lately else "",
+        unless=changing(
+            "",
+            "when your notes below don't answer it, " if lately else "",
+            apart="",
+            instead="when your notes of the last days don't answer it, ",
+        ),
+        notes=changing(
+            "Your notes of the last days",
+            RECALL_NOTES.format(notes=lately) if lately else "",
+            instead="\n",
+        ),
     )
 
 
@@ -957,7 +984,27 @@ def system_prompt(
     work: str = "",
     codoh: bool | None = None,
 ) -> str:
-    """Abdoh's instructions for Claude, following your permissions (claude.actions and
+    """Abdoh's instructions as one text (marked_prompt), for an AI that gets them with each
+    request."""
+    return whole(marked_prompt(cfg, web, now, home, folders, only, stamped, connectors, about,
+                               work, codoh))  # fmt: skip
+
+
+def marked_prompt(
+    cfg: Config,
+    web: bool = False,
+    now: datetime | None = None,
+    home: Path | None = None,
+    folders: dict[str, Path] | None = None,
+    only: list[Path] | None = None,
+    stamped: bool = False,
+    connectors: list[str] | None = None,
+    about: str = "",
+    work: str = "",
+    codoh: bool | None = None,
+) -> str:
+    """Abdoh's instructions for Claude, with what changes marked (abdoh/claude/changing.py),
+    following your permissions (claude.actions and
     claude.instructions). With `home`, Claude may work with your files: anywhere in your home
     folder, or with `only`, just in those folders. `work`: the agent that does the work of an
     AI without tools (ACTION work), by name."""
@@ -1258,6 +1305,9 @@ class Brain(ABC):
     def same_setup(self, other) -> bool:
         """Would `other` (a brain made from changed settings) behave exactly like this one?"""
         return False
+
+    def adopt(self, other) -> None:  # noqa: B027 - optional hook
+        """After `same_setup`: this one goes on, with `other`'s settings."""
 
     @abstractmethod
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
