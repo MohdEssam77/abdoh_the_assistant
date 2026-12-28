@@ -26,6 +26,7 @@ MODE_SAID = {"ask": "ask first", "auto_edit": "auto-edit", "plan": "plan only",
 WHERE_SAID = {"local": "here", "cloud": "in the cloud", "auto": "wherever it fits (auto)"}
 VOICE_SAID = {"piper": "natural", "windows": "Windows", "off": "off"}
 MUSIC_SAID = {"pause": "pauses", "duck": "goes quieter", "nothing": "plays on"}
+SENT_SAID = {"end": "goes to the end", "stay": "stays where I am"}
 LOGO_SAID = {"breathe": "breathes", "turn": "turns", "bounce": "bounces", "still": "stays still"}
 LISTEN_SAID = {"always": "after every notice", "questions": "when it asks something", "off": "off"}
 
@@ -78,6 +79,12 @@ def _music(said: str, now) -> str | None:
     if re.search(r"\b(plays? on|keeps? playing|leave|alone|nothing)\b", said) or OFF.search(said):
         return "nothing"
     return "pause" if re.search(r"\b(pauses?|stops?)\b", said) or ON.search(said) else None
+
+
+def _sent(said: str, now) -> str | None:
+    if re.search(r"\b(stays?|staying|where i am|keep|reading)\b", said) or OFF.search(said):
+        return "stay"
+    return "end" if ON.search(said) or re.search(r"\b(end|down|bottom|scrolls?)\b", said) else None
 
 
 def _logo(said: str, now) -> str | None:
@@ -187,6 +194,8 @@ SETTINGS = (
     Setting("chat_summaries", "new chats know about the others", SWITCH, _switch),
     Setting("agent_reactions", "agents react to your messages", SWITCH, _switch),
     Setting("theme", "theme", "", lambda said, now: None, str),  # its names: themes_of()
+    Setting("after_send", "when I send a message", "go to the end or stay where I am", _sent,
+            lambda v: SENT_SAID.get(v, str(v))),
     Setting("working_logo", "logo of working chats", "breathes, turns, bounces or stays still",
             _logo, lambda v: LOGO_SAID.get(v, str(v))),
     Setting("update_agents", "keep the agents up to date", SWITCH, _switch),

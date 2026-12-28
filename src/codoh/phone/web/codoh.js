@@ -1965,7 +1965,7 @@ window.PhoneCodoh = (() => {
     latest.hidden = P.atEnd;
     const foot = thread.parentNode.querySelector(".pc-composer");
     if (foot) latest.style.bottom = `${foot.offsetHeight + 12}px`;
-    document.getElementById("pc-latest-n").textContent = P.fresh ? ` ${P.fresh} new` : "";
+    document.getElementById("pc-latest-n").textContent = P.sentAway ? "Sent · go to the end" : P.fresh ? ` ${P.fresh} new` : "";
     const card = thread.querySelector(".pc-card.ask.waiting");
     let off = false;
     if (card) { const r = card.getBoundingClientRect(), t = thread.getBoundingClientRect(); off = r.bottom < t.top + 10 || r.top > t.bottom - 10; }
@@ -2206,9 +2206,10 @@ window.PhoneCodoh = (() => {
       keepDraft();
     }
     const entry = { chatId, node: pendingNode(text, atts) };
+    const stay = wish("after_send", "end") === "stay" && !P.atEnd;
     P.sending.push(entry);
     drawThread();
-    toEnd(true);
+    if (stay) { P.sentAway = true; setTimeout(() => { P.sentAway = false; jumpButtons(); }, 5000); jumpButtons(); } else toEnd(true);
     const r = await tryCall("POST", "/api/codoh/send", body);
     P.sending = P.sending.filter((s) => s !== entry);
     if (!r || !r.ok) {
@@ -2226,7 +2227,7 @@ window.PhoneCodoh = (() => {
     }
     if (r.move) followMove(r.move);  // Codoh picked another computer
     else if (r.queued && r.route !== "stop") toast("Codoh gets that when this reply ends");
-    P.atEnd = true;
+    if (!stay) P.atEnd = true;
     drawThread();
   }
 

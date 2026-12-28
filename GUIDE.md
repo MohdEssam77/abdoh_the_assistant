@@ -1224,6 +1224,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   answer says **Needs you**, and one that finished since you last looked is bold with **Done**
   (also in the phone app; reading it on either one clears it on both). **Draft** marks a chat
   with a message you didn't send yet.
+- **When I send a message** (Settings → General): the chat goes to its end, or stays where you're
+  reading (also on the phone). A button then leads down, and back to where you were.
 - **Panes**: drag the border of the chats list or the right pane (Files, Preview, Changes,
   History) to resize it; drag far enough and it closes. **Ctrl+B** hides the chats list (a dot
   on its button shows other chats still working), and the right pane can fill the window (Esc

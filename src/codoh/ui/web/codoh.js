@@ -2612,7 +2612,7 @@
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
     scroll.addEventListener("scroll", () => { saveScroll(); drawJump(); }, { passive: true });
     const jump = el("button", { class: "cx-jump", id: "cx-jump", type: "button", hidden: true, title: "Go to the latest",
-      "aria-label": "Scroll to the latest message", onclick: jumpToLatest }, icon("down"));
+      "aria-label": "Scroll to the latest message", onclick: () => (C.backTo && nearBottom() ? goBack() : jumpToLatest()) }, icon("down"), el("span", {}));
     return [head, scroll, el("div", { class: "cx-jump-row" }, jump), el("div", { class: "cx-term-dock", id: "cx-term-dock" }),
       el("div", { class: "cx-later", id: "cx-later", hidden: true }), el("div", { class: "cx-queue", id: "cx-queue", hidden: true }), el("div", { class: "cx-place", id: "cx-copy", hidden: true }), el("div", { class: "cx-place", id: "cx-place", hidden: true }), composer()];
   }
@@ -2625,12 +2625,49 @@
     const away = !nearBottom();
     if (!away) C.unseen = false;
     else if (fresh) C.unseen = true;
-    jump.hidden = !away;
+    const back = !away && Boolean(C.backTo && C.backTo.node.isConnected), sent = away && C.sentAway;
+    jump.hidden = !away && !back;
     jump.classList.toggle("new", away && Boolean(C.unseen));
+    jump.classList.toggle("back", back);
+    jump.classList.toggle("says", Boolean(back || sent));
+    jump.lastChild.textContent = back ? "Back to where I was" : sent ? "Sent · go to the end" : "";
+  }
+
+  /* Sent while you read further up, and nothing moved (Settings → General): the button says so for
+     a moment, and once you're down there it leads back to where you were. */
+  function sentAway() {
+    clearTimeout(C.sentAway);
+    C.sentAway = setTimeout(() => { C.sentAway = 0; drawJump(); }, 5000);
+    drawJump();
+  }
+
+  /* The message at the top of what you see, and how far it's scrolled. */
+  function reading() {
+    const s = $("#cx-scroll"), nodes = s ? $("#cx-thread").children : [];
+    if (!nodes.length) return null;
+    const top = s.getBoundingClientRect().top;
+    let from = 0, to = nodes.length - 1;
+    while (from < to) {
+      const mid = (from + to) >> 1;
+      if (nodes[mid].getBoundingClientRect().bottom > top) to = mid; else from = mid + 1;
+    }
+    return { node: nodes[from], off: nodes[from].getBoundingClientRect().top - top };
+  }
+
+  function goBack() {
+    const s = $("#cx-scroll"), { node, off } = C.backTo;
+    C.backTo = null;
+    if (s && node.isConnected) s.scrollTop += node.getBoundingClientRect().top - s.getBoundingClientRect().top - off;
+    drawJump();
   }
 
   function jumpToLatest() {
     const s = $("#cx-scroll");
+    if (C.sentAway) {
+      clearTimeout(C.sentAway); C.sentAway = 0;
+      C.backTo = reading();
+      setTimeout(() => { C.backTo = null; drawJump(); }, 30000);
+    }
     if (s) s.scrollTo({ top: s.scrollHeight, behavior: "smooth" });
     C.unseen = false;
     drawJump();
@@ -7275,6 +7312,8 @@
     }
     leaveEdit();  // a queued message in the box goes back to its queue
     keepDraft();  // it waits for this chat (story 313)
+    clearTimeout(C.sentAway);
+    C.sentAway = 0; C.backTo = null;
     recall.stop();
     C.queued = [];
     saveScroll();
@@ -8004,13 +8043,15 @@
       }
       updateSend();
     };
+    const stay = wish("after_send", "end") === "stay" && !nearBottom();
     if (entry) {
       C.sending.push(entry);
       const start = $("#cx-start");
       if (start) start.remove();
       placeSending($("#cx-thread"));
       const scroller = $("#cx-scroll");
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      if (stay) sentAway();
+      else if (scroller) scroller.scrollTop = scroller.scrollHeight;
     }
 
     const result = await call("codoh_send", chatId, raw, attachments, target, how);

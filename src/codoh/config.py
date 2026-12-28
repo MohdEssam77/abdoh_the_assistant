@@ -44,6 +44,7 @@ EFFORTS = ("", "minimal", "low", "medium", "high", "xhigh", "max")
 # What the pages do with it at once, the window's and the phone's: its name, what it can be
 PAGE = {
     "working_logo": ("breathe", "turn", "bounce", "still"),
+    "after_send": ("end", "stay"),
 }
 CONFIG_VERSION = 1
 LOG_FILE = "~/.codoh/codoh.log"
@@ -112,6 +113,7 @@ class CodohConfig:
     theme: str = "system"  # one of codoh.themes.NAMES
     setup_done: bool = False
     working_logo: str = "breathe"  # how the logo of a chat that works moves (PAGE)
+    after_send: str = "end"  # sending a message scrolls to the end, or stays where you read
 
     # AI & Orchestrator
     ai_order: list[str] = field(default_factory=lambda: list(AI_ORDER))

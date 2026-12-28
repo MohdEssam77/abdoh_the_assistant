@@ -1086,6 +1086,8 @@
           return pick;
         })()
       ),
+      choiceRow("after_send", "When I send a message", "Stay: what you're reading further up doesn't move, here and on the phone. At the end of a chat it's followed as always.",
+        [["end", "Go to the end"], ["stay", "Stay where I am"]]),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Start at login"),

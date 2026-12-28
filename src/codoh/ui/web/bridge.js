@@ -37,7 +37,7 @@
 
   const settings = {
     theme: params.get("theme") || "system",
-    working_logo: "breathe",
+    working_logo: "breathe", after_send: "end",
     ai_order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
     fallback: true,
     go_on_after_limit: true,

@@ -1772,6 +1772,8 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
   color: var(--text); cursor: pointer; box-shadow: var(--pop);
 }
 .cx-jump[hidden] { display: none; }
+.cx-jump.says { display: flex; align-items: center; gap: 7px; width: auto; padding: 0 15px 0 11px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.cx-jump.back .cx-ico { transform: rotate(180deg); }
 .cx-jump:hover { background: var(--accent); color: var(--on-accent); }
 .cx-jump.new::after {
   content: ""; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%;

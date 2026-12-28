@@ -43,6 +43,44 @@ async def check_working_logo(browser, gate: asyncio.Semaphore, at: dict[str, str
     return found
 
 
+async def check_stays(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """With "Stay where I am", three messages sent while reading further up move nothing; the
+    button leads to the end and back. Without it, sending goes to the end."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        top = "document.querySelector('#cx-scroll').scrollTop"
+        line = "document.querySelector('.cx-msg').getBoundingClientRect().top"
+        await page.evaluate("App.settings.after_send = 'stay'")
+        await page.evaluate(f"{top} = 60")
+        before = await page.evaluate(line)
+        for words in ("One more thing", "And another", "And the last"):
+            await page.locator("#cx-input").click()
+            await page.keyboard.type(words)
+            await page.keyboard.press("Enter")
+            await page.wait_for_timeout(250)
+        if (now := await page.evaluate(line)) != before:
+            found.append(f"Codoh: sending moved what you read from {before} to {now}")
+        jump = page.locator("#cx-jump.says")
+        if "Sent" not in await jump.inner_text():
+            found.append("Codoh: the button doesn't say that the message went out")
+        await jump.click()
+        await page.locator("#cx-jump.back").click()
+        if abs(await page.evaluate(line) - before) > 1:
+            found.append("Codoh: 'Back to where I was' leads somewhere else")
+        await page.evaluate("App.settings.after_send = 'end'")
+        await page.locator("#cx-input").click()
+        await page.keyboard.type("Now go down")
+        await page.keyboard.press("Enter")
+        await page.wait_for_timeout(250)
+        if await page.evaluate("""() => { const s = document.querySelector("#cx-scroll");
+          return s.scrollHeight - s.scrollTop - s.clientHeight; }""") > 160:  # fmt: skip
+            found.append("Codoh: sending doesn't go to the end")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_stays,
     check_working_logo,
 ]
