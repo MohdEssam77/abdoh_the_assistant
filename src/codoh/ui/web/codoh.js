@@ -139,7 +139,7 @@
   const CL = window.CodohLayout;
   const C = {
     state: null, models: null, modelsKey: "", chatId: PANE || store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
-    rev: 0, nodes: new Map(), items: new Map(), sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
+    rev: 0, nodes: new Map(), items: new Map(), order: [], at: new Map(), above: 0, sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), unsent: new Set(), reply: null, tidies: new Set(),
@@ -616,10 +616,14 @@
   function groupAllSteps() {
     const thread = $("#cx-thread");
     if (!thread) return;
-    groupSteps(thread);
-    thread.querySelectorAll(".cx-step-body").forEach(groupSteps);
-    drawLanes(thread);
-    thread.querySelectorAll(".cx-step-body").forEach(drawLanes);
+    group(thread);
+  }
+
+  function group(box) {
+    groupSteps(box);
+    box.querySelectorAll(".cx-step-body").forEach(groupSteps);
+    drawLanes(box);
+    box.querySelectorAll(".cx-step-body").forEach(drawLanes);
   }
 
   /* Whose turn it is, as a lane beside it: each item between two of your messages gets the logo's
@@ -1260,11 +1264,9 @@
   /* An answer by someone other than the answer before it (or the first): it says who. */
   function speakerChanged(item) {
     const key = (by) => (by ? `${by.agent}:${by.account}:${by.model}` : "");
-    let before = null;
-    for (const other of C.items.values()) {
-      if (other.id === item.id) break;
-      if (other.kind === "assistant") before = other;
-    }
+    let n = C.at.get(item.id) - 1;
+    while (n >= 0 && C.items.get(C.order[n]).kind !== "assistant") n -= 1;
+    const before = n >= 0 ? C.items.get(C.order[n]) : null;
     return !before || key(before.by) !== key(item.by);
   }
 
@@ -1530,6 +1532,7 @@
 
   function openFind(scope, exactly = false) {
     if (scope !== "chat" && !findRoot(scope)) scope = "chat";
+    if (scope === "chat") drawAbove(Infinity);
     const query = C.find && !exactly ? C.find.query() : C.lastFind || "";
     closeFind(false);
     C.lastFind = query;
@@ -2269,6 +2272,7 @@
           el("button", {
             class: `cx-chat${chat.id === C.chatId ? " active" : window.CodohBeside && window.CodohBeside.has(chat.id) ? " beside" : ""}${mark === "done" ? " done" : ""}`, type: "button", "data-chat": chat.id,
             onclick: (e) => { if (e.ctrlKey || e.metaKey) openBeside(chat); else go(chat.id); },
+            onmouseenter: () => readAhead(chat.id), onmouseleave: () => readAhead(""),
           }, mark === "needs" ? waitDot(chat)
             : chatLogo(chat, chat.running),
           pins("chats").includes(chat.id) ? el("span", { class: "cx-pinned", title: "Pinned" }, icon("pin", "small")) : null,
@@ -2610,7 +2614,11 @@
     arrangeHead(head);
     const thread = el("div", { class: "cx-thread", id: "cx-thread" });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
-    scroll.addEventListener("scroll", () => { saveScroll(); drawJump(); }, { passive: true });
+    scroll.addEventListener("scroll", () => {
+      saveScroll();
+      drawJump();
+      if (C.above && scroll.scrollTop < 1.5 * scroll.clientHeight) drawAbove();
+    }, { passive: true });
     const jump = el("button", { class: "cx-jump", id: "cx-jump", type: "button", hidden: true, title: "Go to the latest",
       "aria-label": "Scroll to the latest message", onclick: () => (C.backTo && nearBottom() ? goBack() : jumpToLatest()) }, icon("down"), el("span", {}));
     return [head, scroll, el("div", { class: "cx-jump-row" }, jump), el("div", { class: "cx-term-dock", id: "cx-term-dock" }),
@@ -4328,6 +4336,7 @@
 
   /* An item's card in the chat: its folded steps opened, the card opened, scrolled to, flashed. */
   function showItem(id) {
+    drawUntil(id);
     const node = C.nodes.get(id);
     if (!node || !node.isConnected) return;
     const group = node.closest(".cx-steps");
@@ -7196,16 +7205,94 @@
   function saveScroll() {
     const s = $("#cx-scroll");
     if (!s || !C.chatId) return;
-    C.scrollPos.set(C.chatId, { top: s.scrollTop, atBottom: nearBottom() });
+    const at = reading(), atBottom = nearBottom();
+    C.scrollPos.set(C.chatId, { atBottom, id: at && !atBottom ? idOf(at.node) : "", off: at ? at.off : 0 });
   }
 
   function restoreScroll() {
     const s = $("#cx-scroll");
     if (!s || !C.chatId) return;
     const saved = C.scrollPos.get(C.chatId);
-    if ($("#cx-start")) s.scrollTop = 0;
-    else if (!saved || saved.atBottom) s.scrollTop = s.scrollHeight;
-    else s.scrollTop = saved.top;
+    if ($("#cx-start")) { s.scrollTop = 0; return; }
+    if (saved && !saved.atBottom) {
+      drawUntil(saved.id);
+      let node = C.nodes.get(saved.id);
+      while (node && node.parentNode && node.parentNode.id !== "cx-thread") node = node.parentNode;
+      if (node && node.isConnected) {
+        s.scrollTop += node.getBoundingClientRect().top - s.getBoundingClientRect().top - saved.off;
+        return;
+      }
+    }
+    s.scrollTop = s.scrollHeight;
+  }
+
+  /* The item a child of the conversation shows, or the first one in it (a group of steps). */
+  function idOf(node) {
+    for (const one of [node, ...node.querySelectorAll(".cx-tool, .cx-step")]) if (shows.has(one)) return shows.get(one);
+    return "";
+  }
+
+  /* ---------- a long chat opens at its end (story 387) ----------
+     All its items are known (C.items, C.order), and only the last ones are drawn: from C.above on.
+     What's before comes as you scroll up to it, or at once when something needs it (Ctrl+F, a found
+     message, where you were). A part begins at a message of yours, so its steps, lanes and cards
+     are whole. */
+  const shows = new WeakMap();  // a drawn node → its item's id
+  const PART = 22;  // about how much is drawn at a time: a message is 1, a long answer more
+
+  function drawn(id, node) {
+    C.nodes.set(id, node);
+    shows.set(node, id);
+  }
+
+  /* Where the part ends that begins before `end`: at least `much`, and with the item at `reach`. */
+  function partBefore(end, much, reach = Infinity) {
+    const needs = new Set();
+    let sum = 0;
+    for (let n = end - 1; n > 0; n -= 1) {
+      const item = C.items.get(C.order[n]);
+      sum += item.kind === "tool" ? 0.15 : 1 + String(item.text || "").length / 1200;
+      needs.delete(item.id);
+      if (item.section) needs.add(item.section);
+      if (item.kind === "side" && item.parent) needs.add(item.parent);
+      if (sum >= much && n <= reach && !needs.size && item.kind === "user" && !item.section && !item.answer_to) return n;
+    }
+    return 0;
+  }
+
+  /* A new item's node, at the end of `box`, or in the step it belongs to. */
+  function put(item, box, boards, panes) {
+    const node = itemNode(item);
+    if (item.kind === "step" && item.parallel) {
+      const board = ensureStageBoard(box, item);
+      board.querySelector(".cx-stage-panes").append(node);
+      boards.add(board);
+    } else {
+      const step = item.section && C.nodes.get(item.section);
+      const body = step && step.querySelector(".cx-step-body");
+      (body || box).append(node);
+      if (step && step.closest(".cx-stage-board")) panes.add(step);
+    }
+    drawn(item.id, node);
+  }
+
+  function drawAbove(much = PART * 2, reach = Infinity) {
+    const thread = $("#cx-thread"), s = $("#cx-scroll");
+    if (!C.above || !thread) return;
+    const from = partBefore(C.above, much, reach), box = el("div"), boards = new Set();
+    for (const id of C.order.slice(from, C.above)) put(C.items.get(id), box, boards, new Set());
+    C.above = from;
+    group(box);
+    for (const board of boards) refreshStageBoard(board);
+    const first = thread.firstElementChild, y = first ? first.getBoundingClientRect().top : 0;
+    const still = s.scrollTop < 1;  // the browser holds the page itself, but not at the very top
+    thread.prepend(...box.childNodes);
+    if (still && first) s.scrollTop += first.getBoundingClientRect().top - y;
+    if (much !== Infinity) findAgain("chat");
+  }
+
+  function drawUntil(id) {
+    if (C.at.get(id) < C.above) drawAbove(0, C.at.get(id));
   }
 
   /* Can the computer a folder is on do this? An older Codoh there may not. */
@@ -7318,6 +7405,7 @@
     C.queued = [];
     saveScroll();
     const prevFolder = C.chat ? C.chat.folder : "";
+    keepItems();
     C.chatId = id;
     keepChat(id);
     C.rev = 0;
@@ -7327,10 +7415,19 @@
     for (const chat of (C.state || {}).chats || []) if (chat.id === id) chat.unread = false;  // read now
     C.items = new Map();
     C.nodes = new Map();
+    C.order = [];
+    C.at = new Map();
+    C.above = 0;
     C.queueTarget = null;
     C.sideOpen = false;
     C.copy = null;
-    const result = await call("codoh_chat", id, 0);
+    const had = kept.get(id);
+    let result = await call("codoh_chat", id, had ? had.rev : 0);
+    if (had && result && result.ok) {  // only what's new came
+      for (const item of result.items) had.items.set(item.id, item);
+      if (had.items.size === result.count) result.items = [...had.items.values()];
+      else result = await call("codoh_chat", id, 0);  // some are gone (a rewind)
+    }
     if (C.opening !== opening) return;  // another chat was clicked while this one loaded
     C.opening = null;
     if (C.chatId !== id) return;  // or it was deleted
@@ -7353,6 +7450,28 @@
     if (input) input.focus();
     schedule();
     window.dispatchEvent(new CustomEvent("codoh:chat-opened", { detail: { id, folder: C.chat.folder } }));  // mods (story 325)
+  }
+
+  /* The items of the last chats you had open stay here: going back asks only for what's new. Not
+     another computer's, whose Codoh can have begun anew meanwhile. */
+  const kept = new Map(), KEEP = 3, KEEP_ITEMS = 9000;
+  function keepItems() {
+    const id = C.chatId;
+    if (!id) return;
+    kept.delete(id);
+    if (!C.rev || !C.items.size || CM.idOf(id)) return;
+    kept.set(id, { items: C.items, rev: C.rev });
+    let all = 0;
+    for (const [n, one] of [...kept].reverse().entries()) {
+      all += one[1].items.size;
+      if (n >= KEEP || all > KEEP_ITEMS) kept.delete(one[0]);
+    }
+  }
+
+  /* The mouse rests on a chat's name: its file is read already, so the click finds it ready. */
+  function readAhead(id) {
+    clearTimeout(C.ahead);
+    if (id && id !== C.chatId && !kept.has(id) && !CM.idOf(id)) C.ahead = setTimeout(() => call("codoh_ahead", id), 80);
   }
 
   /* ---------- Earlier prompts with ↑, and a draft per chat (story 313) ---------- */
@@ -7534,9 +7653,14 @@
     // an edit or a command may have changed files: the chip and Changes look again at their next turn
     if (!first && result.items.some((i) => i.kind === "tool" && ["edit", "write", "command"].includes(i.kind_of) && i.status !== "running")) C.gitForce = true;
     const before = new Map(result.items.map((item) => [item.id, C.items.get(item.id)]));
-    for (const item of result.items) C.items.set(item.id, item);
+    for (const item of result.items) {
+      if (!C.items.has(item.id)) { C.at.set(item.id, C.order.length); C.order.push(item.id); }
+      C.items.set(item.id, item);
+    }
+    if (first) C.above = partBefore(C.order.length, PART);
     const sideParents = new Set();
     for (const item of result.items) {
+      if (C.at.get(item.id) < C.above) continue;  // further up than what's drawn
       const known = before.get(item.id);
       if (item.kind === "side" && attachedTo(item) && !result.items.some((i) => i.id === item.parent)) sideParents.add(item.parent);
       if (known && known.kind === "assistant" && item.kind === "assistant") {
@@ -7549,57 +7673,47 @@
           continue;
         }
       }
+      if (!known || !C.nodes.get(item.id)) { put(item, thread, touchedBoards, touchedPanes); continue; }
       const node = itemNode(item);
-      if (known && C.nodes.get(item.id)) {
-        const old = C.nodes.get(item.id);
-        if (item.kind === "step" && old.classList.contains("cx-step")) {
-          // Update the step header and trailing state in place so scrolling inside parallel panes
-          // and active text selection are never reset to the top on every status update.
-          const wasTabActive = old.classList.contains("tab-active");
-          old.className = node.className + (wasTabActive ? " tab-active" : "");
-          const oldHead = old.querySelector(":scope > .cx-step-head");
-          const newHead = node.querySelector(":scope > .cx-step-head");
-          if (oldHead && newHead) oldHead.replaceWith(newHead);
-          const oldCtrl = old.querySelector(":scope > .cx-pane-controls");
-          const newCtrl = node.querySelector(":scope > .cx-pane-controls");
-          if (oldCtrl && newCtrl) oldCtrl.replaceWith(newCtrl);
-          else if (!oldCtrl && newCtrl && newHead) newHead.after(newCtrl);
-          const body = old.querySelector(":scope > .cx-step-body");
-          if (body) {
-            while (body.nextSibling) body.nextSibling.remove();
-            const newBody = node.querySelector(":scope > .cx-step-body");
-            while (newBody && newBody.nextSibling) old.append(newBody.nextSibling);
-          }
-          const board = old.closest(".cx-stage-board");
-          if (board) touchedBoards.add(board);
-          continue;
+      const old = C.nodes.get(item.id);
+      if (item.kind === "step" && old.classList.contains("cx-step")) {
+        // Update the step header and trailing state in place so scrolling inside parallel panes
+        // and active text selection are never reset to the top on every status update.
+        const wasTabActive = old.classList.contains("tab-active");
+        old.className = node.className + (wasTabActive ? " tab-active" : "");
+        const oldHead = old.querySelector(":scope > .cx-step-head");
+        const newHead = node.querySelector(":scope > .cx-step-head");
+        if (oldHead && newHead) oldHead.replaceWith(newHead);
+        const oldCtrl = old.querySelector(":scope > .cx-pane-controls");
+        const newCtrl = node.querySelector(":scope > .cx-pane-controls");
+        if (oldCtrl && newCtrl) oldCtrl.replaceWith(newCtrl);
+        else if (!oldCtrl && newCtrl && newHead) newHead.after(newCtrl);
+        const body = old.querySelector(":scope > .cx-step-body");
+        if (body) {
+          while (body.nextSibling) body.nextSibling.remove();
+          const newBody = node.querySelector(":scope > .cx-step-body");
+          while (newBody && newBody.nextSibling) old.append(newBody.nextSibling);
         }
-        if (old.classList.contains("open") && node.querySelector(".cx-tool-head")) {
-          node.querySelector(".cx-tool-head").click();
-        }
-        old.replaceWith(node);
-        const pane = node.closest(".cx-stage-board .cx-step");
-        if (pane) touchedPanes.add(pane);
-        const board = node.closest(".cx-stage-board");
+        const board = old.closest(".cx-stage-board");
         if (board) touchedBoards.add(board);
-      } else if (item.kind === "step" && item.parallel) {
-        const board = ensureStageBoard(thread, item);
-        board.querySelector(".cx-stage-panes").append(node);
-        touchedBoards.add(board);
-      } else {
-        const step = item.section && C.nodes.get(item.section);
-        const body = step && step.querySelector(".cx-step-body");
-        (body || thread).append(node);
-        if (step && step.closest(".cx-stage-board")) touchedPanes.add(step);
+        continue;
       }
-      C.nodes.set(item.id, node);
+      if (old.classList.contains("open") && node.querySelector(".cx-tool-head")) {
+        node.querySelector(".cx-tool-head").click();
+      }
+      old.replaceWith(node);
+      const pane = node.closest(".cx-stage-board .cx-step");
+      if (pane) touchedPanes.add(pane);
+      const board = node.closest(".cx-stage-board");
+      if (board) touchedBoards.add(board);
+      drawn(item.id, node);
     }
     for (const id of sideParents) {
       const old = C.nodes.get(id);
       if (!old) continue;
       const node = itemNode(C.items.get(id));
       old.replaceWith(node);
-      C.nodes.set(id, node);
+      drawn(id, node);
     }
     for (const board of touchedBoards) refreshStageBoard(board);
     for (const pane of touchedPanes) {
@@ -7637,6 +7751,7 @@
       }
     }
     // a new chat has no end to follow, and with nothing new the page stays where you scrolled it
+    for (const s = $("#cx-scroll"); first && C.above && s.scrollHeight < 2.5 * s.clientHeight;) drawAbove();
     if (stick && !$("#cx-start") && (first || result.items.length || wasRunning !== C.running)) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
     drawJump(result.items.length > 0 && !first);
     if (result.items.length) findAgain("chat");

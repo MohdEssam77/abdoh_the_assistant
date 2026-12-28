@@ -172,6 +172,7 @@ LIMIT_STAYS = "Its limit is used up, and no other account is ready."
 OUTPUT_ALONG = 300  # characters of a step's output that come with the chat; see lean()
 TITLE_ALONG = 400  # ... and of its title (a long command): more than one line shows
 READ_LATER = 500  # items: a chat this long is written to disk after it's handed over; _read()
+AHEAD_SECONDS = 10.0  # a chat's file that was read ahead waits this long to be opened
 NEWS_WAIT = 25.0  # seconds a call may wait for a change (chat, news)
 NEWS_LOOK = 1.0  # ... looking this often for what changes without a word (a name, a model)
 # A used-up limit, and no other plan ready: the chat goes on by itself when it resets.
@@ -672,6 +673,7 @@ class Codoh:
         self._key_spent: dict = {}  # what OpenRouter says the key spent: {"found", "at", "asking"}
         self._lock = threading.RLock()
         self._chats: dict[str, Chat] = {}
+        self._ahead: tuple[str, dict | None] = ("", None)  # read_ahead
         self._news = threading.Condition()  # who waits for a change in a chat (chat, news)
         self._changes = 0
         self._closing = False  # nobody waits anymore: Codoh closes
@@ -2081,11 +2083,34 @@ class Codoh:
         with self._lock:
             chat = self._chats.get(chat_id)
             if chat is None:
-                data = self.store.load(chat_id)
+                (ahead, data), self._ahead = self._ahead, ("", None)
+                if ahead != chat_id or not self.store.chat_path(chat_id).is_file():
+                    data = self.store.load(chat_id)
                 if data is None:
                     return None
                 chat = self._chats[chat_id] = Chat(data, self._chat_changed)
             return chat
+
+    def read_ahead(self, chat_id: str) -> None:
+        """A chat that may be opened any moment: its file is read (0.2 s for a long one), outside
+        the lock, so nothing waits for it. Only one is kept, and only for a moment."""
+        with self._lock:
+            if chat_id in self._chats or self._ahead[0] == chat_id:
+                return
+        data = self.store.load(chat_id)
+        with self._lock:
+            if data is None or chat_id in self._chats:
+                return
+            self._ahead = ahead = (chat_id, data)
+
+        def forget() -> None:
+            with self._lock:
+                if self._ahead is ahead:
+                    self._ahead = ("", None)
+
+        timer = threading.Timer(AHEAD_SECONDS, forget)
+        timer.daemon = True
+        timer.start()
 
     def _chat_changed(self) -> None:
         """Something changed in a chat: whoever waits for it hears now."""
@@ -2235,6 +2260,7 @@ class Codoh:
                 **found,
                 "mark": format(mark, "08x"),  # changes with anything above
                 "seconds": round(self._now() - chat.started, 1) if chat.running else 0,
+                "count": len(chat.items),  # some can be gone (a rewind): then all are asked for
                 "items": [_copied(i) for i in items],
             }
 
