@@ -1515,6 +1515,10 @@ window.PhoneCodoh = (() => {
     }
     let added = 0;
     for (const item of data.items || []) {
+    if (!cached && !P.rev && !first) {  // the whole chat, after its kept end: what's older goes before that
+      for (const item of data.items || []) P.items.set(item.id, item);
+      P.order = (data.items || []).map((item) => item.id);
+    }
       if (!P.items.has(item.id)) { P.order.push(item.id); if (!first && item.kind !== "user") added++; }
       P.items.set(item.id, item);
     }
