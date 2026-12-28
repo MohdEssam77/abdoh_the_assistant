@@ -139,6 +139,7 @@ class CodohConfig:
     piper_voice_en: str = "en_US-lessac-medium"
     piper_voice_de: str = "de_DE-thorsten-medium"
     piper_voice_ar: str = "ar_JO-kareem-medium"
+    listen_during_calls: bool = True  # off: no answer is heard while another app uses it
     tts_rate: int = 175
     tts_voice: str = ""
     languages: list[str] = field(default_factory=lambda: ["en"])

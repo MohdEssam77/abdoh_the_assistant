@@ -849,8 +849,11 @@ stops it.
   speech model and the agent's copy are only started once somebody talks.
 - "Hey Abdoh" works meanwhile: Abdoh keeps the microphone too, and what you say to Abdoh isn't taken
   for an answer.
-- Codoh doesn't listen while another program uses the microphone (a call, a meeting, a recording),
-  while another notice waits to be said, or without a speech model on the computer. The log says so.
+- During a call with others (another program uses the microphone, like Discord) it listens too, and
+  stops when you talk over it. Settings → Voice → "Listen during calls" (on) turns that off. What you
+  say to the others isn't for Codoh, which ignores it.
+- Codoh doesn't listen while another notice waits to be said, or without a speech model on the
+  computer.
 - Settings → Voice → "Speak up during calls" (on) off: no notice is said while another program uses
   the microphone. The notification comes as always, and a few seconds after the call you hear the
   notice, or how many chats had news. What you're told on a call with Codoh itself stays.

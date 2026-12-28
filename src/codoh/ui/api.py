@@ -187,6 +187,7 @@ class CodohApi:
             lambda event: self._state.feed("call", event),
             lambda chat: self._state.feed("codoh_open", chat),
         )
+        voice.tell_page = lambda line: self._state.feed("say", line)
         voice.talk = self._call  # a notice is said on the call, or hears what you answer to it
         manager.change_settings = self._settings_by_voice
         manager.on_beside = lambda what: self._bus.emit("codoh_beside", what)

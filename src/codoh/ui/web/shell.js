@@ -311,6 +311,11 @@ function onShellEvent([kind, value]) {
     customThemes(value);
   } else if (kind === "setting_changed" && value && value.key === "theme") {
     applyTheme(value.value);
+  } else if (kind === "say") {
+    toast(value);
+  } else if (kind === "page_settings") {
+    App.settings = { ...App.settings, ...value };
+    if (window.Codoh) window.Codoh.settingsChanged();
   } else if (kind === "settings" && window.CodohSettings) {
     window.CodohSettings.onSettings();
   } else if (kind === "download" && window.CodohSettings && window.CodohSettings.onDownload) {

@@ -512,13 +512,23 @@
           save: async ({ on, hours }) => {
             const saved = await call("save_settings", hours ? { quiet_hours: hours } : { quiet_on: on });
             if (saved && saved.ok) Object.assign(settings, saved.settings);
+      el("div", { class: "row" },
+        el("div", { class: "label" },
+          el("b", {}, "Listen during calls"),
+          el("small", {}, "Codoh hears your answer, and stops when you talk, also while another app uses the microphone, like Discord. What you say to the others isn't for Codoh, and it ignores it.")
+        ),
+        switchControl(settings.listen_during_calls !== false, async (on) => {
+          await call("save_settings", { listen_during_calls: on });
+          await refreshData();
+        })
+      ),
             return Boolean(saved && saved.ok);
           } })
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Hear your answer"),
-          el("small", {}, "After a spoken alert Codoh listens for a few seconds: say “yes, allow it”, “use Opus” or “now add tests”. Not while another app uses the microphone, like a meeting.")
+          el("small", {}, "After a spoken alert Codoh listens for a few seconds: say “yes, allow it”, “use Opus” or “now add tests”. You can talk over it too.")
         ),
         (() => {
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Hear your answer" },

@@ -689,7 +689,7 @@ def test_no_answer_is_awaited_when_you_do_not_want_that_or_talk_with_others(said
         {"listen_after_notice": "off"},
         {"listen_after_notice": "questions"},  # "Codoh is done." asks nothing
         {"chat": ""},  # about no chat ("your settings are new again")
-        {"others": ["Teams"]},
+        {"others": ["Teams"], "listen_during_calls": False},
     ):
         talk, spoken = said(**over)
         assert talk.asked == [] and spoken == ["Codoh is done."], over
@@ -700,6 +700,36 @@ def test_no_answer_is_awaited_when_you_do_not_want_that_or_talk_with_others(said
 def test_on_a_call_the_notice_is_said_in_it_also_with_the_alerts_off(said):
     talk, spoken = said(talk=Talk(on_a_call=True), voice_notify=False)
     assert talk.told == ["Codoh is done."] and spoken == [] and talk.asked == []
+
+
+def test_an_answer_is_heard_while_you_talk_with_others(said):
+    """In a Discord call too (story 385), unless that's off; and a program that keeps the
+    microphone to itself is told once."""
+    assert CodohConfig().listen_during_calls
+    talk, spoken = said(others=["Discord"])
+    assert [a[0] for a in talk.asked] == ["Codoh is done."] and spoken == []
+    talk, spoken = said(others=["Discord"], listen_during_calls=False)
+    assert talk.asked == [] and spoken == ["Codoh is done."]
+
+
+def test_a_microphone_another_program_keeps_is_told_once(tmp_path):
+    speaker, lines = FakeSpeaker(), []
+    svc = CodohVoiceService(
+        CodohConfig(app_dir=tmp_path, abdoh_bridge=False),
+        ipc_client=FakeIpcClient(),
+        speaker_factory=lambda _c: speaker,
+        transcriber_factory=lambda _c: FakeTranscriber(),
+        others_recording=lambda: ["Discord"],
+    )
+    svc.talk, svc.tell_page = Talk(works=False), lines.append
+    try:
+        for n in (1, 2):
+            svc.speak_notice(f"Codoh is done: {n}.", chat="c1")
+            assert svc.wait_idle(3.0)
+        assert len(speaker.spoken) == 2  # it's said all the same
+        assert lines == ["Codoh can't hear you while Discord keeps the microphone."]
+    finally:
+        svc.close()
 
 
 def test_a_notice_waits_while_you_dictate(tmp_path):
@@ -750,7 +780,7 @@ def _spoken(speaker, wait=3.0):
 
 def test_by_default_a_notice_is_said_during_a_call(said):
     assert CodohConfig().speak_during_calls
-    assert said(others=["Discord"])[1] == ["Codoh is done."]
+    assert said(others=["Discord"], talk=Talk(works=False))[1] == ["Codoh is done."]
 
 
 def test_a_notice_in_a_call_is_said_after_it(in_call):
