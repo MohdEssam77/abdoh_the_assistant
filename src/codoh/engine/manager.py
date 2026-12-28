@@ -1495,6 +1495,7 @@ class Codoh:
             "branch": branch,
             "changed": sum(int(r.get("changed", 0)) for r in repos),
             "repos": len(repos),
+            "each": repos,  # the page's list of them shows the same numbers
         }
 
     def _repo_dir(self, folder: Path, repo: str) -> Path | None:

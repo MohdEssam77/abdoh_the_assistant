@@ -48,6 +48,48 @@ async def check_settings_follow(browser, gate: asyncio.Semaphore, at: dict[str, 
     return found
 
 
+async def check_repository_numbers(
+    browser, gate: asyncio.Semaphore, at: dict[str, str]
+) -> list[str]:
+    """A commit in one of a folder's repositories: its number, the others' and the chip follow."""
+    found: list[str] = []
+    async with gate:
+        url = f"{at['codoh']}?demo&chat=demo-4&steps=done"
+        context, page = await fresh(browser, url, found, "Codoh", (1450, 900))
+        await page.evaluate("""() => {
+          const each = window.repos = [["app", 0], ["backend", 1], ["site", 2]]
+            .map(([rel, changed]) => ({ rel, name: rel, branch: "main", changed }));
+          window.stamp = 1;
+          const copy = () => structuredClone(each), api = App.api, git = api.codoh_git;
+          api.codoh_changes = async (folder, repo) => ({ ok: true, repos: copy(), active_repo: repo || "backend" });
+          api.codoh_folder = async () => ({ ok: true, git: { branch: "3 repos", repos: 3, each: copy(),
+            changed: each.reduce((n, r) => n + r.changed, 0) } });
+          api.codoh_git_stamp = async () => ({ ok: true, stamp: `s${window.stamp}`, seen: "" });
+          api.codoh_git = async (folder, repo, op, args) => {
+            const said = await git(folder, repo, op, args), one = each.find((r) => r.rel === repo);
+            if (op !== "status" || !one) return said;
+            return { ...said, branch: "main", changed: one.changed, staged: [], unstaged: [], untracked: [] };
+          };
+        }""")  # fmt: skip  # noqa: E501
+        await page.click("#cx-chip-changes")
+        rows = "[...document.querySelectorAll('.cx-repo-row .cx-repo-count')]"
+        rows += ".map((n) => n.textContent).join()"
+        chip = "document.querySelector('#cx-chip-changes').textContent.trim()"
+        try:
+            await page.wait_for_function(f"{rows} === '0,1,2'", timeout=6000)
+            await page.evaluate("repos[1].changed = 0; window.stamp += 1")  # a commit in a terminal
+            await page.wait_for_function(f"{rows} === '0,0,2'", timeout=6000)
+            await page.evaluate("repos[2].changed = 0; window.stamp += 1")  # one that isn't open
+            await page.wait_for_function(f"{rows} === '0,0,0'", timeout=6000)
+            await page.wait_for_function(f"{chip} === 'No changes'", timeout=3000)
+        except Exception:
+            said = await page.evaluate(f"[{rows}, {chip}].join(' and ')")
+            found.append(f"Codoh: the repositories' numbers don't follow: {said}")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_repository_numbers,
     check_settings_follow,
 ]
