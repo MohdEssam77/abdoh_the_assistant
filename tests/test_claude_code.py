@@ -377,14 +377,14 @@ def test_file_tools_include_a_shell():
 
 
 def test_no_web_tools_when_disabled(tmp_path):
-    brain = make_brain(tmp_path, FakePopen(), allow_web=False, effort="")
+    brain = make_brain(tmp_path, FakePopen(), allow_web=False, effort="", connectors=[])
     args = brain.command(tmp_path / "p.txt")
     assert args[args.index("--tools") + 1] == ",".join(["Read", *FILE_TOOLS])
     assert "--effort" not in args and "--model" not in args
 
 
 def test_no_file_access_when_disabled(tmp_path):
-    brain = make_brain(tmp_path, FakePopen(), allow_files=False, allow_web=False)
+    brain = make_brain(tmp_path, FakePopen(), allow_files=False, allow_web=False, connectors=[])
     args = brain.command(tmp_path / "p.txt")
     assert args[args.index("--tools") + 1] == "Read"  # screenshots only
     assert "--add-dir" not in args
@@ -773,7 +773,12 @@ def test_connectors_load_and_only_yours_are_allowed(tmp_path):
     assert "--restricted" in args  # your settings, hooks, plugins and CLAUDE.md stay out
     allowed = args[args.index("--allowedTools") + 1].split(",")
     assert allowed[-2:] == ["mcp__claude_ai_Gmail", "mcp__claude_ai_Google_Calendar"]
-    assert "mcp__" not in args[args.index("--tools") + 1]  # only built-in tools there
+    tools = args[args.index("--tools") + 1].split(",")
+    assert not any(t.startswith("mcp__") for t in tools)  # only built-in tools there
+    # their descriptions aren't sent with every conversation: Claude loads the one it needs
+    assert "ToolSearch" in tools and "ToolSearch" in allowed
+    without = make_brain(tmp_path, FakePopen(), connectors=[]).command(tmp_path / "prompt.txt")
+    assert "ToolSearch" not in ",".join(without)
     assert connector_rule("Google Drive") == "mcp__claude_ai_Google_Drive"
     assert "Gmail, Google Calendar" in brain.instructions()
 

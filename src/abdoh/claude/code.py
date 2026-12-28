@@ -13,7 +13,10 @@ two are left out; --restricted still keeps your settings, hooks, plugins and CLA
 only the tools of the connectors you allowed are permitted (a server-wide rule such as
 mcp__claude_ai_Gmail); anything else needs permission, which is denied. Checked with Claude Code
 2.1.327: the connectors are ready a few seconds after the process starts (warm_up), and a
-connector that isn't allowed is refused.
+connector that isn't allowed is refused. Their tools' descriptions are long (about 65,000 tokens
+for Google's five, in every conversation, also for "skip this song"), so Claude gets Claude Code's
+ToolSearch with them: it's told the tools' names, and loads a description when it needs that tool
+(ABDOH_EPIC_28.md, story 381).
 
 With claude.allow_files, Claude can also read and change files in your home folder (--add-dir)
 and run PowerShell commands; otherwise file access is limited to that empty folder. Requests go
@@ -73,6 +76,8 @@ WORKDIR = Path.home() / ".abdoh" / "claude"
 SCREENSHOT = "screenshot.png"
 # Tools for working with your files (claude.allow_files), on top of Read.
 FILE_TOOLS = ["Write", "Edit", "Glob", "Grep", "PowerShell" if sys.platform == "win32" else "Bash"]
+
+FIND_TOOLS = "ToolSearch"  # a connector's tools are loaded when Claude looks for them
 
 # What to show (and say) while Claude uses a tool.
 TOOL_ACTIVITY = {
@@ -397,9 +402,10 @@ class ClaudeCodeBrain(Brain):
             connectors: list[str] = []
             allowed = ""
         else:
-            tools = ",".join(self.tools())
             connectors = [connector_rule(name) for name in self.cfg.claude.connectors]
-            allowed = ",".join([*self.tools(), *connectors])
+            mine = [*self.tools(), *([FIND_TOOLS] if connectors else [])]
+            tools = ",".join(mine)
+            allowed = ",".join([*mine, *connectors])
         args = [
             str(self.exe),
             "-p",
@@ -828,7 +834,7 @@ class ClaudeCodeBrain(Brain):
     def _on_step(self, tool: str, data: dict) -> None:
         """A tool's details (the phone shows them as steps: abdoh/doing.py)."""
         notify = self.on_step
-        if not notify:
+        if not notify or tool == FIND_TOOLS:
             return
         path = str((data or {}).get("file_path") or "") if isinstance(data, dict) else ""
         if tool == "Read" and path.replace("\\", "/").rsplit("/", 1)[-1] == SCREENSHOT:
@@ -843,7 +849,7 @@ class ClaudeCodeBrain(Brain):
     def _on_tool(self, tool: str) -> None:
         log.info("Claude is using %s", tool)
         notify = self.on_activity
-        if notify:
+        if notify and tool != FIND_TOOLS:  # only a step to the tool that does it
             try:
                 notify(activity(tool))
             except Exception:
