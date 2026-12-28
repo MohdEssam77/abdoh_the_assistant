@@ -494,7 +494,7 @@ window.PhoneCodoh = (() => {
         el("button", { class: "pc-sw delete", type: "button", onclick: () => deleteChat(c) }, "Delete")),
       el("button", { class: `pc-chat ${state}${c.offline ? " off" : ""}`, type: "button",
         onclick: () => (c.offline ? toast(`${c.on} can't be reached. Is it on, with Codoh open?`) : openChat(c.id)) },
-        logo({ agent: c.agent, account: c.account, model: c.model }),
+        logo({ agent: c.agent, account: c.account, model: c.model }, state === "running"),
         el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.pinned ? icon("pin", "pc-pinned") : null, c.muted ? icon("mute", "pc-pinned") : null, c.title),
           el("small", { class: goesOnAt(c) || (c.later_at && !state) ? "pc-goes-on" : null }, line)),
         el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null,
@@ -1534,10 +1534,15 @@ window.PhoneCodoh = (() => {
     else if (added) { P.fresh += added; jumpButtons(); }
   }
 
-  function logo(by) {
+  function logo(by, running = false) {
     const key = window.Logos ? window.Logos.of(by || {}) : "claude";
-    return el("span", { class: `pc-avatar logo-${key}`, html: window.Logos ? window.Logos.svg(key) : "" });
+    const node = el("span", { class: `pc-avatar logo-${key}${running ? " works" : ""}`, html: window.Logos ? window.Logos.svg(key) : "" });
+    if (!running || !window.Logos) return node;
+    if (!P.works) P.works = window.Logos.moving(".pc-avatar.works", () => wish("working_logo", "breathe"));
+    return P.works.wear(node);
   }
+  /* What the pages do as it's set in Codoh (codoh/config.py PAGE). */
+  const wish = (name, usual) => (S.page || {})[name] || usual;
 
   const blockNodes = new Map();
   function blocks() {

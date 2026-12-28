@@ -41,6 +41,10 @@ SPEECH_ENGINES = ("auto", "parakeet", "whisper")
 ARABIC_SPEECH = ("whisper", "munsit")
 MODES = ("ask", "auto_edit", "plan", "full")
 EFFORTS = ("", "minimal", "low", "medium", "high", "xhigh", "max")
+# What the pages do with it at once, the window's and the phone's: its name, what it can be
+PAGE = {
+    "working_logo": ("breathe", "turn", "bounce", "still"),
+}
 CONFIG_VERSION = 1
 LOG_FILE = "~/.codoh/codoh.log"
 
@@ -74,6 +78,11 @@ def default_app_dir() -> Path:
 DEFAULT_APP_DIR = default_app_dir()
 
 
+def for_page(cfg) -> dict:
+    """The settings the pages go by at once (PAGE), as they are now."""
+    return {name: getattr(cfg, name, can[0]) for name, can in PAGE.items()}
+
+
 def legacy_abdoh_dir() -> Path:
     """Where a legacy Abdoh installation keeps its config.yaml, .env, and codoh/ folder."""
     override = (os.environ.get("ABDOH_HOME") or "").strip()
@@ -102,6 +111,7 @@ class CodohConfig:
     config_version: int = CONFIG_VERSION
     theme: str = "system"  # one of codoh.themes.NAMES
     setup_done: bool = False
+    working_logo: str = "breathe"  # how the logo of a chat that works moves (PAGE)
 
     # AI & Orchestrator
     ai_order: list[str] = field(default_factory=lambda: list(AI_ORDER))
@@ -129,6 +139,7 @@ class CodohConfig:
     quiet_hours: str = quiet.USUAL
     listen_after_notice: str = "always"  # always | questions | off: hears your answer to a notice
     speak_during_calls: bool = True  # off: no notice while another app uses the microphone
+    listen_during_calls: bool = True  # off: no answer is heard while another app uses it
     media_while_talking: str = "pause"  # pause | duck | nothing: music during a notice, when
     # Abdoh isn't there to do it its own way
     run_where: str = "local"  # local | cloud | auto: where new chats run their agent
@@ -139,7 +150,6 @@ class CodohConfig:
     piper_voice_en: str = "en_US-lessac-medium"
     piper_voice_de: str = "de_DE-thorsten-medium"
     piper_voice_ar: str = "ar_JO-kareem-medium"
-    listen_during_calls: bool = True  # off: no answer is heard while another app uses it
     tts_rate: int = 175
     tts_voice: str = ""
     languages: list[str] = field(default_factory=lambda: ["en"])
@@ -269,6 +279,10 @@ def _validate(cfg: CodohConfig) -> CodohConfig:
     if cfg.default_effort not in EFFORTS:
         log.warning("Unknown default_effort %r; using ''", cfg.default_effort)
         cfg.default_effort = ""
+    for name, can in PAGE.items():
+        if getattr(cfg, name) not in can:
+            log.warning("Unknown %s %r; using %r", name, getattr(cfg, name), can[0])
+            setattr(cfg, name, can[0])
     cfg.ai_order = ai_order(cfg.ai_order)
     prices = cfg.plan_prices if isinstance(cfg.plan_prices, dict) else {}
     cfg.plan_prices = {

@@ -405,6 +405,7 @@ async function loadState() {
   S.seq = state.seq || 0;
   S.me = state.phone_id || "";
   if (Array.isArray(state.themes)) window.CodohThemes.register(state.themes);
+  if (state.page) S.page = state.page;
   if (state.theme) applyPhoneTheme(state.theme);
   online(true);
 }
@@ -427,6 +428,7 @@ async function poll() {
       S.seq = data.seq || S.seq;
       for (const ev of data.events || []) {
         if (ev.type === "setting" && ev.key === "theme" && ev.value) applyPhoneTheme(ev.value);
+        if (ev.type === "setting" && ev.key === "page") S.page = ev.value;
         if (ev.type === "themes") { // the user's own themes changed: one may be worn now
           window.CodohThemes.register(ev.themes);
           applyPhoneTheme(S.theme || "system");

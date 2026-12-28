@@ -79,5 +79,56 @@ window.Logos = (() => {
     return span;
   }
 
-  return { of, svg, mark, mono: (key) => MONO.has(key), brand: (kind, name) => BRANDS[kind] || (kind === "custom" && OWN[String(name || "").trim().toLowerCase()]) || "", keys: Object.keys(SVG) };
+  /* The logos of what works move (story 384): together, by one clock, however many there are. One
+     soft movement and a short rest, 20 steps a second: a step is a tenth of a pixel at this size.
+     An endless animation keeps the whole window drawing (10 % of a processor against 3).
+     Each: how long it moves, how long it rests, and how it looks after a part of it. */
+  const STEP = 50, TURN = 2 * Math.PI;
+  const half = (p) => (1 - Math.cos(TURN * p)) / 2;  // 0 → 1 → 0
+  const MOVES = {
+    breathe: [1600, 1000, (p, much) => `scale(${1 + much * half(p)}) rotate(${10 * Math.sin(TURN * p) * Math.sin(Math.PI * p)}deg)`],
+    turn: [3200, 3200, (p) => `rotate(${180 * (1 - Math.cos(Math.PI * p))}deg)`],
+    bounce: [1300, 1000, (p) => `translateY(${-3.4 * Math.abs(Math.sin(TURN * p)) * (1 - 0.5 * p)}px)`],
+  };
+
+  /* `selector`: the ones that work; how(): "breathe", "turn", "bounce" or "still". Nothing runs
+     while there are none: `wear(node)` a new one, which joins in where the others are. */
+  function moving(selector, how) {
+    const calm = matchMedia("(prefers-reduced-motion: reduce)");
+    let timer = 0, began = 0;
+    const move = () => (calm.matches ? null : MOVES[how()] || null);
+    const wears = (node, transform) => { (node.firstElementChild || node).style.transform = transform; };
+    const to = (node, [ms, , at]) => {
+      const p = began ? (performance.now() - began) / ms : 1;
+      wears(node, p < 1 ? at(p, node.firstElementChild ? 0.14 : 0.5) : "");
+      return p < 1;
+    };
+    const seen = (node) => {
+      const r = node.getBoundingClientRect(), list = node.closest("[data-moves-in]"), l = list && list.getBoundingClientRect();
+      return r.width && r.bottom > (l ? l.top : 0) && r.top < (l ? l.bottom : innerHeight);
+    };
+    function tick() {
+      timer = 0;
+      const nodes = [...document.querySelectorAll(selector)], now = move();
+      if (!nodes.length) { began = 0; return; }
+      const shown = document.hidden || !now ? [] : nodes.filter(seen);
+      if (!shown.length) began = 0;
+      else if (!began) began = performance.now();
+      let on = false;
+      for (const node of shown) on = to(node, now) || on;
+      if (!on) { began = 0; for (const node of nodes) wears(node, ""); }
+      timer = setTimeout(tick, on ? STEP : now ? now[1] : 1000);
+    }
+    return {
+      wear(node) {
+        const now = move();
+        if (now) to(node, now);
+        if (!timer) timer = setTimeout(tick, STEP);
+        return node;
+      },
+      again() { clearTimeout(timer); began = 0; tick(); },  // another movement was chosen
+    };
+  }
+
+  return { of, svg, mark, moving, mono: (key) => MONO.has(key), brand: (kind, name) => BRANDS[kind] || (kind === "custom" && OWN[String(name || "").trim().toLowerCase()]) || "", keys: Object.keys(SVG) };
 })();

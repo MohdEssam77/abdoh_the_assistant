@@ -286,7 +286,7 @@ function layoutChanged() {
 
 /* ----- What happens in Codoh ----- */
 
-const FOR_PANE = new Set(["layout", "shortcuts", "themes", "voice"]);  // the list of chats goes with codoh.js
+const FOR_PANE = new Set(["layout", "shortcuts", "themes", "voice", "page_settings"]);  // the list of chats goes with codoh.js
 
 function onShellEvent([kind, value]) {
   if (window.CodohBeside && FOR_PANE.has(kind)) window.CodohBeside.event([kind, value]);

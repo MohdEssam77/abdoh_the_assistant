@@ -26,6 +26,7 @@ MODE_SAID = {"ask": "ask first", "auto_edit": "auto-edit", "plan": "plan only",
 WHERE_SAID = {"local": "here", "cloud": "in the cloud", "auto": "wherever it fits (auto)"}
 VOICE_SAID = {"piper": "natural", "windows": "Windows", "off": "off"}
 MUSIC_SAID = {"pause": "pauses", "duck": "goes quieter", "nothing": "plays on"}
+LOGO_SAID = {"breathe": "breathes", "turn": "turns", "bounce": "bounces", "still": "stays still"}
 LISTEN_SAID = {"always": "after every notice", "questions": "when it asks something", "off": "off"}
 
 
@@ -77,6 +78,16 @@ def _music(said: str, now) -> str | None:
     if re.search(r"\b(plays? on|keeps? playing|leave|alone|nothing)\b", said) or OFF.search(said):
         return "nothing"
     return "pause" if re.search(r"\b(pauses?|stops?)\b", said) or ON.search(said) else None
+
+
+def _logo(said: str, now) -> str | None:
+    if re.search(r"\b(turn(s|ing)?(?! o)|rotat\w+|spin\w*)\b", said):
+        return "turn"
+    if re.search(r"\b(bounc\w+|jump\w*)\b", said):
+        return "bounce"
+    if re.search(r"\b(still|quiet|static)\b", said) or OFF.search(said):
+        return "still"
+    return "breathe" if ON.search(said) or re.search(r"\b(breath\w*|usual)\b", said) else None
 
 
 def _rate(said: str, now) -> int | None:
@@ -163,6 +174,7 @@ SETTINGS = (
             "after every notice, when it asks something, or off", _listen,
             lambda v: LISTEN_SAID.get(v, str(v))),
     Setting("speak_during_calls", "notices during calls", SWITCH, _switch),
+    Setting("listen_during_calls", "listen during calls", SWITCH, _switch),
     Setting("media_while_talking", "music during a notice", "pause, quieter or play on", _music,
             lambda v: MUSIC_SAID.get(v, str(v))),
     Setting("tts_engine", "voice", "natural, Windows or off", _voice,
@@ -174,8 +186,9 @@ SETTINGS = (
     Setting("auto_computers", "Codoh can choose the computer too", SWITCH, _switch),
     Setting("chat_summaries", "new chats know about the others", SWITCH, _switch),
     Setting("agent_reactions", "agents react to your messages", SWITCH, _switch),
-    Setting("listen_during_calls", "listen during calls", SWITCH, _switch),
     Setting("theme", "theme", "", lambda said, now: None, str),  # its names: themes_of()
+    Setting("working_logo", "logo of working chats", "breathes, turns, bounces or stays still",
+            _logo, lambda v: LOGO_SAID.get(v, str(v))),
     Setting("update_agents", "keep the agents up to date", SWITCH, _switch),
     Setting("check_updates", "look for updates", SWITCH, _switch),
     Setting("phone", "phone app", SWITCH, _switch),

@@ -37,7 +37,7 @@ from abdoh_core.undo import Undos
 from abdoh_core.webview_util import zoom_step
 from codoh import __version__, backup, custom_themes, explorer_menu
 from codoh.call import CodohCall
-from codoh.config import CodohConfig, save_config
+from codoh.config import CodohConfig, for_page, save_config
 from codoh.engine import workspace
 from codoh.engine.manager import CodohManager, lean
 from codoh.machines import Machines, unmark
@@ -1007,6 +1007,7 @@ class CodohApi:
         before_voice = self._cfg.voice_notify
         before_bridge = self._cfg.abdoh_bridge
         before_phone = self._cfg.phone
+        before_page = for_page(self._cfg)
         try:
             save_config(self._cfg, patch)
         except Exception as e:
@@ -1024,6 +1025,12 @@ class CodohApi:
                 hub.set_theme(self._cfg.theme)
             self._bus.emit("setting_changed", {"key": "theme", "value": self._cfg.theme})
             self._state.feed("setting_changed", {"key": "theme", "value": self._cfg.theme})
+
+        if (page := for_page(self._cfg)) != before_page:
+            hub = getattr(self._phone, "hub", None)
+            if hub is not None and hasattr(hub, "set_page"):
+                hub.set_page(page)
+            self._state.feed("page_settings", page)
 
         if self._cfg.voice_notify != before_voice:
             self._bus.emit("voice", self._cfg.voice_notify)

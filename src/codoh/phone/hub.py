@@ -25,6 +25,7 @@ class CodohPhoneHub:
         phones=None,
         voice=None,
         theme: str = "system",
+        page: dict | None = None,
         clock=time.monotonic,
     ) -> None:
         self.push = push
@@ -38,6 +39,7 @@ class CodohPhoneHub:
         self._events: deque[tuple[int, dict]] = deque(maxlen=MAX_EVENTS)
         self._seq = 0
         self._theme = str(theme or "system")
+        self._page = dict(page or {})  # codoh/config.py for_page
         self._custom: list[dict] = []  # the user's own themes (codoh/custom_themes.py)
         self._chat_phones: dict[str, str] = {}
         self._polls: dict[str, int] = {}
@@ -62,6 +64,15 @@ class CodohPhoneHub:
             self._theme = theme
         self._add({"type": "setting", "key": "theme", "value": theme})
 
+    def set_page(self, page: dict) -> None:
+        """How the pages behave (codoh/config.py PAGE): the phone's does it at once."""
+        page = dict(page or {})
+        with self._cond:
+            if page == self._page:
+                return
+            self._page = page
+        self._add({"type": "setting", "key": "page", "value": page})
+
     def set_custom_themes(self, found: list[dict]) -> None:
         """The user's own themes changed (or one is being made): the phone shows it at once."""
         found = list(found or [])
@@ -78,6 +89,7 @@ class CodohPhoneHub:
                 "boot": self.boot,
                 "seq": self._seq,
                 "theme": self._theme,
+                "page": dict(self._page),
                 "themes": list(self._custom),
             }
 

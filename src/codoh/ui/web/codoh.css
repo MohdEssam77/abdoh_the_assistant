@@ -80,7 +80,9 @@
 .cx-chat-logo { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; }
 .cx-chat-logo svg, .cx-chat-logo img { width: 16px; height: 16px; }
 .cx-chat > .cx-wait-dot { margin: 0 4px; }  /* in line with the logos */
-/* .cx-dot.running and .cx-wait-dot blink by a timer (codoh.js): an endless animation of a small dot
+.cx-chat-logo.running > *, .cx-dot.running { transform-origin: center; }
+.cx-folded-works { display: inline-flex; margin-right: 2px; }
+/* What works moves by one clock (abdoh_core/web/logos.js): an endless animation of something small
    keeps the whole window drawing, for as long as a chat works or waits for you */
 @keyframes cx-dot-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
 
@@ -484,6 +486,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-insp-refresh:disabled { cursor: progress; }
 @media (prefers-reduced-motion: reduce) { .cx-insp-refresh.spinning .cx-ico { animation: none; opacity: 0.45; } }
 .cx-wait-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); flex: none; }
+.cx-wait-dot.begins { animation: cx-dot-pulse 1.1s ease-in-out 1; }
 .cx-output { position: relative; }
 .cx-output pre {
   margin: 0; padding: 10px 12px; max-height: 340px; overflow: auto; background: var(--cx-code-bg); color: var(--cx-code-text);
@@ -1113,7 +1116,7 @@ body.customizing .modal-back { padding-bottom: 78px; }
 
 /* The inspector panel takes room: the header and the composer say less. */
 @container cxmain (max-width: 560px) { .cx-title { display: none; } }
-.cx-working.waiting .cx-orb { background: var(--warn); animation: cx-dot-pulse 1.2s ease-in-out infinite; }
+.cx-working.waiting .cx-orb { background: var(--warn); animation: cx-dot-pulse 1.2s ease-in-out 3; }  /* then still: you may be away for hours */
 .cx-working.waiting .cx-shimmer { animation: none; color: var(--warn); background: none; }
 
 /* ----- small windows: the chats list and the changes slide over ----- */

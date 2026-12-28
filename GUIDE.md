@@ -1219,7 +1219,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - **Chats named by AI**: a new chat gets a short name from what you asked (one small call to
   the AI Abdoh already uses); a name you gave is never replaced. **Name it with AI** in a
   chat's menu asks again.
-- **The chats list is live**: a chat that works in the background blinks, one that waits for your
+- **The chats list is live**: the logo of a chat that works moves (Settings → Customize → "Working
+  chats": breathe, turn, bounce or still; the phone does the same), one that waits for your
   answer says **Needs you**, and one that finished since you last looked is bold with **Done**
   (also in the phone app; reading it on either one clears it on both). **Draft** marks a chat
   with a message you didn't send yet.

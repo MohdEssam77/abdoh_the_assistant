@@ -16,7 +16,7 @@ from codoh.config import CodohConfig
 from codoh.self_layout import PLACES
 
 SETTINGS = (
-    "theme", "ai_order", "fallback", "orchestrator_account", "orchestrator_model",
+    "theme", "working_logo", "ai_order", "fallback", "orchestrator_account", "orchestrator_model",
     "auto_computers", "chat_summaries", "agent_reactions", "summary_account", "summary_model",
     "default_effort", "go_on_after_limit", "command_limit_minutes", "update_agents",
     "plan_prices", "voice_notify", "quiet_on", "quiet_hours", "listen_after_notice",

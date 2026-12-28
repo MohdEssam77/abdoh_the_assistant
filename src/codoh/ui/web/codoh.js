@@ -435,11 +435,16 @@
   const plusMinus = (added, removed) => el("span", { class: "cx-pm" },
     added ? el("b", { class: "plus" }, `+${added}`) : null, removed ? el("b", { class: "minus" }, `−${removed}`) : null);
 
-  /* Beside a chat's name: the logo of who answers in it (it blinks while the chat works). */
+  /* What the pages do as you set it (codoh/config.py PAGE). */
+  const wish = (name, usual) => (App.settings || {})[name] || usual;
+  const works = window.Logos.moving(".cx-chat-logo.running, .cx-dot.running", () => wish("working_logo", "breathe"));
+
+  /* Beside a chat's name: the logo of who answers in it (it moves while the chat works). */
   function chatLogo(chat, running = false) {
     const key = window.Logos.of(chat);
-    return el("span", { class: `cx-chat-logo logo-${key}${window.Logos.mono(key) ? " mono" : ""}${running ? " running" : ""}`,
+    const node = el("span", { class: `cx-chat-logo logo-${key}${window.Logos.mono(key) ? " mono" : ""}${running ? " running" : ""}`,
       title: agentName(chat.agent), html: window.Logos.svg(key) });
+    return running ? works.wear(node) : node;
   }
 
   /* ---------- the chat's items ---------- */
@@ -2049,7 +2054,7 @@
     C.unsent = drafts.chats();
     const stored = filter ? 0 : archivedIn();
     const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), isShut(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id), Boolean(c.muted)])]);
-    return el("div", { class: "cx-projects", "data-key": JSON.stringify([looks, filter, stored, out, window.CodohBeside ? window.CodohBeside.id() : ""]) }, groups.length ? groups.map(projectGroup)
+    return el("div", { class: "cx-projects", "data-moves-in": "", "data-key": JSON.stringify([looks, filter, stored, out, window.CodohBeside ? window.CodohBeside.id() : ""]) }, groups.length ? groups.map(projectGroup)
       : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : out ? "Every project is hidden." : "Open a folder to start your first chat."),
     out ? el("button", { class: "cx-archived", type: "button", onclick: openHidden }, icon("unseen", "small"), `Hidden projects (${out})`) : null,
     stored ? el("button", { class: "cx-archived", type: "button", onclick: openArchive }, icon("box", "small"), `Archived (${stored})`) : null);
@@ -2071,12 +2076,22 @@
     if (head) head.focus({ preventScroll: true });
   }
 
+  /* It waits for you: bright and still, with one soft pulse when that begins (a redrawn list
+     doesn't pulse again). */
+  const waits = new Map();
+  function waitDot(chat) {
+    const since = waits.get(chat.id) || performance.now();
+    for (const id of waits.keys()) if (!C.state.chats.some((c) => c.id === id && c.waiting)) waits.delete(id);
+    waits.set(chat.id, since);
+    return el("span", { class: `cx-wait-dot${performance.now() - since < 300 ? " begins" : ""}`, title: `${agentName(chat.agent)} waits for you` });
+  }
+
   /* What a folded project still says: one of its chats needs you, works, or is done. */
   function foldedMark(chats) {
     const marks = chats.map(chatMark), needs = marks.filter((m) => m === "needs").length;
     if (needs) return el("small", { class: "cx-chat-needs" }, needs === 1 ? "Needs you" : `${needs} need you`);
-    const works = chats.find((chat) => chat.running);
-    if (works) return el("span", { class: `cx-dot ${works.agent} running`, title: "A chat is working" });
+    const busy = chats.find((chat) => chat.running);
+    if (busy) return el("span", { class: "cx-folded-works", title: "A chat is working" }, chatLogo(busy, true));
     return marks.includes("done") ? el("small", { class: "cx-chat-done", title: "A chat finished since you last looked" }, "Done") : null;
   }
 
@@ -2254,7 +2269,7 @@
           el("button", {
             class: `cx-chat${chat.id === C.chatId ? " active" : window.CodohBeside && window.CodohBeside.has(chat.id) ? " beside" : ""}${mark === "done" ? " done" : ""}`, type: "button", "data-chat": chat.id,
             onclick: (e) => { if (e.ctrlKey || e.metaKey) openBeside(chat); else go(chat.id); },
-          }, mark === "needs" ? el("span", { class: "cx-wait-dot", title: `${agentName(chat.agent)} waits for you` })
+          }, mark === "needs" ? waitDot(chat)
             : chatLogo(chat, chat.running),
           pins("chats").includes(chat.id) ? el("span", { class: "cx-pinned", title: "Pinned" }, icon("pin", "small")) : null,
           chat.muted ? el("span", { class: "cx-pinned cx-muted-mark", title: "Muted: nothing is said about it" }, icon("mute", "small")) : null,
@@ -7409,7 +7424,7 @@
           refreshStageBoard(board);
           if (C.stageView === "split") pane.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
         },
-      }, el("span", { class: `cx-dot ${by.agent || "claude"}${state === "running" ? " running" : ""}` }),
+      }, state === "running" ? works.wear(el("span", { class: `cx-dot ${by.agent || "claude"} running` })) : el("span", { class: `cx-dot ${by.agent || "claude"}` }),
       el("b", {}, it.name || modelName(by)),
       el("small", {}, live));
     }));
@@ -7933,17 +7948,6 @@
   /* How long the reply runs, counted here. */
   const runs = () => elapsed(Math.max(0, Math.round(performance.now() / 1000 - C.began)));
 
-  /* The dots of what works, or waits for you: a soft blink, a few times a second. */
-  const BLINK = [1, 0.72, 0.42, 0.72];
-  let beat = 0;
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    setInterval(() => {
-      if (document.hidden) return;
-      beat = (beat + 1) % BLINK.length;
-      for (const dot of document.querySelectorAll(".cx-dot.running, .cx-chat-logo.running, .cx-wait-dot")) dot.style.opacity = BLINK[beat];
-    }, 350);
-  }
-
   setInterval(() => {
     const time = C.running && !document.hidden && $("#cx-working small");
     if (time) time.firstChild.data = runs();
@@ -8263,6 +8267,7 @@
     parts: { openInspector, openFilePreview, openWebPreview, showRun, showInTree },
     icon,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
+    settingsChanged() { works.again(); },  // the ones the page goes by (PAGE)
     layoutChanged() {
       arrangeHead();
       arrangeTabs();
