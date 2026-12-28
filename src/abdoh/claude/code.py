@@ -87,8 +87,8 @@ TOOL_ACTIVITY = {
     "WebSearch": "Searching the web",
     "WebFetch": "Reading a web page",
     "Read": "Looking at a file",
-    "Glob": "Looking through your files",
-    "Grep": "Looking through your files",
+    "Glob": "Looking through some files",  # yours, or Abdoh's own guide
+    "Grep": "Looking through some files",
     "Write": "Writing a file",
     "Edit": "Changing a file",
     "PowerShell": "Running a command",

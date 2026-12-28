@@ -285,6 +285,14 @@ def test_acp_helpers(folder):
     assert acp.tool_of(read, folder) == ("Read", {"file_path": str(folder / "a.py")})
     search = {"kind": "search", "title": "def add", "rawInput": {}}
     assert acp.tool_of(search, folder) == ("Grep", {"pattern": "def add", "path": None})
+    # Gemini's search_web comes as a "search" too: only a file search says where (2026-12-28)
+    web = {"kind": "search", "title": "x", "rawInput": {"query": "US Cuba news today"}}
+    assert acp.tool_of(web, folder) == ("WebSearch", {"query": "US Cuba news today"})
+    for where in ({"SearchPath": "C:/x"}, {"path": "C:/x"}, {"Includes": ["*.py"]}):
+        files = {"kind": "search", "rawInput": {"query": "def add", **where}}
+        assert acp.tool_of(files, folder)[0] == "Grep"
+    assert acp.tool_of({"kind": "search", "rawInput": {"Query": "a", "SearchPath": "C:/x"}},
+                       folder) == ("Grep", {"pattern": "a", "path": "C:/x"})  # fmt: skip
     assert acp.tool_of({"kind": "fetch", "rawInput": {"url": "https://x.dev"}}, folder) == (
         "WebFetch", {"url": "https://x.dev"})  # fmt: skip
     assert acp.tool_of({"kind": "fetch", "title": "gemini news"}, folder)[0] == "WebSearch"
