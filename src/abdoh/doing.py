@@ -39,7 +39,7 @@ def tool_step(tool: str, data: dict | None) -> str:
         return f"Reading {_cut(_name(data.get('file_path', '')))}".strip()
     if tool == "Glob":
         pattern = _name(data.get("pattern", "")) or data.get("pattern", "")
-        return f"Looking for {_cut(pattern)}" if pattern else "Looking through your files"
+        return f"Looking for {_cut(pattern)}" if pattern else "Looking through some files"
     if tool == "Grep":
         pattern = data.get("pattern", "")
         return f"Searching files for “{_cut(pattern, 40)}”" if pattern else "Searching your files"
