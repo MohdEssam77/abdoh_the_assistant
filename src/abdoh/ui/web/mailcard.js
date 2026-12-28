@@ -158,7 +158,7 @@
       if (!(value >= 1 && value <= 1440)) { toast("Type a number of minutes from 1 to 1440.", true); return; }
       save(value);
     });
-    return row("Tell me before events", "Abdoh speaks up by itself before an event in your calendar, and your phone gets it too.",
+    return row("Tell me before events", "Abdoh says it by itself, and your phone gets it too.",
       el("div", { class: "btn-row" }, choice, customBox));
   }
 
@@ -196,7 +196,7 @@
     });
     at.addEventListener("change", () => { if (at.value) save(at.value); });
     return [
-      row("Brief of the day", "The first time you talk to Abdoh after this time each day, it first tells you about today's events, reminders and new mail.",
+      row("Brief of the day", "Today's events, reminders and new mail. || Abdoh tells you the first time you talk to it after this time each day.",
         el("div", { class: "btn-row" }, choice, customBox)),
       row("Brief me at that time", "Abdoh speaks up by itself at that time, instead of waiting until you talk to it.", spoken),
     ];
@@ -238,7 +238,7 @@
           toast(on ? "Abdoh sends email without asking." : "Abdoh asks before sending email.");
         }, "Send email without asking")));
     } else {
-      parts.push(row("Your email", "Gmail, iCloud, Yahoo or any mail with IMAP: ask about your mail, have Abdoh write, reply and send. Signs in with an app password you make for Abdoh.",
+      parts.push(row("Your email", "Gmail, iCloud, Yahoo or any mail with IMAP. || Ask about your mail, have Abdoh write, reply and send. It signs in with an app password you make for Abdoh.",
         el("button", { class: "btn small primary", onclick: () => connectEmail("", redraw) }, "Connect email")));
     }
 
@@ -263,11 +263,11 @@
     } else {
       parts.push(row("Google Calendar",
         state.set_up ? "Ask about your day, and have Abdoh put things in your calendar."
-          : "Not set up yet in this copy of Abdoh: its Google sign-in needs a one-time setup (GUIDE.md, Email and calendar).",
+          : "Not set up yet in this copy of Abdoh. || Its Google sign-in needs a one-time setup: see GUIDE.md, Email and calendar.",
         el("button", { class: "btn small primary", disabled: !state.set_up, onclick: (e) => connectCalendar(e.currentTarget, redraw) }, "Connect with Google")));
     }
     parts.push(...briefRows());
-    parts.push(el("p", { class: "muted small" }, "What Abdoh reads in your mail and calendar goes to the AI that answers you. Nothing of it is kept on this computer: Abdoh asks each time."));
+    parts.push(el("p", { class: "muted small" }, "What Abdoh reads here goes to the AI that answers you. Nothing of it is kept."));
     body.replaceChildren(...parts);
   }
 
@@ -275,7 +275,7 @@
     const body = el("div", {}, el("p", { class: "muted" }, "Checking…"));
     const card = el("div", { class: "card", id: "mail-card" },
       el("h2", {}, el("span", { html: svg("mail"), style: "display:contents" }), "Email and calendar", el("span", { class: "spacer" }), el("span", { class: "mail-tag" })),
-      el("p", { class: "lead" }, "Abdoh can read and send your email and look at and change your Google Calendar, when you ask."),
+      el("p", { class: "lead" }, "Ask about your mail and your day, or have Abdoh write and plan."),
       body);
     draw(card, body);
     return card;

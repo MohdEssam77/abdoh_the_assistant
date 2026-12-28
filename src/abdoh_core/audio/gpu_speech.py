@@ -30,7 +30,7 @@ NOT_DOWNLOADED = (
     "again when it next starts."
 )
 MOVING = "Moving speech recognition to your {card}…"
-ON = "Speech recognition runs on your {card}: about twice as fast, with less memory."
+ON = "On your {card}: about twice as fast, with less memory."
 FAILED = (
     "Your graphics card didn't work for speech recognition, so it runs on the processor until "
     "Abdoh restarts."

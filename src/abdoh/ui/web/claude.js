@@ -75,7 +75,7 @@
         window.Logos && ACCOUNT_LOGO[id] ? Logos.mark(ACCOUNT_LOGO[id]) : null,
         el("div", { class: "label" },
           el("b", {}, name, inUse ? el("span", { class: "ai-in-use" }, "Answering") : null),
-          line ? el("small", {}, line) : null),
+          line ? el("small", {}, brief(line, name)) : null),
         shown,
         el("div", { class: "btn-row" }, ...buttons.filter(Boolean))),
       problem && problem.message ? el("p", { class: "ai-problem" }, problem.message) : null,
@@ -105,7 +105,7 @@
         if (await act(e.currentTarget, "claude_sign_out")) { toast("Signed out of Claude."); refresh(body); }
       } }, "Sign out"));
     } else if (state.installed) {
-      line = "Sign in with your Claude Pro, Max, Team or Enterprise plan, on Anthropic's page in your browser.";
+      line = "Sign in with your Claude Pro, Max, Team or Enterprise plan. || On Anthropic's own page, in your browser.";
       status = chip("Not signed in", "warn");
       buttons.push(el("button", { class: "btn primary small", onclick: async (e) => {
         const button = e.currentTarget;
@@ -116,7 +116,7 @@
         else if (result) wait("sign_in", body, result.url);
       } }, "Sign in with Claude"));
     } else {
-      line = "Your Claude Pro, Max, Team or Enterprise plan. Abdoh installs Claude Code, Anthropic's free app, for you only (no admin rights).";
+      line = "Your Claude Pro, Max, Team or Enterprise plan. || Abdoh installs Claude Code, Anthropic's free app, for you only (no admin rights).";
       status = chip("Not installed");
       buttons.push(el("button", { class: "btn primary small", onclick: async (e) => {
         if (await act(e.currentTarget, "install_claude")) wait("install", body);
@@ -357,10 +357,11 @@
     const draw = (s) => {
       if (!s || !box.isConnected && box.dataset.drawn) return;
       box.dataset.drawn = "1";
-      const about = "Abdoh runs Codex, OpenAI's agent, for coding and file tasks on your ChatGPT plan.";
+      const about = "For coding and file tasks. ||"; // and what it is, in Details
+      const agent = "Abdoh runs Codex, OpenAI's agent, on your ChatGPT plan.";
       const who = [s.email, s.plan ? `${s.plan[0].toUpperCase()}${s.plan.slice(1)} plan` : ""].filter(Boolean).join(" · ");
       if (s.state === "ready") {
-        help.replaceChildren(`${about} Signed in${who ? ` as ${who}` : ""}${s.version ? `. Codex ${s.version}` : ""}.`);
+        help.replaceChildren(brief(`${about} ${agent} Signed in${who ? ` as ${who}` : ""}${s.version ? `. Codex ${s.version}` : ""}.`, "Codex agent"));
         control.replaceChildren(chip("Ready", "good"), button("Sign out", "codex_sign_out"));
       } else if (s.state === "downloading") {
         help.replaceChildren(`Downloading Codex from OpenAI's releases on GitHub… ${Math.round(100 * (s.progress || 0))}%`);
@@ -369,16 +370,16 @@
         help.replaceChildren("Finish signing in to ChatGPT in your browser… ", s.url ? link("The browser didn't open?", s.url) : "");
         control.replaceChildren(chip("Signing in…"), button("Cancel", "codex_cancel"));
       } else if (s.state === "checking") {
-        help.replaceChildren(`${about} Checking it…`);
+        help.replaceChildren("Checking it…");
         control.replaceChildren(chip("Checking"));
       } else if (s.state === "signed_out") {
-        help.replaceChildren(`${about} Sign it in with your ChatGPT account (on OpenAI's page in your browser).`);
+        help.replaceChildren(brief(`${about} ${agent} Sign it in with your ChatGPT account, on OpenAI's page in your browser.`, "Codex agent"));
         control.replaceChildren(button("Sign in", "codex_sign_in", "primary"));
       } else if (s.state === "failed") {
         help.replaceChildren(s.error || "Setting Codex up didn't work.");
         control.replaceChildren(chip("Didn't work", "bad"), button("Try again", "codex_setup"));
       } else {
-        help.replaceChildren(`${about} It's a one-time download of about 200 MB, checked before it's used, then you sign it in with your ChatGPT account.`);
+        help.replaceChildren(brief(`For coding and file tasks. Downloads about 200 MB once. || ${agent} The download is checked before it's used, then you sign it in with your ChatGPT account.`, "Codex agent"));
         control.replaceChildren(button("Set up Codex", "codex_setup", "primary"));
       }
       clearTimeout(box._timer);
@@ -395,7 +396,7 @@
   const GEMINI_BUSY = ["checking", "installing", "signing_in"];
   function geminiAccount(state, body) {
     const s = state.gemini || { state: "missing" };
-    const about = "Your Google AI Pro or Ultra plan, through Antigravity, Google's agent. It answers your requests and runs file and coding tasks here.";
+    const about = "Your Google AI Pro or Ultra plan. || Through Antigravity, Google's agent. It answers your requests and runs file and coding tasks here.";
     const button = (text, method, kind = "") => el("button", { class: kind ? `btn small ${kind}` : "btn small", type: "button", onclick: async (e) => {
       e.currentTarget.disabled = true;
       const status = await call(method);
@@ -492,7 +493,7 @@
     }
     if (!g.connected) {
       return account(state, { id: "chatgpt", name: "ChatGPT plan",
-        line: "ChatGPT Plus or Pro: sign in on OpenAI's page in your browser, and eligible requests use your plan.",
+        line: "ChatGPT Plus or Pro. || Sign in on OpenAI's page in your browser, and eligible requests use your plan.",
         status: chip("Not connected"),
         buttons: [el("button", { class: "btn small", onclick: (e) => connectChatGPT(e.currentTarget, body) }, "Continue with ChatGPT")],
         options: [codexPart()] });
@@ -519,7 +520,7 @@
   }
   /* Automatic: when one account can't answer, the next one does (claude.fallback). */
   function fallbackPart(body) {
-    return row("Go on to the next one", "When one can't answer (its limit, credit or key), the next one in the list does, and Abdoh says so once.",
+    return row("Go on to the next one", "When one can't answer, the next in the list does. || At its limit, or when its credit or key doesn't work. Abdoh says so once.",
       toggle(App.settings.claude.fallback !== false, async (on, input) => {
         if (!(await saveSettings({ claude: { fallback: on } }, true))) { input.checked = !on; return; }
         toast(on ? "The next one answers when one can't." : "Only the first one in the list answers.");
@@ -743,8 +744,8 @@
         keyAccount(state, body, "gemini_key")),
       backendPart(state, body),
       el("p", { class: "fine" },
-        "Each account is billed to your own plan or key. Claude's free plan doesn't include Claude Code: use another account, or Abdoh without AI (your commands, timers, apps and music still work). ",
-        link("Compare Claude's plans", PLANS_URL), ". You sign in on Anthropic's, OpenAI's or Google's own page; Abdoh never sees your password."));
+        brief("Billed to your own plan or key. Abdoh never sees your password. || You sign in on Anthropic's, OpenAI's or Google's own page. Claude's free plan doesn't include Claude Code: use another account, or Abdoh without AI (your commands, timers, apps and music still work).", "Accounts"), " ",
+        link("Compare Claude's plans", PLANS_URL)));
     for (const details of body.querySelectorAll(".ai-options")) {
       if (open.has(details.closest(".ai-account").dataset.account)) details.open = true;
     }
@@ -773,7 +774,7 @@
     const body = el("div", { class: "claude-body" }, el("p", { class: "muted" }, "Checking the connection…"));
     const card = el("div", { class: "card" },
       el("h2", {}, el("span", { html: svg("sparkles"), style: "display:contents" }), "AI", el("span", { class: "spacer" }), el("span", { class: "claude-tag" })),
-      el("p", { class: "lead" }, "Abdoh asks an AI about everything your commands don't cover. Connect the accounts you have, and Abdoh uses them."),
+      el("p", { class: "lead" }, brief("Connect the accounts you have, and Abdoh uses them. || It asks an AI about everything your commands don't cover.", "AI")),
       body);
     refresh(body);
     return card;

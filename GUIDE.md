@@ -1633,6 +1633,12 @@ Settings has a search on top (**Ctrl+F** goes there): type "microphone", "headse
 a setting does. ↑↓ to choose, Enter opens its card and lights the setting up. Cards you have hidden are
 found too. **Codoh's settings** have the same search, across all tabs and themes.
 
+### Short explanations
+
+Pages explain things in one short line. **Details** after it shows the rest (examples, limits, where
+something is kept), and **Less** hides it again. What matters for your safety or privacy is always in
+the short line. The searches find what's behind Details too.
+
 ### Undo after deleting
 
 A command, mode, role, memory or day you delete on Abdoh's pages comes back with **Undo** in the line

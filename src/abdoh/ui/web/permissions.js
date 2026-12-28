@@ -13,20 +13,20 @@
     ["note", "Notes", "Adds lines to your notes file."],
     ["volume", "Exact volume", "Sets the speakers to a level you name."],
     ["brightness", "Screen brightness", "Changes the laptop screen's brightness."],
-    ["app_volume", "App volumes", "Turns one app up or down in the Windows volume mixer, like your browser or Spotify."],
+    ["app_volume", "App volumes", "Turns one app up or down, like your browser or Spotify."],
     ["mode", "Your modes", "Switches one of your modes on, or back to normal."],
-    ["displays", "Screens on and off", "Turns your monitors on and off. At least one always stays on."],
+    ["displays", "Screens on and off", "Turns monitors on and off. One always stays on."],
     ["audio_output", "Speakers", "Sends the sound to other speakers or headphones."],
     ["dark_mode", "Dark mode", "Switches Windows between dark and light."],
-    ["lamp", "Lamps", "Switches your smart lamps on and off, and sets their brightness and colour."],
-    ["window", "Windows", "Moves and maximizes app windows on your screens (it never closes them)."],
-    ["power", "Lock the computer", "Locks it, or turns the screens off. Sleep and shutdown are yours to say, and Abdoh asks first."],
+    ["lamp", "Lamps", "On and off, brightness and colour."],
+    ["window", "Windows", "Moves and maximizes them. It never closes one."],
+    ["power", "Lock the computer", "Locks it, or turns the screens off. Never sleep or shutdown."],
   ];
   const MAX_INSTRUCTIONS = 2000;
   let draft = null; // instructions being typed, kept across redraws
 
   function card(title, lead, rows) {
-    return el("div", { class: "card" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, lead) : null, rows);
+    return el("div", { class: "card" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, brief(lead, title)) : null, rows);
   }
 
   async function saveOrUndo(changes, input) {
@@ -59,7 +59,7 @@
       el("button", { class: "icon-btn", title: "Remove", html: svg("x"), onclick: () => save(folders.filter((f) => f !== folder)) })));
     return el("div", { class: claude.allow_files ? "" : "off" },
       row("Folders Claude may use",
-        folders.length ? "Only these folders. Claude is told to stay in them, and its file tools are limited to them."
+        folders.length ? "Only these. || Claude is told to stay in them, and its file tools are limited to them."
           : "Anywhere in your user folder (Desktop, Documents, Downloads, ...).",
         el("div", { class: "btn-row" },
           folders.length ? el("button", { class: "btn small", onclick: () => save([]) }, "Allow my whole user folder") : null,
@@ -87,14 +87,14 @@
     });
     update();
     return card("Your instructions for Abdoh",
-      `Tell ${ai()} about yourself and how Abdoh should behave. They're sent with every request to ${ai()}.`,
+      `About you, and how Abdoh should behave. Sent with every request to ${ai()}.`,
       [text, el("div", { class: "row", style: "border:0;padding-bottom:0" }, counter, el("div", { class: "spacer" }), button)]);
   }
 
   /* Your services connected at claude.ai (Gmail, Google Calendar, ...): which ones Claude may use. */
   function connectorsCard() {
     return card("Connectors",
-      "GitHub, Notion, Todoist and other online services, and the connectors of your Claude account, are on the Connectors page. There you choose what each one may change.",
+      "What GitHub, Notion and other services may change is on their own page.",
       [el("div", { class: "btn-row" }, el("button", { class: "btn small", onclick: () => showPage("connectors") }, "Open Connectors"))]);
   }
 
@@ -106,37 +106,37 @@
     const settings = App.settings;
     $("#perm-content").replaceChildren(
       el("div", { class: "page-head" }, el("h1", {}, "Permissions"),
-        el("p", {}, `What Abdoh may do on your computer when ${ai()} handles a request. Your own commands always work.`)),
-      part("act", `What ${ai()} may do`, `When you ask ${ai()} for something, Abdoh can also do these things for you.`,
+        el("p", {}, `What Abdoh may do when ${ai()} handles a request.`)),
+      part("act", `What ${ai()} may do`, null,
         CLAUDE_ACTIONS.map(([name, title, help]) => row(title, help, actionSwitch(name)))),
       part("see", `What ${ai()} may see and use`, null, [
         row("Search the web", "For news, weather, prices and anything recent.", claudeSwitch("allow_web")),
         row("Look at your screen when you ask",
-          `When what you say is about something on your screen (“what does this error mean?”, “read this to me”), ${ai()} asks to see it, and Abdoh sends a picture of the screen you're using. Abdoh always says when it looks. When you ask it to watch you work (“tell me if I get this wrong”), it looks whenever the screen changes until you say “stop watching”.`,
+          `${Ai()} gets a picture of it. Abdoh always says when it looks. || For example “what does this error mean?” or “read this to me”: it sees the screen you're using. When you ask it to watch you work (“tell me if I get this wrong”), it looks whenever the screen changes, until you say “stop watching”.`,
           claudeSwitch("allow_screen")),
         el("div", { class: (App.settings.claude || {}).allow_screen ? "" : "off" },
           row("Use your mouse and keyboard",
-            `When you ask ${ai()} to do something on your screen (“write this in Notepad”, “turn on dark mode in this app”), Abdoh clicks, types, scrolls and presses shortcuts for you — with any AI that sees pictures. Touch your mouse or keyboard (or press Esc twice) and it stops at once. Always asks you first before anything that sends, deletes, pays or installs. Needs “Look at your screen”.`,
+            `Asks before anything that sends, deletes, pays or installs. Touch your mouse and it stops. || Abdoh clicks, types, scrolls and presses shortcuts for you when you ask (“write this in Notepad”, “turn on dark mode in this app”), with any AI that sees pictures. Touching a key or pressing Esc twice stops it too. Needs “Look at your screen”.`,
             claudeSwitch("allow_control"))),
         row("Work with your files and run PowerShell",
           (ai() === "Claude" ? "" : `Only with Claude (Claude Code): ${ai()} can't use your files. `)
-            + "Create, read, change and sort files. Claude asks before deleting or overwriting anything, and deletes to the Recycle Bin.",
+            + "Claude asks before deleting or overwriting anything. || It can create, read, change and sort files. What it deletes goes to the Recycle Bin.",
           claudeSwitch("allow_files")),
         folderBlock(),
         row("Read its own log",
-          `When you ask what happened (“why did you stop talking?”, “check your logs”), ${ai()} reads Abdoh's log of that time and explains it. Keys and tokens are never in what it reads.`,
+          `When you ask what happened. Keys and tokens are never in it. || Say “why did you stop talking?” or “check your logs”: ${ai()} reads Abdoh's log of that time and explains it.`,
           claudeSwitch("allow_logs")),
         row("Change its own commands, modes and roles",
-          `When you ask (“make a command called good evening that locks the screen”, “add Spotify to work mode”). ${ai()} asks for what's missing, Abdoh says what it changed, and “undo that” puts it back.`,
+          `When you ask. “Undo that” puts it back. || For example “make a command called good evening that locks the screen” or “add Spotify to work mode”. ${Ai()} asks for what's missing, and Abdoh says what it changed.`,
           claudeSwitch("allow_self_edit")),
       ]),
       part("computer", "Your computer", null, [
-        row("Your commands may run programs", "Needed for the “Run a program” action on the Commands page.",
+        row("Your commands may run programs", "For the “Run a program” action on the Commands page.",
           toggle(settings.allow_run, (on, input) => saveOrUndo({ allow_run: on }, input), "allow_run")),
-        row("Sleep, shut down and restart", "When you ask (“shut down in 30 minutes”, “restart the computer”). Abdoh asks before shutting down now.",
+        row("Sleep, shut down and restart", "When you ask. Abdoh checks with you before shutting down now. || For example “shut down in 30 minutes” or “restart the computer”.",
           toggle(settings.allow_power, (on, input) => saveOrUndo({ allow_power: on }, input), "allow_power")),
         row("The phone may use the mouse and keyboard",
-          "In the phone's live view of a screen, with Control on: taps click, drags drag, and what you type on the phone is typed here. This computer shows a banner while it happens, with Stop.",
+          "This computer shows a banner with Stop while it happens. || In the phone's live view of a screen, with Control on: taps click, drags drag, and what you type on the phone is typed here.",
           toggle(!!settings.phone_control, (on, input) => saveOrUndo({ phone_control: on }, input), "phone_control")),
       ]),
       named("connectors", connectorsCard()),

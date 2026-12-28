@@ -351,7 +351,7 @@ async def check_backup(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> 
 
     async with gate:
         context, page = await fresh(browser, f"{at['abdoh']}?demo&page=settings", found, "Abdoh")
-        row = page.locator("#settings-content .row", has_text="What you set up here in one file")
+        row = page.locator("#settings-content .row", has_text="modes and more in one file")
         await go(page, "Abdoh", row, ["settings", "trust", "commands", "modes", "layout"],
                  ["settings", "commands", "modes", "add"])  # fmt: skip
         await context.close()

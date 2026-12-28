@@ -43,7 +43,7 @@
   function named(name, node) { node.dataset.part = name; return node; }
 
   function section(title, lead, ...children) {
-    return el("div", { class: "cn-section" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, lead) : null, ...children);
+    return el("div", { class: "cn-section" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, brief(lead, title)) : null, ...children);
   }
 
   async function load() {
@@ -163,7 +163,7 @@
     } }, "Start");
     return el("div", { class: "cn-card cn-away" },
       el("div", { class: "cn-card-head" }, el("div", { class: "cn-card-title" }, el("b", {}, "Away reply"),
-        el("small", {}, "People who write to you privately get it once, never groups. Works while Abdoh runs and the computer is awake."))),
+        el("small", {}, brief("People who write to you privately get it once, never groups. || It works while Abdoh runs and the computer is awake.", "Away reply")))),
       el("div", { class: "cn-away-form" }, text, until),
       el("div", { class: "cn-card-foot" }, who, el("div", { class: "cn-actions" }, start)));
   }
@@ -172,7 +172,7 @@
     const chats = state.chats || {};
     if (!chats.apps || !chats.apps.length) return el("div", { id: "cn-chat-apps" });
     return el("div", { id: "cn-chat-apps" },
-      section("Chat apps", "WhatsApp and Telegram through their own web pages, in Abdoh's browser. Talk to Abdoh to read or send; nothing is posted without your say.",
+      section("Chat apps", "Nothing is sent without your say. || WhatsApp and Telegram through their own web pages, in Abdoh's browser. Talk to Abdoh to read or send.",
         el("div", { class: "cn-list" }, ...chats.apps.map(chatCard), awayCard(chats))));
   }
 
@@ -464,18 +464,18 @@
     const top = content.parentElement.scrollTop;
     content.replaceChildren(
       el("div", { class: "page-head" }, el("h1", {}, "Connectors"),
-        el("p", {}, `Online services Abdoh can use for you, with ${ai()} or any other AI: ask “what did Sara push to my repo today?” or “add milk to my shopping list”. What a connector may change is up to you.`)),
+        el("p", {}, brief(`Online services Abdoh can use for you. You choose what each may change. || They work with ${ai()} or any other AI: ask “what did Sara push to my repo today?” or “add milk to my shopping list”.`, "Connectors"))),
       named("chat", chatAppsSection()),
       named("connected", cards.length || waiting.length
         ? section("Connected", null, el("div", { class: "cn-list" }, ...waiting, ...cards))
         : el("div", { class: "cn-empty" }, el("span", { html: svg("plug") }),
-          el("div", {}, el("b", {}, "Nothing connected yet"), el("small", {}, "Pick a service below. Connecting takes a minute: a sign-in, or a token you paste.")))),
-      named("add", section("Add a connector", "Each one is the service's own connector (an MCP server). If you use its desktop app, this sees the same account.",
+          el("div", {}, el("b", {}, "Nothing connected yet"), el("small", {}, "Pick a service below. It takes a minute.")))),
+      named("add", section("Add a connector", "Each one is made by the service itself. || It's the service's own connector (an MCP server). If you use its desktop app, this sees the same account.",
         el("div", { class: "cn-grid" }, ...view.catalog.map(catalogTile), customTile()))),
       named("builtin", section("Built in", null, el("div", { class: "card" }, googleRow()))),
       named("claude", section("From your Claude account",
         (ai() === "Claude" ? "" : `Only when Claude answers: ${ai()} can't use these. `)
-          + "The connectors of your claude.ai account. Claude may read them when you ask, and asks before it sends, creates or changes anything. The connectors above work with every AI.",
+          + "Claude asks before it sends, creates or changes anything. || The connectors of your claude.ai account: Claude may read them when you ask. The connectors above work with every AI.",
         claudeAccount())));
     const parts = () => $$("#cn-content > [data-part]"), many = (p) => $$(".cn-list > *, .cn-grid > *", p);
     listSearch("connectors", "Search the connectors", () => parts().flatMap((p) => (many(p).length ? many(p) : [p])),
