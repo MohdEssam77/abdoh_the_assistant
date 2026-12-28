@@ -539,6 +539,16 @@ class CodohApi:
         """Your emoji on an answer ("": taken back)."""
         return self._desk.react_to(str(chat_id or ""), str(item_id or ""), str(emoji or ""))
 
+    def codoh_box_ask(self, chat_id: str, box_id: str, text: str, parent: str = "",
+                      quote: str = "", spot: int = -1) -> dict:  # fmt: skip
+        """Something written in a box below an answer ("Reply here")."""
+        about = str(parent or ""), str(quote or ""), int(spot)
+        return self._desk.box_ask(str(chat_id or ""), str(box_id or ""), str(text or ""), *about)
+
+    def codoh_box_do(self, chat_id: str, box_id: str, op: str) -> dict:
+        """The box's buttons: "do", "moved", "delete", "undelete"."""
+        return self._desk.box_do(str(chat_id or ""), str(box_id or ""), str(op or ""))
+
     def emoji_panel(self) -> dict:
         """Windows' own emoji picker, for the field that has the cursor."""
         return {"ok": open_emoji_panel()}

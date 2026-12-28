@@ -29,7 +29,7 @@ PLACES = (
           ("fork", "Fork from here"), ("prompt", "Save as a prompt"), ("copy", "Copy")),
           words=("your messages", "my messages", "my message", "messages")),
     Place("answer", "the answers' buttons", (("reply", "Reply"),
-          ("react", "React"), ("fork", "Fork from here"),
+          ("here", "Reply here"), ("react", "React"), ("fork", "Fork from here"),
           ("copy", "Copy")), words=("answers", "an answer", "the agent's messages")),
     Place("app", "the Codoh menu", (("phone", "Phone app"), ("abdoh", "Abdoh"),
           ("alerts", "Spoken alerts"), ("spending", "Spending"), ("themes", "Themes"),

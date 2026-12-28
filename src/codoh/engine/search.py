@@ -24,7 +24,7 @@ CHATS = 30
 HITS = 3  # of one chat
 WORDS = 8
 AROUND = 60  # characters before what was found, and twice that after it
-KINDS = ("user", "assistant", "plan", "side")
+KINDS = ("user", "assistant", "plan", "side", "thread")
 
 
 def words_of(typed: str) -> list[str]:
@@ -70,6 +70,8 @@ def hits_in(items: list, words: list[str]) -> list[dict]:
         if not isinstance(item, dict) or item.get("kind") not in KINDS:
             continue
         text = str(item.get("text") or "")
+        if item["kind"] == "thread" and not item.get("gone"):  # a box: what was said in it
+            text = "\n".join(str(t.get("text") or "") for t in item.get("talk") or [])
         low = text.casefold()
         if all(word in low for word in words):
             found.append({"item": item.get("id", ""), "kind": item["kind"],

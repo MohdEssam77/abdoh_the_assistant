@@ -135,7 +135,12 @@ class Answer:
 
 
 class CallAgent:
-    """The copy of one chat's agent, for one call. Raises RuntimeError when it can't start."""
+    """The copy of one chat's agent, for one call. Raises RuntimeError when it can't start.
+    (boxes.py has another kind of it, for what's written in the chat's boxes.)"""
+
+    effort = EFFORT
+    no_changes = NO_CHANGES
+    ask_back = ASK_ALOUD
 
     def __init__(self, manager, chat, session: str, talk: str = "", in_the_room: bool = False):
         self.manager = manager
@@ -157,7 +162,7 @@ class CallAgent:
             model=data.get("model", ""),
             target=chat.execution_target(),
             mode="ask" if data["agent"] == "claude" else "plan",
-            effort=EFFORT,
+            effort=self.effort,
             session_id=session,
             on_event=self._on_event,
         )
@@ -242,11 +247,11 @@ class CallAgent:
     def _may(self, event: dict) -> None:
         tool, asked = event.get("tool", ""), event.get("id", "")
         if tool == voice.QUESTION:
-            self.proc.answer(asked, False, note=ASK_ALOUD)
+            self.proc.answer(asked, False, note=self.ask_back)
         elif side.may_do(tool, event.get("input")):
             self.proc.answer(asked, True, data=event.get("input"))
         else:
-            self.proc.answer(asked, False, note=NO_CHANGES)
+            self.proc.answer(asked, False, note=self.no_changes)
 
     # ----- its end -----
 

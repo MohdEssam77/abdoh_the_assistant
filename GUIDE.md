@@ -1285,6 +1285,14 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   (Windows' own picker). Click it on the answer to take it back. It starts nothing: the agent hears of it
   in one short line with your next message, and never when you took it back before. On the phone: select
   words in the answer, or press its logo, then **React**. Customize → an answer's buttons hides it.
+- **Reply here**: select words in an answer (or point at it) → **Reply here**, and a small box opens
+  right below that part. You ask in it and the answer comes in it, while the agent's work goes on
+  undisturbed; the chat doesn't get longer. The chat's own AI answers, on a copy of the
+  conversation, and may read files but change nothing. As many boxes as you like, all at once.
+  **Do this** gives it to the agent as your message, **Move to the chat** puts what was said into
+  your message box, **Copy**, **Delete** (with Undo). Esc or a click on its head folds it to one line.
+  The agent hears of what was said in one short line with your next message. Boxes are in the
+  search, in exports and in a fork. The normal **Reply**, also to several parts, is as it was.
 - **Talk to it while it works**: write while a reply runs and Codoh decides where it goes, with
   a reaction under your message: 👀 **Add to task** (the agent gets it now, mid-task: Codex
   through its steer call, Claude Code at the next safe point, then it carries on), 💬 **Ask on

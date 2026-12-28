@@ -1522,7 +1522,7 @@ window.PhoneCodoh = (() => {
       P.order = (data.items || []).map((item) => item.id);
     }
     for (const item of data.items || []) {
-      if (!P.items.has(item.id)) { P.order.push(item.id); if (!first && item.kind !== "user") added++; }
+      if (!P.items.has(item.id)) { P.order.push(item.id); if (!first && item.kind !== "user" && item.kind !== "thread") added++; }
       P.items.set(item.id, item);
     }
     if (!cached) P.rev = data.rev || P.rev;
@@ -1537,7 +1537,7 @@ window.PhoneCodoh = (() => {
       P.focus = card ? card.id : "";
     }
     if (P.focus && P.items.has(P.focus)) { const f = P.focus; P.focus = ""; setTimeout(() => scrollToItem(f), 80); return; }
-    if (first || P.atEnd) toEnd(false);
+    if (first || (P.atEnd && !document.activeElement.closest(".cb"))) toEnd(false);  // the box you're in stays in view (placeBoxes)
     else if (added) { P.fresh += added; jumpButtons(); }
   }
 
@@ -1556,7 +1556,7 @@ window.PhoneCodoh = (() => {
     const out = [];
     for (const id of P.order) {
       const item = P.items.get(id);
-      if (!item || (item.kind === "user" && (item.state === "queued" || item.answer_to))) continue;
+      if (!item || item.kind === "thread" || (item.kind === "user" && (item.state === "queued" || item.answer_to))) continue;  // a box is in the answer it's about
       const last = out[out.length - 1];
       const asked = item.kind === "side" && out.find((b) => b.kind === "user" && b.key === item.parent);
       if (asked) asked.items.push(item);
@@ -1595,6 +1595,7 @@ window.PhoneCodoh = (() => {
   function drawThread() {
     const thread = document.getElementById("pc-thread");
     if (!thread) return;
+    if (boxesReady === true) ChatBoxes.hold();
     const nodes = [], all = blocks();
     let from = P.from === "" ? 0 : all.findIndex((b) => b.key === P.from);
     if (from < 0) from = partBefore(all, all.length, PART);
@@ -1624,6 +1625,7 @@ window.PhoneCodoh = (() => {
       if (node === at) at = at.nextSibling;
       else thread.insertBefore(node, at);
     }
+    placeBoxes();
     drawLanes(nodes);
     jumpButtons();
   }
@@ -1716,6 +1718,7 @@ window.PhoneCodoh = (() => {
       ["prompt", "Save as a prompt", "bookmark", "It's in the / menu from then on", (item) => promptForm({ text: item.text })],
       ["copy", "Copy", "copy", "", (item) => copyText(item.text)]],
     answer: [["reply", "Reply", "quote", "Its beginning goes into your message", (item) => { if (P.reply) P.reply.add(beginning(item)); }],
+      ["here", "Reply here", "bubble", "Ask about it in a small box below it; the work goes on", (item) => replyHere(item)],
       ["react", "React", "smile", "The agent hears of it with your next message", (item) => reactSheet(item)],
       ["fork", "Fork from here", "branch", "A new chat with the conversation up to here", (item) => forkFrom(item)],
       ["copy", "Copy", "copy", "", (item) => copyText(item.text)]],
@@ -1727,6 +1730,44 @@ window.PhoneCodoh = (() => {
     const node = document.querySelector(`#pc-thread [data-id="${item.id}"] .pc-ai`);
     const text = (node ? node.innerText : item.text).trim();
     return text.length > 200 ? `${text.slice(0, 200).replace(/\s+\S*$/, "")} …` : text;
+  }
+
+  /* Reply here (story 390): boxes below a part of an answer (boxes.js, the computer's too). */
+  let boxesReady = null;
+  function withBoxes(run) {
+    if (boxesReady === true) { run(); return; }
+    boxesReady = boxesReady || loadScript("boxes.js");
+    boxesReady.then(() => {
+      if (typeof ChatBoxes === "undefined") { boxesReady = null; toast("Couldn't open the box. Try again."); return; }
+      if (boxesReady !== true) {
+        boxesReady = true;
+        ChatBoxes.ready({ el, icon, markdown, copy: copyText, undo: (said, run2) => backBar(said, true, () => {}, run2), quote: (text) => { if (P.reply) P.reply.add(text); },
+          items: (parent) => [...P.items.values()].filter((i) => i.kind === "thread" && i.parent === parent),
+          ask: (box, text) => tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, text, parent: box.parent, quote: box.quote, spot: box.spot }),
+          act: (box, op) => tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, op }) });
+      }
+      run();
+    });
+  }
+  const answerBody = (id) => document.querySelector(`#pc-thread .pc-msg.ai[data-id="${id}"] .pc-ai`);
+
+  /* The boxes of the answers that are on the page. */
+  function placeBoxes() {
+    const parents = new Set();
+    for (const id of P.order) { const item = P.items.get(id); if (item && item.kind === "thread") parents.add(item.parent); }
+    if (!parents.size && boxesReady !== true) return;
+    withBoxes(() => {
+      let inOne = false;
+      for (const node of document.querySelectorAll("#pc-thread .pc-msg.ai[data-id]")) {
+        const id = node.dataset.id;
+        if (parents.has(id) || ChatBoxes.waiting(id)) inOne = ChatBoxes.place(id, node.querySelector(".pc-ai")) || inOne;
+      }
+      if (P.atEnd && !inOne) toEnd(false);
+    });
+  }
+
+  function replyHere(item, quote = "", ends = null) {
+    withBoxes(() => { const body = answerBody(item.id); if (body) ChatBoxes.start(item.id, body, quote, ends ? ChatBoxes.spotOf(body, ends) : -1); });
   }
 
   /* Your emoji on an answer (story 389); the phone's own keyboard has all the others. */
@@ -2051,6 +2092,12 @@ window.PhoneCodoh = (() => {
   }
 
   function scrollToItem(id) {
+    const box = P.items.get(id);
+    if (box && box.kind === "thread") {  // in the answer it's about
+      if (!answerBody(box.parent)) drawAbove(true);
+      withBoxes(() => { const node = ChatBoxes.open(id); if (node) node.scrollIntoView({ block: "center" }); });
+      return;
+    }
     const find = () => document.querySelector(`#pc-thread [data-id="${CSS.escape(id)}"]`);
     if (!find()) drawAbove(true);
     const node = find();
@@ -2103,6 +2150,7 @@ window.PhoneCodoh = (() => {
     const footer = el("footer", { class: "pc-composer" },
       el("div", { class: "pc-reply-sel", id: "pc-reply-sel", hidden: true, onpointerdown: (e) => e.preventDefault() },
         el("button", { type: "button", onclick: replyToSelected }, icon("quote"), "Reply"),
+        el("button", { type: "button", "data-here": "", onclick: () => { const item = P.items.get(selectedIn), text = selectedText, ends = selectedEnds; dropSelected(); if (item) replyHere(item, text, ends); } }, icon("bubble"), "Reply here"),
         el("button", { type: "button", "data-more": "", "aria-label": "More with this answer", onclick: () => { const id = selectedIn; dropSelected(); messageMenu(id); } }, icon("dots"))),
       el("div", { class: "pc-place", id: "pc-place", role: "status", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-later", hidden: true }),
@@ -2181,7 +2229,7 @@ window.PhoneCodoh = (() => {
      what's there, with the cursor under them (as on the computer). The phone's own menu
      (Copy, ...) sits at the words, and a tap can let the selection go before it's a click: so
      the button stays a moment, with the words. */
-  let selectedText = "", selectedIn = "", selectedTimer = null;
+  let selectedText = "", selectedIn = "", selectedEnds = null, selectedTimer = null;
   document.addEventListener("selectionchange", () => {
     clearTimeout(selectedTimer);
     selectedTimer = setTimeout(() => {
@@ -2193,10 +2241,10 @@ window.PhoneCodoh = (() => {
       const mine = host && host.closest("#pc-thread .pc-ai, #pc-thread .pc-side, #pc-thread .pc-card.plan");
       const file = host && host.closest(".pc-viewer");
       selectedText = mine ? text : file && file._file ? filePart(file, range, text) : "";
-      const said = mine && mine.closest(".pc-msg.ai[data-id]");
-      if (mine) selectedIn = said ? said.dataset.id : "";
+      const said = mine && mine.closest(".pc-msg.ai[data-id]"), inBox = mine && host.closest(".cb");
+      if (mine) { selectedIn = said ? said.dataset.id : ""; selectedEnds = { endContainer: range.endContainer, endOffset: range.endOffset }; }
       const [answer, inFile] = [document.getElementById("pc-reply-sel"), document.querySelector(".pc-view:last-child .pc-file-sel")];
-      if (answer) { answer.hidden = !mine; answer.querySelector("[data-more]").hidden = !said; }
+      if (answer) { answer.hidden = !mine; answer.querySelector("[data-more]").hidden = !said; answer.querySelector("[data-here]").hidden = !said || Boolean(inBox) || Arrange.hidden("answer").has("here"); }
       if (inFile) inFile.hidden = !selectedText || !file;
     }, 350);
   });

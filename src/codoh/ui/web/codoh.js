@@ -140,7 +140,7 @@
   const CL = window.CodohLayout;
   const C = {
     state: null, models: null, modelsKey: "", chatId: PANE || store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
-    rev: 0, nodes: new Map(), items: new Map(), order: [], at: new Map(), above: 0, sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
+    rev: 0, nodes: new Map(), items: new Map(), order: [], at: new Map(), above: 0, boxes: new Map(), sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), unsent: new Set(), reply: null, tidies: new Set(),
@@ -381,6 +381,7 @@
   /* More of an answer came: it's written again, with the same nodes for its pictures (new ones would blink). */
   let keptPictures = [];
   function rewrite(body, text) {
+    if (boxesReady) ChatBoxes.hold();
     keptPictures = [...body.querySelectorAll(".cx-md-pic")];
     body.replaceChildren(markdown(text));
     keptPictures = [];
@@ -1018,6 +1019,7 @@
     },
     answer: {
       reply: { title: "Reply to this answer: its beginning goes into your message", run: (item, node) => replyTo(beginning(node)) },
+      here: { title: "Reply here: ask about this answer in a small box below it. The work goes on", run: (item) => replyHere(item) },
       react: { title: "React: an emoji on this answer, which the agent hears of with your next message", run: (item, node, button) => reactMenu(item, button) },
       fork: { title: "Fork from here: a new chat with the conversation up to here", run: (item) => forkChat(item.id) },
       copy: { title: "Copy this answer", run: (item) => copy(item.text) },
@@ -1100,6 +1102,48 @@
   function agentReact(item) {
     const by = item.react_by || {}, name = by.model ? modelName(by) : agentName(by.agent || C.chat.agent);
     return el("span", { class: "cx-agent-react", role: "img", title: `${name} reacted`, "aria-label": `${name} reacted with ${item.react}` }, item.react);
+  }
+
+  /* ---------- Reply here (story 390): boxes below a part of an answer (boxes.js) ---------- */
+
+  let boxesReady = false;
+  function withBoxes(run) {
+    if (boxesReady) { run(); return; }
+    need("boxes.js").then(() => {
+      if (!boxesReady) {
+        boxesReady = true;
+        ChatBoxes.ready({ el, icon: (name) => icon(name, "small"), markdown, copy: (text) => copy(text), undo: undoToast, quote: (text) => replyTo(text),
+          items: (parent) => (C.boxes.get(parent) || []).map((id) => C.items.get(id)),
+          ask: (box, text) => boxCall("codoh_box_ask", box.id, text, box.parent, box.quote, box.spot),
+          act: (box, op) => boxCall("codoh_box_do", box.id, op) });
+      }
+      run();
+    }, () => toast("Couldn't open the box. Try again.", true));
+  }
+
+  async function boxCall(name, ...args) {
+    const r = await call(name, C.chatId, ...args);
+    if (!r || !r.ok) toast((r && r.error) || "That didn't work.", true);
+    poll(true);
+    return r;
+  }
+
+  /* The boxes of an answer that's on the page, where they belong. */
+  function placeBoxes(parent) {
+    const body = () => { const node = C.nodes.get(parent); return node && node.querySelector(".cx-ai-body"); };
+    if (!body() || !(C.boxes.has(parent) || (boxesReady && ChatBoxes.waiting(parent)))) return;
+    withBoxes(() => {
+      const now = body(), end = nearBottom(), s = $("#cx-scroll");
+      if (!now) return;
+      if (!ChatBoxes.place(parent, now) && end && s) s.scrollTop = s.scrollHeight;
+    });
+  }
+
+  /* `range`: the words that are selected in it; else it's about the whole answer. */
+  function replyHere(item, quote = "", range = null) {
+    const body = () => C.nodes.get(item.id).querySelector(".cx-ai-body");
+    const ends = range && { endContainer: range.endContainer, endOffset: range.endOffset };
+    withBoxes(() => ChatBoxes.start(item.id, body(), quote, ends ? ChatBoxes.spotOf(body(), ends) : -1));
   }
 
   /* Yours on an answer (story 389): the agent hears of it with your next message. */
@@ -1309,10 +1353,16 @@
     const rect = part.range.getBoundingClientRect();
     const more = C.reply && C.reply.any();
     const title = part.file ? "Add this part of the file to your message, with its name and lines" : more ? "Reply to these words too: they go below what you wrote" : "Reply to the selected words";
-    const button = el("button", { id: "cx-reply-sel", class: "cx-reply-sel", type: "button", title: `${title} (Ctrl+L)`,
-      onmousedown: (e) => e.preventDefault(),  // the selection stays
-      onclick: addSelected },
-    icon(part.file ? "plus" : "quote", "small"), part.file ? "Add to message" : "Reply");
+    const answer = !part.file && !Arrange.hidden("answer").has("here") && messageOf(part.range.commonAncestorContainer.nodeType === 1 ? part.range.commonAncestorContainer : part.range.commonAncestorContainer.parentElement);
+    const inBox = part.range.commonAncestorContainer.parentElement.closest(".cb");
+    const button = el("div", { id: "cx-reply-sel", class: "cx-reply-sel", onmousedown: (e) => e.preventDefault() },  // the selection stays
+      el("button", { type: "button", title: `${title} (Ctrl+L)`, onclick: addSelected }, icon(part.file ? "plus" : "quote", "small"), part.file ? "Add to message" : "Reply"),
+      answer && !inBox ? el("button", { type: "button", "data-here": "", title: "Ask about these words in a small box right here. The work goes on", onclick: () => {
+        const item = C.items.get(shows.get(answer)), quote = part.quote();
+        replyHere(item, quote, part.range);
+        window.getSelection().removeAllRanges();
+        hideReplyButton();
+      } }, icon("bubble", "small"), "Reply here") : null);
     document.body.append(button);
     const within = part.file ? part.file.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
     const wide = button.offsetWidth;
@@ -2079,7 +2129,7 @@
     showItem(item);
     C.lastFind = words;
     openFind("chat", true);
-    const node = C.nodes.get(item);
+    const node = C.nodes.get(item) || C.nodes.get((C.items.get(item) || {}).parent);
     if (C.find && node) C.find.within(node);
   }
 
@@ -4444,8 +4494,9 @@
 
   /* An item's card in the chat: its folded steps opened, the card opened, scrolled to, flashed. */
   function showItem(id) {
-    drawUntil(id);
-    const node = C.nodes.get(id);
+    const box = C.items.get(id) || {}, inBox = box.kind === "thread";
+    drawUntil(inBox ? box.parent : id);
+    const node = (inBox && boxesReady && ChatBoxes.open(id)) || C.nodes.get(inBox ? box.parent : id);
     if (!node || !node.isConnected) return;
     const group = node.closest(".cx-steps");
     const body = group && group.querySelector(":scope > .cx-steps-body");
@@ -7351,6 +7402,7 @@
   function drawn(id, node) {
     C.nodes.set(id, node);
     shows.set(node, id);
+    if (C.boxes.has(id)) placeBoxes(id);
   }
 
   /* Where the part ends that begins before `end`: at least `much`, and with the item at `reach`. */
@@ -7388,7 +7440,7 @@
     const thread = $("#cx-thread"), s = $("#cx-scroll");
     if (!C.above || !thread) return;
     const from = partBefore(C.above, much, reach), box = el("div"), boards = new Set();
-    for (const id of C.order.slice(from, C.above)) put(C.items.get(id), box, boards, new Set());
+    for (const id of C.order.slice(from, C.above)) if (C.items.get(id).kind !== "thread") put(C.items.get(id), box, boards, new Set());
     C.above = from;
     group(box);
     for (const board of boards) refreshStageBoard(board);
@@ -7522,6 +7574,7 @@
     const opening = C.opening = { id };
     for (const chat of (C.state || {}).chats || []) if (chat.id === id) chat.unread = false;  // read now
     C.items = new Map();
+    C.boxes = new Map();  // an answer's id → its boxes' (story 390)
     C.nodes = new Map();
     C.order = [];
     C.at = new Map();
@@ -7766,8 +7819,13 @@
       C.items.set(item.id, item);
     }
     if (first) C.above = partBefore(C.order.length, PART);
-    const sideParents = new Set();
+    const sideParents = new Set(), boxesAt = new Set();
     for (const item of result.items) {
+      if (item.kind === "thread") {  // it's in the answer it's about, not in the row
+        if (!before.get(item.id)) C.boxes.set(item.parent, [...(C.boxes.get(item.parent) || []), item.id]);
+        boxesAt.add(item.parent);
+        continue;
+      }
       if (C.at.get(item.id) < C.above) continue;  // further up than what's drawn
       const known = before.get(item.id);
       if (item.kind === "side" && attachedTo(item) && !result.items.some((i) => i.id === item.parent)) sideParents.add(item.parent);
@@ -7775,7 +7833,7 @@
         const node = C.nodes.get(item.id);
         const body = node && node.querySelector(".cx-ai-body");
         if (body) {
-          rewrite(body, item.text);
+          if (known.text !== item.text) { rewrite(body, item.text); boxesAt.add(item.id); }
           drawMyReact(item);
           const pane = node.closest(".cx-stage-board .cx-step");
           if (pane) touchedPanes.add(pane);
@@ -7817,6 +7875,7 @@
       if (board) touchedBoards.add(board);
       drawn(item.id, node);
     }
+    boxesAt.forEach(placeBoxes);
     for (const id of sideParents) {
       const old = C.nodes.get(id);
       if (!old) continue;
@@ -7862,7 +7921,7 @@
     // a new chat has no end to follow, and with nothing new the page stays where you scrolled it
     for (const s = $("#cx-scroll"); first && C.above && s.scrollHeight < 2.5 * s.clientHeight;) drawAbove();
     if (stick && !$("#cx-start") && (first || result.items.length || wasRunning !== C.running)) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
-    drawJump(result.items.length > 0 && !first);
+    drawJump(result.items.some((i) => i.kind !== "thread") && !first);
     if (result.items.length) findAgain("chat");
     drawAgents();
     drawPlace();

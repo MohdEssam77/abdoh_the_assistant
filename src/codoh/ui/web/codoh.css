@@ -715,6 +715,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-stage-board .cx-msg-hold { bottom: 6px; }
 .cx-msg-tools.answer { right: 0; top: -10px; padding: 1px; border-radius: 11px; background: var(--panel); box-shadow: 0 0 0 1px var(--border); }
 .cx-msg-tools.answer .cx-icon-btn { height: 24px; }
+.cx-msg:has(.cb:is(:hover, :focus-within)) .cx-msg-tools.answer { display: none; }  /* they'd lie over the box (boxes.js) */
 .cx-msg:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
 .cx-reply-changes { display: flex; margin: 2px 0 6px 40px; }
 .cx-reply-changes-btn { display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border: 0; border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -1725,11 +1726,12 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 
 /* ----- Story 247: reply to part of an answer ----- */
 .cx-reply-sel {
-  position: fixed; z-index: 60; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
-  border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent);
-  font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; box-shadow: var(--shadow);
+  position: fixed; z-index: 60; display: inline-flex; align-items: center; height: 30px;
+  border-radius: 999px; background: var(--accent); color: var(--on-accent);
+  font-size: 12.5px; font-weight: 650; box-shadow: var(--shadow);
 }
-.cx-reply-sel:hover { filter: brightness(1.08); }
+.cx-reply-sel button { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+.cx-reply-sel button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
 /* The parts being answered, each with the words on it below, all in the message box */
 .cx-parts { max-height: min(46vh, 440px); overflow-y: auto; }
 .cx-parts-side { display: contents; }

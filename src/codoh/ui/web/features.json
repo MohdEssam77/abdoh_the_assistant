@@ -55,6 +55,10 @@
   "selector": ".cx-my-react",
   "about": "The user's own emoji on an answer"
  },
+ "message.box": {
+  "selector": ".cb",
+  "about": "A side reply: a small box below the part of an answer it's about"
+ },
  "box": {
   "selector": "#cx-bar",
   "about": "The whole bar under the message box"

@@ -8,10 +8,15 @@ from measure_chats import GIVE, OPEN, made_up
 # How big the first working logo is, about 60 times a second for `ms` milliseconds
 SIZES = """async (ms) => {
   const sizes = [], end = performance.now() + ms;
+  let was = performance.now();
+  window.steps = [];  // how much it changes in a sixtieth of a second: a busy computer skips some
   while (performance.now() < end) {
     const logo = document.querySelector(".cx-chat-logo.running > *");
     const m = logo ? new DOMMatrix(getComputedStyle(logo).transform) : null;
     sizes.push(m ? Math.hypot(m.a, m.b) : 0);
+    const now = performance.now(), frames = Math.max(1, (now - was) / 16.7);
+    if (sizes.length > 1) window.steps.push(Math.abs(sizes.at(-1) - sizes.at(-2)) / frames);
+    was = now;
     if (sizes.length === 40) window.redrawn = !!document.querySelector(".cx-find input")
       .dispatchEvent(new Event("input"));  // the list is drawn again in the middle
     await new Promise(requestAnimationFrame);
@@ -32,7 +37,7 @@ async def check_working_logo(browser, gate: asyncio.Semaphore, at: dict[str, str
         await page.locator(".cx-chat-logo.running").first.wait_for()
         await page.evaluate("Codoh.settingsChanged()")
         sizes = await page.evaluate(SIZES, 2700)
-        steps = [abs(b - a) for a, b in zip(sizes, sizes[1:], strict=False)]
+        steps = await page.evaluate("window.steps")
         if not 1.12 < max(sizes) < 1.15 or min(sizes) < 0.999:
             found.append(f"Codoh: the working logo is {min(sizes):.2f} to {max(sizes):.2f} big")
         if max(steps) > 0.045:
@@ -312,7 +317,97 @@ async def check_message_menu(browser, gate: asyncio.Semaphore, at: dict[str, str
     return found
 
 
+WORDS = """([sel, words]) => {
+  const n = [...document.querySelectorAll(sel)].find((x) => x.textContent.includes(words));
+  const walk = document.createTreeWalker(n, 4);
+  let t = walk.nextNode();
+  while (t && !t.data.includes(words)) t = walk.nextNode();
+  const r = document.createRange(), at = t.data.indexOf(words);
+  r.setStart(t, at); r.setEnd(t, at + words.length);
+  getSelection().removeAllRanges(); getSelection().addRange(r);
+  document.dispatchEvent(new MouseEvent("mouseup"));
+}"""
+
+
+async def check_boxes(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Reply here: two boxes in one answer, each below its part; what you write in one stays while
+    the other's answer comes; folded, deleted and taken back; there again when the chat is."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        select = "#cx-thread .cx-md li", "when a temperature is missing"
+        await page.wait_for_selector("#cx-thread .cx-md li")
+        await page.evaluate(WORDS, list(select))
+        await page.locator("#cx-reply-sel [data-here]").click()
+        await page.wait_for_function("document.activeElement.closest('.cb')")
+        await page.keyboard.type("Why not a zero?")
+        await page.keyboard.press("Enter")
+        await page.evaluate(WORDS, ["#cx-thread .cx-md > p", "the readings are explained"])
+        await page.locator("#cx-reply-sel [data-here]").click()
+        await page.keyboard.type("Is it free")
+        await page.locator(".cb .cb-do button", has_text="Do this").first.wait_for()
+        await page.keyboard.type(" to use?")
+        field = "document.activeElement.closest('.cb') ? document.activeElement.value : null"
+        if (now := await page.evaluate(field)) != "Is it free to use?":
+            found.append(f"Codoh: while another box was answered, yours became {now!r}")
+        homes = "[...document.querySelectorAll('.cb')].map((n) => n.parentNode.tagName)"
+        if (now := await page.evaluate(homes)) != ["LI", "DIV"]:
+            found.append(f"Codoh: the two boxes are in {now}")
+        await page.keyboard.press("Escape")  # nothing was sent in it: it goes
+        if (now := await page.locator(".cb").count()) != 1:
+            found.append(f"Codoh: after Esc in an empty box there are {now}")
+        box = page.locator(".cb")
+        await box.locator("textarea").press("Escape")
+        head = await box.locator(".cb-head").inner_text()
+        if await box.locator(".cb-write").is_visible() or "1 reply" not in head:
+            found.append(f"Codoh: a folded box says {head!r}")
+        await page.locator(".cx-chat[data-chat='demo-3']").click()
+        await page.wait_for_function("!document.querySelector('.cb')")
+        await page.locator(".cx-chat[data-chat='demo-1']").click()
+        await box.locator(".cb-head").click()
+        await box.locator(".cb-do button", has_text="Delete").click()
+        await box.wait_for(state="detached")
+        await page.locator("button", has_text="Undo").click()
+        await box.wait_for()
+        if await box.locator(".cb-me").inner_text() != "Why not a zero?":
+            found.append("Codoh: a box that was deleted and taken back lost its words")
+        await page.evaluate("Arrange.set('answer', { hidden: ['here'] })")
+        await page.evaluate(WORDS, list(select))
+        await page.locator("#cx-reply-sel").wait_for()
+        if await page.locator("#cx-reply-sel [data-here]").is_visible():
+            found.append("Codoh: Reply here is hidden, but still there at selected words")
+        await context.close()
+    return found
+
+
+async def check_boxes_phone(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The same on the phone: the box you write in stays in view while its answer comes."""
+    found: list[str] = []
+    async with gate:
+        url = f"{at['codoh_phone']}?demo&chat=c1"
+        context, page = await fresh(browser, url, found, "Codoh's phone app", (390, 844))
+        await page.wait_for_selector("#pc-thread .pc-ai")
+        await page.evaluate(
+            "getSelection().selectAllChildren(document.querySelector('#pc-thread .pc-ai'))"
+        )
+        await page.locator("#pc-reply-sel [data-here]").click()
+        await page.wait_for_function("document.activeElement.closest('.cb')")
+        await page.keyboard.type("Why one attribute?")
+        await page.keyboard.press("Enter")
+        await page.locator(".cb .cb-do button", has_text="Do this").wait_for()
+        await page.wait_for_timeout(300)
+        seen = """() => { const r = document.querySelector(".cb").getBoundingClientRect(),
+          t = document.querySelector("#pc-thread").getBoundingClientRect();
+          return r.top >= t.top && r.bottom <= t.bottom; }"""
+        if not await page.evaluate(seen):
+            found.append("Codoh's phone app: the box you write in isn't in view")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_boxes,
+    check_boxes_phone,
     check_message_menu,
     check_message_buttons,
     check_long_chat_phone,

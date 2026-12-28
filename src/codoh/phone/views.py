@@ -43,6 +43,7 @@ KEEP = {
         "react_by",
     ),
     "side": ("parent", "text", "state", "tier", "sent"),
+    "thread": ("parent", "quote", "spot", "talk", "gone"),
     "assistant": ("text", "by", "react"),
     "tool": (
         "kind_of",
@@ -561,6 +562,12 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         if action == "fork":
             return codoh.copy_fork(chat_id, str(d("item") or ""))
         return codoh.copy_do(chat_id, action, d("value"))
+    if route == "/api/codoh/box":  # something written in a box below an answer, or its button
+        box = str(d("box") or "")
+        if d("op"):
+            return codoh.box_do(chat_id, box, str(d("op")))
+        about = str(d("parent") or ""), str(d("quote") or ""), _int(d("spot"), -1)
+        return codoh.box_ask(chat_id, box, str(d("text") or ""), *about)
     if route == "/api/codoh/react":  # your emoji on an answer ("": taken back)
         return codoh.react_to(chat_id, str(d("item") or ""), str(d("emoji") or ""))
     if route == "/api/codoh/fork":  # a new chat with the conversation up to a message
