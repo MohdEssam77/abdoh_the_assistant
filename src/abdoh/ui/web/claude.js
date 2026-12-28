@@ -707,6 +707,8 @@
     return card;
   }
   claudeCard.key = "ai";
+  /* An AI setting was changed on the phone or by voice. */
+  claudeCard.follow = () => document.querySelectorAll(".claude-body").forEach(refresh);
   window.ClaudeCard = claudeCard;
   (window.SettingsExtras = window.SettingsExtras || []).push(claudeCard);
 })();

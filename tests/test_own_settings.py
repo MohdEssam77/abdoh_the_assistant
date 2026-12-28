@@ -1,6 +1,8 @@
 """Abdoh changes its own settings when asked, from the laptop or the phone, and the phone has
 the everyday ones too (story 157). More trust only after your yes to Abdoh; never keys."""
 
+from pathlib import Path
+
 import pytest
 from test_daemon import StubRouter, make_daemon
 from test_phone import call, make_app, make_hub, paired
@@ -12,6 +14,7 @@ from abdoh.events import Bus
 from abdoh.router import Router
 from abdoh.self_settings import (
     KNOBS,
+    SECTIONS,
     SettingError,
     for_claude,
     needs_yes,
@@ -278,3 +281,22 @@ def test_theme_self_setting_and_phone_sync(tmp_path):
     assert hub.state()["theme"] == "dark"
     ev = hub.events(0, wait=0)["events"][-1]
     assert ev["key"] == "theme" and ev["value"] == "dark"
+
+
+def test_the_laptop_has_every_setting_of_the_phone():
+    """The next setting somebody adds for the phone only fails here."""
+    web = Path(__file__).parents[1] / "src" / "abdoh" / "ui" / "web"
+    pages = "".join(p.read_text("utf-8") for p in web.glob("*.js") if p.name != "bridge.js")
+    phones = {k.key for k in KNOBS if k.section in SECTIONS}
+    missing = {key for key in phones if key.rpartition(".")[2] not in pages}
+    assert not missing
+
+
+def test_a_change_in_the_window_is_told_to_the_phone_only(tmp_path):
+    from abdoh.ui.api import AppApi, UiState
+
+    bus = Bus()
+    api = AppApi(bus, UiState(), Config(app_dir=tmp_path))
+    assert api.save_settings({"duck_percent": 20})["ok"]
+    told = [value for kind, value in bus.pending_events() if kind == "setting_changed"]
+    assert told == [{"key": "duck_percent", "from": "window"}]

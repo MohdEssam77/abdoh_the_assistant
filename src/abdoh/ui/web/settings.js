@@ -79,6 +79,20 @@
     return el("div", { class: "card" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, lead) : null, rows);
   }
 
+  /* A choice with the value it has now, also when that isn't one of the usual ones (from the phone). */
+  const withNow = (options, value, text) => (options.some(([v]) => v === value) ? options : [...options, [value, text]]);
+
+  /* A number with its unit, saved when you're done typing. */
+  function number(label, value, low, high, unit, save) {
+    const input = el("input", { type: "number", class: "input compact", min: low, max: high, step: 1, value, "aria-label": label, style: "width:5.5em" });
+    input.addEventListener("change", () => {
+      const n = Math.min(high, Math.max(low, Math.round(Number(input.value)) || low));
+      input.value = n;
+      save(n);
+    });
+    return el("span", { class: "lesson-custom" }, input, el("small", {}, unit));
+  }
+
   function select(options, value, onChange, label) {
     const node = el("select", { class: "input compact", "aria-label": label },
       options.map(([v, text]) => el("option", { value: v, selected: v === value }, text)));
@@ -305,6 +319,8 @@
       row("Only my voice", "Say “Hey Abdoh” ten times (some close, some from across the room) and talk for 20 seconds, and only your voice wakes it. Then you can move Sensitivity to the left without false wake-ups. The recordings stay on this computer.", voiceCheck()),
       row("Keep unclear recordings", "When Abdoh hears you after its name but can't make out the words, keep that recording for a day, to find out why. Only those, only on this computer. Turning it off deletes them.",
         toggle(settings.keep_unclear_clips, (on, input) => saveSettings({ keep_unclear_clips: on }).then((ok) => { if (!ok) input.checked = !on; }), "Keep unclear recordings")),
+      row("Longest request", "How long one request may be. It ends by itself when you stop talking.",
+        number("Longest request", settings.max_record_seconds ?? 10, 3, 60, "seconds", (n) => saveSettings({ max_record_seconds: n }))),
       row("Hotkey", "Press it anywhere to talk without the wake word, or to stop a reply.", Shortcuts.one("talk")),
       row("Listening with", null, el("span", { class: "tag", id: "wake-engine" }, App.wakeText || "starting…")));
   }
@@ -489,11 +505,19 @@
         select([["sound", "A short sound"], ["words", "Say what it did"]], settings.confirm_actions || "sound",
           (value) => saveSettings({ confirm_actions: value }), "When it does something for you")),
       row("Keep listening after a reply", `After ${ai()} answers a question, Abdoh listens for a few more seconds, so you can go on without the wake word. Not after it did something for you. Say “thanks” or just stay quiet to end.`,
-        toggle(settings.follow_up_seconds > 0, (on, input) => save({ follow_up_seconds: on ? 6 : 0 }, input, on), "Keep listening after a reply")),
+        el("div", { class: "btn-row" },
+          settings.follow_up_seconds > 0 ? number("Seconds it keeps listening", settings.follow_up_seconds, 1, 30, "seconds", (n) => saveSettings({ follow_up_seconds: n })) : null,
+          toggle(settings.follow_up_seconds > 0, (on, input) => {
+            if (!on) store("abdoh.followUp", String(settings.follow_up_seconds));  // back with the switch
+            save({ follow_up_seconds: on ? Number(store("abdoh.followUp")) || 6 : 0 }, input, on).then(() => redraw("conversation"));
+          }, "Keep listening after a reply"))),
+      row("Longest spoken answer", "How many sentences an answer may have, at most.",
+        number("Longest spoken answer", claude.voice_reply_max_sentences ?? 4, 1, 20, "sentences", (n) => saveSettings({ claude: { voice_reply_max_sentences: n } }))),
       row("Keep listening in a lesson", "While a role (Act as) explains on the board with this window open, just talk: no “Hey Abdoh” needed. It goes back to the wake word after this long without a word from either of you, when you hide the window, or when you tell it to stop listening. Off: always the wake word.",
         lessonListening(settings)),
       row("Watching your screen", "When you ask Abdoh to watch what you do (“watch me fill this in and tell me if I get it wrong”), it looks at your screen when it changes, and you can talk without “Hey Abdoh”. Live: it checks several times a second and looks as soon as what you did settles, about half a second later. Say “stop watching” to end it; it also ends after 20 quiet minutes. Each look uses a little of your plan.",
-        select([["live", "Live, as soon as it settles"], ["3", "At most every 3 seconds"], ["5", "At most every 5 seconds"], ["10", "At most every 10 seconds"], ["20", "At most every 20 seconds"]],
+        select(withNow([["live", "Live, as soon as it settles"], ["3", "At most every 3 seconds"], ["5", "At most every 5 seconds"], ["10", "At most every 10 seconds"], ["20", "At most every 20 seconds"]],
+          settings.watch_live !== false ? "live" : String(Number(settings.watch_seconds ?? 5)), `At most every ${Number(settings.watch_seconds ?? 5)} seconds`),
           settings.watch_live !== false ? "live" : String(Number(settings.watch_seconds ?? 5)),
           (value) => saveSettings(value === "live" ? { watch_live: true } : { watch_live: false, watch_seconds: Number(value) }), "How quickly Abdoh reacts while watching")),
       row("Draw on your screen", `When ${ai()} looks at your screen, it can point, circle and draw arrows right on it, like a teacher with a pen: where to click, what to read, one step at a time. Click where it points and it shows you the next step. Press Esc twice to clear it (and stop it). Only you see the marks: they stay out of screenshots and never block a click.`,
@@ -504,7 +528,8 @@
         el("div", { class: "btn-row" },
           select([["cyan", "Cyan"], ["violet", "Violet"], ["green", "Green"], ["amber", "Amber"], ["pink", "Pink"], ["white", "White"]],
             settings.ink_color || "cyan", (value) => saveSettings({ ink_color: value }), "Ink colour"),
-          select([["8", "8 seconds"], ["15", "15 seconds"], ["30", "30 seconds"], ["60", "A minute"]],
+          select(withNow([["5", "5 seconds"], ["8", "8 seconds"], ["15", "15 seconds"], ["30", "30 seconds"], ["60", "A minute"]],
+            String(Number(settings.ink_seconds ?? 15)), `${Number(settings.ink_seconds ?? 15)} seconds`),
             String(Number(settings.ink_seconds ?? 15)), (value) => saveSettings({ ink_seconds: Number(value) }), "How long marks stay"))) : null,
       row(`Answer ${ai()}'s questions right away`, `When ${ai()} asks you something, just answer.`,
         toggle(claude.listen_after_question, (on, input) => save({ claude: { listen_after_question: on } }, input, on), "Answer questions right away")),
@@ -532,7 +557,7 @@
         ], settings.wake_call_action || (settings.duck_others ? "duck" : "nothing"),
           (value) => saveSettings({ wake_call_action: value }).then(() => render()),
           "Live calls when Abdoh wakes")),
-      (settings.wake_media_action === "duck" || settings.wake_call_action === "duck") ? (() => {
+      settings.duck_others !== false ? (() => {
         const duckRange = el("input", { type: "range", min: 0, max: 90, step: 5, value: settings.duck_percent ?? 30, "aria-label": "Lowered volume percent" });
         const duckText = el("small", {}, `Other sounds drop to ${settings.duck_percent ?? 30}% of their volume.`);
         duckRange.addEventListener("input", () => { duckText.textContent = `Other sounds drop to ${duckRange.value}% of their volume.`; });
@@ -1097,11 +1122,49 @@
   Keys.add({ id: "settings.find", group: "Settings", label: "Search the settings", keys: "ctrl+f",
     when: () => App.current === "settings" && !$(".modal-back"), run: () => finder.querySelector("input").focus() });
 
+  /* One card again with the values as they are now (changed on the phone, by voice, or by another
+     row). The one you're typing in waits until you've left the field. */
+  let cards = {};
+  let drawn = "{}";  // the settings the page shows
+  const ONLY_FOR = { mail: ["calendar_heads_up_minutes", "morning_brief", "morning_brief_spoken", "mail_send_without_asking"], phone: ["reminders_to_phone", "phone", "phone_port"] };
+  function follow() {
+    const was = JSON.parse(drawn), now = App.settings;
+    const moved = Object.keys(now).filter((k) => JSON.stringify(now[k]) !== JSON.stringify(was[k]));
+    if (!moved.length) return;
+    for (const name of Object.keys(cards)) if (!ONLY_FOR[name] || ONLY_FOR[name].some((k) => moved.includes(k))) redraw(name);
+    if (moved.includes("claude")) for (const make of window.SettingsExtras || []) if (make.follow) make.follow();
+  }
+
+  function redraw(name) {
+    const old = $(`#settings-content > [data-part="${name}"]`);
+    if (!old || !cards[name]) return;
+    const here = old.contains(document.activeElement) ? document.activeElement : null;
+    if (here && here.matches("input:not([type=checkbox]):not([type=range]), textarea")) {
+      here.addEventListener("blur", () => setTimeout(() => redraw(name)), { once: true });
+      return;
+    }
+    const label = here && here.getAttribute("aria-label");
+    const node = cards[name]();
+    node.dataset.usual = old.dataset.usual || titleOf(node);
+    old.replaceWith(node);
+    if (label) { const again = [...node.querySelectorAll("[aria-label]")].find((n) => n.getAttribute("aria-label") === label); if (again) again.focus(); }
+    pageTools("settings");
+  }
+
   async function render() {
     const [voices, mics, login, models, munsit] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models"),
       App.settings.has_munsit_key ? call("munsit_voices") : null, need("shortcuts.js"), need("timerange.js")]);
+    cards = {
+      general: () => makeCollapsible(generalCard(login), "general", true),
+      voice: () => makeCollapsible(voiceCard(voices, munsit), "voice", false, "Voices for each language, speaking speed, and voice replies."),
+      wake: () => makeCollapsible(wakeCard(), "wake", false),
+      conversation: () => makeCollapsible(conversationCard(), "conversation", false),
+      ...(window.MailCard ? { mail: () => makeCollapsible(window.MailCard(), "mail", false) } : {}),
+      ...(window.PhoneCard ? { phone: () => makeCollapsible(window.PhoneCard(), "phone", false) } : {}),
+    };
     const speech = speechCard(models);
     speech.id = "speech-card";
+    drawn = JSON.stringify(App.settings);
     const extra = (window.SettingsExtras || []).map((make, i) => {
       const made = make();
       return made ? makeCollapsible(made, make.key || `ai-${i}`, true) : null;
@@ -1112,17 +1175,17 @@
       el("div", { class: "page-head" }, el("h1", {}, "Settings"), finder),
       restartBanner(),
       ...extra,
-      makeCollapsible(generalCard(login), "general", true),
-      makeCollapsible(voiceCard(voices, munsit), "voice", false, "Voices for each language, speaking speed, and voice replies."),
+      cards.general(),
+      cards.voice(),
       makeCollapsible(micCard(mics), "mic", false),
-      makeCollapsible(wakeCard(), "wake", false),
-      makeCollapsible(conversationCard(), "conversation", false),
+      cards.wake(),
+      cards.conversation(),
       makeCollapsible(speech, "speech", false),
       makeCollapsible(card("Shortcuts", "Every key that does something. Change one by pressing the new keys.", Shortcuts.list()), "shortcuts", false),
       makeCollapsible(lampsCard(), "lamps", false),
       makeCollapsible(codohCard(), "codoh", false),
-      window.MailCard ? makeCollapsible(window.MailCard(), "mail", false) : null,
-      window.PhoneCard ? makeCollapsible(window.PhoneCard(), "phone", false) : null,
+      window.MailCard ? cards.mail() : null,
+      window.PhoneCard ? cards.phone() : null,
       advancedCard(models),
       el("p", { class: "faint", style: "text-align:center;margin:8px 0 0" }, `Abdoh ${App.version}`),
     ].filter(Boolean));
@@ -1161,8 +1224,10 @@
         pageTools("settings");
       }
     },
-    settingsChanged() {
+    settingsChanged(elsewhere = false) {
       if (App.current !== "settings") return;
+      if (elsewhere) follow();
+      drawn = JSON.stringify(App.settings);
       const picker = $("#theme-picker");
       if (picker && App.settings && App.settings.theme) {
         picker.querySelectorAll("[data-theme-choice]").forEach((b) => {

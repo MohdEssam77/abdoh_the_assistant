@@ -278,6 +278,9 @@ class WebWindow:
             self.window.destroy()
             self._stop_assets()
         else:
+            if kind == "setting_changed" and isinstance(value, dict):
+                if value.get("from") == "window":
+                    return  # the page saved it itself: only the phone has to hear
             if (
                 kind == "setting_changed"
                 and isinstance(value, dict)
