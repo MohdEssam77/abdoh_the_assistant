@@ -340,8 +340,10 @@ const Bridge = (() => {
       gemini_cancel: async () => { clearTimeout(demoGemini.timer); demoGemini.state = "signed_out"; return geminiStatus(); },
       gemini_sign_out: async () => ({ ...geminiStatus(), note: "Antigravity opened in a window of its own: type /logout there and press Enter." }),
       gemini_models: async () => ({ ok: true,
-        plan: demoGemini.state === "ready" ? [{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (high)", line: "" }, { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "" }] : [],
-        key: demoGeminiKey ? [{ id: "gemini-flash-latest", name: "Gemini Flash (the newest)" }, { id: "gemini-3.5-pro", name: "Gemini 3.5 Pro" }, { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash" }] : [] }),
+        plan: demoGemini.state === "ready" ? [
+          { id: "gemini-helium-medium", name: "Gemini Helium", line: "", efforts: ["low", "medium"], default_effort: "medium", ids: ["gemini-helium-low", "gemini-helium-medium"], variants: { low: "gemini-helium-low", medium: "gemini-helium-medium" } },
+          { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (high)", line: "", efforts: [] }] : [],
+        key: demoGeminiKey ? [{ id: "gemini-flash-latest", name: "Gemini Flash (the newest)", efforts: ["low", "medium", "high"] }, { id: "gemini-3.5-pro", name: "Gemini 3.5 Pro" }, { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash" }] : [] }),
       set_gemini_key: async (key) => { demoGeminiKey = !!key; return { ok: true }; },
     };
     // The Catalog: a few of each section (the real list is abdoh/catalog.py).
@@ -691,7 +693,7 @@ const Bridge = (() => {
         return { state: "done", error: "", plan_usage: true, first };
       },
       chatgpt_models: async () => ({ ok: true, chosen: settings.claude.chatgpt_model || "", models: [
-        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "medium", "high", "xhigh"], default_effort: "medium" },
         { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
         { id: "gpt-6-mini", name: "GPT-6 mini" },
       ] }),
@@ -709,10 +711,14 @@ const Bridge = (() => {
         { id: "recraft/recraft-v4.1-flash-v2:free", name: "Recraft: Recraft V4.1 Flash V2 (free)", free: true },
       ] }),
       picture_price: async (model) => ({ price: model.endsWith(":free") ? 0 : 0.039 }),
+      claude_models: async (which) => ({ ok: true, models: which === "api"
+        ? [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "claude-haiku-4-5", name: "Claude Haiku 4.5", efforts: [] }]
+        : [["", "Default (recommended)"], ["opus", "Opus 5.6"], ["sonnet", "Sonnet 5.6"], ["haiku", "Haiku 5.5"]].map(([id, name]) => ({ id, name, efforts: ["low", "medium", "high", "xhigh", "max"] }))
+          .concat([{ id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", efforts: [] }, { id: "claude-opus-4-6", name: "Opus 4.6", efforts: ["low", "medium", "high", "max"] }]) }),
       openrouter_models: async () => ({ ok: true, models: [
         { id: "openrouter/auto", name: "Auto Router", images: true, price: "" },
-        { id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5", images: true, price: "$3 / $15 per million tokens" },
-        { id: "google/gemini-3-pro", name: "Google: Gemini 3 Pro", images: true, price: "$2 / $12 per million tokens" },
+        { id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5", images: true, price: "$3 / $15 per million tokens", efforts: ["low", "medium", "high", "max"], default_effort: "high" },
+        { id: "google/gemini-3-pro", name: "Google: Gemini 3 Pro", images: true, price: "$2 / $12 per million tokens", efforts: ["low", "high"], default_effort: "high" },
         { id: "meta-llama/llama-4:free", name: "Meta: Llama 4 (free)", images: false, price: "free" },
       ] }),
       logs: async (problems, search) => {

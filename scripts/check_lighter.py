@@ -89,7 +89,44 @@ async def check_repository_numbers(
     return found
 
 
+async def check_efforts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Each AI account's effort: what its model has, and the nearest after picking another."""
+    found: list[str] = []
+    async with gate:
+        url = f"{at['abdoh']}?demo&page=settings"
+        context, page = await fresh(browser, url, found, "Abdoh")
+        await page.evaluate("""async () => {
+          await App.api.set_openrouter_key("sk-or-v1-demo");
+          await App.api.save_settings({ claude: { openrouter_model: "anthropic/claude-sonnet-5.5" } });
+          ClaudeCard.follow();
+        }""")  # fmt: skip  # noqa: E501
+        account = page.locator('.ai-account[data-account="openrouter"]')
+        await account.locator(".ai-options").wait_for(state="attached")
+        await page.wait_for_timeout(300)
+        await page.evaluate("for (const d of document.querySelectorAll('details')) d.open = true")
+        effort = account.locator('[aria-label="OpenRouter key: effort"]')
+        model = account.locator('[aria-label="OpenRouter model"]')
+        await effort.wait_for()
+        offered = await effort.locator("option").all_inner_texts()
+        if offered != ["The model's own (high)", "Low", "Medium", "High", "Max"]:
+            found.append(f"Settings: the effort offers {offered}")
+        await effort.select_option("medium")
+        await page.wait_for_function("App.settings.claude.openrouter_effort === 'medium'")
+        await model.select_option("google/gemini-3-pro")  # only Low and High
+        await page.wait_for_function("App.settings.claude.openrouter_effort === 'high'")
+        if await effort.input_value() != "high":
+            found.append("Settings: another model shows an effort it doesn't have")
+        await model.select_option("meta-llama/llama-4:free")
+        await effort.wait_for(state="hidden")
+        claude = page.locator('[aria-label="Claude account: effort"]')
+        if await claude.count() and await claude.input_value() != "low":
+            found.append("Settings: Claude's effort isn't the saved one")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_efforts,
     check_repository_numbers,
     check_settings_follow,
 ]

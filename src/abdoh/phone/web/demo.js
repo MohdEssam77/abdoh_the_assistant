@@ -108,6 +108,8 @@
   const SETTINGS = [
     { title: "Voice", settings: [n("tts_rate", "Speed", 175, 120, 260, 5, "words a minute", "How fast Abdoh talks."),
       c("piper_voice_en", "English voice", "en_US-lessac-medium", [["en_US-lessac-medium", "Lessac (American)"], ["en_GB-jenny_dioco-medium", "Jenny Dioco (British)"]], "Abdoh's voice in English.")] },
+    { title: "AI", settings: [c("claude.code_model", "Model", "", [["", "Your Claude Code default"], ["haiku", "Haiku 5.5"], ["sonnet", "Sonnet 5.6"]], "A faster one starts talking sooner."),
+      c("claude.effort", "Effort", "low", [["", "The model's own"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]], "Lower answers sooner and uses less.")] },
     { title: "Conversation", settings: [c("confirm_actions", "When it does something for you", "sound", [["sound", "A short sound"], ["words", "Say what it did"]], "After “open Spotify”: a short sound, or it says what it did."),
       n("claude.voice_reply_max_sentences", "Longest spoken answer", 4, 1, 20, 1, "sentences", "How many sentences an answer may have, at most."),
       b("voice_interrupts", "Stop when I start talking", true, "Abdoh goes quiet as soon as it hears you."),
