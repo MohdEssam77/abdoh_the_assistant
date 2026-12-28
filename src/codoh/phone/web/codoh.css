@@ -212,6 +212,7 @@
 .pc-start b { color: var(--text); font-size: 16px; }
 .pc-msg.user { align-self: flex-end; max-width: 86%; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .pc-bubble { padding: 11px 16px; border-radius: 22px 22px 6px 22px; background: var(--you); color: var(--you-text); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15.5px; }
+.pc-msg.user[data-id] .pc-bubble, .pc-msg.ai > .pc-avatar { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }  /* held, they have a menu (story 388) */
 .pc-msg.user.deciding .pc-bubble {
   background: color-mix(in srgb, var(--you) 22%, transparent);
   border: 1.5px dotted color-mix(in srgb, var(--accent) 70%, var(--border-strong));
@@ -466,7 +467,12 @@ td > .pc-md-pic img { max-height: 108px; }
 }
 @keyframes pc-show { from { opacity: 0; } }
 .pc-reply-sel .pc-i { width: 17px; height: 17px; }
-.pc-reply-sel[hidden] { display: none; }
+.pc-reply-sel[hidden], .pc-reply-sel > [hidden] { display: none; }
+div.pc-reply-sel { padding: 0; gap: 0; }
+.pc-reply-sel > button { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px; border: 0; background: none; color: inherit; font: inherit; white-space: nowrap; }
+.pc-reply-sel > button:first-child { padding-left: 18px; }
+.pc-reply-sel > button:last-child:not([hidden]) { padding-right: 18px; }
+.pc-reply-sel > button:first-child:has(+ [hidden]:last-child) { padding-right: 18px; }
 .pc-file-sel { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 .pc-queue-quotes { display: inline-flex; align-items: center; gap: 2px; margin-right: 5px; color: var(--accent-text); font-size: 12px; font-style: normal; font-weight: 650; vertical-align: -2px; }
 .pc-queue-quotes .pc-i { width: 13px; height: 13px; }

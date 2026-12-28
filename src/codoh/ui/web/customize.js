@@ -12,6 +12,9 @@ window.CodohLayout = (() => {
   const BOX = [["model", "Model", "sparkle"], ["access", "Access", "shield"], ["where", "Where it runs", "monitor"], ["effort", "Effort", "gauge"], ["attach", "Attach files", "clip"],
     ["context", "Context", "list"], ["call", "Voice call", "call"], ["mic", "Voice input", "mic"],
     ["usage", "Usage", "gauge"], ["spending", "Spending", "coins"], ["compact", "Compact now", "shrink"], ["skills", "Skills", "sparkle"], ["commands", "Commands", "command"], ["afresh", "Start afresh", "refresh"]];
+  // on a message, when the mouse is on it (codoh.js: ON_IT)
+  const MINE = [["edit", "Edit from here", "pencil"], ["fork", "Fork from here", "branch"], ["prompt", "Save as a prompt", "bookmark"], ["copy", "Copy", "copy"]];
+  const ANSWER = [["reply", "Reply", "quote"], ["fork", "Fork from here", "branch"], ["copy", "Copy", "copy"]];
   const SIDES = { left: ["model", "access", "where", "effort", "attach"], right: ["context", "call", "mic"], menu: ["usage", "spending", "compact", "skills", "commands", "afresh"] };
 
   const box = () => Arrange.zones("box", SIDES);
@@ -22,7 +25,7 @@ window.CodohLayout = (() => {
   /* ---------- customizing the window itself ---------- */
 
   const active = () => Boolean(window.InPlace && window.InPlace.active());
-  const RENAMED = { head: ["files", "terminal", "run"], app: ["phone", "abdoh", "spending", "themes", "customize", "settings"] };  // the others say how something is now
+  const RENAMED = { mine: [], answer: [], head: ["files", "terminal", "run"], app: ["phone", "abdoh", "spending", "themes", "customize", "settings"] };  // the others say how something is now
 
   /* The bar's two sides meet in the middle of the room between them. */
   function side(which) {
@@ -44,6 +47,7 @@ window.CodohLayout = (() => {
     return [
       arranging.projects(),
       arranging.chat() ? { place: "head", hide: true, pad: 1, items: items("head", HEAD, (name) => $(`.cx-head [data-part="${name}"]`)) } : null,
+      ...[["mine", MINE], ["answer", ANSWER]].map(([place, list]) => (arranging.chat() ? { place, hide: true, pad: 1, items: items(place, list, (name) => arranging.tool(place, name)) } : null)),
       arranging.panel() ? { place: "panel", hide: true, least: 1, pad: 1, items: items("panel", PANEL, (name) => $(`.cx-insp-tab[data-tab="${name}"]`), (name) => ({ open: () => arranging.openPanel(name) })) } : null,
       arranging.chat() ? { place: "box", pad: 1, items: BOX.map(([name, label, ic]) => ({ name, label, icon: icon(ic).innerHTML, node: arranging.pill(name) })),
         zones: [{ id: "left", names: SIDES.left, rect: () => side("left") }, { id: "right", names: SIDES.right, rect: () => side("right") }, { id: "menu", names: SIDES.menu, menu: true }],
@@ -87,5 +91,5 @@ window.CodohLayout = (() => {
   const iconOf = (name) => window.Codoh.icon(name).innerHTML;
   const again = () => { window.InPlace.look(); window.InPlace.draw(); };
 
-  return { HEAD, PANEL, APP, BOX, SIDES, box, shown, open, active };
+  return { HEAD, PANEL, APP, BOX, MINE, ANSWER, SIDES, box, shown, open, active };
 })();

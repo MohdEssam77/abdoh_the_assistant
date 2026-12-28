@@ -1749,7 +1749,12 @@ it back. Home and Settings always stay. By voice: "put Modes above Browser", "hi
 
 **Codoh** has it too (the **⋯** beside its name → **Customize the window**, or Settings → Customize): the
 projects, the chat's buttons at the top, and the buttons at the message, where what's in its ⋯ menu is
-shown above it, to be dragged onto the bar or back. **Right panel**, **Codoh menu** and **Settings tabs** in
+shown above it, to be dragged onto the bar or back. The buttons **on** the messages too: point at one of
+yours (Edit from here, Fork from here, Save as a prompt, Copy) or at an answer (Reply, Fork from here,
+Copy); while you customize, one message of each kind shows them all. Hide any, or all of them; "hide the
+fork button" does it as well. With the keyboard, Tab gets to a message and then to its buttons. On the
+phone they're behind a long press on your message (in an answer: select words, then **⋯**), with
+**Customize these** at the end; the phone keeps its own choice. **Right panel**, **Codoh menu** and **Settings tabs** in
 the bar open those, to change them the same way. Pin projects and chats to keep them on top, and choose **My order** for the
 projects. On a call or through Abdoh: "hide the Run button in Codoh", "pin this chat". Your layout is
 applied first and mods after it, so a mod wins. It's kept in `layout.json` in each app's data folder.

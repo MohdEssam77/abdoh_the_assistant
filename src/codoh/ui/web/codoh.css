@@ -704,11 +704,18 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-done-fork { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 6px; border: 0; border-radius: 6px; background: none; color: var(--faint); font: inherit; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .cx-done:hover .cx-done-fork, .cx-done-fork:focus-visible { opacity: 1; }
 .cx-done-fork:hover { color: var(--text); background: var(--hover); }
-.cx-msg-tools { display: flex; flex-direction: column; gap: 2px; }
 /* Checkpoints (story 309) */
 .cx-msg.user { position: relative; }
-.cx-msg-tools { position: absolute; left: -34px; top: 4px; opacity: 0; transition: opacity .12s; }
-.cx-msg.user:hover .cx-msg-tools, .cx-msg-tools:focus-within { opacity: 1; }
+/* a message's buttons (story 388): beside yours; under an answer, at its edge, and in sight while
+   you read a long one. They lie over the page: nothing moves when they come. */
+.cx-msg-tools { position: absolute; display: flex; gap: 2px; animation: cx-tools-in .12s ease-out; }
+@keyframes cx-tools-in { from { opacity: 0; } }
+.cx-msg-tools.mine { right: 100%; top: 8px; padding-right: 6px; flex-wrap: wrap; justify-content: flex-end; width: max-content; }
+.cx-msg-hold { position: sticky; bottom: calc(12px + var(--cx-under, 0px)); height: 0; z-index: 2; }
+.cx-stage-board .cx-msg-hold { bottom: 6px; }
+.cx-msg-tools.answer { right: 0; top: -10px; padding: 1px; border-radius: 11px; background: var(--panel); box-shadow: 0 0 0 1px var(--border); }
+.cx-msg-tools.answer .cx-icon-btn { height: 24px; }
+.cx-msg:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
 .cx-reply-changes { display: flex; margin: 2px 0 6px 40px; }
 .cx-reply-changes-btn { display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border: 0; border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
 .cx-reply-changes-btn:hover { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }

@@ -561,6 +561,8 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         if action == "fork":
             return codoh.copy_fork(chat_id, str(d("item") or ""))
         return codoh.copy_do(chat_id, action, d("value"))
+    if route == "/api/codoh/fork":  # a new chat with the conversation up to a message
+        return codoh.fork(chat_id, str(d("item") or ""))
     if route == "/api/codoh/mute":
         return codoh.mute(chat_id, d("on") is not False)
     if route == "/api/codoh/archive":

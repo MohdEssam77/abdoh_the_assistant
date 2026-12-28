@@ -1188,6 +1188,7 @@ window.PhoneCodoh = (() => {
       jumpButtons();
       if (P.from && thread.scrollTop < 1.5 * thread.clientHeight) drawAbove();
     }, { passive: true });
+    pressMessages(thread);
     setTimeout(() => drawChatHead(), 0);
     return { node, gone: () => { leaveEdit(); keepDraft(); keepSeen(); if (P.mic) P.mic.leave(P.chatId); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
   }
@@ -1662,7 +1663,7 @@ window.PhoneCodoh = (() => {
     switch (b.kind) {
       case "tools": return toolGroup(b.items);
       case "user": return userNode(item, b.items.slice(1));
-      case "assistant": return el("div", { class: "pc-msg ai" }, logo(item.by && item.by.agent ? item.by : P.chat),
+      case "assistant": return el("div", { class: "pc-msg ai", "data-id": item.id }, logo(item.by && item.by.agent ? item.by : P.chat),
         el("div", { class: "pc-ai" }, markdown(item.text || "")));
       case "side": return sideNode(item);
       case "approval": return el("div", { class: `pc-card ask ${item.state}`, "data-id": item.id }, askBody(P.chatId, item, false));
@@ -1703,6 +1704,68 @@ window.PhoneCodoh = (() => {
       node.append(react);
     }
     return node;
+  }
+
+  /* ---------- a long press on a message (ABDOH_EPIC_28.md, story 388) ----------
+     Yours: what you can do with it. In an answer it selects words, as everywhere on a phone; the
+     bar that comes then has the rest behind its ⋯ (a press on the answer's logo has it too). */
+  const ON_IT = {
+    mine: [["fork", "Fork from here", "branch", "A new chat with the conversation up to its reply", (item) => forkFrom(item)],
+      ["prompt", "Save as a prompt", "bookmark", "It's in the / menu from then on", (item) => promptForm({ text: item.text })],
+      ["copy", "Copy", "copy", "", (item) => copyText(item.text)]],
+    answer: [["reply", "Reply", "quote", "Its beginning goes into your message", (item) => { if (P.reply) P.reply.add(beginning(item)); }],
+      ["fork", "Fork from here", "branch", "A new chat with the conversation up to here", (item) => forkFrom(item)],
+      ["copy", "Copy", "copy", "", (item) => copyText(item.text)]],
+  };
+  const NOT_YET = ["queued", "pending", "deciding", "on_card"];  // the agent doesn't have it yet
+
+  /* An answer's first words, which say which one is meant: the agent has the rest of it. */
+  function beginning(item) {
+    const node = document.querySelector(`#pc-thread [data-id="${item.id}"] .pc-ai`);
+    const text = (node ? node.innerText : item.text).trim();
+    return text.length > 200 ? `${text.slice(0, 200).replace(/\s+\S*$/, "")} …` : text;
+  }
+
+  async function forkFrom(item) {
+    const r = await tryCall("POST", "/api/codoh/fork", { id: P.chatId, item: item.id });
+    if (!r || !r.ok) return;
+    P.pulse = "";
+    openChat(r.chat.id);
+    toast("Forked: what you say here stays in this chat.");
+  }
+
+  function messageMenu(id) {
+    const item = P.items.get(id);
+    if (!item || (item.kind !== "assistant" && (item.kind !== "user" || NOT_YET.includes(item.state)))) return;
+    const place = item.kind === "assistant" ? "answer" : "mine", known = ON_IT[place];
+    choose(place === "mine" ? "Your message" : "This answer", [
+      ...Arrange.list(place, known.map(([n]) => n)).map((name) => {
+        const [, label, ic, line, run] = known.find(([n]) => n === name);
+        return { label, icon: ic, line, run: () => run(item) };
+      }),
+      { label: "Customize these", icon: "dots", line: "Their order, and what you don't need hidden", run: customizeMessages },
+    ]);
+  }
+
+  function customizeMessages() {
+    const box = el("div", {});
+    const s = sheet("", box, { tall: true, gone: () => Arrange.stop() });
+    const list = (place, title) => ({ place, title, hide: true, items: ON_IT[place].map(([name, label, ic]) => ({ name, label, icon: icon(ic).innerHTML })) });
+    Arrange.start({ title: "A long press on a message", into: box, done: () => { if (s.box.parentElement.shut) s.shut(); },
+      lists: [list("mine", "Your messages"), list("answer", "Answers")] });
+  }
+
+  /* One for the whole chat, however long it is. */
+  function pressMessages(thread) {
+    const on = (e) => {
+      const node = e.target.closest(".pc-msg[data-id]");
+      return node && e.target.closest(node.classList.contains("ai") ? ".pc-avatar" : ".pc-bubble") ? node.dataset.id : "";
+    };
+    let timer = null, at = 0;
+    const open = (id) => { if (Date.now() - at > 900) { at = Date.now(); messageMenu(id); } };  // Android says it twice: held, and its own menu
+    thread.addEventListener("touchstart", (e) => { const id = on(e); clearTimeout(timer); if (id) timer = setTimeout(() => { if (navigator.vibrate) navigator.vibrate(12); open(id); }, 550); }, { passive: true });
+    for (const kind of ["touchend", "touchmove", "touchcancel"]) thread.addEventListener(kind, () => clearTimeout(timer), { passive: true });
+    thread.addEventListener("contextmenu", (e) => { const id = on(e); if (id) { e.preventDefault(); clearTimeout(timer); open(id); } });
   }
 
   function sideNode(item, attached = false) {
@@ -2027,7 +2090,9 @@ window.PhoneCodoh = (() => {
       if (list) list.hidden = true;
     } });
     const footer = el("footer", { class: "pc-composer" },
-      el("button", { class: "pc-reply-sel", id: "pc-reply-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("quote"), "Reply"),
+      el("div", { class: "pc-reply-sel", id: "pc-reply-sel", hidden: true, onpointerdown: (e) => e.preventDefault() },
+        el("button", { type: "button", onclick: replyToSelected }, icon("quote"), "Reply"),
+        el("button", { type: "button", "data-more": "", "aria-label": "More with this answer", onclick: () => { const id = selectedIn; dropSelected(); messageMenu(id); } }, icon("dots"))),
       el("div", { class: "pc-place", id: "pc-place", role: "status", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-later", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-copy", hidden: true }),
@@ -2105,7 +2170,7 @@ window.PhoneCodoh = (() => {
      what's there, with the cursor under them (as on the computer). The phone's own menu
      (Copy, ...) sits at the words, and a tap can let the selection go before it's a click: so
      the button stays a moment, with the words. */
-  let selectedText = "", selectedTimer = null;
+  let selectedText = "", selectedIn = "", selectedTimer = null;
   document.addEventListener("selectionchange", () => {
     clearTimeout(selectedTimer);
     selectedTimer = setTimeout(() => {
@@ -2117,8 +2182,10 @@ window.PhoneCodoh = (() => {
       const mine = host && host.closest("#pc-thread .pc-ai, #pc-thread .pc-side, #pc-thread .pc-card.plan");
       const file = host && host.closest(".pc-viewer");
       selectedText = mine ? text : file && file._file ? filePart(file, range, text) : "";
+      const said = mine && mine.closest(".pc-msg.ai[data-id]");
+      if (mine) selectedIn = said ? said.dataset.id : "";
       const [answer, inFile] = [document.getElementById("pc-reply-sel"), document.querySelector(".pc-view:last-child .pc-file-sel")];
-      if (answer) answer.hidden = !mine;
+      if (answer) { answer.hidden = !mine; answer.querySelector("[data-more]").hidden = !said; }
       if (inFile) inFile.hidden = !selectedText || !file;
     }, 350);
   });
@@ -2133,11 +2200,15 @@ window.PhoneCodoh = (() => {
 
   const openPart = (part) => openFile(part.path, part.from || 1);
 
-  function replyToSelected() {
-    const text = selectedText;
+  function dropSelected() {
     document.querySelectorAll(".pc-reply-sel").forEach((button) => { button.hidden = true; });
     selectedText = "";
     window.getSelection().removeAllRanges();
+  }
+
+  function replyToSelected() {
+    const text = selectedText;
+    dropSelected();
     if (!text || !P.reply) return;
     const mic = document.querySelector(".pc-box .pc-btn.rec");
     if (mic) mic.click();  // what was said so far is for the part above

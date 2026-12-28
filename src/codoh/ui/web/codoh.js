@@ -934,7 +934,7 @@
       case "user":
         if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
         if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
-        return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}` },
+        return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}`, ...HELD, "aria-label": "Your message" },
           el("div", { class: "cx-bubble" },
             ...saidNodes(item.text, item.mentions),
             (item.attachments || []).length
@@ -944,20 +944,13 @@
               : null,
             item.react ? agentReact(item) : null),
           ...sideCards(item.id),
-          item.state ? reactionNode(item) : null,
-          ["queued", "pending", "deciding", "on_card"].includes(item.state) ? null
-            : el("div", { class: "cx-msg-tools" }, el("button", { class: "cx-icon-btn", type: "button", title: "Edit from here: change this message and go on from it",
-              "aria-label": "Edit from here", onclick: () => editFromHere(item) }, icon("pencil", "small")),
-              el("button", { class: "cx-icon-btn", type: "button", title: "Fork from here: a new chat with the conversation up to this message's reply",
-                "aria-label": "Fork from here", onclick: () => forkChat(item.id) }, icon("branch", "small")),
-              String(item.text || "").trim() ? el("button", { class: "cx-icon-btn", type: "button", title: "Save as a prompt: it's in the / menu from then on",
-                "aria-label": "Save as a prompt", onclick: () => promptForm({ text: item.text }) }, icon("bookmark", "small")) : null));
+          item.state ? reactionNode(item) : null);
       case "side":  // drawn under its question (sideCards), or here when that's gone
         return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
         const by = item.by || {};
         const named = speakerChanged(item) && by.agent;
-        return el("div", { class: `cx-msg ai${named ? " named" : ""}` }, avatar(by),
+        return el("div", { class: `cx-msg ai${named ? " named" : ""}`, ...HELD, "aria-label": "Answer" }, avatar(by),
           el("div", { class: "cx-ai-main" },
             named ? el("div", { class: "cx-ai-by" }, el("b", {}, by.model ? modelName(by) : agentName(by.agent)),
               el("small", {}, paidBy(by, !by.model))) : null,
@@ -1006,6 +999,80 @@
         return stepNode(item);
       default:
         return el("div");
+    }
+  }
+
+  /* ---------- the buttons on a message (ABDOH_EPIC_28.md, story 388) ----------
+     Which ones and in what order is your choice (customize.js: MINE, ANSWER). They're made for the
+     message the mouse is on, or the one the keyboard is at, and go with it: a long chat has
+     thousands of messages. */
+  const HELD = { tabindex: "0", role: "article" };  // Tab gets to a message, and then to its buttons
+  const ON_IT = {
+    mine: {
+      edit: { title: "Edit from here: change this message and go on from it", run: (item) => editFromHere(item) },
+      fork: { title: "Fork from here: a new chat with the conversation up to this message's reply", run: (item) => forkChat(item.id) },
+      prompt: { title: "Save as a prompt: it's in the / menu from then on", run: (item) => promptForm({ text: item.text }) },
+      copy: { title: "Copy your message", run: (item) => copy(item.text) },
+    },
+    answer: {
+      reply: { title: "Reply to this answer: its beginning goes into your message", run: (item, node) => replyTo(beginning(node)) },
+      fork: { title: "Fork from here: a new chat with the conversation up to here", run: (item) => forkChat(item.id) },
+      copy: { title: "Copy this answer", run: (item) => copy(item.text) },
+    },
+  };
+  const NOT_YET = ["queued", "pending", "deciding", "on_card"];  // the agent doesn't have it yet
+
+  /* An answer's first words, which say which one is meant: the agent has the rest of it. */
+  function beginning(node) {
+    const text = node.querySelector(".cx-ai-body").innerText.trim();
+    return text.length > 200 ? `${text.slice(0, 200).replace(/\s+\S*$/, "")} …` : text;
+  }
+
+  const messageOf = (target) => {
+    const node = target.closest && target.closest(".cx-msg");
+    return node && shows.has(node) ? node : null;
+  };
+
+  function toolsOn(node, all = false) {
+    const item = C.items.get(shows.get(node)) || {}, answer = item.kind === "assistant";
+    if (!String(item.text || "").trim() || (!answer && NOT_YET.includes(item.state))) return;
+    const place = answer ? "answer" : "mine", known = answer ? CL.ANSWER : CL.MINE, away = Arrange.hidden(place);
+    const names = Arrange.arranged(Arrange.value(place).order, known.map(([n]) => n)).filter((n) => all || !away.has(n));
+    if (!names.length) return;
+    const box = el("div", { class: `cx-msg-tools ${place}`, "data-place": place }, names.map((name) => {
+      const [, label, ic] = known.find(([n]) => n === name), { title, run } = ON_IT[place][name];
+      return el("button", { class: "cx-icon-btn", type: "button", "data-tool": name, "data-away": all && away.has(name) ? "" : null, title, "aria-label": label,
+        onclick: (e) => run(item, node, e.currentTarget) }, icon(ic, "small"));
+    }));
+    if (answer) node.lastElementChild.append(el("div", { class: "cx-msg-hold" }, box));
+    else {
+      box.style.maxWidth = `${Math.max(34, node.getBoundingClientRect().left - node.parentNode.getBoundingClientRect().left)}px`;
+      node.append(box);
+    }
+  }
+
+  function toolsOff(but = null) {
+    for (const box of document.querySelectorAll("#cx-thread .cx-msg-tools")) if (messageOf(box) !== but) (box.closest(".cx-msg-hold") || box).remove();
+  }
+
+  function toolsFor(e) {
+    if (CL.active()) return;
+    const node = messageOf(e.target);
+    if (node && node.querySelector(".cx-msg-tools")) return;
+    toolsOff();
+    if (node) toolsOn(node);
+  }
+
+  /* While you customize: the last message of each kind that's in sight shows all of its buttons. */
+  function arrangeTools() {
+    toolsOff();
+    const s = $("#cx-scroll"), bar = $(".cx-composer");
+    if (!CL.active() || !s || !bar) return;
+    const top = s.getBoundingClientRect().top, bottom = bar.getBoundingClientRect().top - 200;  // what's in the bar's ⋯ menu lies over the rest
+    for (const kind of ["user", "ai"]) {
+      const all = [...s.querySelectorAll(`.cx-msg.${kind}`)].filter((n) => shows.has(n)).reverse();
+      const node = all.find((n) => { const at = n.getBoundingClientRect(), y = kind === "ai" ? at.bottom : at.top; return y > top + 20 && y < bottom; }) || all[0];
+      if (node) toolsOn(node, true);
     }
   }
 
@@ -2612,7 +2679,7 @@
       UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-swap", type: "button", title: "Swap the two chats", "aria-label": "Swap the two chats", onclick: () => UP.CodohBeside.swap() }, icon("swap")) : null,
       UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-close", type: "button", title: `Close it here (${Keys.words(Keys.of("beside")[0]) || "the chat goes on"})`, "aria-label": "Close it here", onclick: () => UP.CodohBeside.close() }, icon("x")) : null);
     arrangeHead(head);
-    const thread = el("div", { class: "cx-thread", id: "cx-thread" });
+    const thread = el("div", { class: "cx-thread", id: "cx-thread", onpointerover: toolsFor, onfocusin: toolsFor, onpointerleave: () => { if (!CL.active()) toolsOff(messageOf(document.activeElement)); } });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
     scroll.addEventListener("scroll", () => {
       saveScroll();
@@ -8429,6 +8496,7 @@
       arrangeTabs();
       arrangeBar();
       fillPills();
+      arrangeTools();
       drawList();
     },
     /* What Customize needs of the window (customize.js). */
@@ -8436,6 +8504,7 @@
       chat: () => Boolean(C.chat),
       projects: projectsInPlace,
       pill: (name) => barNode(name),
+      tool: (place, name) => $(`#cx-thread [data-place="${place}"] [data-tool="${name}"]`),
       panel: () => Boolean(C.changesOpen && C.chat),
       openPanel: openInspector,
       togglePanel: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); },

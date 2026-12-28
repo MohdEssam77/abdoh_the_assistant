@@ -25,6 +25,11 @@ PLACES = (
                  "right": ("context", "call", "mic"),
                  "menu": ("usage", "spending", "compact", "skills", "commands", "afresh")},
           menu="menu", words=("bar", "message bar", "this bar")),
+    Place("mine", "your messages' buttons", (("edit", "Edit from here"),
+          ("fork", "Fork from here"), ("prompt", "Save as a prompt"), ("copy", "Copy")),
+          words=("your messages", "my messages", "my message", "messages")),
+    Place("answer", "the answers' buttons", (("reply", "Reply"), ("fork", "Fork from here"),
+          ("copy", "Copy")), words=("answers", "an answer", "the agent's messages")),
     Place("app", "the Codoh menu", (("phone", "Phone app"), ("abdoh", "Abdoh"),
           ("alerts", "Spoken alerts"), ("spending", "Spending"), ("themes", "Themes"),
           ("customize", "Customize the window"), ("settings", "Settings")),
@@ -48,6 +53,7 @@ WISH = re.compile(
 )
 KINDS = {"chip": ("head",), "tab": ("panel",), "pill": ("box",), "button": ("head", "box"),
          "icon": ("head", "box")}  # fmt: skip
+ON_MESSAGES = ("mine", "answer")  # "the fork button" is the one on all of them
 
 
 def words(layout: LayoutStore) -> LayoutWords:
@@ -92,4 +98,19 @@ def wish(layout: LayoutStore, text: str) -> str:
             return said
         what = place.label(name)
         return f"{what} is {'hidden' if how == 'hide' else 'back'} in {place.title}."
-    return ""
+    return _on_messages(layout, how, named) if "head" in kinds else ""
+
+
+def _on_messages(layout: LayoutStore, how: str, named: str) -> str:
+    """`wish` for a button on the messages, which may be called by its first word."""
+    there = [(p, n, label) for p in PLACES if p.id in ON_MESSAGES for n, label in p.items
+             if named == label.casefold() or named == n
+             or label.casefold().startswith(f"{named} ")]  # fmt: skip
+    if len({name for _, name, _ in there}) != 1:
+        return ""
+    tried = [(do(layout, f"{how} | {p.id} | {name}"), p) for p, name, _ in there]
+    where = [p.title.removesuffix("' buttons") for (done, _), p in tried if done]
+    if not where:
+        return tried[0][0][1]
+    what = there[0][2]
+    return f"{what} is {'hidden' if how == 'hide' else 'back'} on {' and '.join(where)}."

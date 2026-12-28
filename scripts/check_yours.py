@@ -189,7 +189,115 @@ async def check_long_chat_phone(browser, gate: asyncio.Semaphore, at: dict[str, 
     return found
 
 
+TOOLS = (
+    "[...document.querySelectorAll('#cx-thread .cx-msg-tools button')].map((b) => b.dataset.tool)"
+)
+
+
+async def check_message_buttons(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The buttons come with the mouse or the keyboard, for that message only, and move nothing;
+    what's hidden leaves no gap; Customize has all of them."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        places = """[...document.querySelectorAll('#cx-thread > *')]
+          .map((n) => Math.round(n.getBoundingClientRect().top)).join()"""
+        mine, answer = page.locator(".cx-msg.user").last, page.locator(".cx-msg.ai").last
+        await answer.locator(".cx-ai-body").hover()
+        await page.wait_for_timeout(200)
+        before = await page.evaluate(places)
+        usual = {"mine": ["edit", "fork", "prompt", "copy"]}
+        usual["answer"] = await page.evaluate("CodohLayout.ANSWER.map(([n]) => n)")
+        if (now := await page.evaluate(TOOLS)) != usual["answer"]:
+            found.append(f"Codoh: the mouse on an answer shows {now}")
+        await mine.locator(".cx-bubble").hover()
+        if (now := await page.evaluate(TOOLS)) != usual["mine"]:
+            found.append(f"Codoh: the mouse on your message shows {now}")
+        if await page.evaluate(places) != before:
+            found.append("Codoh: the buttons on a message move the page")
+        await page.locator(".cx-head").hover()
+        if now := await page.evaluate(TOOLS):
+            found.append(f"Codoh: the mouse is away and there's still {now}")
+        # an answer's beginning in the message
+        await answer.locator(".cx-ai-body").hover()
+        await page.locator("[data-tool=reply]").click()
+        if not (typed := await page.evaluate("Codoh.typed()")).startswith("> The fix is right"):
+            found.append(f"Codoh: Reply on an answer puts {typed!r} in the message")
+        # hidden, in your order, and none at all
+        await page.evaluate(
+            "Arrange.set('mine', { order: ['copy', 'edit', 'fork', 'prompt'], hidden: ['fork'] })"
+        )
+        await mine.locator(".cx-bubble").hover()
+        if (now := await page.evaluate(TOOLS)) != ["copy", "edit", "prompt"]:
+            found.append(f"Codoh: with Fork hidden there's {now}")
+        await page.locator(".cx-head").hover()
+        # with the keyboard: Tab gets to the message, then to its buttons
+        await mine.focus()
+        for _ in range(2):  # the file it's about, then its first button
+            await page.keyboard.press("Tab")
+        now = await page.evaluate("document.activeElement.dataset.tool || ''")
+        if now != "copy":
+            found.append(f"Codoh: Tab from your message gets to {now!r}")
+        await page.evaluate("document.activeElement.blur()")
+        await page.evaluate("CodohLayout.open()")
+        frames = """(place) => [...document.querySelectorAll(`.ip-frame[data-place="${place}"]`)]
+          .filter((f) => !f.classList.contains("gone")).map((f) => f.dataset.name)"""
+        await page.wait_for_function(f"({frames})('mine').length")
+        await page.wait_for_timeout(400)
+        for place, names in usual.items():
+            if sorted(now := await page.evaluate(frames, place)) != sorted(names):
+                found.append(f"Codoh: Customize shows {now} for {place}")
+        await page.evaluate("CodohLayout.open()")
+        await page.evaluate("Arrange.set('mine', { hidden: ['edit', 'fork', 'prompt', 'copy'] })")
+        await mine.locator(".cx-bubble").hover()
+        if now := await page.evaluate(TOOLS):
+            found.append(f"Codoh: with all hidden there's still {now}")
+        await context.close()
+    return found
+
+
+async def check_message_menu(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """On the phone: a long press on a message has the same choice, words selected in an answer
+    lead to it too, and a fork from there opens."""
+    found: list[str] = []
+    async with gate:
+        url = f"{at['codoh_phone']}?demo&chat=c1"
+        context, page = await fresh(browser, url, found, "Codoh's phone app", (390, 844))
+        held = """(sel) => { const all = document.querySelectorAll(sel);
+          all[all.length - 1].dispatchEvent(new MouseEvent("contextmenu",
+            { bubbles: true, cancelable: true })); }"""
+        rows = "[...document.querySelectorAll('.pc-sheet-back.on .pc-choice b')].map((b) => b.textContent)"  # noqa: E501
+        await page.wait_for_selector(".pc-msg.ai .pc-avatar")
+        await page.evaluate(held, ".pc-msg.user .pc-bubble")
+        await page.wait_for_timeout(300)
+        usual = ["Fork from here", "Save as a prompt", "Copy", "Customize these"]
+        if (now := await page.evaluate(rows)) != usual:
+            found.append(f"Codoh's phone app: a long press on your message has {now}")
+        await page.locator(".pc-choice", has_text="Customize these").click()
+        await page.locator('.arr-row[data-name="fork"] [data-arr="eye"]').first.click()
+        await page.locator('[data-arr="done"]').click()
+        await page.wait_for_timeout(1000)
+        await page.evaluate(held, ".pc-msg.user .pc-bubble")
+        await page.wait_for_timeout(300)
+        if (now := await page.evaluate(rows)) != [r for r in usual if not r.startswith("Fork")]:
+            found.append(f"Codoh's phone app: with Fork hidden a long press has {now}")
+        await page.evaluate("document.querySelector('.pc-sheet-back.on').shut()")
+        await page.wait_for_timeout(1000)
+        await page.evaluate("""() => { const p = document.querySelector("#pc-thread .pc-ai");
+          getSelection().selectAllChildren(p); }""")
+        await page.locator("#pc-reply-sel [data-more]").click()
+        await page.locator(".pc-sheet-back.on .pc-choice", has_text="Fork from here").click()
+        await page.wait_for_timeout(500)
+        title = await page.locator("#pc-chat-title b").inner_text()
+        if not title.startswith("Fork of"):
+            found.append(f"Codoh's phone app: Fork from here opened {title!r}")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_message_menu,
+    check_message_buttons,
     check_long_chat_phone,
     check_long_chat,
     check_stays,

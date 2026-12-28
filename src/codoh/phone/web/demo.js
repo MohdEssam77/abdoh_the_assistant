@@ -327,6 +327,12 @@ export function useTheme() {
       if (row) row.waiting = false;
       return { ok: true };
     }
+    if (p === "/api/codoh/fork") {
+      const from = CHATS.find((c) => c.id === body.id), d = chatOf(body.id), id = `c${CHATS.length + 10}`;
+      CHATS.unshift({ ...from, id, title: `Fork of ${from.title}`, running: false, waiting: false });
+      chats.set(id, { ...d, running: false, queue: [], later: [], items: d.items.slice(0, d.items.findIndex((i) => i.id === body.item) + 1).map((i) => ({ ...i })) });
+      return { ok: true, chat: CHATS[0] };
+    }
     if (p === "/api/codoh/copy") {
       const d = chatOf(body.id), card = d.items.find((i) => i.kind === "copy");
       const ready = { state: "ready", error: "", offer: {}, open: [], branch: "codoh/copy-4f1c9a" };

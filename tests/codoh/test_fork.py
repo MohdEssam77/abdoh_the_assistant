@@ -9,6 +9,7 @@ from abdoh_core.ai.agents.acp import AcpAgent
 from abdoh_core.ai.agents.antigravity import AntigravityChat
 from abdoh_core.ai.agents.claude import ClaudeChat
 from abdoh_core.ai.agents.codex import CodexChat
+from codoh.phone import views
 from tests.codoh._helpers import codoh_world, items_of  # noqa: F401
 
 
@@ -62,6 +63,15 @@ def test_fork_from_an_earlier_message_keeps_up_to_its_reply(world):
         "claude:claude": {"session": "s-1", "cut": {"fork": True, "at": "u-1"}}}  # fmt: skip
     done = items_of(world.codoh, cid, "done")[0]  # Fork from here on the reply's Done line
     assert world.codoh.fork(cid, done["id"])["ok"]
+
+
+def test_the_phone_forks_from_an_answer(world):
+    cid = world.new_chat()
+    reply(world, cid, "make it blue", uuid="u-1")
+    reply(world, cid, "add a footer", uuid="u-2")
+    first = items_of(world.codoh, cid, "assistant")[0]["id"]
+    done = views.post(world.codoh, "/api/codoh/fork", {"id": cid, "item": first}, False)
+    assert texts(world, done["chat"]["id"]) == ["make it blue"]
 
 
 def test_codex_forks_its_thread_and_rolls_back_the_later_turns(world):

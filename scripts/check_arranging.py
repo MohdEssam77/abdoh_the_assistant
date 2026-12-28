@@ -317,9 +317,10 @@ async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
 
         context, page = await fresh(browser, at["codoh"] + CHAT, found, "Codoh")
         there = await page.evaluate("""() => {
-          const { HEAD, PANEL, APP, BOX } = CodohLayout;
+          const { HEAD, PANEL, APP, BOX, MINE, ANSWER } = CodohLayout;
           const settings = CodohSettings.tabs;
-          const places = { head: HEAD, panel: PANEL, app: APP, box: BOX, settings, look: [] };
+          const places = { head: HEAD, panel: PANEL, app: APP, box: BOX, settings, look: [],
+            mine: MINE, answer: ANSWER };
           for (const k in places) places[k] = places[k].map((x) => x.slice(0, 2));
           return places;
         }""")
