@@ -188,8 +188,8 @@ def test_a_check_asks_apart_from_the_conversation(tmp_path):
         apart_for = None
 
         @contextmanager
-        def apart(self, seconds):
-            Brain.apart_for = seconds
+        def apart(self, seconds, *, raw=False):
+            Brain.apart_for = (seconds, raw)
             yield
 
         def stream(self, prompt):
@@ -200,7 +200,7 @@ def test_a_check_asks_apart_from_the_conversation(tmp_path):
     daemon.watching.add("Anna's reply", "1h")
     (watch,) = daemon.watching._items
     assert verdict(daemon._check_watch(watch)) == (False, "Not yet.")
-    assert Brain.apart_for == 300
+    assert Brain.apart_for == (300, "seek")  # a check's short instructions, not everything
 
 
 def test_at_most_two_checks_at_once(tmp_path):

@@ -31,7 +31,6 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from abdoh.claude import brain as _brain
 from abdoh.claude import effort, work
 from abdoh.claude.brain import (
-    RAW_SYSTEM,
     Brain,
     BrainError,
     connection_error,
@@ -640,7 +639,7 @@ class ChatGPTBrain(Brain):
             url = f"data:{image_type(image_png)};base64,{data}"
             content.append({"type": "input_image", "image_url": url})
         instructions = (
-            RAW_SYSTEM
+            self._raw_system()
             if raw
             else system_prompt(
                 self.cfg,

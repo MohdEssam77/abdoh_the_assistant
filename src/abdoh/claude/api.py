@@ -11,7 +11,6 @@ from abdoh.claude.brain import (
     CREDIT,
     KEY,
     MODEL,
-    RAW_SYSTEM,
     UNREACHABLE,
     Brain,
     BrainError,
@@ -64,7 +63,7 @@ class ApiBrain(Brain):
         content.append({"type": "text", "text": text})
         model = self.cfg.claude.model
         system = (
-            RAW_SYSTEM
+            self._raw_system()
             if raw
             else system_prompt(
                 self.cfg,

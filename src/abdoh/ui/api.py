@@ -1032,7 +1032,7 @@ class AppApi:
         try:
             # named by Abdoh's AI from what the board says, as Codoh's chats are
             title = str(title or "Board")
-            ask = getattr(self._daemon, "_ask_ai", None) if self._daemon is not None else None
+            ask = getattr(self._daemon, "ask_quick", None) if self._daemon is not None else None
             named = name(cards, title, ask) if cards else title
             role = role_of(title)
             log.info("The board's PDF is named %r", named)

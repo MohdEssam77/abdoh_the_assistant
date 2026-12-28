@@ -22,7 +22,6 @@ from abdoh.claude.brain import (
     CREDIT,
     KEY,
     MODEL,
-    RAW_SYSTEM,
     Brain,
     BrainError,
     connection_error,
@@ -91,7 +90,7 @@ class OpenRouterBrain(Brain):
             url = f"data:{image_type(image_png)};base64,{data}"
             content.append({"type": "image_url", "image_url": {"url": url}})
         system = (
-            RAW_SYSTEM
+            self._raw_system()
             if raw
             else system_prompt(
                 self.cfg,

@@ -1265,18 +1265,16 @@ class Daemon:
 
     def _find_sign_in(self, site, snap) -> int | None:
         """A page shows a site signed out and Abdoh's code found no way to its sign-in: the AI
-        says which link or button opens it, in a conversation of its own (only that: it never
-        sees a password). Its number, or None."""
+        says which link or button opens it, a small question (only that: it never sees a
+        password). Its number, or None."""
         import re
-        from contextlib import nullcontext
 
         from abdoh.browser.policy import fence_untrusted
 
-        brain = self.router.brain
         rows = [f"{e['id']}: {e.get('tag', '')} “{e.get('label', '')}”" for e in snap.elements
                 if e.get("tag") in ("a", "button", "summary")
                 or e.get("role") in ("button", "link", "menuitem", "tab")]  # fmt: skip
-        if brain is None or not rows:
+        if self.router.brain is None or not rows:
             return None
         prompt = (
             f"Abdoh's browser shows {site.name} signed out. Which of these links or buttons "
@@ -1284,9 +1282,7 @@ class Daemon:
             "only, or 0 when none does.\n"
             + fence_untrusted("\n".join(rows), url=snap.url, title=snap.title)
         )
-        apart = getattr(brain, "apart", None)
-        with apart(60) if apart is not None else nullcontext():
-            answer = "".join(brain.stream(prompt))
+        answer = self.ask_quick(prompt, 45)
         found = re.search(r"\d+", answer or "")
         number = int(found.group()) if found else 0
         log.info("Where %s's sign-in is, by the AI: %s", site.name, number or "nowhere")
@@ -3640,15 +3636,7 @@ class Daemon:
         found = normalize_schedule(text, shortest)
         if found or not str(text or "").strip() or self.router.brain is None:
             return found
-        from contextlib import nullcontext
-
-        apart = getattr(self.router.brain, "apart", None)
-        try:
-            with apart(30.0) if apart is not None else nullcontext():
-                answer = self._ask_apart(SCHEDULE_PROMPT.format(text=str(text).strip()[:120]))
-        except Exception:
-            log.debug("Couldn't ask the AI about a schedule", exc_info=True)
-            return ""
+        answer = self.ask_quick(SCHEDULE_PROMPT.format(text=str(text).strip()[:120]), 30)
         line = next((ln.strip().strip("\"'`.") for ln in answer.splitlines() if ln.strip()), "")
         return normalize_schedule(line, shortest)
 
@@ -4067,13 +4055,14 @@ class Daemon:
     def _check_routine(self, routine, state):
         """One check of a routine (on its own thread): read its sources, and only when they
         changed ask the AI, in a conversation of its own, what the items are now."""
-        from contextlib import nullcontext
-
+        from abdoh.claude.brain import READ, SEEK, enter_apart
         from abdoh.routines import RoutineCheckResult, ask_with_lookups, check_prompt, parse_items
 
         brain = self.router.brain
-        apart = getattr(brain, "apart", None)
-        alone = (lambda: apart(self.ROUTINE_CHECK_SECONDS)) if apart is not None else nullcontext
+
+        def alone(raw: str = READ):  # with a check's short instructions, not a conversation's
+            return enter_apart(brain, self.ROUTINE_CHECK_SECONDS, raw=raw)
+
         if routine.kind == "task":
             return self._run_task(routine, state)
         if routine.watch:
@@ -4088,7 +4077,7 @@ class Daemon:
         if brain is None:
             return RoutineCheckResult(ok=False, summary="No AI is connected to check it.")
         allowed = {s for s in routine.sources if s in ("mail", "calendar")}
-        with alone():
+        with alone(SEEK):
             answer = ask_with_lookups(
                 self._ask_apart,
                 self._watch_lookup,
@@ -4582,15 +4571,13 @@ class Daemon:
 
     def _check_watch(self, watch) -> str:
         """One check, in a conversation of its own, with a few minutes to do it."""
-        from contextlib import nullcontext
-
+        from abdoh.claude.brain import SEEK, enter_apart
         from abdoh.watching import CHECK_SECONDS, run_check
 
         brain = self.router.brain
-        apart = getattr(brain, "apart", None)
 
         def ask(prompt: str) -> str:
-            with apart(CHECK_SECONDS) if apart is not None else nullcontext():
+            with enter_apart(brain, CHECK_SECONDS, raw=SEEK):
                 return "".join(brain.stream(prompt))
 
         return run_check(ask, self._watch_lookup, watch.what, watch.every, news=watch.news)
@@ -5673,18 +5660,6 @@ class Daemon:
             return ""
         account = "" if backend == "auto" else backend
         return ask_quick(self.cfg, prompt, seconds=seconds, account=account)
-
-    def _ask_ai(self, prompt: str, seconds: float = 18.0) -> str:
-        """One question to Abdoh's active AI brain, apart from the user's conversation (its own
-        one-shot session). "" when no brain can answer."""
-        from contextlib import nullcontext
-
-        brain = getattr(self.router, "brain", None)
-        if brain is None or not hasattr(brain, "stream"):
-            return ""
-        apart = getattr(brain, "apart", None)
-        with apart(seconds) if apart is not None else nullcontext():
-            return "".join(brain.stream(prompt))
 
     def _show_codoh(self, chat: str = "") -> None:
         """Focus standalone Codoh (with `chat` if given) via IPC."""

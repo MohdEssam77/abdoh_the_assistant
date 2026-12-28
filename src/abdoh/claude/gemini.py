@@ -30,7 +30,8 @@ from abdoh.claude.brain import (
     KEY,
     LIMIT,
     MODEL,
-    RAW_SYSTEM,
+    READ,
+    SEEK,
     SIGNED_OUT,
     UNREACHABLE,
     Brain,
@@ -87,7 +88,7 @@ class GeminiKeyBrain(Brain):
             url = f"data:{image_type(image_png)};base64,{data}"
             content.append({"type": "image_url", "image_url": {"url": url}})
         system = (
-            RAW_SYSTEM
+            self._raw_system()
             if raw
             else system_prompt(
                 self.cfg,
@@ -333,6 +334,7 @@ class GeminiPlanBrain(Brain):
         self._main_last_at = 0.0
         self._main_active = False
         self._raw_sessions: set[str] = set()  # tool-free apart(raw=True) sessions
+        self._seeking: set[str] = set()  # those of them that may read the web (SEEK)
         self._apart_tls = threading.local()
         self._closed = False
 
@@ -401,8 +403,9 @@ class GeminiPlanBrain(Brain):
             return
         name, data = tool_of(params.get("toolCall") or {}, self.folder())
         sid = str(params.get("sessionId") or self._session)
-        if sid in self._raw_sessions:
-            yes = False
+        if sid in self._raw_sessions:  # no tools; a check that looks things up: the web
+            web = str(name or "").strip().lower() in work.WEB_TOOLS
+            yes = web and sid in self._seeking and bool(self.cfg.claude.allow_web)
         else:
             yes = work.allowed(self.cfg, name, data, base=self.folder())
         log.info("Gemini plan asked to use %s: %s", name, "allowed" if yes else "refused")
@@ -452,8 +455,10 @@ class GeminiPlanBrain(Brain):
     ) -> list[dict]:
         from abdoh_core.ai.agents.acp import image_block
 
-        if self._raw_mode():
-            text = prompt
+        kind = getattr(self._apart_tls, "raw", False)
+        if kind:
+            check = kind in (READ, SEEK) and first_turn
+            text = f"{self._raw_system()}\n\n{prompt}" if check else prompt
         else:
             state = self.state_now()
             said = stamped_user(prompt, state, before_state=True)
@@ -488,7 +493,7 @@ class GeminiPlanBrain(Brain):
         )
 
     @contextmanager
-    def apart(self, seconds: float, *, raw: bool = False):
+    def apart(self, seconds: float, *, raw: bool | str = False):
         """Run this thread's questions in a dedicated ACP session reused across steps inside
         this block (never touching the user's main conversation)."""
         prev_active = getattr(self._apart_tls, "active", False)
@@ -497,7 +502,7 @@ class GeminiPlanBrain(Brain):
         prev_sid = getattr(self._apart_tls, "sid", "")
         prev_turns = getattr(self._apart_tls, "turns", 0)
         self._apart_tls.active = True
-        self._apart_tls.raw = bool(raw)
+        self._apart_tls.raw = raw
         self._apart_tls.seconds = seconds
         self._apart_tls.sid = ""
         self._apart_tls.turns = 0
@@ -508,6 +513,7 @@ class GeminiPlanBrain(Brain):
             if sid:
                 with self._lock:
                     self._raw_sessions.discard(sid)
+                    self._seeking.discard(sid)
                     self._calls_by_session.pop(sid, None)
             self._apart_tls.active = prev_active
             self._apart_tls.raw = prev_raw
@@ -523,6 +529,8 @@ class GeminiPlanBrain(Brain):
         if raw and sid:
             with self._lock:
                 self._raw_sessions.add(sid)
+                if getattr(self._apart_tls, "raw", False) == SEEK:
+                    self._seeking.add(sid)
         if model := self._model_for(session):
             try:
                 agent.set_model(sid, model)

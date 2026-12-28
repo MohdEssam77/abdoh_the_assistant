@@ -38,13 +38,14 @@ from pathlib import Path
 
 from abdoh.about import about
 from abdoh.claude.brain import (
-    RAW_SYSTEM,
+    SEEK,
     SIGNED_OUT,
     UNREACHABLE,
     Brain,
     BrainError,
     added_since,
     image_type,
+    raw_system,
     stamp,
     system_prompt,
 )
@@ -77,6 +78,7 @@ SCREENSHOT = "screenshot.png"
 # Tools for working with your files (claude.allow_files), on top of Read.
 FILE_TOOLS = ["Write", "Edit", "Glob", "Grep", "PowerShell" if sys.platform == "win32" else "Bash"]
 
+WEB_TOOLS = ("WebSearch", "WebFetch")
 FIND_TOOLS = "ToolSearch"  # a connector's tools are loaded when Claude looks for them
 
 # What to show (and say) while Claude uses a tool.
@@ -382,7 +384,7 @@ class ClaudeCodeBrain(Brain):
         if self.cfg.claude.allow_files:
             tools += FILE_TOOLS
         if self.cfg.claude.allow_web:
-            tools += ["WebSearch", "WebFetch"]
+            tools += WEB_TOOLS
         return tools
 
     def file_dirs(self) -> list[Path]:
@@ -396,16 +398,17 @@ class ClaudeCodeBrain(Brain):
                 dirs.append(folder)
         return dirs
 
-    def command(self, prompt_file: Path, *, raw: bool = False) -> list[str]:
-        if raw:
-            tools = ""
-            connectors: list[str] = []
-            allowed = ""
-        else:
+    def command(self, prompt_file: Path, *, raw: bool | str = False) -> list[str]:
+        """`raw`: a conversation apart, without tools (True, READ) or with those that look
+        things up (SEEK)."""
+        connectors: list[str] = []
+        mine: list[str] = []
+        if not raw or raw == SEEK:
             connectors = [connector_rule(name) for name in self.cfg.claude.connectors]
-            mine = [*self.tools(), *([FIND_TOOLS] if connectors else [])]
-            tools = ",".join(mine)
-            allowed = ",".join([*mine, *connectors])
+            mine = [t for t in self.tools() if not raw or t in WEB_TOOLS]
+            mine += [FIND_TOOLS] if connectors else []
+        tools = ",".join(mine)
+        allowed = ",".join([*mine, *connectors])
         args = [
             str(self.exe),
             "-p",
@@ -487,12 +490,15 @@ class ClaudeCodeBrain(Brain):
 
     # ----- the process -----
 
-    def _start(self, *, raw: bool = False) -> _Session:
+    def _start(self, *, raw: bool | str = False) -> _Session:
         self._find_moved()
         try:
             self.workdir.mkdir(parents=True, exist_ok=True)
-            prompt_file = self.workdir / ("system-prompt-raw.txt" if raw else "system-prompt.txt")
-            prompt_file.write_text(RAW_SYSTEM if raw else self.instructions(), "utf-8")
+            kind = raw if isinstance(raw, str) else "raw"
+            name = f"system-prompt-{kind}.txt" if raw else "system-prompt.txt"
+            prompt_file = self.workdir / name
+            told = raw_system(self.cfg, raw, connectors=True) if raw else self.instructions()
+            prompt_file.write_text(told, "utf-8")
         except OSError as e:
             log.error("Couldn't prepare Claude Code workdir (%s): %s", self.workdir, e)
             raise BrainError(START_FAILED, kind=UNREACHABLE) from e
@@ -529,7 +535,7 @@ class ClaudeCodeBrain(Brain):
             if kept is not None and not kept.busy and kept.alive():
                 kept.busy = True  # the same conversation, for the next step of the same work
                 return kept
-            extra = self._start(raw=bool(getattr(self._apart, "raw", False)))
+            extra = self._start(raw=getattr(self._apart, "raw", False))
             extra.busy = extra.extra = True
             self._apart.session = extra
             return extra
@@ -729,13 +735,13 @@ class ClaudeCodeBrain(Brain):
         session.timer.start()
 
     @contextmanager
-    def apart(self, seconds: float, *, raw: bool = False):
+    def apart(self, seconds: float, *, raw: bool | str = False):
         """Questions this thread asks inside it go to a conversation of their own (closed
         after), with `seconds` for each answer: checks Abdoh makes by itself (story 191) stay
         out of the user's conversation. All the questions inside go to that one conversation
         (one process: the steps of a browser task don't each start Claude Code)."""
         self._apart.seconds = seconds
-        self._apart.raw = bool(raw)
+        self._apart.raw = raw
         self._apart.session = None
         try:
             yield

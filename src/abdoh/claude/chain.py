@@ -385,13 +385,13 @@ class ChainBrain(Brain):
                 stop()
 
     @contextmanager
-    def apart(self, seconds: float, *, raw: bool = False):
+    def apart(self, seconds: float, *, raw: bool | str = False):
         """Each account (including any created lazily on fallback) asks this thread's questions
         in a conversation of its own."""
         prev = getattr(self._apart_tls, "active", None)
         with ExitStack() as stack:
             entered: set[int] = set()
-            self._apart_tls.active = (seconds, bool(raw), stack, entered)
+            self._apart_tls.active = (seconds, raw, stack, entered)
             try:
                 for brain in self._each():
                     self._ensure_apart(brain)
