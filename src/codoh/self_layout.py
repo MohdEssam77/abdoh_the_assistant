@@ -36,8 +36,10 @@ PLACES = (
           words=("reply end", "end of a reply")),
     Place("said", "an answer's top", (("picture", "Picture"), ("name", "Name")),
           words=("answer", "agent's name", "agent's picture")),
-    Place("chats", "the chat list", (("logo", "Logo"), ("time", "Time"), ("draft", "Draft")),
+    Place("chats", "the chat list", (("logo", "Logo"), ("time", "Time"), ("draft", "Draft"),
+          ("new", "New chat in a project")),
           words=("list", "a chat in the list")),
+    Place("top", "the chat's top bar", (("folder", "Folder"), ("find", "Find in this chat"))),
     Place("scm", "the Changes tab", (("repos", "Repositories"), ("fetch", "Fetch"),
           ("ai", "Write the message with AI")), words=("changes tab", "git")),
     Place("app", "the Codoh menu", (("phone", "Phone app"), ("abdoh", "Abdoh"),
@@ -61,8 +63,8 @@ WISH = re.compile(
     r"(?P<what>[\w &]+?)(?: (?P<kind>chip|button|tab|pill|icon))?(?: again)?(?: please)?[.!?]?",
     re.I,
 )
-KINDS = {"chip": ("head",), "tab": ("panel",), "pill": ("box",), "button": ("head", "box"),
-         "icon": ("head", "box")}  # fmt: skip
+KINDS = {"chip": ("head", "top"), "tab": ("panel",), "pill": ("box",),
+         "button": ("head", "box", "top"), "icon": ("head", "box")}  # fmt: skip
 ON_MESSAGES = ("mine", "answer", "done")  # "the fork button" is the one on all of them
 
 

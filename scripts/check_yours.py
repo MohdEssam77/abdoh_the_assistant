@@ -409,7 +409,7 @@ async def check_parts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     """What only shows or doesn't (the time in the list, the end of a reply): each thing Customize
     has is there, gone once hidden, and shown again, faded, while you customize."""
     found: list[str] = []
-    seen = """() => Object.fromEntries(['done', 'said', 'chats', 'scm'].flatMap((place) =>
+    seen = """() => Object.fromEntries(['done', 'said', 'chats', 'scm', 'top'].flatMap((place) =>
       CodohLayout[place.toUpperCase()].map(([name]) =>
         [`${place}.${name}`, Boolean(Codoh.arranging.part(place, name))])))"""
     async with gate:
@@ -419,9 +419,9 @@ async def check_parts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         await page.evaluate("Codoh.parts.openInspector('changes')")
         await page.locator(".cx-commit-ai").wait_for()
         there = [k for k, on in (await page.evaluate(seen)).items() if on]
-        if len(there) < 9:
+        if len(there) < 12:
             found.append(f"Codoh: only {there} can be hidden here")
-        await page.evaluate("""() => { for (const place of ['done', 'said', 'chats', 'scm'])
+        await page.evaluate("""() => { for (const place of ['done', 'said', 'chats', 'scm', 'top'])
           Arrange.set(place, { hidden: CodohLayout[place.toUpperCase()].map((x) => x[0]) }); }""")
         if left := [k for k, on in (await page.evaluate(seen)).items() if on]:
             found.append(f"Codoh: hidden, but still there: {left}")
@@ -437,7 +437,108 @@ async def check_parts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     return found
 
 
+async def check_abdohs_messages(browser, gate, at: dict[str, str]) -> list[str]:
+    """Abdoh's message buttons in your order, without what you hid, in the window and the phone."""
+    found: list[str] = []
+    bar = "[...document.querySelectorAll('.msg-bar button')].map((b) => b.dataset.tool)"
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
+        await page.evaluate("""() => { addHistory('Abdoh: It is ten.');
+          addHistory('You: open Slack.'); }""")
+        await page.evaluate("Studio.open()")
+        there = """(place) => [...document.querySelectorAll(`.ip-frame[data-place="${place}"]`)]
+          .map((f) => f.dataset.name)"""
+        await page.wait_for_function(f"({there})('msg.you').length")
+        for place in ("msg.you", "msg.abdoh"):
+            known = await page.evaluate(f"ON_MESSAGES['{place}'].map((x) => x[0])")
+            if (now := await page.evaluate(there, place)) != known:
+                found.append(f"Abdoh: Customize shows {now} for {place}")
+        await page.evaluate("Studio.open()")
+        if await page.locator(".msg-bar").count():
+            found.append("Abdoh: after Customize the example's buttons are still there")
+        await page.evaluate(
+            "Arrange.set('msg.you', { order: ['edit', 'copy'], hidden: ['again'] })"
+        )
+        await page.evaluate("Arrange.set('home.box', { hidden: ['attach', 'hint'] })")
+        if await page.locator("#attach, #composer-hint").evaluate_all(
+            "(all) => all.some((n) => n.offsetWidth)"
+        ):
+            found.append("Abdoh: the files button or the line below the box is hidden, but there")
+        mine = page.locator(".msg.you").last
+        await mine.hover()
+        if (now := await page.evaluate(bar)) != ["edit", "command", "copy"]:
+            found.append(f"Abdoh: with Ask again hidden there's {now}")
+        await context.close()
+        url = f"{at['abdoh_phone']}?demo"
+        context, page = await fresh(browser, url, found, "Abdoh's phone app", (390, 844))
+        await page.evaluate("openMessage(document.querySelector('.msg.you:not(.media)'))")
+        await page.locator("#message .message-customize").click()
+        await page.locator('.arr-row[data-name="edit"] [data-arr="eye"]').click()
+        await page.locator('#message [data-arr="done"]').click()
+        await page.evaluate("openMessage(document.querySelector('.msg.you:not(.media)'))")
+        names = "[...document.querySelectorAll('#message-choices [data-tool]')].map((b) => b.dataset.tool)"  # noqa: E501
+        if (now := await page.evaluate(names)) != ["copy", "again"]:
+            found.append(f"Abdoh's phone app: with Edit hidden a long press has {now}")
+        await context.close()
+    return found
+
+
+# Buttons that always show, and why: anything else on a message, in the header, the message box or
+# the list has a place in Customize. A new one belongs in one of them.
+ALWAYS = {
+    ".cx-app-menu, #cx-chat-more, .cx-project-more, .cx-chat-more, #cx-box-more": "the menus",
+    ".cx-side-toggle, .cx-side-hide, #cx-list-arrange": "how the list is shown",
+    ".cx-need-you": "what waits for you",
+    ".cx-chat, .cx-project-fold, .cx-new, .cx-open, .cx-title": "the chats themselves",
+    "#cx-send, #cx-route-pill, #cx-mic-cancel": "sending, stopping, and where it goes",
+    "#cx-agents, #cx-tune-pill": "only there while there are some, or when it's narrow",
+    ".cx-steps-head, .cx-tool-head, .cx-file-link, .cx-fchip, .cx-msg-att, .cx-suggestion,"
+    " .cx-md button, .cx-ask button, .cx-error button, .cx-limit button": "what was said and done",
+}
+HOMES_ALWAYS = {
+    ".mode-chip-name, .mode-chip-end, #banner button, #wake-call button, .btn.small": "what's on",
+    "#home-customize, #talk, #send, #suggestions .chip": "talking, and the way back",
+}
+STRAY = """([roots, known]) => [...new Set([...document.querySelectorAll(roots)]
+  .flatMap((r) => [...r.querySelectorAll("button, [role=button]")])
+  .filter((b) => !b.closest(known))
+  .map((b) => `${b.id || b.className}: ${b.title || b.innerText}`))]"""
+
+
+async def check_every_button(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Every button on a message, in the header, the message box and the list can be hidden, or is
+    on the short list of what always shows."""
+    found: list[str] = []
+    async with gate:
+        for chat in ("demo-1", "demo-2", "demo-3"):
+            context, page = await fresh(browser, f"{at['codoh']}?demo&chat={chat}", found, "Codoh")
+            for who in ("user", "ai"):
+                if await page.locator(f".cx-msg.{who}").count():
+                    await page.locator(f".cx-msg.{who}").last.hover()
+            stray = """([roots, always]) => {
+              const pills = CodohLayout.BOX.map(([name]) => Codoh.arranging.pill(name));
+              for (const pill of pills) if (pill) pill.dataset.known = "";
+              const parts = Object.values(Codoh.arranging.parts).flatMap((p) => Object.values(p));
+              const known = [always, "[data-known], .cx-head [data-part], [data-tool]", ...parts];
+              return (STRAY)([roots, known.join(", ")]); }""".replace("STRAY", STRAY)
+            roots = ".cx-head, .cx-composer, .cx-side, #cx-thread"
+            for one in await page.evaluate(stray, [roots, ", ".join(ALWAYS)]):
+                found.append(f"Codoh: can't be hidden, and isn't in ALWAYS: {one}")
+            await context.close()
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
+        await page.locator(".msg.you").last.hover()
+        known = ", ".join(
+            [*HOMES_ALWAYS, ".topbar [data-part]", "[data-tool]", "[data-card]", "#attach"]
+        )
+        for one in await page.evaluate(STRAY, ["#page-home", known]):
+            found.append(f"Abdoh: can't be hidden, and isn't in HOMES_ALWAYS: {one}")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_every_button,
+    check_abdohs_messages,
     check_parts,
     check_boxes,
     check_boxes_phone,

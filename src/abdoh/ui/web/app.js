@@ -1260,6 +1260,12 @@ for (const [id, what] of [["up", "up"], ["snooze", "snooze"]]) {
 
 /* Buttons on a message (story 357): one bar for the whole conversation, that goes to the message
    under the mouse or with the keyboard focus (Tab reaches the last one, ↑ and ↓ the others). */
+const AT_BOX = [["attach", "Files"], ["hint", "The line below"]];  // at the message box: only there or not (Arrange.parts)
+Arrange.parts(["home.box"]);
+const ON_MESSAGES = {  // the names are self_layout.py's too, for your voice
+  "msg.you": [["copy", "Copy"], ["again", "Ask again"], ["edit", "Edit"], ["command", "Make this a command"]],
+  "msg.abdoh": [["copy", "Copy"], ["say", "Say it again"]],
+};
 const MessageBar = {
   bar: null,
   at: null,
@@ -1272,17 +1278,18 @@ const MessageBar = {
     if (this.at === message) this.at = null;
   },
 
+  placeOf: (message) => (message.classList.contains("abdoh") ? "msg.abdoh" : "msg.you"),
   choices(message) {
     const text = message.said;
     if (message.classList.contains("abdoh")) return [
-      ["copy", "Copy", () => this.copy(text)],
-      ["volume", "Say it again", async () => { if (await call("say_again", text) === false) toast("Abdoh is busy. Try again in a moment.", true); }],
+      ["copy", "copy", "Copy", () => this.copy(text)],
+      ["say", "volume", "Say it again", async () => { if (await call("say_again", text) === false) toast("Abdoh is busy. Try again in a moment.", true); }],
     ];
     return [
-      ["copy", "Copy", () => this.copy(text)],
-      message.withFiles ? null : ["again", "Ask again", () => sendText(text)],  // its files may be gone
-      ["pencil", "Edit: put it in the message box", () => { const typed = Box.typed().trim(); Box.put(typed ? `${typed}\n${text}` : text); $("#prompt").focus(); }],
-      ["bolt", "Make this a command", () => { showPage("commands"); App.pages.commands.make(text); }],
+      ["copy", "copy", "Copy", () => this.copy(text)],
+      message.withFiles ? null : ["again", "again", "Ask again", () => sendText(text)],  // its files may be gone
+      ["edit", "pencil", "Edit: put it in the message box", () => { const typed = Box.typed().trim(); Box.put(typed ? `${typed}\n${text}` : text); $("#prompt").focus(); }],
+      ["command", "bolt", "Make this a command", () => { showPage("commands"); App.pages.commands.make(text); }],
     ].filter(Boolean);
   },
 
@@ -1291,11 +1298,26 @@ const MessageBar = {
   },
 
   show(message) {
-    if (!message || message.said === undefined || message === this.at) return;
+    if (!message || message.said === undefined || message === this.at || window.Studio.active()) return;
     this.at = message;
     this.bar = this.bar || el("div", { class: "msg-bar", role: "toolbar", "aria-label": "This message" });
-    this.bar.replaceChildren(...this.choices(message).map(([icon, title, run]) => el("button", { class: "icon-btn", type: "button", tabindex: -1, title, "aria-label": title, html: svg(icon), onclick: run })));
-    message.append(this.bar);
+    this.bar.replaceChildren(...this.buttons(message));
+    if (this.bar.childNodes.length) message.append(this.bar); else this.bar.remove();
+  },
+  /* In your order, without what you hid (`all`: with it, while you customize). */
+  buttons(message, all = false) {
+    return Arrange.list(this.placeOf(message), this.choices(message), ([name]) => name, { all })
+      .map(([name, icon, title, run]) => el("button", { class: "icon-btn", type: "button", tabindex: -1, "data-tool": name, title, "aria-label": title, html: svg(icon), onclick: run }));
+  },
+  /* While you customize: the last message of each kind shows all of its buttons. */
+  arrange() {
+    this.hide();
+    $$(".msg-bar", $("#chat-inner")).forEach((bar) => bar.remove());
+    if (!window.Studio.active()) return;
+    for (const who of ["you", "abdoh"]) {
+      const last = $$(`.msg.${who}`, $("#chat-inner")).filter((m) => m.said !== undefined && !m.withFiles).pop();
+      if (last) last.append(el("div", { class: "msg-bar", "data-place": this.placeOf(last) }, this.buttons(last, true)));
+    }
   },
 
   hide() {
@@ -1506,6 +1528,8 @@ function arrangeHome() {
     if (name !== "wakeup") titled(node.querySelector("span"), "home.top", name);  // that one says when the next is
   }
   titled($("#chat-empty h1"), "home.top", "title");
+  MessageBar.arrange();
+  Arrange.parts(["home.box"], window.Studio.active());
   const list = suggestions();
   $("#suggestions").replaceChildren(...list.map((text) => el("button", { class: "chip", "data-item": text, onclick: () => sendText(text) }, text)),
     ...(window.Studio.active() && list.length < MOST_SUGGESTIONS ? [el("button", { class: "chip chip-add", "data-item": "" }, "Add your own")] : []));
@@ -1515,7 +1539,7 @@ function arrangeHome() {
 async function drawAgain(places) {
   const has = (...some) => !places || places.some((p) => some.includes(p));
   if (has("sidebar")) arrangeSidebar();
-  if (has("home.top", "home.suggestions")) arrangeHome();
+  if (has("home.top", "home.suggestions", "home.box", ...Object.keys(ON_MESSAGES))) arrangeHome();
   if (has("home.cards")) window.Cards.draw();
   const page = App.current, spec = Customize[page];
   if (!spec) { titled($(`#page-${page} h1`), page === "home" ? "home.top" : "sidebar", page === "home" ? "title" : page); return; }

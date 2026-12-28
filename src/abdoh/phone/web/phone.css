@@ -872,6 +872,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 
 /* ----- a long press on a message ----- */
 @media (pointer: coarse) { #messages .msg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+.message-customize { width: 100%; margin-top: 8px; min-height: 44px; color: var(--muted); font-size: 14px; }
 .message-words { margin: 0; color: var(--muted); font-size: 14px; max-height: 30vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 
 /* ----- searching the controls and the conversation (find.js) ----- */

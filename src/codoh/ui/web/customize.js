@@ -18,7 +18,8 @@ window.CodohLayout = (() => {
   // what only shows or doesn't, where it is (codoh.js: PARTS)
   const DONE = [["time", "How long it took", "clock"], ["files", "Changed files", "diff"], ["fork", "Fork from here", "branch"]];
   const SAID = [["picture", "Picture", "sparkle"], ["name", "Name", "sparkle"]];
-  const CHATS = [["logo", "Logo", "sparkle"], ["time", "Time", "clock"], ["draft", "Draft", "pencil"]];
+  const CHATS = [["logo", "Logo", "sparkle"], ["time", "Time", "clock"], ["draft", "Draft", "pencil"], ["new", "New chat in a project", "plus"]];
+  const TOP = [["folder", "Folder", "folder"], ["find", "Find in this chat", "search"]];
   const SCM = [["repos", "Repositories", "folder"], ["fetch", "Fetch", "refresh"], ["ai", "Write the message with AI", "sparkle"]];
   const SIDES = { left: ["model", "access", "where", "effort", "attach"], right: ["context", "call", "mic"], menu: ["usage", "spending", "compact", "skills", "commands", "afresh"] };
 
@@ -30,7 +31,7 @@ window.CodohLayout = (() => {
   /* ---------- customizing the window itself ---------- */
 
   const active = () => Boolean(window.InPlace && window.InPlace.active());
-  const RENAMED = { mine: [], answer: [], done: [], said: [], chats: [], scm: [], head: ["files", "terminal", "run"], app: ["phone", "abdoh", "spending", "themes", "customize", "settings"] };  // the others say how something is now
+  const RENAMED = { mine: [], answer: [], done: [], said: [], chats: [], scm: [], top: [], head: ["files", "terminal", "run"], app: ["phone", "abdoh", "spending", "themes", "customize", "settings"] };  // the others say how something is now
 
   /* The bar's two sides meet in the middle of the room between them. */
   function side(which) {
@@ -53,6 +54,7 @@ window.CodohLayout = (() => {
     return [
       arranging.projects(),
       simple("chats", CHATS),
+      simple("top", TOP, arranging.chat()),
       simple("said", SAID, arranging.chat()),
       simple("done", DONE, arranging.chat()),
       simple("scm", SCM, arranging.panel()),
@@ -101,5 +103,5 @@ window.CodohLayout = (() => {
   const iconOf = (name) => window.Codoh.icon(name).innerHTML;
   const again = () => { window.InPlace.look(); window.InPlace.draw(); };
 
-  return { HEAD, PANEL, APP, BOX, MINE, ANSWER, DONE, SAID, CHATS, SCM, SIDES, box, shown, open, active };
+  return { HEAD, PANEL, APP, BOX, MINE, ANSWER, DONE, SAID, CHATS, SCM, TOP, SIDES, box, shown, open, active };
 })();

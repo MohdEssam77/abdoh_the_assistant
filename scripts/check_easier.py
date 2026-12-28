@@ -690,7 +690,7 @@ async def check_messages(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
                 const all = { bubbles: true, touches: [touch], changedTouches: [touch] };
                 n.dispatchEvent(new TouchEvent('touchstart', all)); }, 200); }""")
             await page.locator("#message").wait_for()
-            choices = await page.locator("#message-choices button").all_inner_texts()
+            choices = await page.locator("#message-choices .sheet-button").all_inner_texts()
             if choices != wanted:
                 found.append(f"Abdoh's phone: a long press on {who} offers {choices}")
             if who == "you":

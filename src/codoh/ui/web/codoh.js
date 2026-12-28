@@ -1029,7 +1029,8 @@
   const PARTS = {
     done: { time: ".cx-done-time", files: ".cx-reply-changes-btn", fork: ".cx-done-fork" },
     said: { picture: ".cx-msg.ai > .cx-avatar > span", name: ".cx-ai-by" },
-    chats: { logo: ".cx-chat > .cx-chat-logo", time: ".cx-chat > small[data-at]", draft: ".cx-chat-draft" },
+    chats: { logo: ".cx-chat > .cx-chat-logo", time: ".cx-chat > small[data-at]", draft: ".cx-chat-draft", new: ".cx-project-new" },
+    top: { folder: ".cx-chip-folder", find: ".cx-find-btn" },
     scm: { repos: "#cx-changes-repos", fetch: ".cx-scm-fetch", ai: ".cx-commit-ai" },
   };
   Arrange.parts(Object.keys(PARTS));
@@ -2428,7 +2429,7 @@
           icon("down", "cx-caret"), icon(pins("projects").includes(folder.path) ? "pin" : "folder"), el("span", { class: "cx-project-name" }, folder.name),
           closed ? foldedMark(chats) : null, closed ? el("small", { class: "cx-project-count", title: plural(chats.length, "chat") }, String(chats.length)) : null),
         there ? el("small", { class: "cx-on", title: there[1] ? `On ${there[0]}` : `${there[0]} can't be reached now` }, icon("monitor", "small"), el("span", {}, there[0])) : null,
-        el("button", { class: "cx-icon-btn", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
+        el("button", { class: "cx-icon-btn cx-project-new", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
         el("button", { class: "cx-icon-btn cx-project-more", title: "More", type: "button", onclick: menu }, icon("dots"))),
       closed ? null : chats.map((chat) => {
         const more = el("button", { class: "cx-icon-btn cx-chat-more", type: "button", title: "More", "aria-label": `More for ${chat.title}`,
@@ -2761,7 +2762,7 @@
           icon("palette"), "Themes")
         : away() ? el("button", { class: "cx-chip cx-chip-on", type: "button", title: `On ${CM.nameOf(away())}: ${chatFolder()}`, "aria-haspopup": "menu", onclick: whereMenu },
           icon("monitor"), el("span", { class: "cx-chip-name" }, `${chatFolder().split(/[\\/]/).pop()} · ${CM.nameOf(away())}`))
-        : el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
+        : el("button", { class: "cx-chip cx-chip-folder", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
           icon("folder"), el("span", { class: "cx-chip-name" }, chat.folder.split(/[\\/]/).pop())),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", "data-part": "files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
         icon("file"), "Files"),
@@ -2773,7 +2774,7 @@
       el("span", { class: "spacer" }),
       needButton("in-head"),
       title,
-      el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
+      el("button", { class: "cx-icon-btn cx-find-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
       el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")),
       UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-swap", type: "button", title: "Swap the two chats", "aria-label": "Swap the two chats", onclick: () => UP.CodohBeside.swap() }, icon("swap")) : null,
       UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-close", type: "button", title: `Close it here (${Keys.words(Keys.of("beside")[0]) || "the chat goes on"})`, "aria-label": "Close it here", onclick: () => UP.CodohBeside.close() }, icon("x")) : null);
@@ -8611,6 +8612,7 @@
     },
     /* What Customize needs of the window (customize.js). */
     arranging: {
+      parts: PARTS,
       chat: () => Boolean(C.chat),
       projects: projectsInPlace,
       pill: (name) => barNode(name),

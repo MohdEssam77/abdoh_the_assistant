@@ -1745,7 +1745,9 @@ it is and puts a dashed line around everything you can change:
 
 - the pages in the sidebar, the page's name, its cards (open or closed), and your own modes, commands,
   roles, lamps, sites and routines
-- on Home the buttons at the top, your cards, the greeting and the suggestions (**Add your own**)
+- on Home the buttons at the top, the files button and the line at the message box, your cards, the greeting and the suggestions (**Add your own**), and
+  the buttons on the messages: the last one of each kind shows them all (on the phone: press a message
+  long → **Customize these**, for that phone only)
 
 **Drag** something where you want it: a line shows where it lands. **Click a name** to give it your own
 (empty: the usual one again); in the sidebar a click opens the page, and the pencil or a double-click
@@ -1768,7 +1770,7 @@ fork button" does it as well. With the keyboard, Tab gets to a message and then 
 phone they're behind a long press on your message (in an answer: select words, then **⋯**), with
 **Customize these** at the end; the phone keeps its own choice. What only shows can go too: the time, the
 changed files and Fork at the end of a reply, an answer's picture and name, the logo, time and Draft of a
-chat in the list, and in the Changes tab Repositories, Fetch and the AI button at the message. What needs
+chat in the list, **+** at a project, the folder and the search in the top bar, and in the Changes tab Repositories, Fetch and the AI button at the message. What needs
 you always shows, and a chat that works keeps its logo. **Right panel**, **Codoh menu** and **Settings tabs** in
 the bar open those, to change them the same way. Pin projects and chats to keep them on top, and choose **My order** for the
 projects. On a call or through Abdoh: "hide the Run button in Codoh", "pin this chat". Your layout is
