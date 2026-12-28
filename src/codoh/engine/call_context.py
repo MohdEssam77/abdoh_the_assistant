@@ -72,7 +72,8 @@ def _item(item: dict, chars: int) -> str:
     if kind == "assistant":
         from codoh.engine.report import speaker
 
-        return f"{speaker(item)}: {_clip(item.get('text'), chars)}"
+        react = f" [the user reacted: {item['react']}]" if item.get("react") else ""
+        return f"{speaker(item)}: {_clip(item.get('text'), chars)}{react}"
     if kind == "tool":
         state = item.get("status") or ""
         return f"  - step: {_clip(item.get('title'), 160)}{f' ({state})' if state else ''}"

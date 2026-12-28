@@ -47,6 +47,14 @@
   "selector": "#cx-beside-close",
   "about": "The X that closes the second chat"
  },
+ "message.buttons": {
+  "selector": ".cx-msg-tools",
+  "about": "The buttons on the message the mouse is on"
+ },
+ "message.reaction": {
+  "selector": ".cx-my-react",
+  "about": "The user's own emoji on an answer"
+ },
  "box": {
   "selector": "#cx-bar",
   "about": "The whole bar under the message box"

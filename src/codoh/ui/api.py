@@ -34,7 +34,7 @@ from abdoh_core.layout import LayoutStore
 from abdoh_core.page_feed import PageFeed
 from abdoh_core.proc import NO_WINDOW
 from abdoh_core.undo import Undos
-from abdoh_core.webview_util import zoom_step
+from abdoh_core.webview_util import open_emoji_panel, zoom_step
 from codoh import __version__, backup, custom_themes, explorer_menu
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, for_page, save_config
@@ -534,6 +534,14 @@ class CodohApi:
 
     def codoh_side_to_agent(self, chat_id: str, card_id: str, how: str) -> dict:
         return self._desk.side_to_agent(str(chat_id or ""), str(card_id or ""), str(how or ""))
+
+    def codoh_react(self, chat_id: str, item_id: str, emoji: str = "") -> dict:
+        """Your emoji on an answer ("": taken back)."""
+        return self._desk.react_to(str(chat_id or ""), str(item_id or ""), str(emoji or ""))
+
+    def emoji_panel(self) -> dict:
+        """Windows' own emoji picker, for the field that has the cursor."""
+        return {"ok": open_emoji_panel()}
 
     def codoh_queue_edit(self, chat_id: str, entry_id: str, text: str, files=None) -> dict:
         ids = str(chat_id or ""), str(entry_id or ""), str(text or "")

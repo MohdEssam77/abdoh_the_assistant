@@ -94,6 +94,8 @@ def pieces(items: list[dict], steps: bool, who: Callable[[dict], str]) -> Iterat
                 yield "who", speaker, {}
                 last = speaker
             yield "said", text, {}
+            if item.get("react"):
+                yield "note", f"You reacted: {item['react']}", {}
         elif kind == "step":
             yield "note", f"Step {item.get('n')} of {item.get('of')}: {item.get('task') or ''}", {}
             last = ""

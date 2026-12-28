@@ -51,7 +51,7 @@ _MARKED = re.compile(r"~([0-9a-f]{8})~(.*)", re.S)
 
 # What another computer may ask for: the chat manager's own calls about a chat ...
 CHAT_CALLS = frozenset(
-    """chat output commands context skills add_skill send reroute side_to_agent queue_edit
+    """chat output commands context skills add_skill send reroute side_to_agent react_to queue_edit
     queue_hold queue_move queue_send_now queue_resume queue_remove queue_clear go_on
     attach_project_file attachment_view attach_data where_hint where_info cloud_do stop step_title
     rewind_preview rewind

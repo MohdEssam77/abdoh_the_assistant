@@ -14,7 +14,7 @@ window.CodohLayout = (() => {
     ["usage", "Usage", "gauge"], ["spending", "Spending", "coins"], ["compact", "Compact now", "shrink"], ["skills", "Skills", "sparkle"], ["commands", "Commands", "command"], ["afresh", "Start afresh", "refresh"]];
   // on a message, when the mouse is on it (codoh.js: ON_IT)
   const MINE = [["edit", "Edit from here", "pencil"], ["fork", "Fork from here", "branch"], ["prompt", "Save as a prompt", "bookmark"], ["copy", "Copy", "copy"]];
-  const ANSWER = [["reply", "Reply", "quote"], ["fork", "Fork from here", "branch"], ["copy", "Copy", "copy"]];
+  const ANSWER = [["reply", "Reply", "quote"], ["react", "React", "smile"], ["fork", "Fork from here", "branch"], ["copy", "Copy", "copy"]];
   const SIDES = { left: ["model", "access", "where", "effort", "attach"], right: ["context", "call", "mic"], menu: ["usage", "spending", "compact", "skills", "commands", "afresh"] };
 
   const box = () => Arrange.zones("box", SIDES);

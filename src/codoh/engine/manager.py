@@ -299,6 +299,8 @@ def summary(
             text = item["text"].strip()
             said = f"{text[:1500]}{'…' if len(text) > 1500 else ''}"
             lines.append(f"{who(item.get('by'), plan=False)}: {said}")
+            if item.get("react"):
+                lines.append(f"[the user reacted: {item['react']}]")
         elif kind == "tool":
             verb = VERBS.get(item.get("kind_of", ""), "used")
             state = "" if item.get("ok", True) else " (it failed)"
@@ -3993,6 +3995,8 @@ class Codoh:
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
             prompt += codoh_side.next_turn_note(chat.side_lines)
             chat.side_lines = []
+        liked = [] if chat.section or text.startswith("/") else self._untold(chat)
+        prompt += reactions.from_user(liked)
         agent_kind = chat.data.get("agent", "")
         taught = chat.data.setdefault("asks_taught", [])
         by_text = agent_kind in codoh_questions.TEXT_ASK_AGENTS and place == where.LOCAL
@@ -4020,6 +4024,8 @@ class Codoh:
                 agent.send(full, images=images)
             else:
                 agent.send(full)
+            if liked:
+                chat.data.pop("reacted", None)
         except RuntimeError as e:
             chat.running = False
             chat.status = ""
@@ -4051,6 +4057,37 @@ class Codoh:
             return ""
         session["reacts"] = on
         return reactions.INSTRUCTION if on else reactions.NO_MORE
+
+    @staticmethod
+    def _untold(chat: Chat) -> list[dict]:
+        """The answers you reacted to since the agent last got a message."""
+        there = [chat.by_id.get(i) or {} for i in chat.data.get("reacted") or []]
+        return [i for i in there if i.get("react")][-6:]
+
+    @_stays
+    def react_to(self, chat_id: str, item_id: str, emoji: str) -> dict:
+        """Your emoji on an answer ("": taken back). The agent hears of it with your next
+        message; by itself it starts nothing."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        wanted = reactions.picked(emoji)
+        if emoji and not wanted:
+            return {"ok": False, "error": "Pick one emoji."}
+        with chat.lock:
+            item = chat.by_id.get(item_id)
+            if item is None or item.get("kind") != "assistant":
+                return {"ok": False, "error": "That answer isn't there any more."}
+            waiting = [i for i in chat.data.get("reacted") or [] if i != item_id]
+            if wanted:
+                item["react"] = wanted
+                waiting.append(item_id)
+            else:
+                item.pop("react", None)
+            chat.data["reacted"] = waiting
+            chat.bump(item)
+            self._save(chat)
+        return {"ok": True, "rev": chat.rev}
 
     @staticmethod
     def _asked_last(chat: Chat) -> int:
@@ -4237,6 +4274,8 @@ class Codoh:
             data["handoff"] = handoff
         if 0 < fresh <= len(kept):
             data["fresh_at"] = fresh
+        if reacted := [i["id"] for i in kept if i["id"] in (source.get("reacted") or [])]:
+            data["reacted"] = reacted  # its agent hasn't heard of those either
         forked = Chat(data, self._chat_changed)
         forked.add("note", text=FORKED.format(title=title))
         self.store.save(data)

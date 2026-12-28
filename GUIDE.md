@@ -1281,6 +1281,10 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   anything it must tell you are always answered in words. Every agent on this computer can: a
   short note behind a session's first message tells it how. In a cloud task and in steps there
   are none. Settings → AI & Orchestrator → Reactions turns it off.
+- **You react to its answers**: point at an answer → **React**, six emojis and **+** for any other
+  (Windows' own picker). Click it on the answer to take it back. It starts nothing: the agent hears of it
+  in one short line with your next message, and never when you took it back before. On the phone: select
+  words in the answer, or press its logo, then **React**. Customize → an answer's buttons hides it.
 - **Talk to it while it works**: write while a reply runs and Codoh decides where it goes, with
   a reaction under your message: 👀 **Add to task** (the agent gets it now, mid-task: Codex
   through its steer call, Claude Code at the next safe point, then it carries on), 💬 **Ask on
@@ -1750,8 +1754,8 @@ it back. Home and Settings always stay. By voice: "put Modes above Browser", "hi
 **Codoh** has it too (the **⋯** beside its name → **Customize the window**, or Settings → Customize): the
 projects, the chat's buttons at the top, and the buttons at the message, where what's in its ⋯ menu is
 shown above it, to be dragged onto the bar or back. The buttons **on** the messages too: point at one of
-yours (Edit from here, Fork from here, Save as a prompt, Copy) or at an answer (Reply, Fork from here,
-Copy); while you customize, one message of each kind shows them all. Hide any, or all of them; "hide the
+yours (Edit from here, Fork from here, Save as a prompt, Copy) or at an answer (Reply, React, Fork from
+here, Copy); while you customize, one message of each kind shows them all. Hide any, or all of them; "hide the
 fork button" does it as well. With the keyboard, Tab gets to a message and then to its buttons. On the
 phone they're behind a long press on your message (in an answer: select words, then **⋯**), with
 **Customize these** at the end; the phone keeps its own choice. **Right panel**, **Codoh menu** and **Settings tabs** in

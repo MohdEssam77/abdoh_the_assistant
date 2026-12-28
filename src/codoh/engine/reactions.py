@@ -5,6 +5,9 @@ Codoh tells the agent once per session how (`INSTRUCTION`): `[[react:👍]]` as 
 writes. `opening` takes that off while the reply streams in, so the mark is never seen; `swept`
 finds one that came last instead. (The 👍 under a message written while the agent works is
 Codoh's: triage.py's "noted", which no agent gets.)
+
+Yours, on an answer, go the other way: the agent hears of them with your next message, in one
+short line (`from_user`). A reaction alone starts nothing.
 """
 
 from __future__ import annotations
@@ -34,12 +37,12 @@ _NAMES = {"thumbsup": "👍", "thumbs up": "👍", "+1": "👍", "heart": "❤�
           "smile": "😄"}  # fmt: skip
 
 
-def _emoji(said: str) -> str:
+def _emoji(said: str, longest: int = 8) -> str:
     """One emoji, or "" when it's something else."""
     said = said.strip()
     if named := _NAMES.get(said.strip(":").replace("_", " ").lower()):
         return named
-    if not said or len(said) > 8 or any(c.isalnum() or c.isspace() for c in said):
+    if not said or len(said) > longest or any(c.isalnum() or c.isspace() for c in said):
         return ""
     return said if any(ord(c) >= 0x2190 for c in said) else ""
 
@@ -69,6 +72,20 @@ def swept(text: str) -> tuple[str, str]:
 def without(text: str) -> str:
     """The words without any mark (a voice call: there's no message to put it on)."""
     return _MARK.sub("", text)
+
+
+def picked(said: str) -> str:
+    """The user's own: a family or a flag has more parts than an agent ever writes."""
+    return _emoji(str(said or ""), 16)
+
+
+def from_user(answers: list[dict]) -> str:
+    """What the agent is told of the user's reactions, with their next message."""
+    told = []
+    for item in answers:
+        words = " ".join(re.sub(r"[*_`#>|\[\]]+", "", str(item.get("text") or "")).split())
+        told.append(f"{item['react']} on the answer that begins “{words[:40].strip()}”")
+    return f"\n\n(The user put {', '.join(told)}.)" if told else ""
 
 
 def said(emoji: str) -> str:

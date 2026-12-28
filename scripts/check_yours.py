@@ -223,6 +223,18 @@ async def check_message_buttons(browser, gate: asyncio.Semaphore, at: dict[str, 
         await page.locator("[data-tool=reply]").click()
         if not (typed := await page.evaluate("Codoh.typed()")).startswith("> The fix is right"):
             found.append(f"Codoh: Reply on an answer puts {typed!r} in the message")
+        # your reaction: at the answer's edge, and taken back by a click
+        for emoji in ("👍", ""):
+            await answer.locator(".cx-ai-body").hover()
+            if emoji:
+                await page.locator("[data-tool=react]").click()
+                await page.locator(".cx-react-menu button", has_text=emoji).click()
+            else:
+                await answer.locator(".cx-my-react").click()
+            await page.wait_for_timeout(1200)  # the engine's word came too
+            now = "".join(await page.locator(".cx-my-react").all_inner_texts())
+            if now != emoji:
+                found.append(f"Codoh: the reaction on an answer is {now!r}, not {emoji!r}")
         # hidden, in your order, and none at all
         await page.evaluate(
             "Arrange.set('mine', { order: ['copy', 'edit', 'fork', 'prompt'], hidden: ['fork'] })"
@@ -286,6 +298,11 @@ async def check_message_menu(browser, gate: asyncio.Semaphore, at: dict[str, str
         await page.evaluate("""() => { const p = document.querySelector("#pc-thread .pc-ai");
           getSelection().selectAllChildren(p); }""")
         await page.locator("#pc-reply-sel [data-more]").click()
+        await page.locator(".pc-sheet-back.on .pc-choice", has_text="React").click()
+        await page.locator(".pc-reacts button", has_text="🎉").click()
+        await page.locator(".pc-my-react", has_text="🎉").wait_for()
+        await page.wait_for_timeout(600)
+        await page.evaluate(held, "#pc-thread .pc-msg.ai:has(.pc-my-react) .pc-avatar")
         await page.locator(".pc-sheet-back.on .pc-choice", has_text="Fork from here").click()
         await page.wait_for_timeout(500)
         title = await page.locator("#pc-chat-title b").inner_text()

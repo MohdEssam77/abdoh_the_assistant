@@ -327,6 +327,10 @@ export function useTheme() {
       if (row) row.waiting = false;
       return { ok: true };
     }
+    if (p === "/api/codoh/react") {
+      change(body.id, { id: body.item, react: body.emoji });
+      return { ok: true };
+    }
     if (p === "/api/codoh/fork") {
       const from = CHATS.find((c) => c.id === body.id), d = chatOf(body.id), id = `c${CHATS.length + 10}`;
       CHATS.unshift({ ...from, id, title: `Fork of ${from.title}`, running: false, waiting: false });

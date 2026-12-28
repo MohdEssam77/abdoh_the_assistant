@@ -98,6 +98,7 @@
     external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
     quote: '<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>',
     steps: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.2 4.2 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
     bookmark: '<path d="M6 4h12v17l-6-4.5L6 21z"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
     call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
@@ -954,7 +955,8 @@
           el("div", { class: "cx-ai-main" },
             named ? el("div", { class: "cx-ai-by" }, el("b", {}, by.model ? modelName(by) : agentName(by.agent)),
               el("small", {}, paidBy(by, !by.model))) : null,
-            el("div", { class: "cx-ai-body" }, markdown(item.text))));
+            el("div", { class: "cx-ai-body" }, markdown(item.text)),
+            myReact(item)));
       }
       case "copy": {  // what's new in the chat's own copy (copy.js)
         if (item.state === "old") return el("div", { class: "cx-msg-hidden", hidden: true });
@@ -1016,6 +1018,7 @@
     },
     answer: {
       reply: { title: "Reply to this answer: its beginning goes into your message", run: (item, node) => replyTo(beginning(node)) },
+      react: { title: "React: an emoji on this answer, which the agent hears of with your next message", run: (item, node, button) => reactMenu(item, button) },
       fork: { title: "Fork from here: a new chat with the conversation up to here", run: (item) => forkChat(item.id) },
       copy: { title: "Copy this answer", run: (item) => copy(item.text) },
     },
@@ -1097,6 +1100,44 @@
   function agentReact(item) {
     const by = item.react_by || {}, name = by.model ? modelName(by) : agentName(by.agent || C.chat.agent);
     return el("span", { class: "cx-agent-react", role: "img", title: `${name} reacted`, "aria-label": `${name} reacted with ${item.react}` }, item.react);
+  }
+
+  /* Yours on an answer (story 389): the agent hears of it with your next message. */
+  const EMOJIS = ["👍", "❤️", "😄", "🎉", "🤔", "👎"];
+
+  function myReact(item) {
+    return item.react ? el("button", { class: "cx-my-react", type: "button", title: "You reacted: click to take it back", "aria-label": `You reacted with ${item.react}. Take it back`,
+      onclick: () => reactTo(item, "") }, item.react) : null;
+  }
+
+  function drawMyReact(item) {
+    const node = C.nodes.get(item.id), body = node && node.querySelector(".cx-ai-body"), old = node && node.querySelector(".cx-my-react");
+    if (!body || (old ? old.textContent : "") === (item.react || "")) return;
+    if (old) old.remove();
+    const mine = myReact(item);
+    if (mine) body.after(mine);
+  }
+
+  async function reactTo(item, emoji) {
+    const was = item.react;
+    const show = (react) => { const now = C.items.get(item.id) || item; now.react = react; drawMyReact(now); };
+    show(emoji);  // at once; the engine's word follows
+    const r = await call("codoh_react", C.chatId, item.id, emoji);
+    if (!r || !r.ok) { show(was); toast((r && r.error) || "Couldn't react.", true); }
+  }
+
+  function reactMenu(item, button) {
+    const pick = (emoji) => { closeMenu(); reactTo(item, emoji === item.react ? "" : emoji); };
+    const own = el("input", { class: "cx-react-own", "aria-label": "Any other emoji", placeholder: "Win + .", oninput: () => { const emoji = own.value.trim(); if (emoji) pick(emoji); } });
+    const more = el("button", { type: "button", title: "Any other emoji", "aria-label": "Any other emoji", onclick: async () => {
+      more.replaceWith(own);
+      own.focus();
+      await call("emoji_panel");  // Windows' own
+    } }, icon("plus", "small"));
+    const menu = el("div", { class: "cx-menu cx-react-menu", role: "group", "aria-label": "React", "data-menu": "react" }, ...EMOJIS.map((emoji) => el("button", { type: "button", class: emoji === item.react ? "on" : "", "aria-label": `React with ${emoji}`, onclick: () => pick(emoji) }, emoji)), more);
+    closeMenu();
+    place(menu, button);
+    menu.firstElementChild.focus({ preventScroll: true });
   }
 
   function reactionNode(item) {
@@ -7735,6 +7776,7 @@
         const body = node && node.querySelector(".cx-ai-body");
         if (body) {
           rewrite(body, item.text);
+          drawMyReact(item);
           const pane = node.closest(".cx-stage-board .cx-step");
           if (pane) touchedPanes.add(pane);
           continue;

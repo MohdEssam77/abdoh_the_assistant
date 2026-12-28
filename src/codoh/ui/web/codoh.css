@@ -1621,6 +1621,17 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   position: absolute; left: 10px; bottom: -14px; padding: 3px 7px; border-radius: 999px; background: var(--panel);
   border: 1px solid var(--border); font-size: 14px; line-height: 1.2; animation: cx-react-pop 0.28s ease-out;
 }
+/* yours, on an answer: under its first words, over the gap below it */
+.cx-msg.ai:has(.cx-my-react) { position: relative; padding-bottom: 14px; }
+.cx-my-react {
+  position: absolute; left: 40px; bottom: -6px; padding: 2px 7px; border-radius: 999px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); font: inherit; font-size: 14px; line-height: 1.2; cursor: pointer; animation: cx-react-pop 0.28s ease-out;
+}
+.cx-my-react:hover { border-color: var(--danger); }
+.cx-react-menu { display: flex; min-width: 0; width: max-content; gap: 2px; padding: 5px; }
+.cx-react-menu button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 19px; line-height: 1; cursor: pointer; }
+.cx-react-menu button:is(:hover, .on) { background: var(--hover); }
+.cx-react-own { width: 74px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 10px; background: transparent; color: var(--text); font: inherit; }
 @keyframes cx-react-pop { from { opacity: 0; transform: scale(0.4); } 70% { transform: scale(1.15); } to { opacity: 1; transform: none; } }
 .cx-react.deciding .cx-react-emoji { animation: cx-fade 1.1s ease-in-out infinite; }
 .cx-react.not_sent { color: var(--danger); }

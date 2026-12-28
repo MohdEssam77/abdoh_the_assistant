@@ -1205,6 +1205,12 @@ function demoRoute(chat, text, route) {
       demoApply(c, it, route, "user");
       return { ok: true };
     },
+    codoh_react: async (id, itemId, emoji) => {
+      const c = codoh.chats[id], item = c.items.find((i) => i.id === itemId);
+      item.react = emoji || ""; touch(c, item);
+      return { ok: true };
+    },
+    emoji_panel: async () => ({ ok: false }),
     codoh_side_to_agent: async (id, cardId, how) => {
       const c = codoh.chats[id]; const card = c.items.find((i) => i.id === cardId); const q = c.items.find((i) => i.id === card.parent);
       card.sent = how; touch(c, card);

@@ -187,6 +187,18 @@ ZOOMS = (80, 90, 100, 110, 125, 150, 175)  # percent, the steps of Ctrl + and Ct
 ZOOM_SETTLES = 0.5  # seconds after the last turn of the wheel
 
 
+def open_emoji_panel() -> bool:
+    """Win + . pressed for the user: Windows' emoji picker opens at the cursor."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    press = ctypes.windll.user32.keybd_event
+    for key, up in ((0x5B, 0), (0xBE, 0), (0xBE, 2), (0x5B, 2)):
+        press(key, 0, up, 0)
+    return True
+
+
 def zoom_step(now: int, by: int) -> int:
     """The next step up or down from any size (the wheel gives ones between the steps)."""
     others = [z for z in ZOOMS if (z > now if by > 0 else z < now)]

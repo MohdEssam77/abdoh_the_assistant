@@ -81,6 +81,7 @@ window.PhoneCodoh = (() => {
     folder: '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
     file: '<path d="M7 3.5h7l4.5 4.5V20a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4.5"/>',
     branch: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-11 6"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.2 4.2 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
     bookmark: '<path d="M6.5 4h11v16.5L12 16l-5.5 4.5z"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     down: '<path d="M6 9l6 6 6-6"/>',
@@ -1664,7 +1665,8 @@ window.PhoneCodoh = (() => {
       case "tools": return toolGroup(b.items);
       case "user": return userNode(item, b.items.slice(1));
       case "assistant": return el("div", { class: "pc-msg ai", "data-id": item.id }, logo(item.by && item.by.agent ? item.by : P.chat),
-        el("div", { class: "pc-ai" }, markdown(item.text || "")));
+        el("div", { class: "pc-ai" }, markdown(item.text || "")),
+        item.react ? el("button", { class: "pc-my-react", type: "button", "aria-label": `You reacted with ${item.react}`, onclick: () => reactSheet(item) }, item.react) : null);
       case "side": return sideNode(item);
       case "approval": return el("div", { class: `pc-card ask ${item.state}`, "data-id": item.id }, askBody(P.chatId, item, false));
       case "note": return el("div", { class: `pc-note${item.queue_paused ? " paused" : ""}` }, item.text);
@@ -1714,6 +1716,7 @@ window.PhoneCodoh = (() => {
       ["prompt", "Save as a prompt", "bookmark", "It's in the / menu from then on", (item) => promptForm({ text: item.text })],
       ["copy", "Copy", "copy", "", (item) => copyText(item.text)]],
     answer: [["reply", "Reply", "quote", "Its beginning goes into your message", (item) => { if (P.reply) P.reply.add(beginning(item)); }],
+      ["react", "React", "smile", "The agent hears of it with your next message", (item) => reactSheet(item)],
       ["fork", "Fork from here", "branch", "A new chat with the conversation up to here", (item) => forkFrom(item)],
       ["copy", "Copy", "copy", "", (item) => copyText(item.text)]],
   };
@@ -1724,6 +1727,14 @@ window.PhoneCodoh = (() => {
     const node = document.querySelector(`#pc-thread [data-id="${item.id}"] .pc-ai`);
     const text = (node ? node.innerText : item.text).trim();
     return text.length > 200 ? `${text.slice(0, 200).replace(/\s+\S*$/, "")} …` : text;
+  }
+
+  /* Your emoji on an answer (story 389); the phone's own keyboard has all the others. */
+  function reactSheet(item) {
+    const pick = async (emoji) => { s.shut(); await tryCall("POST", "/api/codoh/react", { id: P.chatId, item: item.id, emoji: emoji === item.react ? "" : emoji }); };
+    const other = el("input", { class: "pc-input", placeholder: "Another emoji", "aria-label": "Another emoji", oninput: () => { const emoji = other.value.trim(); if (emoji) pick(emoji); } });
+    const s = sheet(item.react ? "Your reaction: tap it again to take it back" : "React", el("div", { class: "pc-reacts" },
+      [...new Set(["👍", "❤️", "😄", "🎉", "🤔", "👎", ...(item.react ? [item.react] : [])])].map((emoji) => el("button", { type: "button", class: emoji === item.react ? "on" : "", "aria-label": `React with ${emoji}`, onclick: () => pick(emoji) }, emoji)), other));
   }
 
   async function forkFrom(item) {
