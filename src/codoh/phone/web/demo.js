@@ -236,6 +236,7 @@ export function useTheme() {
       const text = String(body.text || "");
       return { ok: true, tidied: true, text: text ? `${text[0].toUpperCase()}${text.slice(1).replace(/\s*$/, "")}${/[.!?]$/.test(text.trim()) ? "" : "."}` : text };
     }
+    if (p === "/api/codoh/when") return { ok: true, value: `${When.iso(new Date(Date.now() + 3 * 86400000), true)}T14:00` };
     if (p === "/api/codoh/mute") { CHATS.find((c) => c.id === body.id).muted = body.on; pulse += 1; return { ok: true }; }
     if (p === "/api/codoh/archive") { CHATS.find((c) => c.id === body.id).archived = body.on; pulse += 1; return { ok: true }; }
     if (p === "/api/codoh/archived") return { ok: true, chats: arg("machine") ? [] : CHATS.filter((c) => c.archived) };

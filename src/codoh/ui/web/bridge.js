@@ -57,6 +57,7 @@
     call_agent: true,
     command_limit_minutes: 10,
     tidy_dictation: true,
+    dates_with_ai: true,
     run_where: "local",
     tts_engine: "piper",
     piper_voice_en: "en_US-lessac-medium",
@@ -1282,6 +1283,11 @@ function demoRoute(chat, text, route) {
     codoh_tidy_dictation: async (text) => {
       await new Promise((r) => setTimeout(r, params.get("tidy") === "slow" ? 600000 : 1200));
       return { ok: true, tidied: text === DEMO_SAID, text: text === DEMO_SAID ? DEMO_TIDY : text };
+    },
+    codoh_when: async () => {
+      await new Promise((r) => setTimeout(r, 900));
+      const d = new Date(Date.now() + 3 * 86400000);
+      return { ok: true, value: `${When.iso(d, true)}T14:00` };
     },
     codoh_reveal: async () => true,
     codoh_open_editor: async () => ({ ok: true, editor: "VS Code" }),

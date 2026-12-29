@@ -147,6 +147,8 @@
           } }, "I'm back"))));
     }
     const text = el("input", { class: "input", type: "text", placeholder: "I'm away, I'll answer later.", "aria-label": "The away reply" });
+    When.helper = { on: () => App.settings.dates_with_ai !== false,
+      ask: async (words, about) => { const got = await call("when_words", words, about); return (got && got.value) || ""; } };
     const until = When.field({ cls: "input", label: "Until (empty: until you're back)", placeholder: "Until you're back, or: tomorrow 9", min: When.iso(new Date()) });
     let audience = "contacts";
     const who = el("div", { class: "seg", role: "group", "aria-label": "Who gets the away reply" },

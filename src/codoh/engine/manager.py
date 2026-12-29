@@ -882,6 +882,13 @@ class Codoh:
         final, tidied = tidy.tidy(raw, self.ask_ai, self._talked_about(chat_id))
         return {"ok": True, "text": final, "tidied": tidied}
 
+    def when_words(self, text: str, now: str = "", day: bool = False, past: bool = False) -> dict:
+        """The day (and time) meant by words the date field can't read: {"ok", "value"}."""
+        from abdoh_core import when_words
+
+        on = getattr(self.cfg, "dates_with_ai", True)
+        return when_words.ask(text, now, day, past, self.ask_ai if on else None)
+
     # ----- how much of each plan is used (story 293) -----
 
     def commands(self, chat_id: str) -> dict:

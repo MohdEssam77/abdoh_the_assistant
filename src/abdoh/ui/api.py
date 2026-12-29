@@ -1913,6 +1913,15 @@ class AppApi:
         kind = "mode" if kind == "mode" else "command"
         return describe(kind, text, ask, self._what_you_have(), now, self._config().allow_run)
 
+    def when_words(self, text, about=None) -> dict:
+        """The day meant by words the date field (when.js) can't read."""
+        from abdoh_core import when_words
+
+        a = about if isinstance(about, dict) else {}
+        ask = getattr(self._daemon, "ask_quick", None) if self._config().dates_with_ai else None
+        return when_words.ask(text, a.get("now") or "", bool(a.get("day")), bool(a.get("past")),
+                              ask)  # fmt: skip
+
     def _what_you_have(self) -> dict[str, list[str]]:
         """Names the AI can use in a draft."""
         have = self.everything()

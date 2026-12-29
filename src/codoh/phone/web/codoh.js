@@ -1562,6 +1562,10 @@ window.PhoneCodoh = (() => {
   /* What the pages do as it's set in Codoh (codoh/config.py PAGE). */
   const wish = (name, usual) => (S.page || {})[name] || usual;
 
+  const wishes = (name) => (S.page || {})[name] !== false;
+  When.helper = { on: () => wishes("dates_with_ai"),
+    ask: async (text, about) => { const got = await call("POST", "/api/codoh/when", { text, ...about }, { timeout: 24000 }); return (got && got.value) || ""; } };
+
   const blockNodes = new Map();
   function blocks() {
     const out = [];

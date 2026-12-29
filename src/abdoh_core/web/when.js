@@ -7,7 +7,10 @@
      what's said about one before min and after max, label, placeholder, cls });
    field.value is what a browser's own field would hold ("2027-01-03T09:00", "2027-01-03", or "");
    field.wrong is true while the words make no sense. "input" and "change" events like any field.
-   The words are read by read(), which the tests use too. */
+   The words are read by read(), which the tests use too; a misspelled one is taken for the word
+   it's closest to. What read() can't make out, the app's quick AI may (When.helper, set by the
+   app: {on: () => whether the user wants that, ask: async (text, {now, day, past}) => value or
+   ""}): on Enter, or when the field is asked for its value and has none. */
 "use strict";
 
 const When = (() => {
@@ -29,12 +32,43 @@ const When = (() => {
   const AWAY = { today: 0, heute: 0, tomorrow: 1, tmrw: 1, tmr: 1, morgen: 1, "übermorgen": 2, uebermorgen: 2, yesterday: -1, gestern: -1 };
   const TIMES = { noon: 12, midday: 12, mittag: 12, mittags: 12, midnight: 0, mitternacht: 0, morning: 9, "früh": 9, afternoon: 15, nachmittag: 15, evening: 19, abend: 19, tonight: 20, night: 21, nacht: 21 };
   const UNITS = { m: 1, min: 1, mins: 1, minute: 1, minutes: 1, minuten: 1, h: 60, hr: 60, hrs: 60, hour: 60, hours: 60, stunde: 60, stunden: 60, d: 1440, day: 1440, days: 1440, tag: 1440, tage: 1440, tagen: 1440, week: 10080, weeks: 10080, woche: 10080, wochen: 10080 };
-  const FILLER = new Set(["at", "on", "um", "am", "den", "the", "of", "next", "this", "coming", "by", "uhr", "and", "und", "in", "nächsten", "nächste", "nächster"]);
+  const FILLER = new Set(["at", "on", "um", "am", "den", "the", "of", "next", "this", "coming", "by", "uhr", "and", "und", "in", "nächsten", "nächste", "nächster", "please", "pls", "bitte", "about", "around", "ca", "gegen", "circa"]);
+
+  /* Misspelled words ("tomorow", "firday", "huors"): each becomes the known word it's closest to,
+     when there's only one and the words begin alike. Short ones stay: too many are close. */
+  const SAME = { half: 1, halben: 1, halbe: 1, eine: 1, einer: 1, einem: 1 };
+  const KNOWN = [...new Set([...DAYS.flat(), ...LONG_DAYS.join(" ").split(" "), ...MONTHS.join(" ").split(" "), ...Object.keys(AWAY), ...Object.keys(TIMES), ...Object.keys(UNITS), ...FILLER, ...Object.keys(SAME)])];
+  const means = (w) => (w in SAME ? w : FILLER.has(w) ? "" : [dayOf(w), monthOf(w), AWAY[w], TIMES[w], UNITS[w]].join());
+  function apart(a, b) {  // letters to change, add, drop or swap
+    const rows = [Array.from({ length: b.length + 1 }, (_, j) => j)];
+    for (let i = 1; i <= a.length; i++) {
+      rows.push([i]);
+      for (let j = 1; j <= b.length; j++) {
+        let least = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) least = Math.min(least, rows[i - 2][j - 2] + 1);
+        rows[i].push(least);
+      }
+    }
+    return rows[a.length][b.length];
+  }
+  function mend(word) {
+    if (word.length < 4 || KNOWN.includes(word)) return word;
+    let best = [], least = word.length > 5 ? 2 : 1;
+    for (const known of KNOWN) {
+      if (known.length < 3 || !(known[0] === word[0] || (known[0] === word[1] && known[1] === word[0]))) continue;
+      const far = apart(word, known);
+      if (far > least) continue;
+      if (far < least) best = [];
+      least = far;
+      best.push(known);
+    }
+    return new Set(best.map(means)).size === 1 ? best[0] : word;
+  }
 
   /* The Date meant by `text`, or null. `now` and `base` (what's chosen now: its time is kept when
      only a day is said) are Dates. `past`: a day without its year may be behind us. */
   function read(text, { now = new Date(), base = null, day = false, past = false, monthFirst = false } = {}) {
-    let s = ` ${String(text || "").toLowerCase().replace(/[,;]/g, " ").replace(/(\d)(st|nd|rd|th)\b/g, "$1").trim()} `;
+    let s = ` ${String(text || "").toLowerCase().replace(/[,;]/g, " ").replace(/(\d)(st|nd|rd|th)\b/g, "$1").replace(/[a-zäöüß]+/g, mend).trim()} `;
     if (!s.trim()) return null;
     let y = null, mo = null, d = null, h = null, mi = 0, sure = false;  // sure: the half of the day is known
     const take = (pattern, use) => { const m = s.match(pattern); if (!m || use(m) === false) return false; s = `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`; return true; };
@@ -140,6 +174,7 @@ const When = (() => {
 .when { display: grid; gap: 6px; min-width: 0; }
 .when .when-text { width: 100%; box-sizing: border-box; }
 .when-note { color: var(--muted); font-size: 12.5px; padding-left: 4px; }
+.when-note button { padding: 0; border: 0; background: none; color: var(--accent-text, var(--accent)); font: inherit; text-decoration: underline; cursor: pointer; }
 .when.wrong .when-note { color: var(--danger, var(--red, #c0392b)); }
 .when-panel { box-sizing: border-box; color: var(--text); font-size: 14px; user-select: none; -webkit-user-select: none; }
 .when-panel.floats { position: fixed; inset: auto; margin: 0; width: 316px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; padding: 14px; border: 0; border-radius: calc(20px * var(--round, 1)); background: var(--panel); box-shadow: 0 0 0 1px var(--border), 0 18px 44px rgba(0, 0, 0, .3); }
@@ -187,6 +222,8 @@ const When = (() => {
     const panel = make("div", "when-panel");
     panel.setAttribute("role", "group");
     panel.setAttribute("aria-label", "Pick it");
+    let asking = "", unclear = "";  // what the AI is reading now, and what it couldn't
+    const helps = () => Boolean(When.helper && When.helper.on());
     let at = null, wrong = false, month = null, told = "", watch = null;
     const outside = (d) => { const v = iso(d, day); return (min && v < min) || (max && v > max); };
     const tell = (kind) => node.dispatchEvent(new Event(kind, { bubbles: true }));
@@ -194,6 +231,7 @@ const When = (() => {
 
     /* `typed`: the words stay as they are while you type. */
     function set(d, typed = false) {
+      asking = "";
       at = d;
       wrong = Boolean(d && outside(d));
       if (d) month = new Date(d.getFullYear(), d.getMonth(), 1);
@@ -202,10 +240,32 @@ const When = (() => {
     }
     function draw() {
       node.classList.toggle("wrong", wrong);
-      note.textContent = !at ? (wrong ? `Try “${day ? "3 Jan" : "tomorrow 9"}” or “${day ? "monday" : "3 Jan 14:30"}”.` : "")
+      const said = input.value.trim();
+      note.textContent = asking ? "Working out what you mean…" : !at ? (wrong ? `Try “${day ? "3 Jan" : "tomorrow 9"}” or “${day ? "monday" : "3 Jan 14:30"}”.` : "")
         : wrong ? (min && iso(at, day) < min ? early : late) : input.value === words(at, day) ? away(at, day).replace(/^./, (c) => c.toUpperCase()) : `${words(at, day)} (${away(at, day)})`;
+      if (!at && wrong && !asking && helps() && said !== unclear) {
+        const more = button("", "ask the AI", "", () => { help(); input.focus(); });
+        note.replaceChildren("Not clear yet. Press Enter to ", more, " what you mean.");
+      }
       note.hidden = !note.textContent;
       if (inline || panel.isConnected) fill();
+    }
+    /* The app's AI reads what read() couldn't. What you type or pick meanwhile counts more. */
+    async function help() {
+      const said = input.value.trim();
+      if (at || !said || asking || said === unclear || !helps()) return;
+      asking = said;
+      wrong = false;
+      draw();
+      let value = "";
+      try { value = await When.helper.ask(said, { now: iso(new Date()), day, past }); } catch (e) { /* as if it wasn't clear */ }
+      if (asking !== said) return;
+      asking = "";
+      const d = parse(value);
+      if (d) { set(d, true); tell("input"); if (inline) change(); return; }
+      unclear = said;
+      wrong = true;
+      draw();
     }
     const choose = (d) => { set(d); tell("input"); if (inline) change(); };
 
@@ -337,7 +397,7 @@ const When = (() => {
     input.addEventListener("blur", (e) => { if (!panel.contains(e.relatedTarget)) { if (inline) settle(); else if (!panel.matches(":hover")) close(); } });
     for (const part of [input, panel]) part.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !inline && panel.isConnected) { e.preventDefault(); e.stopPropagation(); close(); input.blur(); }
-      if (e.key === "Enter" && part === input) { settle(); close(); }
+      if (e.key === "Enter" && part === input) { if (!at && helps()) { e.preventDefault(); help(); return; } settle(); close(); }
       if ((e.key === "ArrowDown" || e.key === "ArrowUp") && part === input && at) { e.preventDefault(); choose(plus(at, e.key === "ArrowDown" ? 1 : -1)); }
     });
 
@@ -346,7 +406,7 @@ const When = (() => {
       min: { get: () => min, set: (v) => { min = v || ""; if (at) set(at); } },
       max: { get: () => max, set: (v) => { max = v || ""; if (at) set(at); } },
       wrong: { get: () => wrong },
-      focus: { value: () => input.focus() },
+      focus: { value: () => { input.focus(); help(); } },
     });
     node.append(input, note);
     if (inline) node.append(panel);
@@ -354,7 +414,7 @@ const When = (() => {
     return node;
   }
 
-  return { read, field, iso };
+  return { read, field, iso, helper: null };
 })();
 
 if (typeof window !== "undefined") window.When = When;
