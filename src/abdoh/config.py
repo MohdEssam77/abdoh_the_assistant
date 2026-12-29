@@ -56,6 +56,7 @@ WAKE_MEDIA_ACTIONS = ("nothing", "duck", "pause")
 WAKE_CALL_ACTIONS = ("nothing", "duck")
 # Watching or controlling the screen during a call: hear as ever, tell the AI, or wake word only
 WATCH_CALL_ACTIONS = ("listen", "warn", "stop")
+SIDE_TALK = ("smart", "strict", "all")  # abdoh/meant.py
 # 2: `languages` replaced `language`. 3: Claude got more actions. (Both Abdoh 0.4.)
 # 6: Abdoh became Xanthos (new wake words and wake word model). 7: Claude can switch lamps.
 # 8: Xanthos became Krekos (new wake words and wake word model again).
@@ -224,6 +225,11 @@ class Config:
     # Off: in a call Abdoh says nothing by itself (news, reminders); it's shown, and said after
     speak_during_calls: bool = True
     watching_in_calls: str = "listen"  # WATCH_CALL_ACTIONS
+    # While it listens without its name (a lesson, watching or controlling the screen, right after
+    # an answer): what to do when it isn't clear that it was said to Abdoh. smart: what fits what
+    # you're doing; strict: only what's clearly for it; all: everything is (you're alone).
+    side_talk: str = "smart"
+    show_not_for_me: bool = True  # what it left alone stays in the window, faintly, to correct it
     keep_unclear_clips: bool = False  # keep "heard you but no words" recordings for a day
     voice_interrupts: bool = True  # just start talking to stop a reply (no wake word)
     voice_interrupt_sensitivity: str = "medium"  # low | medium | high
@@ -450,6 +456,9 @@ def load_config(app_dir: Path | None = None, broken: list | None = None) -> Conf
     if cfg.watching_in_calls not in WATCH_CALL_ACTIONS:
         log.warning("Unknown watching_in_calls %r; using 'listen'", cfg.watching_in_calls)
         cfg.watching_in_calls = "listen"
+    if cfg.side_talk not in SIDE_TALK:
+        log.warning("Unknown side_talk %r; using 'smart'", cfg.side_talk)
+        cfg.side_talk = "smart"
     if cfg.wake_call_action not in WAKE_CALL_ACTIONS:
         log.warning("Unknown wake_call_action %r; using 'duck'", cfg.wake_call_action)
         cfg.wake_call_action = "duck"

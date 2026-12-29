@@ -1154,6 +1154,19 @@ function replaceHistory(line) {
   addHistory(line);
 }
 
+/* You said it to someone else: it stays here, faintly, until the window is drawn again (it isn't
+   kept anywhere), so a mistake is put right with one click. */
+function notForMe(text) {
+  const message = $$(".msg.you", $("#chat-inner")).reverse().find((m) => m.said === text && !m.classList.contains("not-mine"));
+  if (!message) return;
+  Box.said = Box.said.filter((said) => said !== text);
+  if ((App.settings || {}).show_not_for_me === false) { message.remove(); return; }
+  message.classList.add("not-mine");
+  message.append(el("div", { class: "not-mine-line" }, "Not for me, I think. ",
+    el("button", { type: "button", title: "Answer it after all", onclick: () => { message.remove(); call("meant_you", text); } }, "It was for you")));
+  scrollChat();
+}
+
 /* Abdoh changed one of its own settings (you asked it, here or on the phone, or the phone's
    Settings): the page shows the new value, and when you asked here, goes to it and lights it. */
 async function settingChanged(info) {
@@ -1671,6 +1684,7 @@ const HANDLERS = {
   activity: setActivity,
   history: addHistory,
   history_replace: replaceHistory,
+  not_for_me: notForMe,
   jobs: renderJobs,
   watching: renderWatching,
   away: renderAway,

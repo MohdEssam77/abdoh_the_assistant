@@ -1987,6 +1987,14 @@ teacher, Math teacher, Programming teacher). Each role has:
   minimized, an empty board or 2 quiet minutes, it's the wake word as usual. How long (1, 2, 5,
   10 minutes or your own) or Off (always the wake word): Settings → Conversation → **Keep
   listening in a lesson** (`lesson_listen_seconds`).
+- **Talking to someone else meanwhile**: while it listens without "Hey Abdoh" (a lesson, watching or
+  controlling your screen, right after an answer), Abdoh also hears your phone call or the person next
+  to you. Its AI decides whom you meant from what the two of you are doing and what was said just
+  before; if only a part was for it, it does that part. Once something wasn't for it, nothing after it
+  is taken for a command by its words alone: a small, quick model looks first. Such talk doesn't keep it
+  listening longer, doesn't turn your music down, and isn't kept. In the window it stays faintly with
+  **It was for you**, or say "that was for you". Settings → Conversation → **When you talk to someone
+  else** (`side_talk`: `smart`, `strict`, or `all` when you're alone) and **Show what wasn't for Abdoh**.
 
 "Act as my <name>" and the role's own phrases start it at once, without Claude. A role you
 didn't save ("act as a chef") works the same, and the Act as page offers to save it. The Home
@@ -3012,6 +3020,8 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `confirm_actions` | `sound` | After it does something for you: `sound` (a short sound) or `words` (says what it did) |
 | `wake_word_interrupts` | `true` | Saying the wake word stops a reply (needs the trained wake word model) |
 | `watching_in_calls` | `listen` | Watching or controlling your screen in a call: `listen` as usual, `warn` (tell the AI about the call) or `stop` listening without the wake word |
+| `side_talk` | `smart` | Heard without the wake word: `smart` (in doubt, what fits what you're doing), `strict` (only what's clearly for Abdoh) or `all` (everything) |
+| `show_not_for_me` | `true` | What it left alone stays in the window, faintly, with "It was for you" |
 | `wake_during_calls` | `true` | Off: the wake word does nothing while another app uses the microphone |
 | `speak_during_calls` | `true` | Off: while another app uses the microphone Abdoh says nothing by itself; it's shown, and said after the call |
 | `keep_unclear_clips` | `false` | Keep what Abdoh heard after its name but couldn't make out, or a sound it didn't take for speech, for a day, in `voice/` (to find out why) |

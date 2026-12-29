@@ -468,6 +468,12 @@ input.switch:disabled { opacity: 0.45; cursor: default; }
   font-size: 14.5px;
 }
 .msg.you { justify-content: flex-end; }
+/* heard, but said to someone else */
+.msg.you.not-mine { flex-wrap: wrap; }
+.msg.you.not-mine .bubble { background: none; color: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
+.not-mine-line { flex-basis: 100%; margin-top: 4px; text-align: right; color: var(--muted); font-size: 12px; }
+.not-mine-line button { padding: 0; border: 0; background: none; color: var(--accent-text, var(--accent)); font: inherit; font-weight: 600; cursor: pointer; }
+.not-mine-line button:hover { text-decoration: underline; }
 .msg.you .bubble { background: var(--you); color: var(--you-text); border-bottom-right-radius: 6px; }
 .msg.abdoh .bubble { background: var(--panel); box-shadow: var(--shadow-sm); border-bottom-left-radius: 6px; }
 .msg .avatar { width: 28px; height: 28px; border-radius: calc(9px * var(--round)); }

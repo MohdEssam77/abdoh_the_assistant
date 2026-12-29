@@ -26,7 +26,15 @@ CARD_MARK = "\x00card "
 # An email in the chat: MAIL_MARK, its key, a NUL, then its card as JSON.
 MAIL_MARK = "\x00mail "
 KINDS = frozenset(
-    {"history", "history_replace", "chat_card", "mail_view", "chat_clear", "chat_back"}
+    {
+        "history",
+        "history_replace",
+        "not_for_me",
+        "chat_card",
+        "mail_view",
+        "chat_clear",
+        "chat_back",
+    }
 )
 
 
@@ -38,6 +46,15 @@ def mail_card(shown: dict) -> dict:
     card["text"] = "" if card["html"] else str(shown.get("text") or "")[:20_000]
     card["attachments"] = list(shown.get("attachments") or [])
     return card
+
+
+def forget(lines: deque[str], line: str) -> bool:
+    """Take the last one that says this out of the chat."""
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i] == line:
+            del lines[i]
+            return True
+    return False
 
 
 class ChatLines:
@@ -62,6 +79,8 @@ class ChatLines:
                 lines[-1] = value
             else:
                 lines.append(value)
+        elif kind == "not_for_me":  # you said it to someone else: it isn't kept
+            forget(lines, f"You: {value}")
         elif kind == "chat_card":  # where it came first, and replaced while it grows
             mark = f"{CARD_MARK}{value['id']}\x00"
             line = mark + str(value.get("text") or "")

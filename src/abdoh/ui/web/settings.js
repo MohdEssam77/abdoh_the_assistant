@@ -572,6 +572,12 @@
         "Whether it listens without “Hey Abdoh” then, too. || While Abdoh watches or controls your screen, it listens without the wake word. During a call it can go on as usual, tell the AI you're in a call, or wait for the wake word.",
         select([["listen", "Listen as usual"], ["warn", "Tell the AI I'm in a call"], ["stop", "Wait for the wake word"]],
           settings.watching_in_calls || "listen", (value) => saveSettings({ watching_in_calls: value }), "Watching the screen during calls")),
+      row("When you talk to someone else",
+        "How sure it must be that you mean it. || While Abdoh listens without “Hey Abdoh” (a lesson, watching or controlling your screen, right after an answer), it hears what you say to others too. It decides from what the two of you are doing and what was said just before. Alone at home? Choose “Everything is for it”.",
+        select([["smart", "Decide from what we're doing"], ["strict", "Only when it's clearly for it"], ["all", "Everything is for it"]],
+          settings.side_talk || "smart", (value) => saveSettings({ side_talk: value }), "When you talk to someone else")),
+      row("Show what wasn't for Abdoh", "Faintly in the chat, with “It was for you” to put it right. || It's gone when the window is opened again: what you say to others isn't kept.",
+        toggle(settings.show_not_for_me !== false, (on, input) => save({ show_not_for_me: on }, input, on), "Show what wasn't for Abdoh")),
       row("Interrupt with the wake word", "Say “Hey Abdoh” while Abdoh is talking to stop it and say something new.",
         toggle(settings.wake_word_interrupts, (on, input) => save({ wake_word_interrupts: on }, input, on), "Interrupt with the wake word")));
   }

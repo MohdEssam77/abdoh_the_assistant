@@ -467,6 +467,13 @@ class AppApi:
 
     # ----- talking to Abdoh -----
 
+    def meant_you(self, text) -> bool:
+        """ "It was for you": something Abdoh heard and left alone is answered after all."""
+        text = str(text or "").strip()
+        if text:
+            self._bus.request("meant_you", text)
+        return bool(text)
+
     def send(self, text, files=None) -> bool | dict:
         """A typed request, with files (their full paths) or without. A file that can't come
         along: {"ok": False, "error"}, and nothing is asked."""

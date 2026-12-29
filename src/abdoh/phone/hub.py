@@ -53,7 +53,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from abdoh import conversations
-from abdoh.day_chat import texts
+from abdoh.day_chat import forget, texts
 from abdoh.phone.media import KEEP_SECONDS, MediaStore, file_kind, file_type
 
 log = logging.getLogger(__name__)
@@ -78,7 +78,7 @@ SAID_KEPT = 12
 # phone does: the reply goes on, it stops, the call ends, or it stops and this is asked instead.
 OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
-    {"history", "history_replace", "chat_clear", "chat_back",
+    {"history", "history_replace", "not_for_me", "chat_clear", "chat_back",
      "status", "activity", "claude", "mode",
      "phone_say", "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step",
      "phone_image", "phone_note", "phone_file", "board", "board_picture", "phone_live",
@@ -329,6 +329,12 @@ class PhoneHub:
                     self._history.append(line)
                     self._lines += 1
             self._add({"type": "history_replace", "line": line})
+        elif kind == "not_for_me":  # you said it to someone else: it isn't kept
+            line = f"You: {value}"
+            with self._cond:
+                there = forget(self._history, line)
+            if there:
+                self._add({"type": "not_for_me", "line": line})
         elif kind == "chat_clear":
             self._clear()
         elif kind == "chat_back":  # deleting today was undone

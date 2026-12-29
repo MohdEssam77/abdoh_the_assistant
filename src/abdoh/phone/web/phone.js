@@ -394,6 +394,13 @@ function take(event) {
       keepToday([...(last.startsWith("You") ? today.lines.slice(0, -1) : today.lines), event.line]);
       break;
     }
+    case "not_for_me": {  // you said it to someone else
+      const at = today.lines.lastIndexOf(event.line), mine = [...document.querySelectorAll("#messages > .msg.you")].reverse();
+      if (at >= 0) keepToday(today.lines.filter((_, i) => i !== at));
+      const node = mine.find((m) => (m.querySelector(".text") || {}).textContent === event.line.slice(5));
+      if (node) node.remove();
+      break;
+    }
     case "clear": keepToday([]); $("#messages").replaceChildren(); S.live = null; S.steps = null; updateEmpty(); break;
     case "status": S.status = event.text || ""; S.activity = ""; render(); break;
     case "activity":
