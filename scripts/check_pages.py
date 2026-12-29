@@ -248,7 +248,7 @@ async def check_spending(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
             if days != 14:  # (two weeks: as it opens the first time)
                 await page.evaluate(
                     """(days) => {
-                      const [from, to] = document.querySelectorAll('.sp-pick input');
+                      const [from, to] = document.querySelectorAll('.sp-pick .when');
                       const d = new Date();
                       d.setDate(d.getDate() - days + 1);
                       d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
@@ -267,8 +267,7 @@ async def check_spending(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await page.locator(".sp-pick button", has_text="Last month").click()
         await page.locator(".sp-bar").first.wait_for(timeout=4000)
         await page.locator(".sp-pick input").first.fill("2001-01-01")
-        await page.locator(".sp-pick input").last.focus()
-        if "a year" not in await page.locator(".sp-pick p").inner_text():
+        if "a year" not in await page.locator(".sp-pick .when-note").first.inner_text():
             found.append(f"{app}: a day that's too long ago isn't explained")
         await page.locator(".sp-seg button", has_text="7 days").click()
         if await page.locator(".sp-pick").is_visible():

@@ -147,7 +147,7 @@
           } }, "I'm back"))));
     }
     const text = el("input", { class: "input", type: "text", placeholder: "I'm away, I'll answer later.", "aria-label": "The away reply" });
-    const until = el("input", { class: "input", type: "datetime-local", "aria-label": "Until (empty: until you're back)" });
+    const until = When.field({ cls: "input", label: "Until (empty: until you're back)", placeholder: "Until you're back, or: tomorrow 9", min: When.iso(new Date()) });
     let audience = "contacts";
     const who = el("div", { class: "seg", role: "group", "aria-label": "Who gets the away reply" },
       ...[["contacts", "Only my contacts"], ["everyone", "Everyone"]].map(([value, label]) => {
@@ -156,6 +156,7 @@
         return b;
       }));
     const start = el("button", { class: "btn small primary", onclick: async () => {
+      if (until.wrong) return until.focus();
       const result = await call("away_start", { text: text.value.trim() || text.placeholder, until: until.value.replace("T", " "), audience, apps: linked.map((a) => a.id) });
       if (!result || !result.ok) return toast((result && result.error) || "Couldn't start it.", true);
       toast(result.said);

@@ -1118,7 +1118,29 @@ async def check_later(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         await waits.get_by_role("button", name="Change").click()
         form = page.locator(".modal")
         await form.get_by_label("The message").fill("Run every test")
-        await form.get_by_label("When").fill("2031-03-04T09:30")
+        when = form.get_by_label("When")
+        for words, told in (("soonish", "Try"), ("1 jan 2020", "already over")):
+            await when.fill(words)
+            if told not in await form.locator(".when-note").inner_text():
+                wrong(f"{words!r} as its time: {await form.locator('.when-note').inner_text()!r}")
+        await form.get_by_role("button", name="Save").click()
+        if not await form.is_visible():
+            wrong("a time that's over was taken")
+        # by hand: the day after, half an hour later, then in words
+        await when.fill("tomorrow 9")
+        value = "document.querySelector('.modal .when').value"
+        first = await page.evaluate(value)
+        await form.locator(".when-day.on + .when-day").click()
+        for _ in range(6):
+            await form.get_by_role("button", name="Five minutes later").click()
+        second = await page.evaluate(value)
+        if (
+            not first.endswith("T09:00")
+            or not second.endswith("T09:30")
+            or first[:10] >= second[:10]
+        ):
+            wrong(f"picked by hand: {first} then {second}")
+        await when.fill("4 march 2031 9:30")
         await form.get_by_role("button", name="Save").click()
         await page.locator(".cx-later-item", has_text="Goes on Mar 4 at 9:30 AM").wait_for()
         if "Run every test" not in await waits.inner_text():
