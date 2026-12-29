@@ -48,6 +48,7 @@
     phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.1-1.1"/>',
     palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.4.3-2.6 1.8-2.6H18a3 3 0 0 0 3-3C21 7.5 17 3 12 3z"/><path d="M7.5 12h.01M9.5 8h.01M14 7.2h.01M17.2 10h.01" stroke-width="2.6"/>',
+    wand: '<path d="M4 20 15 9M13.5 7.5l3 3"/><path d="M18 3v4M16 5h4M20 12v3M18.5 13.5h3M9 3v3M7.5 4.5h3"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
     minus: '<path d="M5 12h14"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -1932,12 +1933,13 @@
       attach: { label: "Attach files", icon: "clip", line: "Files or images (or paste, or drop them)", run: pickAttachments },
       call: { label: "Voice call", icon: "call", line: "Talk with Codoh", run: () => window.CodohCall && window.CodohCall.toggle() },
       mic: { label: "Voice input", icon: "mic", line: "Speech to text", run: toggleDictation },
+      improve: { label: improves.state() === "better" ? "Back to your own words" : "Improve the prompt", icon: "wand", line: "Clearer and better ordered, nothing left out", run: () => improves.press() },
     };
   }
 
   /* ---------- the bar in your order (story 342A) ---------- */
 
-  const BAR = { model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", call: "cx-call", mic: "cx-mic" };
+  const BAR = { model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", improve: "cx-improve", call: "cx-call", mic: "cx-mic" };
   const TUNED = ["access", "where", "effort"];
   const barNode = (name, root = document) => root.querySelector(`#${BAR[name] || `cx-do-${name}`}`);
 
@@ -3320,6 +3322,7 @@
         el("button", { class: "cx-pill cx-agents-pill", id: "cx-agents", type: "button", hidden: true, "aria-haspopup": "dialog", onclick: (e) => openAgents(e.currentTarget) }),
         el("button", { class: "cx-ctx", id: "cx-ctx", type: "button", hidden: true, onclick: (e) => openContext(e.currentTarget) }),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
+        el("button", { class: "cx-mic", id: "cx-improve", type: "button", onclick: () => (wordsComing() ? toast("Let the words come in first.") : improves.press()) }, icon("wand", "small")),
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
         el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => {
@@ -3362,6 +3365,24 @@
     const here = document.activeElement;
     const inBar = here && here.closest && here.closest(".cx-composer");
     if (refocus && (!here || here === document.body || inBar)) box.focus({ preventScroll: true });
+  }
+
+  /* ---------- Improve: the prompt written again by the AI, and back (engine/improve.py) ---------- */
+
+  const improves = RP.improver({ reply: () => C.reply, say: (words) => toast(words),
+    ask: (text, quote) => call("codoh_improve", text, C.chatId || "", quote), changed: () => drawImprove() });
+
+  function drawImprove() {
+    const btn = $("#cx-improve");
+    if (!btn) return;
+    const now = improves.state(), wrap = btn.closest(".cx-box");
+    if (btn.dataset.now === now) return;
+    btn.dataset.now = now;
+    btn.title = RP.IMPROVES[now];
+    btn.setAttribute("aria-label", btn.title);
+    btn.classList.toggle("busy", now === "busy");
+    btn.replaceChildren(icon(now === "better" ? "undo" : "wand", "small"));
+    wrap.classList.toggle("improving", now === "busy");
   }
 
   /* ---------- the box's pills: drawn from the chat, and fitted to one row (story 291) ---------- */
@@ -3614,6 +3635,7 @@
     cloudHint(typedWords());
     drawMirror(box);
     tidiedLine();
+    drawImprove();
     const found = C.reply ? C.reply.words().flatMap((text) => MN.spans(text, knownPath)) : [];
     const key = (list) => list.map((m) => `${m.path}:${m.from}-${m.to}`).join("|");
     const pointed = found.map((m) => ({ ...m, kind: m.path.endsWith("/") || (C.paths && C.paths.set.has(`${m.path}/`)) ? "folder" : "file" }));

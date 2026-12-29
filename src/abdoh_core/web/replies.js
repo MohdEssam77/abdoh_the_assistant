@@ -332,6 +332,8 @@ const CodohReplies = (() => {
 
     return {
       add, go, drop, key, any, current,
+      /* Every part as it is now ({quote, text}), to give to put(). */
+      parts: () => { save(); return [...parts]; },
       /* The whole message, as it's sent. */
       message: () => { save(); return join(parts); },
       /* Your words only, part by part. */
@@ -372,6 +374,51 @@ const CodohReplies = (() => {
       redraw: () => { save(); draw(); },
     };
   }
+
+  /* The Improve button: `ask(text, quote)` gives {ok, text, error} for one part's words. The same
+     button brings your own words back, and then the better ones again, until you change them.
+     `reply()`: the box's parts; `changed()`: how the button is now. */
+  function improver({ reply, ask, changed, say }) {
+    const LEAST = 4;  // words: fewer are said well enough
+    let kept = [], better = false, job = null;
+    const same = () => {
+      const now = reply() ? reply().parts() : [];
+      return kept.length > 0 && kept.every((k) => now.includes(k.part) && k.part.text === (better ? k.text : k.raw));
+    };
+    const state = () => (job ? "busy" : same() ? (better ? "better" : "mine") : "");
+    function swap() {
+      better = !better;
+      for (const k of kept) reply().put(k.part, () => (better ? k.text : k.raw));
+    }
+    async function press() {
+      if (job) { job = null; changed(); return; }  // never mind
+      if (same()) { swap(); changed(); return; }
+      const box = reply();
+      const todo = box.parts().filter((p) => p.text.trim().split(/\s+/).length >= LEAST && !/^\s*\//.test(p.text)).map((part) => ({ part, raw: part.text }));
+      if (!todo.length) { say("Write a few words first."); return; }
+      const mine = {};
+      job = mine;
+      changed();
+      const got = await Promise.all(todo.map((t) => Promise.resolve(ask(t.raw, t.part.quote)).catch(() => null)));
+      if (job !== mine) return;
+      job = null;
+      if (reply() === box) {
+        const there = box.parts();
+        kept = todo.map((t, i) => ({ ...t, text: got[i] && got[i].ok ? got[i].text : "" }))
+          .filter((t) => t.text && t.text !== t.raw && there.includes(t.part) && t.part.text === t.raw);  // not what you changed meanwhile
+        better = false;
+        if (kept.length) swap();
+        const wrong = got.find((g) => !g || !g.ok);
+        if (wrong !== undefined) say((wrong && wrong.error) || "The AI couldn't do it just now. Your prompt is as it was.");
+        else if (!kept.length) say("It's already clear: nothing to improve.");
+      }
+      changed();
+    }
+    return { press, state };
+  }
+
+  /* How the button is, in words. */
+  const IMPROVES = { "": "Improve the prompt: clearer and better ordered, nothing left out", busy: "Improving… Click to stop", better: "Back to your own words", mine: "The improved prompt again" };
 
   /* What each chat's box has that isn't sent yet, its words and its files, kept on this device
      under `key`: there again when the chat is opened, also after the app was closed. */
@@ -442,7 +489,7 @@ const CodohReplies = (() => {
   /* A message that comes back, and what was typed since, as one. */
   const before = (message, since) => (String(since || "").trim() ? `${message}\n\n${since}` : message);
 
-  return { CHARS, FILE_CHARS, FILES, fitBox, clip, quoted, join, split, brief, attach, drafts, recall, before,
+  return { CHARS, FILE_CHARS, FILES, fitBox, clip, quoted, join, split, brief, attach, improver, IMPROVES, drafts, recall, before,
     filePart, source, placeOf, pickedLines, linesIn, shownPart };
 })();
 

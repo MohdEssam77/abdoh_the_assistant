@@ -1284,6 +1284,11 @@ function demoRoute(chat, text, route) {
       await new Promise((r) => setTimeout(r, params.get("tidy") === "slow" ? 600000 : 1200));
       return { ok: true, tidied: text === DEMO_SAID, text: text === DEMO_SAID ? DEMO_TIDY : text };
     },
+    codoh_improve: async (text) => {
+      await new Promise((r) => setTimeout(r, params.get("improve") === "slow" ? 600000 : 900));
+      const parts = text.trim().replace(/\s+/g, " ").split(/,? (?:and|also) /).map((t) => `${t[0].toUpperCase()}${t.slice(1).replace(/[.,]$/, "")}.`);
+      return { ok: true, text: parts.length > 1 ? parts.map((t, i) => `${i + 1}. ${t}`).join("\n") : parts[0] };
+    },
     codoh_when: async () => {
       await new Promise((r) => setTimeout(r, 900));
       const d = new Date(Date.now() + 3 * 86400000);

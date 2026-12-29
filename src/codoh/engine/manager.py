@@ -882,6 +882,12 @@ class Codoh:
         final, tidied = tidy.tidy(raw, self.ask_ai, self._talked_about(chat_id))
         return {"ok": True, "text": final, "tidied": tidied}
 
+    def improve_prompt(self, text: str, chat_id: str = "", quote: str = "") -> dict:
+        """What's typed in the message box, clearer and better ordered: {"ok", "text"/"error"}."""
+        from codoh.engine import improve
+
+        return improve.improve(text, self.ask_ai, self._talked_about(chat_id), quote)
+
     def when_words(self, text: str, now: str = "", day: bool = False, past: bool = False) -> dict:
         """The day (and time) meant by words the date field can't read: {"ok", "value"}."""
         from abdoh_core import when_words

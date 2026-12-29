@@ -1767,6 +1767,10 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 }
 .cx-part-words.none { color: var(--faint); }
 .cx-part-words.busy { color: var(--faint); }
+/* Improve, while the AI writes the prompt again */
+#cx-improve.busy .cx-ico { animation: cx-fade 1s ease-in-out infinite; color: var(--accent-text); }
+#cx-improve[data-now="better"] { color: var(--accent-text); }
+.cx-box.improving #cx-input, .cx-box.improving .cx-part-words { opacity: .55; transition: opacity .2s; }
 .cx-part-words mark { color: inherit; background: var(--accent-soft); border-radius: 5px; box-shadow: 0 0 0 1.5px var(--accent-soft); }
 @media (prefers-reduced-motion: reduce) { .cx-part-quote.fresh { animation: none; } }
 .cx-quote {

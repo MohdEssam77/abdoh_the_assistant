@@ -86,6 +86,7 @@ window.PhoneCodoh = (() => {
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     down: '<path d="M6 9l6 6 6-6"/>',
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+    wand: '<path d="M4 20 15 9M13.5 7.5l3 3"/><path d="M18 3v4M16 5h4M20 12v3M18.5 13.5h3M9 3v3M7.5 4.5h3"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/>',
     chev: '<path d="M9 6l6 6-6 6"/>',
     play: '<path d="M7 4.5v15l12-7.5z"/>',
@@ -2208,6 +2209,7 @@ window.PhoneCodoh = (() => {
         el("div", { class: "pc-row" },
           el("button", { class: "pc-btn", "data-part": "attach", type: "button", "aria-label": "Attach a photo or file", onclick: () => pickFiles(attachAll) }, icon("clip")),
           P.mic = dictateButton(box, P.reply),
+          el("button", { class: "pc-btn", "data-part": "improve", id: "pc-improve", type: "button", onclick: () => improves.press() }, icon("wand")),
           el("button", { class: "pc-btn", "data-part": "call", type: "button", "aria-label": "Talk with Codoh", onclick: startCall }, icon("call")),
           el("button", { class: "pc-btn", "data-part": "mention", type: "button", "aria-label": "Mention a file", onclick: () => {
             box.focus(); box.setRangeText("@", box.selectionStart, box.selectionEnd, "end"); box.dispatchEvent(new Event("input"));
@@ -2226,7 +2228,7 @@ window.PhoneCodoh = (() => {
 
   /* ---------- the message row in your order, on this phone (ABDOH_EPIC_26.md, story 342A) ---------- */
 
-  const ROW = [["attach", "Photo or file", "clip"], ["mic", "Dictate", "mic"], ["call", "Talk with Codoh", "call"], ["mention", "Mention a file", "at"], ["model", "Model", "sparkle"]];
+  const ROW = [["attach", "Photo or file", "clip"], ["mic", "Dictate", "mic"], ["improve", "Improve the prompt", "wand"], ["call", "Talk with Codoh", "call"], ["mention", "Mention a file", "at"], ["model", "Model", "sparkle"]];
   const rowNames = () => Arrange.arranged(Arrange.value("row").order, ROW.map(([n]) => n));
   {
     let places = store.get("layout", {}) || {};
@@ -2265,6 +2267,20 @@ window.PhoneCodoh = (() => {
     const s = sheet("", box, { tall: true, gone: () => Arrange.stop() });
     Arrange.start({ title: "The message row", lead: "What you hide goes into its ⋯.", into: box, changed: () => arrangeRow(), done: () => { if (s.box.parentElement.shut) s.shut(); },
       lists: [{ place: "row", hide: true, items: ROW.map(([name, label, ic]) => ({ name, label, icon: icon(ic).innerHTML })) }] });
+  }
+
+  const improves = RP.improver({ reply: () => P.reply, say: (words) => toast(words), changed: () => drawImprove(),
+    ask: (text, quote) => call("POST", "/api/codoh/improve", { id: P.chatId, text, quote }, { timeout: 130000 }) });
+
+  function drawImprove() {
+    const btn = document.getElementById("pc-improve");
+    if (!btn) return;
+    const now = improves.state();
+    if (btn.dataset.now === now) return;
+    btn.dataset.now = now;
+    btn.setAttribute("aria-label", RP.IMPROVES[now]);
+    btn.classList.toggle("working", now === "busy");
+    btn.replaceChildren(icon(now === "better" ? "undo" : "wand"));
   }
 
   const typedWords = () => (P.reply ? P.reply.words().join("\n").trim() : "");
@@ -2326,6 +2342,7 @@ window.PhoneCodoh = (() => {
     const box = document.getElementById("pc-input");
     const button = document.getElementById("pc-send");
     if (!box || !button) return;
+    drawImprove();
     const typed = Boolean(typedWords() || P.attachments.length || document.querySelector(".pc-box .pc-btn.rec"));
     const stopping = P.running && !typed && !P.editing;
     const there = stopping ? stuckInCloud() : null;  // no red Stop that doesn't stop (story 316)

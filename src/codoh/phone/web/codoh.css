@@ -47,6 +47,9 @@
 .pc-btn:active { background: var(--panel-2); }
 .pc-btn.accent { background: var(--pc-brand); color: #fff; width: 42px; min-width: 42px; height: 42px; border-radius: 50%; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24); }
 .pc-btn.rec { color: #fff; background: #ef4444; animation: pc-pulse 1.2s ease-in-out infinite; }
+#pc-improve.working .pc-i { animation: pc-fade 1s ease-in-out infinite; color: var(--accent); }
+@keyframes pc-fade { 50% { opacity: .35; } }
+#pc-improve[data-now="better"] { color: var(--accent); }
 .pc-btn.busy, .pc-b.busy { opacity: 0.55; pointer-events: none; }
 .pc-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 14px 14px calc(16px + var(--safe-bottom)); }
 .pc-spacer { flex: 1; }

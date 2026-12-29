@@ -1265,6 +1265,15 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   ("the last weekday of the month, after lunch"): **Enter** asks your AI, and you see what it
   understood before anything is sent. Off: **Settings → General → AI reads unclear dates**, in
   each app.
+- **Quotes lead back**: in a message you sent, click a part you replied to: Codoh goes to the answer
+  it's from, with the words lit, and **Back to your message** brings you back. A part you added from
+  a file opens the file with its lines lit, also when they moved since. The same on the phone. Off:
+  **Settings → Customize → Quotes lead back** (a click then shows all of the quote, as before).
+- **Improve the prompt** (the wand in the message box): your orchestrator AI writes what you typed
+  again, clearer and in order, with several requests as a list. The same button brings your own
+  words back, and again the better ones. Nothing may get lost: numbers, file names, links, `code`
+  and @files are checked, and when one is missing your prompt stays as it was. In a reply to several
+  parts each part is done by itself. On the phone too. Move it or hide it in Customize.
 - **Long prompts are folded**: one of more than about 14 lines shows its first 10, and **Read
   more** under it, in the window and on the phone. Search opens it where the words are.
 - **A changed picture** shows as it was and as it is, side by side, in Changes, in History and in

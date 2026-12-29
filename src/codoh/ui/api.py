@@ -364,6 +364,10 @@ class CodohApi:
         """Voice typing made into a clean message by the orchestrator (story 294)."""
         return self._desk.tidy_dictation(str(text or ""), str(chat_id or ""))
 
+    def codoh_improve(self, text: str = "", chat_id: str = "", quote: str = "") -> dict:
+        """The message box's Improve button: the prompt, clearer, with nothing left out."""
+        return self._desk.improve_prompt(str(text or ""), str(chat_id or ""), str(quote or ""))
+
     def codoh_when(self, text: str = "", about: dict | None = None) -> dict:
         """The day meant by words the date field (when.js) can't read."""
         a = about or {}
