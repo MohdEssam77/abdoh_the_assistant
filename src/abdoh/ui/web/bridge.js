@@ -52,7 +52,7 @@ const Bridge = (() => {
       wake_words: ["abdoh", "hey abdoh", "ya abdoh"], wake_word_aliases: ["abdo", "abdul"],
       wake_word_model: "models/hey_abdoh.onnx", wake_word_threshold: 0.5, wake_word_voice_threshold: 0.5, hotkey: "ctrl+alt+space",
       whisper_model: "small", languages: ["en"], speech_engine: "auto", arabic_speech: "whisper", has_munsit_key: false, match_threshold: 85,
-      silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, watch_live: true, draw_on_screen: true, ink_color: "cyan", ink_seconds: 15, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, day_summaries: true, summary_days: 365, use_gpu: true, reminders_to_phone: true, quiet_hours_on: true, quiet_hours: "23:00-07:30", calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, wake_during_calls: true, speak_during_calls: true, watching_in_calls: "listen", keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, wake_media_action: "pause", wake_call_action: "duck", tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
+      silence_seconds: 0.6, max_record_seconds: 10, follow_up_seconds: 6, lesson_listen_seconds: 120, watch_seconds: 5, watch_minutes: 20, watch_live: true, draw_on_screen: true, ink_color: "cyan", ink_seconds: 15, speech_model: "", memory: true, keep_conversations: true, conversation_days: 7, day_summaries: true, summary_days: 365, think_ahead: true, learn_from_days: true, use_gpu: true, reminders_to_phone: true, quiet_hours_on: true, quiet_hours: "23:00-07:30", calendar_heads_up_minutes: 10, morning_brief: "08:00", morning_brief_spoken: false, confirm_actions: "sound", wake_word_interrupts: true, wake_during_calls: true, speak_during_calls: true, watching_in_calls: "listen", keep_unclear_clips: false, voice_interrupts: true, voice_interrupt_sensitivity: "medium", duck_others: true, duck_percent: 30, wake_media_action: "pause", wake_call_action: "duck", tts_engine: "piper", piper_voice_en: "en_US-lessac-medium", piper_voice_de: "de_DE-thorsten-medium", piper_voice_ar: "ar_JO-kareem-medium", tts_rate: 175, tts_voice: "", mic_device: "",
       allow_run: false, allow_power: true, phone_control: false, check_updates: true, theme: "system", setup_done: true, log_file: "~/.abdoh/abdoh.log",
       has_api_key: false,
       claude: {
@@ -202,6 +202,7 @@ const Bridge = (() => {
       credit: "Made by AI (flux 3 image klein), $0.009",
       saved: "C:\\Users\\you\\Pictures\\Abdoh\\2026-12-07 a really cool coffee mug.png" } } : {};
     if (params.has("picture")) demoBoard.push({ id: 3, text: "Here's your mug:\n[picture: draw: a really cool coffee mug]" });
+    let demoAhead = [{ date: new Date(Date.now() + 12 * 86400000).toISOString().slice(0, 10), text: "Their maths exam, in room 204.", from: "2026-11-23" }];
     let memory = [
       { text: "Their name is Mo; they study at Saarland University.", kind: "fact", added: "2026-11-20" },
       { text: "Their sister is called Lina.", kind: "fact", added: "2026-11-21" },
@@ -553,7 +554,8 @@ const Bridge = (() => {
       undelete: async (id) => { if (!undos[id]) return { ok: false, error: "That can't be taken back any more." }; undos[id](); delete undos[id]; return { ok: true }; },
       start_role: async (name) => { currentRole = name; push("role", name); push("listening", { on: true, now: true }); push("history", `Abdoh: Acting as ${name}.`); },
       stop_role: async () => { currentRole = ""; push("board", null); push("role", ""); push("listening", { on: false, now: false }); push("history", "Abdoh: Stopped acting."); },
-      memory: async () => ({ ok: true, entries: memory, max_entries: 60, max_chars: 4000, chars: memory.reduce((n, e) => n + e.text.length, 0) }),
+      memory: async () => ({ ok: true, entries: memory, max_entries: 90, max_chars: 6000, ahead: demoAhead, chars: memory.reduce((n, e) => n + e.text.length, 0) }),
+      forget_ahead: async (text) => { const before = demoAhead; demoAhead = demoAhead.filter((n) => n.text !== text); return { ok: true, undo: undoable(() => { demoAhead = before; }) }; },
       add_memory: async (text, kind) => {
         if (!text.trim()) return { ok: false, error: "There's nothing to remember." };
         const entry = { text: text.trim(), kind, added: "2026-11-23" };
@@ -985,7 +987,7 @@ const Bridge = (() => {
       everything: async () => ({ commands: [], modes: [], mode: null, roles: [], role: "", lamps: [], settings: [] }),
       modes: async () => ({ ok: true, modes: [], templates: [], current: null, displays: [], outputs: [], icons: {}, roles: [] }),
       roles: async () => ({ ok: true, roles: [], suggestions: [], current: null }),
-      memory: async () => ({ ok: true, entries: [], max_entries: 60, max_chars: 4000, chars: 0 }),
+      memory: async () => ({ ok: true, entries: [], max_entries: 90, max_chars: 6000, chars: 0 }),
       conversations: async () => ({ days: [], keep_days: 7, since: "", since_date: "" }),
       displays: async () => ({ displays: [] }),
       lamps: async () => ({ lamps: [], options: { colours: [], whites: [], scenes: [] } }),

@@ -154,6 +154,11 @@ KNOBS: tuple[Knob, ...] = (
          page="memory"),
     Knob("summary_days", "How long the summaries are kept", "Memory", "", "number", low=30,
          high=3650, step=5, unit="days", page="memory"),
+    Knob("think_ahead", "Bring up what's ahead", "Memory",
+         "Abdoh knows your coming events, reminders and dates, and mentions them when it "
+         "matters.", "bool", page="memory"),
+    Knob("learn_from_days", "Learn about me by itself", "Memory",
+         "When a day is over, Abdoh keeps what it learned about you.", "bool", page="memory"),
     Knob("check_updates", "Updates", "General", "Look for a new version once a day.", "bool"),
     Knob("theme", "Appearance", "General", "Abdoh's app theme: light, dark, or the same as "
          "Windows.", "choice",

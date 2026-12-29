@@ -201,10 +201,12 @@ class Calendar:
         self.zone = zone  # None: the laptop's (tests give one)
         self._cache_lock = threading.Lock()
         self._events_cache: dict[tuple[str, str, str], tuple[float, list[dict]]] = {}
+        self.on_change = lambda: None  # Abdoh added, changed or deleted something
 
     def invalidate_cache(self) -> None:
         with self._cache_lock:
             self._events_cache.clear()
+        self.on_change()
 
     def _call(self, method: str, path: str = "", **kw) -> dict:
         url = f"{API}/events" + (f"/{quote(path, safe='')}" if path else "")
