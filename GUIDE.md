@@ -2091,6 +2091,12 @@ keys, card numbers or health details unless you explicitly ask.
   calendar is read in the background every 15 minutes and after Abdoh changed it; no answer waits
   for it, and it isn't written to the disk. The dates you mentioned are under **Coming up** on the
   Memory page (`ahead.json`) until they're past. Off: the AI looks in the calendar only when asked.
+- **Think of earlier talks** (`reminded_by_itself`): when what you say was talked about before ("the
+  warm lamps for the bedroom"), the best match goes along with your request, so the answer needs no
+  second round. It's searched on this computer in milliseconds, one short note at most, each once, and
+  only when at least two of your words are there and one of them is rare. A word also counts in another
+  form (lamp, Schreibtischlampe) or misheard (Crekos, Krekos), and rare words count more. When the AI
+  looks itself, it also names other words the thing may have been called by, in your languages.
 - **Learn about me by itself** (`learn_from_days`): the request that writes a day's summary also
   gives back lasting facts (three a day at most) and dates ahead, only from what you said yourself.
   They're on the Memory page as "Learned by itself": edit or delete them. It takes no extra
@@ -3034,6 +3040,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `day_summaries` | `true` | When a day is over, the AI sums it up; `false`: no summaries |
 | `summary_days` | `365` | How many days the summaries are kept (30 to 3650) |
 | `think_ahead` | `true` | The AI knows your coming events, reminders and dates from the start and brings them up when it matters |
+| `reminded_by_itself` | `true` | What you say reminds Abdoh of an earlier talk: the best match goes along with the request |
 | `learn_from_days` | `true` | Lasting facts and dates from each finished day go into the memory (needs `day_summaries`) |
 | `reminders_to_phone` | `true` | Reminders set on the laptop, heads-ups and what Abdoh kept an eye on also come to your phones |
 | `calendar_heads_up_minutes` | `10` | Abdoh speaks up this many minutes before a calendar event (0 = off) |

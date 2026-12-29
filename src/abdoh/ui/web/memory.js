@@ -64,6 +64,11 @@
   }
   const aheadRow = (on) => switchRow("think_ahead", "Bring up what's ahead", !on ? "Off while memory is off."
     : `${Ai()} knows what's coming and mentions it when it matters. || With each new conversation it gets your calendar of the next six weeks, your reminders and the dates you mentioned.`, on);
+  function remindedRow(on) {
+    const possible = on && App.settings.keep_conversations !== false;
+    return switchRow("reminded_by_itself", "Think of earlier talks", !possible ? "Needs your kept conversations."
+      : "When what you say was talked about before, Abdoh knows it at once. || It's searched on this computer in a moment. One short note goes along with your request, and only when it really fits.", possible);
+  }
   function learnRow(on) {
     const possible = on && App.settings.keep_conversations !== false && App.settings.day_summaries !== false;
     return switchRow("learn_from_days", "Learn about me by itself", !possible ? "Needs the summary of each day."
@@ -76,7 +81,7 @@
       on ? `Kept on this computer. ${Ai()} gets it with your requests.`
         : `Off: nothing new is kept, and nothing here is sent to ${ai()}. What's below stays until you delete it.`,
       toggle(on, (value, input) => saveSettings({ memory: value }).then((ok) => { if (!ok) input.checked = !value; render(); }), "Remember things about me")),
-      aheadRow(on), keepRow(on), summaryRow(on), learnRow(on));
+      aheadRow(on), keepRow(on), remindedRow(on), summaryRow(on), learnRow(on));
     $("#memory-error").hidden = !state.error;
     $("#memory-error-text").textContent = state.error ? `${state.error} Fix it in memory.yaml (Settings → Your files), then come back.` : "";
     const facts = state.entries.filter((e) => e.kind !== "lesson");

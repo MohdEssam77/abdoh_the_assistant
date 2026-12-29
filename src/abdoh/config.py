@@ -251,6 +251,9 @@ class Config:
     # What's ahead (calendar, reminders, dates you mentioned) goes to the AI with each new
     # conversation, so it brings up what matters by itself (ahead.py).
     think_ahead: bool = True
+    # What you say reminds of an earlier talk: it goes along, so the AI needn't ask for it first
+    # (recall.py; searched on this computer).
+    reminded_by_itself: bool = True
     # From a finished day, with its summary: lasting facts about you go into the memory.
     learn_from_days: bool = True
     # A CAPTCHA or a sign-in stops a browser task: Abdoh opens its window there, then goes on.
