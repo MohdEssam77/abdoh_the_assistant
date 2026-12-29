@@ -1252,6 +1252,13 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   one all of it again; Ctrl and the mouse wheel (or **−** and **+**) zoom, a drag moves it. Its
   size is below it. An SVG has **Preview** and **Source**. iPhone photos in HEIC can't be shown:
   save them as JPEG or PNG.
+- **Videos in Preview**: an MP4, MOV, WebM, MKV or OGV file plays there the same way, however long
+  it is, with its controls (and its full screen); one an agent puts in its answer plays in the
+  answer, an attached one in its viewer. On the phone it opens from **Files** or the answer. It
+  comes in pieces, so it starts at once and you can jump in it. An AVI or WMV, or a codec Windows
+  doesn't have, only opens in its own app.
+- **Long prompts are folded**: one of more than about 14 lines shows its first 10, and **Read
+  more** under it, in the window and on the phone. Search opens it where the words are.
 - **A changed picture** shows as it was and as it is, side by side, in Changes, in History and in
   what a reply changed; a click makes both bigger. On the phone they're one below the other.
 - **Pictures in an answer**: when an agent puts a picture of the project (a screenshot, a chart)
@@ -2549,6 +2556,9 @@ when something needs you) opens Codoh full screen, built for the phone:
   chats. Search, pull to refresh, swipe a chat for **Rename** or **Delete**, long-press a
   project to remove it. **+** starts a chat: project, model, mode, what to do (type or dictate),
   photos and files.
+- **It keeps up by itself**: when the phone's connection dies without a word (from Wi-Fi to mobile
+  data, a dead spot, a short sleep), the page notices within about ten seconds and asks again; you
+  needn't leave the app and come back.
 - **A chat**, followed live (long polls: a change shows at once): answers rendered like on the
   computer (tables scroll sideways, code with Copy, `file:line` opens the file), tool work in
   groups ("Read 5 files · edited 2 files", tap for each diff or output), big approval and
@@ -2556,9 +2566,6 @@ when something needs you) opens Codoh full screen, built for the phone:
   stepper with the agents working at once side by side, and "jump to latest". The ⋯ menu
   changes the model, mode or effort, renames, names it with AI, stops or deletes it.
 - **The composer** grows as you type, with dictation (the phone's microphone, the computer's
-- **It keeps up by itself**: when the phone's connection dies without a word (from Wi-Fi to mobile
-  data, a dead spot, a short sleep), the page notices within about ten seconds and asks again; you
-  needn't leave the app and come back.
   speech recognition), photos and files, **@** for the project's files and the model chip.
   While Codoh works, the chips above it are the same routes as on the computer (Auto, Add to
   task, Ask on the side, Send after, Stop & send), with the same reactions and side answers;

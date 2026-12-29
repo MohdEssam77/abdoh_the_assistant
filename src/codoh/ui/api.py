@@ -40,6 +40,7 @@ from codoh.call import CodohCall
 from codoh.config import CodohConfig, for_page, save_config
 from codoh.engine import workspace
 from codoh.engine.manager import CodohManager, lean
+from codoh.engine.workspace import VIDEO_TYPES
 from codoh.machines import Machines, unmark
 from codoh.ui import autostart_config
 from codoh.voice_service import CodohVoiceService
@@ -600,7 +601,8 @@ class CodohApi:
         return self._desk.attach_project_file(str(chat_id or ""), str(rel_path or ""))
 
     def codoh_attachment_view(self, chat_id: str, att_id: str) -> dict:
-        return self._desk.attachment_view(str(chat_id or ""), str(att_id or ""))
+        offer = getattr(self._window, "offer", None)
+        return self._desk.attachment_view(str(chat_id or ""), str(att_id or ""), offer=offer)
 
     def codoh_attachment_open(self, chat_id: str, att_id: str) -> dict:
         return self._desk.attachment_open(str(chat_id or ""), str(att_id or ""))
@@ -817,9 +819,21 @@ class CodohApi:
 
     def codoh_read_image(self, folder: str, path: str, outside: bool = False) -> dict:
         """`outside`: Preview may show a picture elsewhere on the computer too, a Markdown file's
-        pictures are the project's own."""
-        how = {"outside": bool(outside), "offer": getattr(self._window, "offer", None)}
-        return self._desk.read_image(str(folder or ""), str(path or ""), **how)
+        pictures are the project's own. A video the same way."""
+        folder, path = str(folder or ""), str(path or "")
+        offer = getattr(self._window, "offer", None)
+        got = self._desk.read_image(folder, path, outside=bool(outside), offer=offer)
+        machine, there = unmark(folder)
+        video = Path(path).suffix.lower() in VIDEO_TYPES
+        if got.get("ok") or not (machine and offer and video):
+            return got
+        try:  # on another computer: it comes here first, for as long as it's looked at
+            file = self._machines.fetch(machine, {"folder": there, "path": path})
+        except LookupError as e:
+            return {"ok": False, "error": str(e)}
+        url, size = offer(file, VIDEO_TYPES[file.suffix]), file.stat().st_size
+        return {"ok": True, "url": url, "path": path, "size": size, "external": False,
+                "video": True}  # fmt: skip
 
     def codoh_git(self, folder: str, repo: str = "", op: str = "status", args=None) -> dict:
         parsed = args if isinstance(args, dict) else {}

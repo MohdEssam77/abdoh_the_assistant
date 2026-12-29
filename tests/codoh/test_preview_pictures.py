@@ -179,3 +179,25 @@ def test_what_cant_be_shown_says_why(shop, name, why):
         (shop / name).write_bytes(b"nothing a picture has")
     got = workspace.read_image(shop, name)
     assert not got["ok"] and why in got["error"]
+
+
+def test_a_video_is_only_a_link(shop):
+    (shop / "demo.MOV").write_bytes(b"video")
+    (shop / "old.avi").write_bytes(b"video")
+    asked = []
+    got = workspace.read_image(shop, "demo.MOV", offer=lambda *a: asked.append(a) or "link")
+    assert got["video"] and got["url"] == "link" and got["size"] == 5
+    assert asked == [((shop / "demo.MOV").resolve(), "video/mp4")]
+    assert workspace.read_image(shop, "demo.MOV")["video"]  # never sent whole as text
+    assert workspace.read_image(shop, "old.avi", offer=lambda *a: "link") == {
+        "ok": False, "error": workspace.NO_VIDEO}  # fmt: skip
+
+
+def test_an_attached_video_can_be_looked_at(tmp_path):
+    from codoh.engine import attachments
+
+    clip = tmp_path / "0123456789ab-clip.mp4"
+    clip.write_bytes(b"video")
+    got = attachments.view(clip, offer=lambda path, kind: f"{kind} {path.name}")
+    assert got["video"] == "video/mp4 0123456789ab-clip.mp4" and got["name"] == "clip.mp4"
+    assert "video" not in attachments.view(clip) and "data" not in attachments.view(clip)

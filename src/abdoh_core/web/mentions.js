@@ -118,6 +118,7 @@ const CodohMentions = (() => {
   }
 
   /* A photo or a drawing, by its name: shown as a picture, not as text. */
+  const isVideo = (path) => /\.(mp4|m4v|mov|webm|mkv|ogv|avi|wmv|mpe?g|flv|3gp)$/i.test(String(path || ""));  // the last ones only open in their own app
   const isPicture = (path) => /\.(a?png|jpe?g|jfif|gif|webp|avif|svg|bmp|ico|tiff?|tga|psd|p[pgb]m|jp2|dds|icns|hei[cf])$/i.test(String(path || ""));
 
   /* A diff's lines, without the ones that name the file (--- a/x, +++ b/x, index …). Those only
@@ -145,7 +146,7 @@ const CodohMentions = (() => {
     return box;
   }
 
-  return { tokenAt, score, rank, spans, token, resolveLink, fromTop, isPicture, diffLines, diffCounts, beforeNow };
+  return { tokenAt, score, rank, spans, token, resolveLink, fromTop, isPicture, isVideo, diffLines, diffCounts, beforeNow };
 })();
 
 if (typeof window !== "undefined") window.CodohMentions = CodohMentions;

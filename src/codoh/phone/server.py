@@ -6,6 +6,7 @@ import logging
 import secrets
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -22,6 +23,7 @@ from abdoh_core.phone.http_base import (
     Response,
     answer,
     error,
+    file_answer,
     make_handler,
     parse_json,
     qr_svg,
@@ -33,6 +35,7 @@ from codoh import custom_themes
 from codoh.config import for_page
 from codoh.engine.calls import CallBrain
 from codoh.engine.export import KINDS
+from codoh.engine.workspace import NO_VIDEO, VIDEO_TYPES
 from codoh.machines import Machines, unmark
 from codoh.phone import views as desk
 from codoh.phone.door import ROOT, Door
@@ -48,7 +51,9 @@ PORT_TAKEN = (
 WEB_DIR = Path(__file__).resolve().parent / "web"
 SHARED = ("markdown.js", "mentions.js", "replies.js", "prompts.js", "chatsearch.js", "later.js",
           "owncopy.js", "find.js", "graph.js", "logos.js", "themes.js", "spending.js",
-          "kept_page.js", "back.js", "arrange.js", "boxes.js")  # fmt: skip
+          "kept_page.js", "back.js", "arrange.js", "boxes.js", "fold.js")  # fmt: skip
+
+KEPT_VIDEOS = 20  # links to videos that work
 
 NOT_PAIRED = "This phone isn't paired with Codoh. Scan the code in Settings → Phone App again."
 OLD_CODE = "That code doesn't work any more. Make a new one in Settings → Phone App."
@@ -103,6 +108,7 @@ class CodohPhoneApp(PhoneHTTPBase):
         self.desk = self.machines.desk  # the chats of this computer and of the others
         self.door = Door(self.machines, self._raw)
         self.hub = hub
+        self._videos: OrderedDict[str, tuple[Path, str]] = OrderedDict()  # secret -> (file, type)
         self._brains: dict[str, CallBrain] = {}
         self._call_chats: dict[str, str] = {}  # each phone's chat on a call (story 318B)
         hub.on_told = self._told
@@ -197,6 +203,38 @@ class CodohPhoneApp(PhoneHTTPBase):
             return Response(200, got["data"], got["type"], extra)
         return Response(200, b"", got["type"], extra, path=got["file"], size=got["size"])
 
+    def _video(self, query: dict) -> Response:
+        """A link to a project's video: a player can't send the phone's key, and asks for pieces.
+        The link's name is a secret, and only the last few work."""
+        path = str(query.get("path") or "")
+        kind = VIDEO_TYPES.get(Path(path).suffix.lower())
+        if kind is None:
+            return error(404, NO_VIDEO)
+        folder = desk.known_folder(self.desk, str(query.get("folder") or ""))
+        machine, there = unmark(folder)
+        chat = str(query.get("chat") or "")
+        if machine:  # it comes here first
+            asked = {"folder": there, "path": path, "chat": unmark(chat)[1]}
+            file = self.machines.fetch(machine, asked)
+        else:
+            got = self.manager.whole_file(folder, path, 0, chat)
+            if not got["ok"]:
+                return error(404, got["error"])
+            file = got["file"]
+        key = secrets.token_urlsafe(24)
+        self._videos[key] = (file, kind)
+        while len(self._videos) > KEPT_VIDEOS:
+            self._videos.popitem(last=False)
+        return answer({"ok": True, "url": f"media/{key}"})
+
+    def handle_non_api(self, method: str, route: str, query: dict, headers: dict):
+        if not route.startswith("/media/"):
+            return None
+        found = self._videos.get(route.removeprefix("/media/"))
+        if method not in ("GET", "HEAD") or found is None or not found[0].is_file():
+            return error(404, "Not found.")
+        return file_answer(*found, {**MEDIA_SECURITY, "Cache-Control": "no-store"}, headers)
+
     def _raw_from(self, machine: str, query: dict) -> Response:
         """The same, of another computer: it waits here only until the phone has it."""
         query["chat"] = unmark(query.get("chat"))[1]
@@ -243,6 +281,8 @@ class CodohPhoneApp(PhoneHTTPBase):
             if method == "GET":
                 if route == "/api/codoh/raw":
                     return self._raw(query)
+                if route == "/api/codoh/video":
+                    return self._video(query)
                 if route not in desk.GETS and not route.startswith("/api/codoh/term/"):
                     return error(404, "Not found.")
                 return answer(desk.get(self.desk, route, query, terminal_allowed))

@@ -46,6 +46,7 @@ from abdoh_core.phone.http_base import (
     answer,
     bearer_token,
     error,
+    file_answer,
     make_handler,
     parse_json,
 )
@@ -61,7 +62,6 @@ SHARED_DIR = SHARED_WEB_DIR
 SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "timerange.js",
           "looks.js", "find.js")  # fmt: skip
 _MEDIA = re.compile(r"/media/([0-9a-f]{32})")
-_RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
 # its key is gone.
 SHORTCUT_ROUTES = frozenset({"/api/ask", "/api/share", "/api/look"})
@@ -404,27 +404,14 @@ class PhoneApp(PhoneHTTPBase):
             return Response(404, b"This link has expired.", "text/plain; charset=utf-8")
         kind = found.type if found.type in SHOWN else "application/octet-stream"
         how = "attachment" if query.get("download") == "1" or kind not in SHOWN else "inline"
-        extra = {**MEDIA_SECURITY, "Accept-Ranges": "bytes"}
+        extra = dict(MEDIA_SECURITY)
         if found.name:
             extra["Content-Disposition"] = f"{how}; filename*=UTF-8''{quote(found.name)}"
         if found.data is not None:
             return Response(200, found.data, kind, extra)
         if not found.path or not found.path.is_file():
             return Response(404, b"That file isn't there any more.", "text/plain; charset=utf-8")
-        size = found.path.stat().st_size
-        start, length, status = 0, size, 200
-        asked = _RANGE.fullmatch(str(headers.get("range") or "").strip())
-        if asked and size and (asked.group(1) or asked.group(2)):  # a piece (video, PDF)
-            if asked.group(1):
-                start = int(asked.group(1))
-                end = min(int(asked.group(2)) if asked.group(2) else size - 1, size - 1)
-            else:  # the last N bytes
-                start, end = max(0, size - int(asked.group(2))), size - 1
-            if start > end or start >= size:
-                return Response(416, b"", kind, {"Content-Range": f"bytes */{size}"})
-            length, status = end - start + 1, 206
-            extra["Content-Range"] = f"bytes {start}-{end}/{size}"
-        return Response(status, b"", kind, extra, path=found.path, start=start, size=length)
+        return file_answer(found.path, kind, extra, headers)
 
     def _static(self, method: str, route: str) -> Response:
         return self.serve_static(method, route)

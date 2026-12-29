@@ -88,6 +88,7 @@ window.PhoneCodoh = (() => {
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/>',
     chev: '<path d="M9 6l6 6-6 6"/>',
+    play: '<path d="M7 4.5v15l12-7.5z"/>',
     term: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
@@ -1482,7 +1483,6 @@ window.PhoneCodoh = (() => {
     if (k === "chat") toEnd(false);
   }
 
-  async function chatLoop() {
   /* One request at a time waits for what's new: a stuck one would keep its connection. */
   const waits = { chat: null, home: null };
   function waiting(what) {
@@ -1491,9 +1491,10 @@ window.PhoneCodoh = (() => {
     return waits[what];
   }
 
+  async function chatLoop() {
     const gen = ++P.chatGen;
-    const id = P.chatId;
     waiting("chat");
+    const id = P.chatId;
     let wait = 0;
     while (P.open && gen === P.chatGen && id === P.chatId) {
       try {
@@ -1508,8 +1509,8 @@ window.PhoneCodoh = (() => {
         await sleep(DEMO ? 1500 : P.running ? 150 : 0);
       } catch (error) {
         if (error instanceof Unpaired) return;
-        await sleep(2500);
         if (gen !== P.chatGen) return;  // another one waits now
+        await sleep(2500);
       }
     }
   }
@@ -2059,6 +2060,7 @@ window.PhoneCodoh = (() => {
     const kept = keptPictures.findIndex((x) => x._path === path);
     if (kept >= 0) return keptPictures.splice(kept, 1)[0];
     const name = alt || short(path);
+    if (MN.isVideo(path)) return el("button", { class: "pc-vid-link", type: "button", onclick: () => openFile(path) }, icon("play"), name);
     const pic = el("button", { class: "pc-md-pic", type: "button", "aria-label": `Open ${name}`, onclick: () => openFile(path) });
     const gone = (why) => { pic.classList.add("gone"); pic.disabled = true; pic.replaceChildren(`[${name}: ${why}]`); };
     pic._path = path;
@@ -2120,9 +2122,9 @@ window.PhoneCodoh = (() => {
     if (!find()) drawAbove(true);
     const node = find();
     if (!node) return;
+    window.CodohFold.reveal(node);
     node.scrollIntoView({ block: "center", behavior: "smooth" });
     node.classList.add("pc-flash");
-    window.CodohFold.reveal(node);
     setTimeout(() => node.classList.remove("pc-flash"), 1600);
   }
 
@@ -3017,6 +3019,14 @@ window.PhoneCodoh = (() => {
     return img;
   }
 
+  /* It plays from the computer piece by piece: it starts at once, however long it is. */
+  async function videoView(path) {
+    const r = await call("GET", `/api/codoh/video?${q({ folder: P.chat.folder, chat: P.chatId, path })}`, undefined, { timeout: 120000 });
+    const video = el("video", { class: "pc-video", src: r.url, controls: true, playsinline: true, preload: "metadata", "aria-label": short(path) });
+    video.addEventListener("error", () => video.replaceWith(empty("This video can't be played here. Save it to the phone from the ⋯ menu.")));
+    return video;
+  }
+
   const MARKDOWN = /\.(md|markdown|mdx)$/i;
 
   /* The files opened in this chat, newest first (story 304): the phone's "tabs", a list to
@@ -3055,6 +3065,7 @@ window.PhoneCodoh = (() => {
     const folder = P.chat.folder;
     try {
       if (MN.isPicture(path)) return body.replaceChildren(await pictureView(path));
+      if (MN.isVideo(path)) return body.replaceChildren(await videoView(path));
       if (MARKDOWN.test(path)) {
         const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
         if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));

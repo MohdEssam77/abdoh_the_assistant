@@ -366,12 +366,14 @@
     const kept = keptPictures.findIndex((x) => x._path === path);
     if (kept >= 0) return keptPictures.splice(kept, 1)[0];
     const name = alt || path.split("/").pop(), folder = C.chat ? C.chat.folder : "";
-    const pic = el("button", { class: "cx-md-pic", type: "button", title: `Open ${path}`, onclick: (e) => { e.stopPropagation(); openFilePreview(path, 1); } });
+    const video = MN.isVideo(path);
+    const pic = video ? el("div", { class: "cx-md-pic video" }) : el("button", { class: "cx-md-pic", type: "button", title: `Open ${path}`, onclick: (e) => { e.stopPropagation(); openFilePreview(path, 1); } });
     const gone = (why) => { pic.classList.add("gone"); pic.replaceChildren(`[${name}: ${why}]`); };
     pic._path = path;
     pic._load = async () => {
       const r = await call("codoh_read_image", folder, path, true);
-      if (r && r.ok) pic.append(el("img", { src: r.url, alt: name, draggable: "false", onerror: () => gone("it can't be shown") }));
+      if (r && r.ok && video) pic.append(el("video", { src: r.url, controls: true, preload: "metadata", "aria-label": name, onerror: () => gone("it can't be played here") }));
+      else if (r && r.ok) pic.append(el("img", { src: r.url, alt: name, draggable: "false", onerror: () => gone("it can't be shown") }));
       else gone((r && r.error) || "not found");
     };
     inView.observe(pic);
@@ -2904,6 +2906,7 @@
     if (!result || !result.ok) { toast((result && result.error) || "Couldn't open it.", true); return; }
     let body;
     if (result.data && result.kind === "image") body = el("img", { class: "cx-viewer-img", src: result.data, alt: result.name });
+    else if (result.video) body = el("video", { class: "cx-viewer-img", src: result.video, controls: true, preload: "metadata", title: result.name });
     else if (result.data) body = el("iframe", { class: "cx-viewer-pdf", src: result.data, title: result.name });
     else if (result.text !== undefined) body = el("pre", { class: "cx-viewer-text" }, result.text + (result.cut ? "\n…" : ""));
     else body = el("p", { class: "cx-viewer-none" }, `${result.name} can't be shown here. Open it in its own app to check it.`);
@@ -4512,10 +4515,10 @@
     if (body && body.hidden) group.querySelector(":scope > .cx-steps-head").click();
     const head = node.querySelector(".cx-tool-head");
     if (head && !node.classList.contains("open")) head.click();
+    window.CodohFold.reveal(node);
     node.scrollIntoView({ block: "center", behavior: "smooth" });
     node.classList.remove("cx-flash");
     void node.offsetWidth;  // the flash runs again
-    window.CodohFold.reveal(node);
     node.classList.add("cx-flash");
   }
 
@@ -5410,7 +5413,7 @@
   async function pvRead(rel) {
     if (!C.chat) return { ok: false };
     if (isWeb(rel)) { const page = { ok: true, web: true, path: rel }; C.pvData.set(rel, page); return page; }
-    const markdownFile = isMarkdownFile(rel), picture = MN.isPicture(rel);
+    const markdownFile = isMarkdownFile(rel), video = MN.isVideo(rel), picture = video || MN.isPicture(rel);
     C.pvLoading.add(rel);
     const [result, doc, seen] = await Promise.all([
       picture && !isDrawing(rel) ? null : call("codoh_read_file", C.chat.folder, rel, 1),
@@ -5424,7 +5427,7 @@
     else {
       data = main;
       if (doc && doc.ok) { data.doc = doc.text; data.docCut = doc.truncated; }
-      if (seen && seen.ok) data.picture = { url: seen.url, size: seen.size };
+      if (seen && seen.ok) data.picture = { url: seen.url, size: seen.size, video };
     }
     C.pvData.set(rel, data);
     return data;
@@ -5618,6 +5621,22 @@
      full size there (again: all of it), Ctrl and the wheel (or a pinch) zoom where the pointer
      is, a drag moves it; + - 0 do the same. `tab.zoom`: 0 is "all of it". */
   const ZOOM_MOST = 8;
+  /* A video in Preview. `tab.at`: where you were in it, when the panel is drawn again. */
+  function videoView(p, tab) {
+    const name = p.path.split("/").pop();
+    const about = el("span", {}, p.picture.size ? formatSize(p.picture.size) : "");
+    const video = el("video", { class: "cx-video", src: p.picture.url, controls: true, preload: "metadata", "aria-label": name });
+    const body = el("div", { class: "cx-prev-body cx-pic-body" }, video);
+    body._path = p.path;
+    video.addEventListener("loadedmetadata", () => {
+      about.textContent = [video.videoWidth ? `${video.videoWidth} × ${video.videoHeight}` : "", p.picture.size ? formatSize(p.picture.size) : ""].filter(Boolean).join(" · ");
+      if (tab.at) video.currentTime = tab.at;
+    });
+    video.addEventListener("timeupdate", () => { tab.at = video.currentTime; });
+    video.addEventListener("error", () => body.replaceChildren(el("p", { class: "cx-side-empty" }, "This video can't be played here. Open it in its own app.")));
+    return { nodes: [body, el("div", { class: "cx-prev-note cx-pic-foot" }, about)], start: () => {} };
+  }
+
   function pictureView(p, tab) {
     const name = p.path.split("/").pop();
     const img = el("img", { class: "cx-pic", alt: name, src: p.picture.url, draggable: "false" });
@@ -5883,7 +5902,7 @@
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in VS Code",
         hidden: Boolean(away()), onclick: () => openEditor(C.chat.folder, p.path, p.focus || 1) }, icon("code", "small")));
     if (picture) {
-      const view = pictureView(p, tab);
+      const view = p.picture.video ? videoView(p, tab) : pictureView(p, tab);
       pane.replaceChildren(bar, ...view.nodes);
       view.start();
       tab.fresh = false;

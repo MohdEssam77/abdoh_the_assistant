@@ -67,3 +67,21 @@ def test_a_file_keeps_its_link_until_it_changes(server, tmp_path, monkeypatch):
         server.offer(tmp_path / f"{n}.png", "image/png")
     with pytest.raises(urllib.error.HTTPError):
         get(second)
+
+
+def test_a_video_comes_in_the_pieces_its_player_asks_for(server, tmp_path):
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(bytes(range(200)))
+    url = server.offer(clip, "video/mp4")
+
+    def piece(asked: str):
+        request = urllib.request.Request(url, headers={"Range": asked})
+        with urllib.request.urlopen(request, timeout=10) as got:
+            return got.status, got.read(), got.headers["Content-Range"]
+
+    assert piece("bytes=10-19") == (206, bytes(range(10, 20)), "bytes 10-19/200")
+    assert piece("bytes=190-") == (206, bytes(range(190, 200)), "bytes 190-199/200")
+    assert piece("bytes=-5") == (206, bytes(range(195, 200)), "bytes 195-199/200")
+    assert get(url)[1]["Accept-Ranges"] == "bytes"
+    with pytest.raises(urllib.error.HTTPError):
+        piece("bytes=500-")
