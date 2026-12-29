@@ -2182,13 +2182,19 @@ class AppApi:
         return self._connectors().add(
             str(kind or ""), token=str(fields.get("token") or ""),
             url=str(fields.get("url") or ""), name=str(fields.get("name") or ""),
-            sign_in=str(fields.get("sign_in") or ""),
+            sign_in=str(fields.get("sign_in") or ""), **self._own_app(fields),
         )  # fmt: skip
+
+    @staticmethod
+    def _own_app(fields: dict) -> dict:
+        """The app the user made at the service (LinkedIn): its id and secret."""
+        return {k: str(fields.get(k) or "") for k in ("client_id", "client_secret")}
 
     def connector_reconnect(self, cid, fields=None) -> dict:
         """Sign in again, or a new token, at the same address."""
         fields = fields if isinstance(fields, dict) else {}
-        return self._connectors().reconnect(str(cid or ""), str(fields.get("token") or ""))
+        return self._connectors().reconnect(str(cid or ""), str(fields.get("token") or ""),
+                                            **self._own_app(fields))  # fmt: skip
 
     def connector_progress(self, cid) -> dict:
         return self._connectors().progress(str(cid or ""))

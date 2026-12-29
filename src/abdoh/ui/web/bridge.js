@@ -79,6 +79,11 @@ const Bridge = (() => {
           "Open your profile → Security → Long-lived access tokens → Create token, and name it Abdoh.", "Paste your Home Assistant's address and the token here."] },
       { id: "zapier", name: "Zapier", about: "Thousands of apps without a connector of their own (Outlook, Spotify, …), through the actions you pick at Zapier.", sign_in: "oauth",
         link: "https://mcp.zapier.com", link_text: "Choose the actions at Zapier", example: "Add this to my Outlook calendar.", color: "#ff4f00", steps: [] },
+      { id: "linkedin", name: "LinkedIn", about: "Post, comment and react as you, through LinkedIn's official API. Reading posts needs Abdoh's browser.", sign_in: "app",
+        link: "https://www.linkedin.com/developers/apps/new", link_text: "Make an app on LinkedIn", copy: "http://localhost:47813/callback", example: "Post on LinkedIn that my app is out.", color: "#0a66c2",
+        steps: ["Make an app on LinkedIn (the button below) and name it Abdoh. It asks for a LinkedIn Page: pick yours, or create one there.",
+          "Under Products, add “Share on LinkedIn” and “Sign In with LinkedIn using OpenID Connect”.", "Under Auth, add the redirect URL below.",
+          "Copy the Client ID and the Client Secret from there and paste them here."] },
     ];
     const demoSignIn = {};
     const DEMO_OWNER = { name: "owner", type: "string", needed: true, pick: true, about: "Repository owner." };
@@ -808,7 +813,7 @@ const Bridge = (() => {
         if ((fields.token || "").trim() === "wrong") return { ok: false, error: `${entry ? entry.name : "It"} didn't accept this token.` };
         const id = entry ? kind : (fields.name || "custom").toLowerCase().replace(/[^a-z0-9]+/g, "-");
         const item = { ...demoConnector(id, entry ? entry.name : fields.name, entry ? entry.color : "#64748b", 9, 3), sign_in: entry ? entry.sign_in : fields.sign_in || "none" };
-        if (item.sign_in === "oauth") {
+        if (["oauth", "app"].includes(item.sign_in)) {
           demoSignIn[id] = Date.now();
           setTimeout(() => { demoConnectors = demoConnectors.filter((c) => c.id !== id).concat(item); push("connectors", null); }, 2500);
           return { ok: true, id, waiting: true, page: "https://example.com/sign-in" };

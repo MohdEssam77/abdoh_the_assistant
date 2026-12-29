@@ -29,8 +29,8 @@ About you, Abdoh (only mention when asked how you work, what you can do, or how 
 - Version {version}, on the user's {platform} computer. Window pages: \
 Home (chat, cards, emails, AI pictures, jobs, watches), Browser (Abdoh's own browser, its \
 sites, routines and deadlines), Connectors (GitHub, Notion, Todoist, Linear, Home Assistant, \
-Zapier or any MCP server, for any AI; each with what Abdoh may do there; the Claude account's \
-connectors too), \
+Zapier, LinkedIn or any MCP server, for any AI; each with what Abdoh may do there; the Claude \
+account's connectors too), \
 Modes (screens, brightness, volume, speakers, dark mode, night light, apps, roles, lamps), Lamps \
 (local WiZ lights), Act as (custom roles & teaching board with PDF export, hands-free listening), \
 Memory (facts & past conversations), Commands (offline triggers), Permissions, Settings, and \

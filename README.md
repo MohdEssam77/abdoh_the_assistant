@@ -31,7 +31,7 @@ your own Claude account (or your ChatGPT plan, or an API key).
   any model through OpenRouter; **Automatic** moves to the next account when one's limit is hit.
 - **Gmail and Google Calendar**: "anything from Anna this week?", "reply that 8 is fine", "put
   the dentist in on Tuesday at 3". Sending and changing things wait for your yes.
-- **Connectors**: GitHub, Notion, Todoist, Linear, Home Assistant, Zapier or any MCP server,
+- **Connectors**: GitHub, Notion, Todoist, Linear, Home Assistant, Zapier, LinkedIn or any MCP server,
   for any AI: "what did Sara push to my repo today?", "add milk to my shopping list". You choose
   what each may change; a routine can watch one and tell you only what's new.
 - **WhatsApp and Telegram**: "any new messages?", "tell Sara I'll be late", and an away reply

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from abdoh import linkedin
 from abdoh_core.files import read_saved, write_atomic
 from abdoh_core.mcp.auth import McpAuthError, SignIn, fresh
 from abdoh_core.mcp.client import McpClient, McpError
@@ -58,7 +59,7 @@ class Kind:
     id: str
     name: str
     about: str  # one line: what Abdoh can do with it
-    sign_in: str  # "token", "oauth" or "none"
+    sign_in: str  # "token", "oauth", "app" (oauth with an app the user makes) or "none"
     url: str = ""  # "" when the user gives it (Home Assistant, Custom)
     url_path: str = ""  # added to the user's address (Home Assistant's /api/mcp)
     url_hint: str = ""
@@ -68,6 +69,7 @@ class Kind:
     link: str = ""  # where to make a token, or to set it up
     link_text: str = ""
     steps: tuple = ()  # how to get the token, one line each
+    copy: str = ""  # an address the user has to copy from here ("app")
     example: str = ""  # something to ask, shown on its card
     color: str = "#64748b"  # its tile (a letter, not the brand's logo)
 
@@ -110,6 +112,18 @@ CATALOG = (
          url="https://mcp.zapier.com/api/v1/connect", link="https://mcp.zapier.com",
          link_text="Choose the actions at Zapier", example="Add this to my Outlook calendar.",
          color="#ff4f00"),
+    Kind("linkedin", "LinkedIn", "Post, comment and react as you, through LinkedIn's official "
+         "API. Reading posts needs Abdoh's browser.", "app",
+         url=linkedin.API, link="https://www.linkedin.com/developers/apps/new",
+         link_text="Make an app on LinkedIn",
+         steps=("Make an app on LinkedIn (the button below) and name it Abdoh. It asks for a "
+                "LinkedIn Page: pick yours, or create one there.",
+                "Under Products, add “Share on LinkedIn” and “Sign In with LinkedIn using "
+                "OpenID Connect”.",
+                "Under Auth, add the redirect URL below.",
+                "Copy the Client ID and the Client Secret from there and paste them here."),
+         copy=linkedin.REDIRECT, example="Post on LinkedIn that my app is out.",
+         color="#0a66c2"),
 )  # fmt: skip
 CUSTOM = Kind("custom", "Custom", "Any other service's MCP server, by its address.", "none")
 KINDS = {k.id: k for k in CATALOG}
@@ -363,15 +377,17 @@ class Connectors:
     # ----- connecting -----
 
     def add(self, kind_id: str, *, token: str = "", url: str = "", name: str = "",
-            sign_in: str = "") -> dict:  # fmt: skip
+            sign_in: str = "", client_id: str = "", client_secret: str = "") -> dict:  # fmt: skip
         """Connect one: {"ok", "error", "waiting" (signing in in the browser), "id", "page"}."""
         try:
+            app = {"client_id": str(client_id or "").strip(),
+                   "client_secret": str(client_secret or "").strip()}  # fmt: skip
             return self._add(kind_id, token=str(token or "").strip(), url=url, name=name,
-                             sign_in=sign_in)  # fmt: skip
+                             sign_in=sign_in, app=app)  # fmt: skip
         except ConnectorError as e:
             return {"ok": False, "error": str(e)}
 
-    def _add(self, kind_id, *, token, url, name, sign_in) -> dict:
+    def _add(self, kind_id, *, token, url, name, sign_in, app) -> dict:
         kind = KINDS.get(kind_id) or (CUSTOM if kind_id == "custom" else None)
         if kind is None:
             raise ConnectorError("Abdoh doesn't know that connector.")
@@ -398,6 +414,8 @@ class Connectors:
                 "checked_at": 0.0, "added_at": old.get("added_at") or self._clock()}  # fmt: skip
         if sign_in == "oauth":
             return self._sign_in(item)
+        if sign_in == "app":
+            return self._sign_in_with_app(item, app)
         secrets = {"token": token} if sign_in == "token" else {}
         self._forget_client(cid)
         tools = self._try(item, secrets)
@@ -443,9 +461,28 @@ class Connectors:
         finally:
             probe.close()
 
+        sign_in = SignIn(item["url"], item["name"], self._signed_in(item), www=www,
+                         http=self._http, open_browser=self.open_browser)  # fmt: skip
+        return self._start(item, sign_in)
+
+    def _sign_in_with_app(self, item: dict, app: dict) -> dict:
+        """Sign in with the app the user made at the service (LinkedIn), the kept one when they
+        gave none now."""
+        if not all(app.values()):
+            app = self.vault.get(item["id"]).get("app") or {}
+        if not app:
+            raise ConnectorError("Paste the client ID and the client secret first.")
+        sign_in = linkedin.LinkedInSignIn(app, self._signed_in(item, app=app), http=self._http,
+                                          open_browser=self.open_browser)  # fmt: skip
+        return self._start(item, sign_in)
+
+    def _signed_in(self, item: dict, **secrets):
+        """What a sign-in does when it worked: keeps it (with `secrets`), then the first check."""
+        cid = item["id"]
+
         def done(record: dict) -> None:
             with self._sign_in_of(cid):
-                self.vault.put(cid, {"oauth": record})
+                self.vault.put(cid, {**secrets, "oauth": record})
             self._forget_client(cid)
             with self._lock:
                 items = [i for i in self.load() if i["id"] != cid] + [item]
@@ -453,11 +490,13 @@ class Connectors:
             threading.Thread(target=self.check, args=(cid,), name="abdoh-connector-check",
                              daemon=True).start()  # fmt: skip
 
+        return done
+
+    def _start(self, item: dict, sign_in: SignIn) -> dict:
+        cid = item["id"]
         old = self._sign_ins.pop(cid, None)
         if old is not None:
             old.stop()
-        sign_in = SignIn(item["url"], item["name"], done, www=www, http=self._http,
-                         open_browser=self.open_browser)  # fmt: skip
         try:
             page = sign_in.start()
         except McpAuthError as e:
@@ -468,7 +507,8 @@ class Connectors:
         self._sign_ins[cid] = sign_in
         return {"ok": True, "id": cid, "waiting": True, "page": page}
 
-    def reconnect(self, cid: str, token: str = "") -> dict:
+    def reconnect(self, cid: str, token: str = "", client_id: str = "",
+                  client_secret: str = "") -> dict:  # fmt: skip
         """Sign in again (or a new token) for one that's kept, at the same address."""
         item = self.get(cid)
         if item is None:
@@ -477,6 +517,10 @@ class Connectors:
         try:
             if item.get("sign_in") == "oauth":
                 return self._sign_in(item)
+            if item.get("sign_in") == "app":
+                return self._sign_in_with_app(item, {
+                    "client_id": str(client_id or "").strip(),
+                    "client_secret": str(client_secret or "").strip()})  # fmt: skip
             token = str(token or "").strip()
             if item.get("sign_in") == "token" and not token:
                 raise ConnectorError("Paste the token first.")
@@ -533,6 +577,8 @@ class Connectors:
 
     def _make_client(self, item: dict, secrets: dict) -> McpClient:
         kind = kind_of(item)
+        if kind.id == "linkedin":  # no MCP server: its API
+            return linkedin.LinkedInClient(auth=lambda: self._bearer(item["id"]), http=self._http)
         headers = dict(kind.headers)
         if kind.readonly_header and item.get("permission", kind.permission) == "read only":
             headers[kind.readonly_header] = "true"
@@ -769,6 +815,6 @@ class Connectors:
             "id": k.id, "name": k.name, "about": k.about, "sign_in": k.sign_in,
             "url_hint": k.url_hint, "needs_url": not k.url, "link": k.link,
             "link_text": k.link_text, "steps": list(k.steps), "example": k.example,
-            "color": k.color, "added": k.id in added,
+            "color": k.color, "copy": k.copy, "added": k.id in added,
         } for k in CATALOG]  # fmt: skip
         return {"connected": cards, "catalog": catalog, "permissions": PERMISSIONS}

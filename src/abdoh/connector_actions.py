@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
+from urllib.parse import urlparse
 
 from abdoh.connectors import (
     KINDS,
@@ -59,8 +60,8 @@ while nothing changes. They can change how often later: ACTION routine: edit | <
 schedule | <their words>.
 """
 MANAGE = """The user connects services on Abdoh's Connectors page (GitHub, Notion, Todoist, \
-Linear, Home Assistant, Zapier, or any MCP server). When they ask you to change them, write \
-only the line ACTION connectors: list, or ACTION connectors: <on, off or disconnect> | \
+Linear, Home Assistant, Zapier, LinkedIn, or any MCP server). When they ask you to change them, \
+write only the line ACTION connectors: list, or ACTION connectors: <on, off or disconnect> | \
 <name>, or ACTION connectors: permission | <name> | <read only, ask or allow>, or ACTION \
 connectors: connect | <name> (it opens the sign-in in the browser, or the Connectors page \
 where they paste a token: never ask for a token or a password yourself). Abdoh asks the user \
@@ -90,6 +91,22 @@ def usable_tools(item: dict) -> list[dict]:
     return tools
 
 
+def _linkedin_order(app_dir) -> str:
+    """LinkedIn's API can't read a post. The site in Abdoh's own browser does everything, so
+    it's first when the user is signed in there."""
+    from abdoh.browser.vault import SiteVault
+
+    for site in SiteVault(app_dir).list_sites():
+        host = urlparse(site.url).hostname or ""
+        if (host == "linkedin.com" or host.endswith(".linkedin.com")) and (
+            site.trust == "ask_first" and site.login_status != "needs_login"
+        ):
+            return (". They're signed in to LinkedIn in Abdoh's own browser too, which can do "
+                    "more: use ACTION browser first for anything on LinkedIn, and this only when "
+                    "that didn't work")  # fmt: skip
+    return ". It can't read posts, the feed or messages: that needs LinkedIn in Abdoh's own browser"
+
+
 def prompt_section(connectors: Connectors, manage: bool = True, routines: bool = True) -> str:
     """The system prompt's part about the connectors ("" when there's nothing to say).
     `routines`: with how to make a routine that watches one (not for a routine's own run)."""
@@ -104,6 +121,8 @@ def prompt_section(connectors: Connectors, manage: bool = True, routines: bool =
                 "allow": "may change things"}.get(item.get("permission"), "")  # fmt: skip
         head = f"- {item['name']} ({item['id']}; {rule})" + (
             ": not answering lately" if status == "unreachable" else "")  # fmt: skip
+        if item["id"] == "linkedin":
+            head += _linkedin_order(connectors.app_dir)
         lines, hidden = [], 0
         for tool in usable_tools(item):
             line = _tool_line(tool)
@@ -204,7 +223,9 @@ def lookup(connectors: Connectors, arg: str, on_activity: Callable[[str], None] 
 
 def _describe(item: dict, tool: str, arguments: dict, about: str) -> str:
     if about:
-        return f"{item['name']}: {about[:160]}"
+        text = str(arguments.get("text") or "") if item["id"] == "linkedin" else ""
+        exact = f": “{text[:300]}{'…' * (len(text) > 300)}”" if text else ""  # what others see
+        return f"{item['name']}: {about[:160]}{exact}"
     words = ", ".join(f"{k}: {str(v)[:40]}" for k, v in list(arguments.items())[:4])
     return f"{item['name']}: {tool.replace('_', ' ').replace('-', ' ')}" + (
         f" ({words})" if words else "")  # fmt: skip
@@ -305,7 +326,7 @@ def manage(connectors: Connectors, arg: str, ask_first: Callable,
 def _connect(connectors: Connectors, name: str, open_form) -> str:
     item = connectors.find(name)
     if item is not None:
-        if item.get("sign_in") == "oauth":
+        if item.get("sign_in") in ("oauth", "app"):
             started = connectors.reconnect(item["id"])
             return _started(item["name"], started)
         if open_form is not None:
@@ -324,6 +345,8 @@ def _connect(connectors: Connectors, name: str, open_form) -> str:
         return _started(kind.name, connectors.add(kind.id))
     if open_form is not None:
         open_form(kind.id)
+        if kind.sign_in == "app":
+            return f"I opened Connectors at {kind.name}: it says what to do there, step by step."
         return (
             f"I opened Connectors at {kind.name}: paste the token there (it says how to make one)."
         )
