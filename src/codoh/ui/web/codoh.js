@@ -1033,8 +1033,9 @@
   const PARTS = {
     done: { time: ".cx-done-time", files: ".cx-reply-changes-btn", fork: ".cx-done-fork" },
     said: { picture: ".cx-msg.ai > .cx-avatar > span", name: ".cx-ai-by" },
-    chats: { logo: ".cx-chat > .cx-chat-logo", time: ".cx-chat > small[data-at]", draft: ".cx-chat-draft", new: ".cx-project-new" },
-    top: { folder: ".cx-chip-folder", find: ".cx-find-btn" },
+    chats: { logo: ".cx-chat > .cx-chat-logo", time: ".cx-chat > small[data-at]", draft: ".cx-chat-draft", new: ".cx-project-new", needs: ".cx-need-you", arrange: "#cx-list-arrange",
+      line: ".cx-brand-name > small", search: ".cx-find", stored: ".cx-archived", open: ".cx-open" },
+    top: { folder: ".cx-chip-folder", find: ".cx-find-btn", ideas: ".cx-suggest" },
     scm: { repos: "#cx-changes-repos", fetch: ".cx-scm-fetch", ai: ".cx-commit-ai" },
   };
   Arrange.parts(Object.keys(PARTS));
@@ -1906,7 +1907,7 @@
       ...pillLines(anchor),
     };
     const menu = CL.box().menu;
-    const names = [...noRoom(), ...menu];
+    const names = [...noRoom(), ...menu].filter((n) => n !== "agents");  // it has its own line, first
     // the context's line is there with its ring on the bar too
     if (!names.includes("context")) names.splice(names.indexOf("spending") + 1 || names.length, 0, "context");
     popover(anchor, [{ options: [
@@ -1931,6 +1932,7 @@
       access: { label: `Access · ${mode[1]}`, icon: mode[3], line: mode[2], run: () => modeMenu(at) },
       where: { label: `Where · ${where[0] === "local" && away() ? `On ${CM.nameOf(away())}` : where[1]}`, icon: where[3], run: () => whereMenu(at) },
       effort: { label: `Effort · ${effort.none || effort.label === "Effort" ? "Auto" : effort.label}`, icon: "gauge", line: effort.title, run: () => effortMenu(at) },
+      route: C.running ? { label: `While it works · ${ROUTES[C.route].label}`, icon: ROUTES[C.route].icon, line: "Where a message goes now", run: () => routeMenu(anchor, C.route, (r) => { C.route = r; updateSend(); }) } : null,
       attach: { label: "Attach files", icon: "clip", line: "Files or images (or paste, or drop them)", run: pickAttachments },
       call: { label: "Voice call", icon: "call", line: "Talk with Codoh", run: () => window.CodohCall && window.CodohCall.toggle() },
       mic: { label: "Voice input", icon: "mic", line: "Speech to text", run: toggleDictation },
@@ -1940,7 +1942,7 @@
 
   /* ---------- the bar in your order (story 342A) ---------- */
 
-  const BAR = { model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", improve: "cx-improve", call: "cx-call", mic: "cx-mic" };
+  const BAR = { route: "cx-route-pill", agents: "cx-agents", model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", improve: "cx-improve", call: "cx-call", mic: "cx-mic" };
   const TUNED = ["access", "where", "effort"];
   const barNode = (name, root = document) => root.querySelector(`#${BAR[name] || `cx-do-${name}`}`);
 
@@ -1952,7 +1954,7 @@
   }
 
   /* Everything stays in the page, hidden or not, with the same ids: the shortcuts, the / commands
-     and mods find it. The route and agents pills, ⋯ and Send have their own places. */
+     and mods find it. ⋯ and Send have their own places. */
   function arrangeBar(root = document) {
     const bar = root.querySelector("#cx-bar");
     if (!bar) return;
@@ -3577,7 +3579,7 @@
     // still too much (your own order): the last ones on the left go into the ⋯ for now, then the right's
     if (over()) {
       const left = [...bar.querySelector(".cx-bar-left").children].filter((n) => n.id !== "cx-box-more").reverse();
-      const right = CL.box().right.map((n) => barNode(n, bar)).filter((n) => n && !(n.id === "cx-mic" && C.dictating));
+      const right = CL.box().right.map((n) => barNode(n, bar)).filter((n) => n && n.id !== "cx-route-pill" && !(n.id === "cx-mic" && C.dictating));
       for (const node of [...left, ...right]) {
         if (!over()) break;
         if (node.offsetParent) node.classList.add("cx-over");
@@ -3617,7 +3619,7 @@
     button.disabled = (!C.running || Boolean(C.editing)) && !typed;
     const pill = $("#cx-route-pill");
     if (pill) {
-      pill.hidden = !C.running || Boolean(C.queueTarget) || Boolean(C.editing);
+      pill.hidden = !CL.active() && (!C.running || Boolean(C.queueTarget) || Boolean(C.editing));
       pill.className = `cx-pill cx-route-pill route-${C.route}`;
       pill.replaceChildren(icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small"));
       pill.setAttribute("aria-label", `Where a message goes while Codoh works: ${ROUTES[C.route].label}`);
@@ -3880,6 +3882,7 @@
     const commands = [
       { kind: "command", title: "New chat", line: "In this project", run: () => newChat() },
       { kind: "command", title: "Open a folder…", line: "Start in another project", run: () => openFolder() },
+      ...(archivedIn() ? [{ kind: "command", title: "Archived chats", line: "Open one, or bring it back", run: () => openArchive() }] : []),
       { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },
       ...(C.chat ? TERM_SIZES.map(([size, name, line]) => ({ kind: "command", title: `Terminal: ${name}`, line, run: () => { if (!C.termOpen) toggleTerminal(); sizeTerminal(size); } })) : []),
       { kind: "command", title: "Files", line: "The project's files", run: () => openInspector("files") },
@@ -4559,10 +4562,10 @@
     if (!btn) return;
     const all = subagents();
     const working = all.filter(busyAgent).length;
-    const sig = `${all.length}:${working}`;
+    const sig = `${all.length}:${working}:${CL.active()}`;
     if (btn.dataset.sig !== sig) {  // drawn again only when it changed
       btn.dataset.sig = sig;
-      btn.hidden = !all.length;
+      btn.hidden = !all.length && !CL.active();  // there to be moved while you customize
       btn.classList.toggle("working", working > 0);
       btn.title = working ? `Agent map: ${working} of ${all.length} working` : `Agent map: ${all.length} agent${all.length === 1 ? "" : "s"}`;
       btn.setAttribute("aria-label", btn.title);
@@ -8734,6 +8737,8 @@
       fillPills();
       arrangeTools();
       Arrange.parts(Object.keys(PARTS), CL.active());
+      drawAgents();
+      updateSend();
       drawList();
     },
     /* What Customize needs of the window (customize.js). */

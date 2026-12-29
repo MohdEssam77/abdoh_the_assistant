@@ -1802,8 +1802,10 @@ fork button" does it as well. With the keyboard, Tab gets to a message and then 
 phone they're behind a long press on your message (in an answer: select words, then **⋯**), with
 **Customize these** at the end; the phone keeps its own choice. What only shows can go too: the time, the
 changed files and Fork at the end of a reply, an answer's picture and name, the logo, time and Draft of a
-chat in the list, **+** at a project, the folder and the search in the top bar, and in the Changes tab Repositories, Fetch and the AI button at the message. What needs
-you always shows, and a chat that works keeps its logo. **Right panel**, **Codoh menu** and **Settings tabs** in
+chat in the list, **+** at a project, "1 needs you", the search, "Archived" and "Open a folder" in the list,
+the folder and the search in the top bar, the ideas in a new chat, and in the Changes tab Repositories,
+Fetch and the AI button at the message. The **agent map**'s button and the one for where a message goes
+while it works can be moved or hidden too. A chat that works keeps its logo. **Right panel**, **Codoh menu** and **Settings tabs** in
 the bar open those, to change them the same way. Pin projects and chats to keep them on top, and choose **My order** for the
 projects. On a call or through Abdoh: "hide the Run button in Codoh", "pin this chat". Your layout is
 applied first and mods after it, so a mod wins. It's kept in `layout.json` in each app's data folder.

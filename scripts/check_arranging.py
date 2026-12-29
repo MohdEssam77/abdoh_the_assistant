@@ -696,6 +696,9 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await page.wait_for_selector(frame("projects", ":hidden"))
         await tool(page, "projects", ":hidden", "eye")
         await tool(page, "projects", css[first], "eye")
+        for name in ("agents", "route"):  # there to be moved, though nothing works now
+            if not await page.locator(frame("box", name)).count():
+                wrong("the message box", f"no {name} to move")
         await tool(page, "head", "run", "eye")
         await page.click('[data-tool="reset"]')
         await page.click('[data-tool="done"]')

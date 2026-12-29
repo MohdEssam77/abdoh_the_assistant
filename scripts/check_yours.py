@@ -487,13 +487,12 @@ async def check_abdohs_messages(browser, gate, at: dict[str, str]) -> list[str]:
 # the list has a place in Customize. A new one belongs in one of them.
 ALWAYS = {
     ".cx-app-menu, #cx-chat-more, .cx-project-more, .cx-chat-more, #cx-box-more": "the menus",
-    ".cx-side-toggle, .cx-side-hide, #cx-list-arrange": "how the list is shown",
-    ".cx-need-you": "what waits for you",
+    ".cx-side-toggle, .cx-side-hide": "how the list is shown",
     ".cx-hidden-card button": "a card of its own: Customize shows it always, sometimes or never",
-    ".cx-chat, .cx-project-fold, .cx-new, .cx-open, .cx-title": "the chats themselves",
-    "#cx-send, #cx-route-pill, #cx-mic-cancel": "sending, stopping, and where it goes",
-    "#cx-agents, #cx-tune-pill": "only there while there are some, or when it's narrow",
-    ".cx-steps-head, .cx-tool-head, .cx-file-link, .cx-fchip, .cx-msg-att, .cx-suggestion,"
+    ".cx-chat, .cx-project-fold, .cx-new, .cx-title": "the chats themselves",
+    "#cx-send, #cx-mic-cancel": "sending and stopping",
+    "#cx-tune-pill": "only there when it's narrow",
+    ".cx-steps-head, .cx-tool-head, .cx-file-link, .cx-fchip, .cx-msg-att,"
     " .cx-md button, .cx-ask button, .cx-error button, .cx-limit button": "what was said and done",
 }
 HOMES_ALWAYS = {
