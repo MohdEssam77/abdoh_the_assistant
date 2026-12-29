@@ -34,6 +34,7 @@ class Job:
     step: str = ""  # the latest thing it did ("Running a command")
     ended: float = 0.0
     stops: list[Callable[[], None]] = field(default_factory=list)
+    handed: int = 0  # how often a site needed the user in between (daemon._hand_over)
     board: dict = field(default_factory=dict)  # what it put on the board: card -> text
 
     def view(self, now: float) -> dict:

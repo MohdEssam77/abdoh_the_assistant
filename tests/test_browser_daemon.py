@@ -446,3 +446,64 @@ def test_a_linked_chat_apps_page_isnt_opened_signed_out(tmp_path, asked):
     daemon.router.chat_apps = SimpleNamespace(linked=lambda: [])
     assert daemon._browser_action("open | web.whatsapp.com") == ""
     assert backend.opened[-1][1] == "https://web.whatsapp.com"
+
+
+def walled_task(tmp_path, wall="captcha", replies=('{"action": "done", "summary": "Two new."}',)):
+    pages = {CMS: PageSnapshot(url=CMS, title="Just a moment", login_wall=wall)}
+    made = make(tmp_path, pages)
+    daemon = made[0]
+    daemon.HAND_OVER_LOOK = 0.01
+    daemon.router.brain = FakeBrain(list(replies))
+    daemon._browser_action("what's new on the CMS")
+    return made
+
+
+def test_a_captcha_is_handed_to_the_user_and_the_task_goes_on_by_itself(tmp_path):
+    daemon, backend, site, events, said, done = walled_task(tmp_path)
+    assert until(lambda: said)
+    assert backend.opened[-1][1] == CMS and "CAPTCHA" in said[0] and "solve it" in said[0]
+    assert "Waiting for you" in str(daemon.jobs.items())
+    time.sleep(0.1)
+    assert not done and len(backend.visits) == 1  # it doesn't try while the CAPTCHA is there
+    backend.pages[CMS] = PageSnapshot(url=CMS, title="CMS", text="Two new sheets")
+    assert until(lambda: done)
+    assert done == [("Two new.", False)] and len(said) == 1
+
+
+def test_closing_the_window_unsolved_opens_no_other_one(tmp_path):
+    daemon, backend, site, events, said, done = walled_task(tmp_path)
+    assert until(lambda: said)
+    backend.close_interactive()
+    assert until(lambda: done)
+    assert done[0][1] and "still shows a CAPTCHA" in done[0][0]
+    assert len(backend.opened) == len(said) == 1
+
+
+def test_what_was_done_before_the_captcha_is_not_done_again(tmp_path):
+    goto = json.dumps({"action": "goto", "url": ML})
+    pages = {CMS: PageSnapshot(url=CMS, title="CMS", text="Hello"),
+             ML: PageSnapshot(url=ML, title="Just a moment", login_wall="captcha")}  # fmt: skip
+    daemon, backend, site, events, said, done = make(tmp_path, pages)
+    daemon.HAND_OVER_LOOK = 0.01
+    brain = daemon.router.brain = FakeBrain([goto, '{"action": "done", "summary": "Done."}'])
+    daemon._browser_action("what's new on the CMS")
+    assert until(lambda: said)
+    assert backend.opened[-1][1] == ML  # right at that page
+    backend.pages[ML] = PageSnapshot(url=ML, title="ML", text="Sheet 3")
+    assert until(lambda: done)
+    assert "never do again what's done" in brain.prompts[-1] and "goto" in brain.prompts[-1]
+
+
+def test_a_stopped_or_unwanted_hand_over(tmp_path):
+    daemon, backend, site, events, said, done = walled_task(tmp_path)
+    assert until(lambda: said)
+    daemon.stop_jobs("CMS")
+    backend.pages[CMS] = PageSnapshot(url=CMS, title="CMS")
+    time.sleep(0.1)
+    assert not done and len(backend.visits) == 1
+    daemon.cfg.browser_hand_over = False
+    backend.close_interactive()
+    backend.pages[CMS] = PageSnapshot(url=CMS, login_wall="needs_login")
+    daemon._browser_action("what's new on the CMS")
+    assert until(lambda: done)
+    assert "Sign in again" in done[0][0] and len(backend.opened) == 1

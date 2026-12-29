@@ -56,6 +56,12 @@ class FakeBackend(BrowserBackend):
         if self.on_interactive_closed is not None:
             self.on_interactive_closed(Path(profile_dir), tabs or [])
 
+    def window_pages(self, profile_dir: Path):
+        if self._key(profile_dir) not in self.interactive:
+            return None
+        url = self.opened[-1][1]
+        return [(url, self._page(url).login_wall)]
+
     def is_interactive_open(self, profile_dir: Path) -> bool:
         return self._key(profile_dir) in self.interactive
 
