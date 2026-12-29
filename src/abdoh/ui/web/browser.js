@@ -72,7 +72,7 @@
     root.innerHTML = `
       <div class="page-head">
         <h1>Abdoh's browser</h1>
-        <p><span class="brief">${briefHtml("Sign in to your sites there, and Abdoh reads them for you. The AI never sees your passwords. || A browser of Abdoh's own, apart from your Chrome or Edge. You sign in yourself (passwords, 2FA, the CMS), and Abdoh can keep track of deadlines too.", "Abdoh's browser")}</span></p>
+        <p><span class="brief">${briefHtml("Sign in to your sites there, and Abdoh can read and use them for you. The AI never sees your passwords. || A browser of Abdoh's own, apart from your Chrome or Edge. You sign in yourself (passwords, 2FA, the CMS), and Abdoh can keep track of deadlines too.", "Abdoh's browser")}</span></p>
       </div>
 
       <div class="card browser-launcher">
@@ -87,7 +87,7 @@
           <span class="browser-pill">${esc(engineText(st))}</span>
         </div>
         ${installLine ? `<p class="browser-safety-note">${esc(installLine)}</p>` : ""}
-        <p class="browser-safety-note"><span class="brief">${briefHtml("Don't sign in to your bank or password manager here. || Background checks only read, and only on the site's own addresses. On an “Ask first” site Abdoh asks you before it submits or sends anything.", "Safety")}</span></p>
+        <p class="browser-safety-note"><span class="brief">${briefHtml("Don't sign in to your bank or password manager here. || Background checks only read. On an “Ask first” site Abdoh can do everything you can, and asks you before anything is sent, posted, bought or deleted. “Read only” sites are only read. It never leaves the site it's working on.", "Safety")}</span></p>
       </div>
 
       ${ap ? `
@@ -115,6 +115,7 @@
               <div><button class="browser-site-name br-rename" data-id="${esc(s.id)}" data-name="${esc(s.name)}" title="Rename">${esc(s.name)}<span class="browser-rename-hint" aria-hidden="true">✎</span></button><div class="browser-site-url">${esc(s.url)}</div>${s.keep_alive ? `<div class="browser-site-url" title="It signs people out when unused">Kept signed in: read every ${esc(s.keep_alive)} min</div>` : ""}</div>
               ${siteBadge(s.login_status)}
             </div>
+            ${/(^|[/.])linkedin\.com/i.test(s.url) ? `<div class="muted"><span class="brief">${briefHtml("LinkedIn doesn't allow tools that act for you. || Its rules forbid bots, and it can limit an account that uses one. Now and then for yourself is the least risky; don't let Abdoh do many things in a row there.", "LinkedIn's rules")}</span></div>` : ""}
             <div class="browser-site-actions">
               <select class="br-trust" data-id="${esc(s.id)}" aria-label="What Abdoh may do on ${esc(s.name)}">
                 <option value="read_only" ${s.trust === "read_only" ? "selected" : ""}>Read only</option>

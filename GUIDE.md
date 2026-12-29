@@ -2098,18 +2098,31 @@ found by searching in the window) and can read: a routine "Watch CMS" (see below
 gets a short name from its address (cms.sic.saarland is "CMS"); click the name on its card to
 change it, or say "call the CMS Uni CMS". Opening it the first time turns on `claude.allow_browser`. No Edge or Chrome:
 **Install Chromium** on the Browser page downloads one (about 150 MB). Each site you open
-becomes a card with its trust: **read-only** (the default: Abdoh reads, never sends a form),
-**ask first** (it may submit, after your OK) or **blocked**. **Sign out** (press twice) clears
+becomes a card with its setting: **Ask first** (the default: Abdoh can do everything you can there,
+and asks before anything is sent, posted, bought or deleted), **Read only** (it reads, never sends
+a form; sites added before this version stay as they were) or **Blocked**. **Sign out** (press twice) clears
 the profile's cookies; **Remove** forgets the site and pauses its routines.
 
 **Ask it to do things there.** "What's due on the CMS?", "download the ML sheet 4 PDF from
-Moodle": the AI does it in the background, in a tab of its own, and Abdoh tells you the answer
+Moodle", "comment on Anna's last LinkedIn post that I agree": the AI does it in the background, in a tab of its own, and Abdoh tells you the answer
 (a file it downloads goes to your Downloads folder, and Abdoh tells you its name). A site's
 setting, signing out and removing it work by voice too ("make the CMS ask first", "sign me out
-of Moodle in your browser"). It never types into a password field, never solves a CAPTCHA, and stays on the site's own
-addresses. On an **ask first** site, before anything that would change something ("Submit
-solution"), it stops and asks: a card with a picture of the page on the Browser page, a
+of Moodle in your browser"). It can write in any kind of text box (comments, posts, mail editors),
+open menus and dialogs, follow new tabs, choose in lists, upload a file, read long pages to the
+end, and look at a picture of the page when something has no name. It never types into a password
+field, never solves a CAPTCHA, and stays on the site. Before anything others would see or that
+can't be undone (post, comment, send, share, like, follow, submit, buy, delete, upload), it stops
+and asks, with the text it would send: a card with a picture of the page on the Browser page, a
 notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or say "yes" / "no".
+Your yes is for that one thing: if the page changed meanwhile, it looks again.
+
+**What it uses first.** Abdoh knows which sites are signed in there. For something about one of
+your services it takes a connector, a linked chat app or your mail and calendar when that can do
+the whole thing, else the site in its own browser. Your own browser is only for "open it for me".
+A site that isn't on the list works too: give its address (it's just not signed in there).
+
+**LinkedIn** forbids tools that act for you on its site and can limit an account that uses them;
+other sites may have such rules too. Now and then for yourself is the least risky.
 
 **The same settings on both.** Settings on the phone and on the computer follow each other: change
 one while the other is open and it moves there too, without losing your place. The computer also has
@@ -3100,6 +3113,8 @@ Developer scripts:
 - `scripts/build_installer.py`: builds the app, then packs it into `Abdoh-Setup.exe` (needs Inno Setup 6).
 - `scripts/build_codoh_app.py`, `scripts/build_codoh_installer.py`: the same for Codoh.
 - `scripts/take_screenshots.py`: retakes the download pages' screenshots from the demo pages.
+- `scripts/check_browser.py`: Abdoh's own browser in the real Edge or Chrome, on pages of this
+  computer that make automation fail (editors, menus, frames, new tabs); 20 seconds.
 - `scripts/check_pages.py`: opens every demo page of both apps and looks for broken ones, a few at
   once. `python scripts/check_pages.py check_git_chip` runs just the checks you name.
 - `scripts/measure_apps.py`: how fast both apps start, and their memory and CPU when idle.
