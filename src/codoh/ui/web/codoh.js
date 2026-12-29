@@ -940,7 +940,7 @@
         if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
         return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}`, ...HELD, "aria-label": "Your message" },
           el("div", { class: "cx-bubble" },
-            ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text, item.mentions)),
+            ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text, item.mentions, item.id)),
             (item.attachments || []).length
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("button", { class: "cx-msg-att", type: "button",
                 title: `${a.rel || a.name}: click to open it`, onclick: () => viewAttachment(a) },
@@ -1272,20 +1272,58 @@
   const RP = window.CodohReplies;
   When.helper = { on: () => App.settings.dates_with_ai !== false,
     ask: async (text, about) => { const got = await call("codoh_when", text, about); return (got && got.value) || ""; } };
-  const openPart = (part) => openFilePreview(part.path, part.from || 1, 300, part.to || 0);
+  const GT = window.CodohGoTo;
+  const wishes = (name) => (App.settings || {})[name] !== false;
 
-  function quoteNode(quote) {
-    const node = el("div", { class: "cx-quote", title: "Click to see all of it", onclick: () => node.classList.toggle("open") },
+  /* A part of a file, open in Preview with its words lit; its lines may have moved since. */
+  async function openPart(part) {
+    if (inMain("openPart", part)) return;
+    await openFilePreview(part.path, part.from || 1, 300, part.to || 0);
+    const rel = toRelPath(part.path), data = C.pvData.get(rel);
+    if (!data || !data.ok) return;
+    let now = part;
+    if (part.from && data.lines) {
+      now = GT.linesNow(part, data.lines, data.start || 1);
+      if (now.moved) toast("This part of the file was changed since.");
+      else if (now.from !== part.from) await openFilePreview(part.path, now.from, 300, now.to);
+    }
+    const body = $$("#cx-pane-preview .cx-prev-body").find((b) => b._path === rel);
+    if (!body || now.moved) return;
+    const rows = body._rows && now.from ? body._rows.slice(now.from - body._first, now.to - body._first + 1).filter(Boolean).map((row) => row.lastChild) : [body];
+    const range = GT.rangeIn(rows, part.text);
+    if (range) GT.light(range, false);
+  }
+
+  /* The answer these words are from, with them lit. False: it isn't in this chat any more. */
+  function showQuoted(quote, from) {
+    const at = C.at.has(from) ? C.at.get(from) : C.order.length;
+    const id = GT.itemWith(C.order.slice(0, at).map((i) => C.items.get(i)), quote);
+    if (!id) return false;
+    showItem(id);
+    const item = C.items.get(id), box = item.kind === "thread" && boxesReady && ChatBoxes.open(id);
+    const node = box || C.nodes.get(item.kind === "thread" ? item.parent : id), range = node && GT.rangeIn([node], quote);
+    if (range) GT.light(range);
+    GT.wayBack($(".cx-jump-row"), () => showItem(from));
+    return true;
+  }
+
+  function quoteNode(quote, from = "") {
+    const file = RP.source(quote), goes = wishes("quotes_lead_back");
+    const node = el("div", { class: "cx-quote", title: !goes ? "Click to see all of it" : file ? `Open it in ${file.path}` : "Go to where it's from" },
       icon(RP.source(quote) ? "file" : "quote", "small"),
       RP.shownPart(quote, { el, cls: "cx", open: openPart }, (text) => el("span", { class: "cx-quote-text" }, text)));
-    return node;
+    return GT.clickable(node, () => {
+      if (!wishes("quotes_lead_back")) node.classList.toggle("open");
+      else if (file) openPart(file);
+      else if (!showQuoted(quote, from)) { node.classList.toggle("open"); toast("These words aren't in the chat any more."); }
+    });
   }
 
   /* What was said: the parts it answers, each with the words on it below. */
-  function saidNodes(text, mentions) {
+  function saidNodes(text, mentions, id = "") {
     return RP.split(text).flatMap((part) => {
       const mine = (mentions || []).filter((m) => m.at >= part.at && m.at < part.at + part.text.length).map((m) => ({ ...m, at: m.at - part.at }));
-      return [part.quote ? quoteNode(part.quote) : null, part.text ? el("div", { class: "cx-said" }, ...[userText(part.text, mine)].flat()) : null];
+      return [part.quote ? quoteNode(part.quote, id) : null, part.text ? el("div", { class: "cx-said" }, ...[userText(part.text, mine)].flat()) : null];
     });
   }
 
@@ -8619,7 +8657,7 @@
     focus: () => { const input = $("#cx-input"); if (input) input.focus(); },
     leave: () => { keepDraft(); hide(); },
     endDictation: () => finishDictation(false),
-    parts: { openInspector, openFilePreview, openWebPreview, showRun, showInTree },
+    parts: { openInspector, openPart, openFilePreview, openWebPreview, showRun, showInTree },
     icon,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
     settingsChanged() { works.again(); },  // the ones the page goes by (PAGE)

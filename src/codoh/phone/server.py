@@ -51,7 +51,7 @@ PORT_TAKEN = (
 WEB_DIR = Path(__file__).resolve().parent / "web"
 SHARED = ("markdown.js", "mentions.js", "replies.js", "prompts.js", "chatsearch.js", "later.js",
           "owncopy.js", "find.js", "graph.js", "logos.js", "themes.js", "spending.js",
-          "kept_page.js", "back.js", "arrange.js", "boxes.js", "fold.js",
+          "kept_page.js", "back.js", "arrange.js", "boxes.js", "fold.js", "goto.js",
           "when.js")  # fmt: skip
 
 KEPT_VIDEOS = 20  # links to videos that work

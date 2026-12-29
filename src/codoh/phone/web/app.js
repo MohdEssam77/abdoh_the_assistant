@@ -628,6 +628,7 @@ async function start() {
       ["chatsearch.js", "CodohChatSearch"],
       ["later.js", "CodohLater"],
       ["fold.js", "CodohFold"],
+      ["goto.js", "CodohGoTo"],
       ["when.js", "When"],
       ["owncopy.js", "CodohCopy"],
       ["graph.js", "GitGraph"],

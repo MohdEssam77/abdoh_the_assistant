@@ -1561,8 +1561,9 @@ window.PhoneCodoh = (() => {
   }
   /* What the pages do as it's set in Codoh (codoh/config.py PAGE). */
   const wish = (name, usual) => (S.page || {})[name] || usual;
-
   const wishes = (name) => (S.page || {})[name] !== false;
+  const GT = window.CodohGoTo;
+
   When.helper = { on: () => wishes("dates_with_ai"),
     ask: async (text, about) => { const got = await call("POST", "/api/codoh/when", { text, ...about }, { timeout: 24000 }); return (got && got.value) || ""; } };
 
@@ -1701,17 +1702,34 @@ window.PhoneCodoh = (() => {
   }
 
   /* What was said: the parts of an answer it's about, each with the words on it below. */
-  function saidNodes(text) {
+  function saidNodes(text, id = "") {
     return RP.split(text).flatMap((part) => {
-      const quote = part.quote ? el("div", { class: "pc-quote", onclick: () => quote.classList.toggle("open") },
-        RP.shownPart(part.quote, { el, cls: "pc", open: openPart }, (words) => el("span", { class: "pc-quote-text" }, words))) : null;
+      const file = RP.source(part.quote);
+      const quote = part.quote ? GT.clickable(el("div", { class: "pc-quote" },
+        RP.shownPart(part.quote, { el, cls: "pc", open: openPart }, (words) => el("span", { class: "pc-quote-text" }, words))), () => {
+        if (!wishes("quotes_lead_back")) quote.classList.toggle("open");
+        else if (file) openPart(file);
+        else if (!showQuoted(part.quote, id)) { quote.classList.toggle("open"); toast("These words aren't in the chat any more."); }
+      }) : null;
       return [quote, part.text ? el("div", { class: "pc-said" }, part.text) : null];
     });
   }
 
+  /* The answer these words are from, with them lit. False: it isn't in this chat any more. */
+  function showQuoted(quote, from) {
+    const at = P.order.indexOf(from), id = GT.itemWith((at < 0 ? P.order : P.order.slice(0, at)).map((i) => P.items.get(i)), quote);
+    if (!id) return false;
+    scrollToItem(id);
+    const node = document.querySelector(`#pc-thread [data-id="${CSS.escape(id)}"]`) || answerBody(P.items.get(id).parent);
+    const range = node && GT.rangeIn([node], quote);
+    if (range) GT.light(range);
+    GT.wayBack(document.getElementById("pc-pane-chat"), () => scrollToItem(from));
+    return true;
+  }
+
   function userNode(item, sides = []) {
     const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}${item.react ? " reacted" : ""}`, "data-id": item.id },
-      el("div", { class: "pc-bubble" }, ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text)),
+      el("div", { class: "pc-bubble" }, ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text, item.id)),
         (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null,
         item.react ? el("span", { class: "pc-agent-react", role: "img", "aria-label": `The agent reacted with ${item.react}` }, item.react) : null),
       ...sides.map((side) => sideNode(side, true)));
@@ -2283,7 +2301,7 @@ window.PhoneCodoh = (() => {
     return picked ? RP.filePart({ path, ...picked }) : "";
   }
 
-  const openPart = (part) => openFile(part.path, part.from || 1);
+  const openPart = (part) => openFile(part.path, part.from || 1, part);
 
   function dropSelected() {
     document.querySelectorAll(".pc-reply-sel").forEach((button) => { button.hidden = true; });
@@ -3050,7 +3068,8 @@ window.PhoneCodoh = (() => {
     ]);
   }
 
-  async function openFile(path, line = 1) {
+  /* `part`: a part of it that was added to a message: shown with its words lit. */
+  async function openFile(path, line = 1, part = null) {
     const open = openFiles(path);
     const body = el("div", { class: "pc-scroll pc-viewer" }, skeleton(10));
     const seg = el("div", { class: "pc-seg", hidden: true });
@@ -3080,13 +3099,24 @@ window.PhoneCodoh = (() => {
           body.replaceChildren(mode === "preview" ? el("article", { class: "pc-doc" }, markdown(r.text, path)) : codeLines(r.text.split("\n"), "markdown", 1, 0));
         };
         seg.hidden = false;
-        return draw();
+        draw();
+        const lit = part && GT.rangeIn([body], part.text);
+        if (lit) requestAnimationFrame(() => GT.light(lit, false));
+        return;
       }
       const r = await call("GET", `/api/codoh/file?${q({ folder, path, line })}`);  // the whole file (story 302)
       if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
       if (r.binary) return body.replaceChildren(empty(`A binary file (${sizeOf(r.size || 0)}): nothing to read here.`));
+      const now = part && part.from ? GT.linesNow(part, r.lines, r.start) : null;
+      if (now) line = now.from;
+      if (now && now.moved) toast("This part of the file was changed since.");
       body.replaceChildren(r.truncated ? el("p", { class: "pc-banner" }, `Too big to show whole: the first 5 MB of ${sizeOf(r.size || 0)}`) : null, codeLines(r.lines, r.lang, r.start, line > 1 ? line : 0));
       if (line > 1) setTimeout(() => { const n = body.querySelector(".pc-ln.focus"); if (n) n.scrollIntoView({ block: "center" }); }, 50);
+      if (now && !now.moved) setTimeout(() => {
+        const rows = [...body.querySelectorAll(".pc-ln")].filter((n) => Number(n.firstChild.textContent) >= now.from && Number(n.firstChild.textContent) <= now.to);
+        const lit = GT.rangeIn(rows.map((n) => n.lastChild), part.text);
+        if (lit) GT.light(lit, false);
+      }, 90);
     } catch (e) { body.replaceChildren(empty(e.shown ? e.message : "Can't reach Codoh right now.")); }
   }
 

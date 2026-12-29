@@ -57,7 +57,7 @@
     call_agent: true,
     command_limit_minutes: 10,
     tidy_dictation: true,
-    dates_with_ai: true,
+    dates_with_ai: true, quotes_lead_back: true,
     run_where: "local",
     tts_engine: "piper",
     piper_voice_en: "en_US-lessac-medium",
