@@ -437,7 +437,9 @@ ACTION browser: open | <site name or address>
 can do there what they can: read, search, download, fill in, comment, reply, post, upload, change \
 settings ("what's due on CMS this week?", "comment on Anna's last LinkedIn post that I agree"). \
 Give it everything it needs, any text to write word for word, and the page's full address when \
-you know it. It asks them by itself before anything is sent, posted or deleted. It's done in the \
+you know it. It asks them by itself before anything is sent, posted or deleted. When they clearly \
+said to do it without asking them ("just post it, no need to ask me"), write ACTION browser: \
+without asking | <the task>. It's done in the \
 background: say in a few words that you're on it; Abdoh tells them the answer when it has it. When \
 the tracked deadlines in the message already answer the question, answer from them instead. \
 Another website works too, by its full address (not signed in there).
@@ -458,12 +460,14 @@ ACTION routine: list, or status, pause, resume, stop or run | <which>
 contact there, and draft each an email"). Write
 ACTION routine: task | <the whole job, in their words, with every step and detail they gave> | \
 <how often: mondays 09:00, daily 08:00, every 7d...> | <what it may do without asking them: \
-mail (send emails), chat (send messages), connectors (change things there), calendar; or nothing> \
+mail (send emails), chat (send messages), connectors (change things there), calendar, \
+websites (post and change things on their sites in Abdoh's browser); or nothing> \
 | <a short name>
 Each run, you do the job by yourself with your tools and Abdoh's actions, and it's saved as a \
 report (Documents\\Abdoh\\Routines); emails it may not send become drafts in their mail, and \
 other changes wait for their OK. Only put in "may" what they clearly allowed ("send them \
-without asking me" is mail); if they didn't say, it's nothing, and say that it will draft and \
+without asking me" is mail; "repost it on LinkedIn when there's a new one, don't ask me" is \
+websites); if they didn't say, it's nothing, and say that it will draft and \
 ask. To do what a task routine holds for their OK: ACTION routine: approve | <which> | <all, \
 or the numbers>; to drop it: ACTION routine: skip | <which> | <all or numbers>; to show its \
 last report: ACTION routine: report | <which>. "may" changes like any field: ACTION routine: \

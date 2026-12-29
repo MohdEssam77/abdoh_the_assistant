@@ -46,12 +46,13 @@ TRANSCRIPT_CHARS = 60_000  # the most of earlier rounds sent again
 MEMORY_CHARS = 4_000  # what a routine remembers between runs
 REPORT_CHARS = 40_000
 SUMMARY_CHARS = 280
-MAY = ("mail", "chat", "connectors", "calendar")
+MAY = ("mail", "chat", "connectors", "calendar", "websites")
 MAY_WORDS = {
     "mail": "send emails",
     "chat": "send chat messages",
     "connectors": "change things in connected services",
     "calendar": "change the calendar",
+    "websites": "post, send and change things on their sites in Abdoh's browser",
 }
 CHANGES = {"connector": "connectors", "connectors": "connectors", "chat": "chat",
            "mail": "mail", "calendar": "calendar"}  # fmt: skip
@@ -238,6 +239,7 @@ _MAY_WORDS = {
     "chat": ("chat", "whatsapp", "telegram", "message"),
     "connectors": ("connector", "service", "github", "notion", "todoist", "linear", "zapier"),
     "calendar": ("calendar", "event"),
+    "websites": ("site", "browser", "linkedin"),
 }
 
 

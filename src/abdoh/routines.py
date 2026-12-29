@@ -412,7 +412,7 @@ class Routine:
     # a connector check instead of a page (story 298): {"connector", "tool", "args"}
     watch: dict = field(default_factory=dict)
     # story 331: "task" does the work each run; `may`: what it may change without asking
-    # (mail, chat, connectors, calendar: routine_tasks.MAY)
+    # (mail, chat, connectors, calendar, websites: routine_tasks.MAY)
     kind: str = "watch"
     may: list[str] = field(default_factory=list)
     tries: int = 0  # how often a run that couldn't work was put off already (AGAIN_SECONDS)

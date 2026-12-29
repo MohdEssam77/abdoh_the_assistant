@@ -258,6 +258,9 @@ class Config:
     learn_from_days: bool = True
     # A CAPTCHA or a sign-in stops a browser task: Abdoh opens its window there, then goes on.
     browser_hand_over: bool = True
+    # "Post it, no need to ask me": a browser task does what you asked for without your OK
+    # (browser/leave.py). A routine has its own boxes for that.
+    browser_without_asking: bool = True
     max_record_seconds: float = 10
     tts_engine: str = "piper"  # piper: natural voices; windows: the Windows voice
     piper_voice_en: str = "en_US-lessac-medium"  # Piper's voice for English ...
