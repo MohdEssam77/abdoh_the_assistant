@@ -1277,7 +1277,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   and @files are checked, and when one is missing your prompt stays as it was. In a reply to several
   parts each part is done by itself. On the phone too. Move it or hide it in Customize.
 - **Long prompts are folded**: one of more than about 14 lines shows its first 10, and **Read
-  more** under it, in the window and on the phone. Search opens it where the words are.
+  more** under it, in the window and on the phone. Search opens it where the words are. Off:
+  Settings → Customize → **Fold long prompts**.
 - **A changed picture** shows as it was and as it is, side by side, in Changes, in History and in
   what a reply changed; a click makes both bigger. On the phone they're one below the other.
 - **Pictures in an answer**: when an agent puts a picture of the project (a screenshot, a chart)

@@ -315,6 +315,7 @@ function onShellEvent([kind, value]) {
     toast(value);
   } else if (kind === "page_settings") {
     App.settings = { ...App.settings, ...value };
+    window.CodohFold.look();
     if (window.Codoh) window.Codoh.settingsChanged();
   } else if (kind === "settings" && window.CodohSettings) {
     window.CodohSettings.onSettings();

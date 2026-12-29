@@ -1572,6 +1572,7 @@ window.PhoneCodoh = (() => {
   /* What the pages do as it's set in Codoh (codoh/config.py PAGE). */
   const wish = (name, usual) => (S.page || {})[name] || usual;
   const wishes = (name) => (S.page || {})[name] !== false;
+  window.CodohFold.wished = () => wishes("fold_prompts");
   const GT = window.CodohGoTo;
 
   When.helper = { on: () => wishes("dates_with_ai"),

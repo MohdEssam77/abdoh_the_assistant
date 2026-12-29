@@ -191,6 +191,7 @@ SETTINGS = (
     Setting("call_agent", "the chat's own agent answers calls", SWITCH, _switch),
     Setting("tidy_dictation", "tidy dictation", SWITCH, _switch),
     Setting("quotes_lead_back", "quotes lead back to where they're from", SWITCH, _switch),
+    Setting("fold_prompts", "long prompts are folded", SWITCH, _switch),
     Setting("dates_with_ai", "AI reads unclear dates", SWITCH, _switch),
     Setting("auto_computers", "Codoh can choose the computer too", SWITCH, _switch),
     Setting("chat_summaries", "new chats know about the others", SWITCH, _switch),

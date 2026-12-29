@@ -1277,6 +1277,7 @@
     ask: async (text, about) => { const got = await call("codoh_when", text, about); return (got && got.value) || ""; } };
   const GT = window.CodohGoTo;
   const wishes = (name) => (App.settings || {})[name] !== false;
+  window.CodohFold.wished = () => wishes("fold_prompts");
 
   /* A part of a file, open in Preview with its words lit; its lines may have moved since. */
   async function openPart(part) {

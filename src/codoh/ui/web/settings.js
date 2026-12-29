@@ -113,6 +113,7 @@
     };
     if (settings) {
       App.settings = settings;
+      window.CodohFold.look();
       App.voiceOn = Boolean(settings.voice_notify);
     }
     if (window.CodohShell) window.CodohShell.refreshStatus();
@@ -904,7 +905,8 @@
         el("h3", {}, "Chats"),
         choiceRow("working_logo", "Working chats", "How the logo of a chat that works moves in the list, here and on the phone.",
           [["breathe", "Breathe"], ["turn", "Turn"], ["bounce", "Bounce"], ["still", "Still"]]),
-        switchRow("quotes_lead_back", "Quotes lead back", "Click a part you replied to, or added from a file, in a sent message: Codoh goes there and lights up the words. Off: a click shows all of the quote.")),
+        switchRow("quotes_lead_back", "Quotes lead back", "Click a part you replied to, or added from a file, in a sent message: Codoh goes there and lights up the words. Off: a click shows all of the quote."),
+        switchRow("fold_prompts", "Fold long prompts", "A long prompt of yours shows its beginning, with Read more under it.")),
       el("div", { class: "card st-theme-make" },
         el("h3", {}, "Ask your AI"),
         el("p", { class: "lead" }, "For anything else, say what you'd like different and your AI changes it in a chat: rename something, make it bigger, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here."),

@@ -457,7 +457,7 @@ async function poll() {
       S.seq = data.seq || S.seq;
       for (const ev of data.events || []) {
         if (ev.type === "setting" && ev.key === "theme" && ev.value) applyPhoneTheme(ev.value);
-        if (ev.type === "setting" && ev.key === "page") S.page = ev.value;
+        if (ev.type === "setting" && ev.key === "page") { S.page = ev.value; if (window.CodohFold) window.CodohFold.look(); }
         if (ev.type === "themes") { // the user's own themes changed: one may be worn now
           window.CodohThemes.register(ev.themes);
           applyPhoneTheme(S.theme || "system");

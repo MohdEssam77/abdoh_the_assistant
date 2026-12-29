@@ -739,6 +739,8 @@ div.pc-reply-sel { padding: 0; gap: 0; }
 .fold-words { max-height: calc(var(--fold-lines, 10) * 1.5em); overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 3em), transparent); mask-image: linear-gradient(#000 calc(100% - 3em), transparent); }
 .fold.open > .fold-words { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .fold-more { display: block; margin: 4px 0 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+[data-unfolded] .fold > .fold-words { max-height: none; -webkit-mask-image: none; mask-image: none; }
+[data-unfolded] .fold > .fold-more { display: none; }
 .fold-more:hover { text-decoration: underline; }
 .fold-more { min-height: 32px; }
 
