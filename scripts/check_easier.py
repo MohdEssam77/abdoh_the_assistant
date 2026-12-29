@@ -1119,7 +1119,7 @@ async def check_later(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         form = page.locator(".modal")
         await form.get_by_label("The message").fill("Run every test")
         when = form.get_by_label("When")
-        for words, told in (("soonish", "Try"), ("1 jan 2020", "already over")):
+        for words, told in (("soonish", "Not clear yet"), ("1 jan 2020", "already over")):
             await when.fill(words)
             if told not in await form.locator(".when-note").inner_text():
                 wrong(f"{words!r} as its time: {await form.locator('.when-note').inner_text()!r}")
@@ -1140,6 +1140,10 @@ async def check_later(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
             or first[:10] >= second[:10]
         ):
             wrong(f"picked by hand: {first} then {second}")
+        # what it can't read: Enter asks the AI (the demo's answer: 14:00 in three days)
+        await when.fill("the day after, past lunch")
+        await when.press("Enter")
+        await page.wait_for_function(f"{value}.endsWith('T14:00')", timeout=5000)
         await when.fill("4 march 2031 9:30")
         await form.get_by_role("button", name="Save").click()
         await page.locator(".cx-later-item", has_text="Goes on Mar 4 at 9:30 AM").wait_for()

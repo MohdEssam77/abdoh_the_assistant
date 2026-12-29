@@ -32,7 +32,7 @@ SETTINGS = (
     "wake_call_action", "memory", "keep_conversations", "conversation_days", "day_summaries",
     "summary_days", "think_ahead", "learn_from_days", "browser_hand_over",
     "max_record_seconds", "tts_engine", "piper_voice_en", "piper_voice_de",
-    "piper_voice_ar", "tts_rate", "tts_voice", "check_updates", "theme",
+    "piper_voice_ar", "tts_rate", "tts_voice", "check_updates", "dates_with_ai", "theme",
     "claude.order", "claude.code_model", "claude.model", "claude.max_tokens",
     "claude.openrouter_model", "claude.chatgpt_model", "claude.gemini_model",
     "claude.gemini_key_model", "claude.fallback", "claude.openrouter_image_model",

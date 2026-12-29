@@ -364,6 +364,12 @@ class CodohApi:
         """Voice typing made into a clean message by the orchestrator (story 294)."""
         return self._desk.tidy_dictation(str(text or ""), str(chat_id or ""))
 
+    def codoh_when(self, text: str = "", about: dict | None = None) -> dict:
+        """The day meant by words the date field (when.js) can't read."""
+        a = about or {}
+        return self._manager.when_words(str(text or ""), str(a.get("now") or ""),
+                                        bool(a.get("day")), bool(a.get("past")))  # fmt: skip
+
     def codoh_commands(self, chat_id: str) -> dict:
         """The agent's slash commands and skills for the / menu (story 306)."""
         return self._desk.commands(str(chat_id))

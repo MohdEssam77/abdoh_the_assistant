@@ -1270,6 +1270,8 @@
      reads as "about this part". */
 
   const RP = window.CodohReplies;
+  When.helper = { on: () => App.settings.dates_with_ai !== false,
+    ask: async (text, about) => { const got = await call("codoh_when", text, about); return (got && got.value) || ""; } };
   const openPart = (part) => openFilePreview(part.path, part.from || 1, 300, part.to || 0);
 
   function quoteNode(quote) {

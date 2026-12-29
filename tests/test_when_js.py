@@ -43,6 +43,18 @@ SAID = {
     "übermorgen 7:45": "2026-12-31T07:45",
     "3 Januar 2027 9 Uhr 30": "2027-01-03T09:30",
     "in einer Stunde": "2026-12-29T16:10",
+    "tomorow 9": "2026-12-30T09:00",
+    "tommorrow at 9 pls": "2026-12-30T09:00",
+    "firday 14:30": "2027-01-01T14:30",
+    "wendsday 7": "2026-12-30T07:00",
+    "in 2 huors": "2026-12-29T17:10",
+    "in hlaf an hour": "2026-12-29T15:40",
+    "morgn 9": "2026-12-30T09:00",
+    "3 janury 5pm": "2027-01-03T17:00",
+    "soon": None,  # not noon
+    "juny 3": None,  # June or July
+    "last friday 9": None,
+    "not friday 9": None,
     "30.2.": None,
     "25:00": None,
     "blah": None,

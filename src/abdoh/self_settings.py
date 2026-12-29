@@ -163,6 +163,8 @@ KNOBS: tuple[Knob, ...] = (
          "When a CAPTCHA or a sign-in stops a task in Abdoh's browser, it opens there for you, "
          "and Abdoh goes on by itself afterwards.", "bool"),
     Knob("check_updates", "Updates", "General", "Look for a new version once a day.", "bool"),
+    Knob("dates_with_ai", "AI reads unclear dates", "General",
+         "When a date field can't read what you typed, Enter asks the AI what you mean.", "bool"),
     Knob("theme", "Appearance", "General", "Abdoh's app theme: light, dark, or the same as "
          "Windows.", "choice",
          (("system", "Same as Windows"), ("light", "Light"), ("dark", "Dark"))),

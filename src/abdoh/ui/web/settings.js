@@ -1079,6 +1079,8 @@
             return saved;
           } })),
       updateRow(settings),
+      row("AI reads unclear dates", "When a date field can't read what you typed, Enter asks the AI. Typing mistakes are understood without it.",
+        toggle(settings.dates_with_ai !== false, (on, input) => saveSettings({ dates_with_ai: on }).then((ok) => { if (!ok) input.checked = !on; }), "AI reads unclear dates")),
       row("Your files", "Settings, commands and logs.",
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => call("open_folder", "data") }, "Open data folder"),

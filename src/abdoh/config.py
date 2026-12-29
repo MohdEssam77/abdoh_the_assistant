@@ -259,6 +259,7 @@ class Config:
     tts_voice: str = ""  # a voice's name; "" = the system's default voice
     mic_device: str = ""  # a microphone's name; "" = the system's default microphone
     allow_run: bool = False
+    dates_with_ai: bool = True  # a day in words the date field can't read: the AI says which
     check_updates: bool = True  # look for a new version once a day
     theme: str = "system"  # system | light | dark: Abdoh's window and phone theme
     setup_done: bool = False  # the first-start setup was finished (or skipped)
