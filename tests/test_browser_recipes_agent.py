@@ -143,7 +143,7 @@ def agent_site(tmp_path):
                                     "label": "Search"}]),
     })  # fmt: skip
     mgr = BrowserManager(tmp_path, backend=backend)
-    return backend, mgr, mgr.vault.register(HOME, name="CMS")
+    return backend, mgr, mgr.vault.register(HOME, name="CMS", trust="read_only")
 
 
 def test_the_agent_reads_in_one_tab_and_one_conversation_and_learns_the_pages(tmp_path):
@@ -194,8 +194,9 @@ def test_ask_first_waits_for_the_ok_then_goes_on_in_the_same_tab(tmp_path):
     done = agent.resume(paused, approved=True)
     assert done == {"ok": True, "summary": "Submitted.", "url": ML, "downloads": []}
     assert backend.acts == [
-        {"action": "click", "id": 1, "label": "Submit solution", "approved": True}
-    ]
+        {"action": "click", "id": 1, "label": "Submit solution", "tag": "button", "near": "",
+         "approved": True}
+    ]  # fmt: skip
     assert "the user approved" in brain.prompts[-1] and backend.sessions == {}
     # the answer may come on another thread: a conversation of its own
     assert brain.apart_calls == 2

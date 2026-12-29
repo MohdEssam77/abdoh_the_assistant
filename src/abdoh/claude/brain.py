@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from abdoh.claude.changing import changing, whole
 from abdoh.claude.reply import ACTION_HELP
@@ -418,10 +419,18 @@ to sites there themselves (their university's CMS, say), and Abdoh can then read
 - To open its window ("open your browser", "open CMS in your browser"), write
 ACTION browser: open
 ACTION browser: open | <site name or address>
-- To read something on one of their sites ("what's due on CMS this week?", "download the new \
-sheet"), write ACTION browser: <the task, naming the site>. It's done in the background: say in a \
-few words that you're looking; Abdoh tells them the answer when it has it. When the tracked \
-deadlines in the message already answer the question, answer from them instead.
+- To do something on one of their sites, write ACTION browser: <the task, naming the site>. It \
+can do there what they can: read, search, download, fill in, comment, reply, post, upload, change \
+settings ("what's due on CMS this week?", "comment on Anna's last LinkedIn post that I agree"). \
+Give it everything it needs, any text to write word for word, and the page's full address when \
+you know it. It asks them by itself before anything is sent, posted or deleted. It's done in the \
+background: say in a few words that you're on it; Abdoh tells them the answer when it has it. When \
+the tracked deadlines in the message already answer the question, answer from them instead. \
+Another website works too, by its full address (not signed in there).
+{sites}- For something about an online service or a website, first see whether you're connected to \
+it: a connector, a chat app or their mail and calendar when its tools can do the whole thing, \
+else the site in Abdoh's own browser. Use open_url or the user's own screen for it only when they \
+ask to open or see it themselves, or it's neither connected nor signed in to.
 - When a browser task waits for the user's OK (it says so in the message) and they answer, write \
 ACTION browser: approve, or ACTION browser: cancel.
 - A routine keeps checking something and tells the user only what's new: a new item, a moved \
@@ -826,6 +835,36 @@ def _abdoh_connectors(cfg: Config) -> str:
         return ""
 
 
+def _browser(cfg: Config) -> str:
+    """Abdoh's own browser, with the sites the user has there: an AI that doesn't know that
+    LinkedIn is signed in opens it in the user's Chrome instead."""
+    said = []
+    if cfg.claude.allow_browser:
+        try:
+            from abdoh.browser.vault import SiteVault
+
+            for site in SiteVault(cfg.app_dir).list_sites()[:25]:
+                if site.trust == "blocked":
+                    continue
+                notes = [urlparse(site.url).hostname or ""]
+                if site.trust == "read_only":
+                    notes.append("set to read only")
+                if site.login_status == "needs_login":
+                    notes.append("signed out")
+                said.append(f"{site.name} ({', '.join(n for n in notes if n)})")
+        except Exception:
+            log.debug("Couldn't see the sites in Abdoh's browser", exc_info=True)
+    line = f"- Their sites in Abdoh's browser: {'; '.join(said)}.\n" if said else ""
+    return BROWSER_PROMPT.replace(
+        "{sites}",
+        changing(
+            "Their sites in Abdoh's browser",
+            line,
+            instead="- Their sites in Abdoh's browser are in your notes.\n",
+        ),
+    )
+
+
 def _chat_apps() -> str:
     """WhatsApp and Telegram, once one is linked (abdoh/chat_apps, story 321)."""
     try:
@@ -918,6 +957,7 @@ def _prompt_cache_key(
         _file_stamp(app / "mail" / "account.json"),
         _file_stamp(app / "mail" / "password.bin"),
         _file_stamp(app / "connectors.json"),
+        _file_stamp(app / "browser" / "sites.yaml"),
         _file_stamp(app / "conversations" / "diary.md"),  # its last days are in there (_recall)
     )
     return (
@@ -1059,7 +1099,7 @@ def marked_prompt(
         google=_google(cfg, connectors) + _abdoh_connectors(cfg) + chats,
         show=SHOW,
         background=BACKGROUND,
-        browser=BROWSER_PROMPT,
+        browser=_browser(cfg),
         codoh=CODOH if include_codoh else "",
         phone=PHONE.format(send_file=PHONE_FILES if cfg.claude.allow_files else ""),
         pictures=PICTURES,

@@ -249,12 +249,28 @@ class SiteVault:
                     best, score = s, hits
         return Site.from_dict(best.to_dict()) if best is not None else None
 
+    def for_task(self, text: str) -> Site | None:
+        """The site a task is about. One it gives the full address of, which isn't one of the
+        user's, is that site just for this task (nothing is kept)."""
+        for found in re.findall(r"https?://[^\s|<>\"“”]+", str(text or ""), re.I):
+            url = found.rstrip(".,;:!?)'")
+            if not normalize_origin(url):
+                continue
+            return self.get(url) or Site(
+                id=_slug(urlparse(url).hostname or "site"),
+                name=nice_name(url),
+                url=url,
+                allowed_origins=[normalize_origin(url)],
+                trust="ask_first",
+            )
+        return self.find(text)
+
     def register(
         self,
         url: str,
         name: str = "",
         profile: str = "general",
-        trust: str = "read_only",
+        trust: str = "ask_first",
         login_status: str = "unknown",
         extra_origins: list[str] | None = None,
     ) -> Site:

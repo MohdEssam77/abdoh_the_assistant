@@ -22,7 +22,7 @@ def test_opening_registers_the_site_without_claiming_a_sign_in(tmp_path):
     opened = mgr.open_interactive("cms.sic.saarland/ml26")
     assert opened["ok"] and opened["site"]["url"] == CMS
     assert opened["site"]["login_status"] == "unknown"  # opening isn't signing in
-    assert opened["site"]["trust"] == "read_only"
+    assert opened["site"]["trust"] == "ask_first"  # it can do everything there, with a yes
     assert backend.opened[0][0] == (tmp_path / "browser" / "profiles" / "general").resolve()
     assert mgr.status()["interactive_open"] is True
     assert "browser_status" in events

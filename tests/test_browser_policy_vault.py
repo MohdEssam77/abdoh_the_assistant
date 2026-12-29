@@ -124,7 +124,7 @@ def test_site_vault_crud_profiles_and_encrypted_state_roundtrip(tmp_path):
     )
     assert site.id == "saarland-cms"
     assert site.allowed_origins == ["https://cms.sic.saarland"]
-    assert site.trust == "read_only"
+    assert site.trust == "ask_first"
     assert site.login_status == "ok"
 
     # Persists across reload
