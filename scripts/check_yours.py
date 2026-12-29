@@ -489,6 +489,7 @@ ALWAYS = {
     ".cx-app-menu, #cx-chat-more, .cx-project-more, .cx-chat-more, #cx-box-more": "the menus",
     ".cx-side-toggle, .cx-side-hide, #cx-list-arrange": "how the list is shown",
     ".cx-need-you": "what waits for you",
+    ".cx-hidden-card button": "a card of its own: Customize shows it always, sometimes or never",
     ".cx-chat, .cx-project-fold, .cx-new, .cx-open, .cx-title": "the chats themselves",
     "#cx-send, #cx-route-pill, #cx-mic-cancel": "sending, stopping, and where it goes",
     "#cx-agents, #cx-tune-pill": "only there while there are some, or when it's narrow",

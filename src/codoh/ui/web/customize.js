@@ -53,6 +53,7 @@ window.CodohLayout = (() => {
     const simple = (place, list, there = true) => (there ? { place, hide: true, pad: 1, items: items(place, list, (name) => arranging.part(place, name), () => ({ still: true })) } : null);
     return [
       arranging.projects(),
+      arranging.hiddenProjects(),
       simple("chats", CHATS),
       simple("top", TOP, arranging.chat()),
       simple("said", SAID, arranging.chat()),

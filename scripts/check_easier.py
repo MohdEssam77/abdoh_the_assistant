@@ -1696,6 +1696,19 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await page.get_by_role("button", name="Hidden projects (1)").click()
         await page.locator(".pc-choice", has_text=name).click()
         await page.locator(".pc-project", has_text=name).wait_for()
+        # their line is where and when the computer's list has the card
+        line = page.get_by_role("button", name="Hidden projects (0)")
+        order = """[...document.querySelectorAll('#pc-home .pc-project, #pc-home .pc-archived')]
+          .map((n) => n.classList.contains('pc-archived') ? 'hidden' : 'project')"""
+        if await line.count():
+            wrong("the phone shows the hidden ones' line though there are none")
+        await page.evaluate("""() => { const ask = window.api; window.api = async (...how) => {
+          const got = await ask(...how);
+          if (got && got.folders) Object.assign(got, { hidden_card: "always", hidden_at: "1" });
+          return got; }; }""")
+        await line.wait_for()
+        if (now := await page.evaluate(order))[:3] != ["project", "hidden", "project"]:
+            wrong(f"on the phone the hidden ones' line is elsewhere: {now}")
         await context.close()
     return found
 

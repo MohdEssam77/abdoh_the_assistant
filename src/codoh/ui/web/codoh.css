@@ -119,6 +119,17 @@
 .cx-project-head { display: flex; align-items: center; gap: 2px; padding-right: 2px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .cx-project-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 4px 6px 6px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .cx-project-fold:hover { color: var(--text); }
+/* the hidden ones, in a card of their own */
+.cx-hidden-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 8px 6px 6px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cx-hidden-fold:hover { color: var(--text); }
+.cx-hidden-fold > span:not(.cx-ico, .cx-folded-works) { flex: 1; min-width: 0; }
+.cx-hidden-fold .cx-caret { width: 13px; height: 13px; flex: none; transition: transform 0.15s; }
+.cx-project.cx-hidden-card.shut:is(:hover, :focus-within) .cx-project-count { display: inline; }
+.cx-hidden-row { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 12px; border-radius: 12px; color: var(--muted); font-size: 13px; }
+.cx-hidden-row:hover { background: var(--hover); color: var(--text); }
+.cx-hidden-row > span:not(.cx-ico, .cx-folded-works) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-hidden-row small { flex: none; color: var(--faint); font-size: 11.5px; }
+.cx-hidden-none { margin: 0; padding: 4px 12px 8px; color: var(--faint); font-size: 12.5px; }
 .cx-project-fold .cx-caret { width: 13px; height: 13px; flex: none; transition: transform 0.15s; }
 .cx-project.shut .cx-caret { transform: rotate(-90deg); }
 /* folded: its buttons take the place of the count */
