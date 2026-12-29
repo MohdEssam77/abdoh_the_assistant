@@ -373,8 +373,8 @@ window.PhoneCodoh = (() => {
     return view;
   }
 
-  async function loadHome(wait = 0) {
-    const data = await call("GET", `/api/codoh?${q({ wait: wait || "", pulse: wait ? P.pulse : "" })}`, undefined, { timeout: (wait + 8) * 1000 });
+  async function loadHome(wait = 0, abort = undefined) {
+    const data = await call("GET", `/api/codoh?${q({ wait: wait || "", pulse: wait ? P.pulse : "" })}`, undefined, { timeout: (wait + 8) * 1000, abort });
     if (!data || !data.ok || !P.open) return;  // unpaired meanwhile: nothing of it stays here
     for (const live of data.live || []) live.began = Date.now() / 1000 - (live.seconds || 0);
     P.home = data;
@@ -388,11 +388,11 @@ window.PhoneCodoh = (() => {
     let wait = 0;
     while (P.open && gen === P.homeGen) {
       try {
-        await loadHome(wait);
+        await loadHome(wait, waiting("home"));
         wait = WAIT;
         if (DEMO) await sleep(2500);
       } catch (error) {
-        if (error instanceof Unpaired) return;
+        if (error instanceof Unpaired || gen !== P.homeGen) return;
         const list = document.getElementById("pc-home");
         if (list && !P.home) list.replaceChildren(empty(error.shown ? error.message : "Can't reach Codoh right now."));
         await sleep(3000);
@@ -1483,12 +1483,21 @@ window.PhoneCodoh = (() => {
   }
 
   async function chatLoop() {
+  /* One request at a time waits for what's new: a stuck one would keep its connection. */
+  const waits = { chat: null, home: null };
+  function waiting(what) {
+    if (waits[what]) waits[what].abort();
+    waits[what] = new AbortController();
+    return waits[what];
+  }
+
     const gen = ++P.chatGen;
     const id = P.chatId;
+    waiting("chat");
     let wait = 0;
     while (P.open && gen === P.chatGen && id === P.chatId) {
       try {
-        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "", lean: 1 })}`, undefined, { timeout: (wait + 8) * 1000 });
+        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "", lean: 1 })}`, undefined, { timeout: (wait + 8) * 1000, abort: waiting("chat") });
         if (gen !== P.chatGen || id !== P.chatId) return;
         if (!data.ok && data.offline) { P.lost = true; drawPlace(null); await sleep(3000); continue; }
         if (P.lost) { P.lost = false; drawPlace(null); }
@@ -1500,6 +1509,7 @@ window.PhoneCodoh = (() => {
       } catch (error) {
         if (error instanceof Unpaired) return;
         await sleep(2500);
+        if (gen !== P.chatGen) return;  // another one waits now
       }
     }
   }
@@ -3304,5 +3314,21 @@ window.PhoneCodoh = (() => {
     else homeLoop();
   }
 
-  return { open, close, forget, event, busy, leave, again, layers, isOpen: () => P.open };
+  /* Is what's shown still so? Asked without waiting; fails when the computer doesn't answer in
+     `ms`. News here means the one that waits for it is stuck: it's asked again. */
+  async function look(ms) {
+    if (!P.open) return;
+    const id = P.chatId, gen = P.chatGen, rev = P.rev;
+    if (id) {
+      if (!P.mark) return;  // it's still opening
+      const data = await call("GET", `/api/codoh/chat?${q({ id, since: rev, lean: 1 })}`, undefined, { timeout: ms });
+      if (gen === P.chatGen && id === P.chatId && data.ok && rev === P.rev && data.mark !== P.mark) { apply(data); chatLoop(); }
+    } else {
+      const was = P.pulse;
+      const data = await call("GET", "/api/codoh", undefined, { timeout: ms });
+      if (!P.chatId && data.ok && was === P.pulse && data.pulse !== was) homeLoop();
+    }
+  }
+
+  return { open, close, forget, event, busy, leave, again, look, layers, isOpen: () => P.open };
 })();

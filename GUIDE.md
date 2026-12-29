@@ -2556,6 +2556,9 @@ when something needs you) opens Codoh full screen, built for the phone:
   stepper with the agents working at once side by side, and "jump to latest". The ⋯ menu
   changes the model, mode or effort, renames, names it with AI, stops or deletes it.
 - **The composer** grows as you type, with dictation (the phone's microphone, the computer's
+- **It keeps up by itself**: when the phone's connection dies without a word (from Wi-Fi to mobile
+  data, a dead spot, a short sleep), the page notices within about ten seconds and asks again; you
+  needn't leave the app and come back.
   speech recognition), photos and files, **@** for the project's files and the model chip.
   While Codoh works, the chips above it are the same routes as on the computer (Auto, Add to
   task, Ask on the side, Send after, Stop & send), with the same reactions and side answers;

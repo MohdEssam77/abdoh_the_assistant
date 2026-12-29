@@ -33,8 +33,14 @@ const S = {
   again: false, // ask again at once
   asking: null, // the request that waits for what's new, and when the app went to the background
   away: 0,
+  heard: 0, // when the computer last answered anything
+  looking: false,
 };
 const AWAY_MS = 3000;
+/* A phone's connection can die without a word (from Wi-Fi to mobile, a dead spot, a short sleep):
+   what it waits for then never comes. While the app is looked at and nothing came for a while, it
+   looks for itself; no answer to that soon means the connection is gone, and all is asked anew. */
+const QUIET_MS = 5000, LOOK_MS = 4000;
 
 const notes = { key: "", on: false, busy: false };
 const audioState = { ctx: null };
@@ -74,8 +80,8 @@ function online(ok) {
   if (lbl) lbl.textContent = ok ? "Connected to your computer" : "Offline — trying again…";
 }
 
-/* `raw`: the answer as a Blob (a file), not as data. */
-async function api(method, path, body, { timeout = 20000, keepalive = false, raw = false } = {}) {
+/* `raw`: the answer as a Blob (a file), not as data. `abort`: to end it from outside. */
+async function api(method, path, body, { timeout = 20000, keepalive = false, raw = false, abort = new AbortController() } = {}) {
   if (DEMO) return window.CodohDemo.api(method, path, body);
   const headers = {};
   if (S.key) headers.Authorization = `Bearer ${S.key}`;
@@ -85,7 +91,6 @@ async function api(method, path, body, { timeout = 20000, keepalive = false, raw
     payload = JSON.stringify(body);
     headers["Content-Type"] = "application/json";
   }
-  const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout);
   if (path.startsWith("/api/events")) S.asking = abort;
   let response, blob;
@@ -96,6 +101,7 @@ async function api(method, path, body, { timeout = 20000, keepalive = false, raw
     clearTimeout(timer);
     if (S.asking === abort) S.asking = null;
   }
+  S.heard = Date.now();
   if (response.status === 401 && path !== "/api/pair") throw new Unpaired();
   const data = blob || await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -410,6 +416,29 @@ async function loadState() {
   online(true);
 }
 
+/* Everything that waits for the computer is asked again, at once. */
+function askAnew() {
+  if (DEMO || !S.key) return;
+  if (S.asking) { S.again = true; S.asking.abort(); }
+  if (S.wake) S.wake();
+  if (window.PhoneCodoh) window.PhoneCodoh.again();
+}
+
+let beat = Date.now();
+function keepUp() {
+  const slept = Date.now() - beat > AWAY_MS;  // a phone doesn't always say it's back
+  beat = Date.now();
+  if (DEMO || document.hidden || !S.key || !S.boot) return;
+  if (slept) { askAnew(); return; }
+  if (S.looking || Date.now() - S.heard < QUIET_MS || !window.PhoneCodoh) return;
+  S.looking = true;
+  window.PhoneCodoh.look(LOOK_MS).catch((error) => { if (!(error instanceof Unpaired) && !error.shown) askAnew(); })
+    .finally(() => { S.looking = false; S.heard = Date.now(); });
+}
+setInterval(keepUp, 1000);
+window.addEventListener("online", askAnew);
+window.addEventListener("pageshow", (e) => { if (e.persisted) askAnew(); });
+
 async function poll() {
   if (S.polling) return;
   S.polling = true;
@@ -647,8 +676,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) { S.away = Date.now(); return; }
   if (S.wake) S.wake();
   if (S.away && Date.now() - S.away > AWAY_MS && !DEMO) {  // what it was waiting for may never come
-    if (S.asking) { S.again = true; S.asking.abort(); }
-    if (window.PhoneCodoh) window.PhoneCodoh.again();
+    askAnew();
   }
   if (S.boot) refreshPush();
 });
