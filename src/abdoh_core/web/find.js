@@ -277,6 +277,7 @@ const Find = (() => {
       }
       count.textContent = !words ? "" : ranges.length ? `${at + 1} of ${ranges.length}` : "No results";
       node.classList.toggle("none", !!words && !ranges.length);
+      if (go && now && window.CodohFold) window.CodohFold.reveal(now.startContainer);  // in a folded prompt
       if (go && now && now.startContainer.parentElement) now.startContainer.parentElement.scrollIntoView({ block: "center" });
     }
 

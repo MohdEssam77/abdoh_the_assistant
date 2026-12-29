@@ -1706,7 +1706,7 @@ window.PhoneCodoh = (() => {
 
   function userNode(item, sides = []) {
     const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}${item.react ? " reacted" : ""}`, "data-id": item.id },
-      el("div", { class: "pc-bubble" }, ...saidNodes(item.text),
+      el("div", { class: "pc-bubble" }, ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text)),
         (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null,
         item.react ? el("span", { class: "pc-agent-react", role: "img", "aria-label": `The agent reacted with ${item.react}` }, item.react) : null),
       ...sides.map((side) => sideNode(side, true)));
@@ -2122,6 +2122,7 @@ window.PhoneCodoh = (() => {
     if (!node) return;
     node.scrollIntoView({ block: "center", behavior: "smooth" });
     node.classList.add("pc-flash");
+    window.CodohFold.reveal(node);
     setTimeout(() => node.classList.remove("pc-flash"), 1600);
   }
 

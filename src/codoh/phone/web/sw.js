@@ -19,6 +19,7 @@ const PAGE = [
   "prompts.js",
   "chatsearch.js",
   "later.js",
+  "fold.js",
   "owncopy.js",
   "find.js",
   "graph.js",

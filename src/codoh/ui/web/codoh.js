@@ -938,7 +938,7 @@
         if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
         return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}`, ...HELD, "aria-label": "Your message" },
           el("div", { class: "cx-bubble" },
-            ...saidNodes(item.text, item.mentions),
+            ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text, item.mentions)),
             (item.attachments || []).length
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("button", { class: "cx-msg-att", type: "button",
                 title: `${a.rel || a.name}: click to open it`, onclick: () => viewAttachment(a) },
@@ -4515,6 +4515,7 @@
     node.scrollIntoView({ block: "center", behavior: "smooth" });
     node.classList.remove("cx-flash");
     void node.offsetWidth;  // the flash runs again
+    window.CodohFold.reveal(node);
     node.classList.add("cx-flash");
   }
 
