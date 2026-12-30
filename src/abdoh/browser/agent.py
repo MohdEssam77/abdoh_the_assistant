@@ -235,6 +235,9 @@ class Paused:
                 "screenshot_b64": self.screenshot_b64}  # fmt: skip
 
 
+HISTORY = 12  # steps a task is told it did already, when it goes on after a hand-over
+
+
 class BrowserAgent:
     """Runs one task on one site. `stop()` ends it at the next step (a job's Stop)."""
 
@@ -359,6 +362,8 @@ class BrowserAgent:
                 return {"ok": False, "error": "Stopped.", "downloads": saved}
             if snap.login_wall:
                 return {"ok": False, "needs_login": True, "url": snap.url,
+                        "wall": snap.login_wall, "task": task, "did": history[-HISTORY:],
+                        "downloads": saved,
                         "site": (self.manager.vault.get(site.id) or site).to_dict()}  # fmt: skip
             if snap.downloads:
                 saved += snap.downloads
@@ -432,6 +437,7 @@ class BrowserAgent:
             if kind == "need_login":
                 self.manager.vault.set_login_status(site.id, "needs_login")
                 return {"ok": False, "needs_login": True, "url": snap.url,
+                        "task": task, "did": history[-HISTORY:], "downloads": saved,
                         "reason": str(command.get("reason") or ""),
                         "site": (self.manager.vault.get(site.id) or site).to_dict()}  # fmt: skip
             snap = replace(snap, error="", said="", downloads=[])  # told already

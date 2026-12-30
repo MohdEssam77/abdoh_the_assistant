@@ -1516,7 +1516,12 @@ class Daemon:
             self.say_later(text, sound="notice")
             return
         ok = bool(res.get("ok"))
-        if res.get("needs_login"):
+        if res.get("needs_login") and self._hand_over(job, site, res):
+            return
+        if res.get("needs_login") and res.get("wall") == "captcha":
+            answer = (f"{site.name} still shows a CAPTCHA, so I stopped. Open it on the Browser "
+                      "page, solve it there, then ask me again.")  # fmt: skip
+        elif res.get("needs_login"):
             answer = (f"{site.name} wants you to sign in again: on the Browser page, press "
                       "Sign in again.")  # fmt: skip
         elif ok:
@@ -1534,6 +1539,74 @@ class Daemon:
                 answer = f"{answer} Saved in {place}: {', '.join(unsaid)}.".strip()
         self.jobs.finish(job, "done" if ok else "failed")
         self._job_done(job, answer, not ok)
+
+    HAND_OVERS = 3  # of one task
+    HAND_OVER_LOOK = 2.0  # seconds between looks whether the user is done
+    HAND_OVER_WAIT = 15 * 60.0
+
+    def _hand_over(self, job, site, res: dict) -> bool:
+        """A CAPTCHA or a sign-in stopped a task: only the user gets past those. Abdoh opens its
+        window right there, and goes on with the task by itself as soon as the site is back, or
+        when the window is closed. False: it can't, or did before and nothing changed."""
+        had = job.handed
+        if not (self.cfg.browser_hand_over and res.get("task") and had < self.HAND_OVERS):
+            return False
+        opened = self.browser_manager().hand_over(site, str(res.get("url") or ""))
+        if not opened.get("ok"):
+            log.info("Couldn't hand %s over: %s", site.name, opened.get("error"))
+            return False
+        captcha = res.get("wall") == "captcha"
+        what = "a CAPTCHA" if captcha else "a sign-in"
+        self.jobs.step(job, f"Waiting for you: {what} on {site.name}")
+        where = " on your computer" if job.phone else ""
+        do = "solve it" if captcha else "sign in"
+        text = (f"{site.name} shows {what}. I opened it{where}: please {do} there, and I'll go on "
+                "by myself.")  # fmt: skip
+        if job.phone:
+            self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
+                                           "note": False})  # fmt: skip
+        self.say_later(text, sound="notice")
+
+        def wait() -> None:
+            # what the AI itself took for a sign-in doesn't show: only closing the window says so
+            sure, passed = bool(res.get("wall")), 0
+            end = time.monotonic() + self.HAND_OVER_WAIT
+            while job.status == "running" and not self.stop_event.wait(self.HAND_OVER_LOOK):
+                try:
+                    past = self.browser_manager().past_it(site, not captcha)
+                except Exception as e:
+                    log.info("Couldn't look at Abdoh's window: %s", e)
+                    past = False
+                passed = passed + 1 if past and sure else 0
+                if past is None or passed >= 2:  # twice: not between two pages
+                    # closed without solving it, most likely, if it's there again: no third window
+                    job.handed = self.HAND_OVERS if past is None else had + 1
+                    self._go_on_after(job, site, res)
+                    return
+                if time.monotonic() > end:
+                    self.jobs.finish(job, "failed")
+                    self._job_done(job, f"I stopped waiting for you on {site.name}. Ask me again "
+                                   "when you like.", True)  # fmt: skip
+                    return
+
+        threading.Thread(target=wait, daemon=True, name="abdoh-hand-over").start()
+        return True
+
+    def _go_on_after(self, job, site, res: dict) -> None:
+        from abdoh.browser.agent import BrowserAgent
+
+        task, did = str(res["task"]), res.get("did") or []
+        if did:
+            task += (" (You began this already, then the site wanted the user for a moment. Your "
+                     "steps so far, never do again what's done: "
+                     + "; ".join(did) + ")")  # fmt: skip
+        site = self.browser_manager().vault.get(site.id) or site
+        agent = BrowserAgent(self.browser_manager(), self.router.brain)
+        job.stops.append(agent.stop)
+        self.jobs.step(job, f"Going on with {site.name}")
+        after = agent.run(site, task)
+        after["downloads"] = [*(res.get("downloads") or []), *(after.get("downloads") or [])]
+        self._browser_task_ended(job, site, after)
 
     def _browser_asks(self, job, paused) -> str:
         """A browser task needs the user's OK to go on: the Browser page shows for what. One

@@ -93,8 +93,11 @@ OTHER = """<!doctype html><title>Other</title><p>The other page</p>
 MANY = "<!doctype html><title>Many</title>" + "".join(
     f"<p style='height:60px'><a href='/x{n}'>Item {n}</a></p>" for n in range(400)
 )
+ROBOT = """<!doctype html><title>Just a moment...</title><p>Verify you are human</p>
+<button onclick="document.title='News';
+  document.querySelector('p').textContent='Welcome'">OK</button>"""
 PAGES = {"/feed": FEED, "/model": MODEL, "/parts": PARTS, "/frame": FRAME, "/other": OTHER,
-         "/many": MANY}  # fmt: skip
+         "/many": MANY, "/robot": ROBOT}  # fmt: skip
 
 
 @dataclass
@@ -233,6 +236,26 @@ def many(page, sent, check) -> None:
     check.that("a picture of it", len(shot.screenshot_b64) > 1000)
 
 
+def robot(manager, site, check) -> None:
+    """A CAPTCHA is handed over in a window, and Abdoh sees when the user is past it."""
+    with manager.session(site, read_only=False) as page:
+        wall = page.goto(site.url + "robot").login_wall
+    check.that("a CAPTCHA is noticed", wall == "captcha", wall)
+    check.that("no window is no answer", manager.past_it(site) is None)
+    opened = manager.hand_over(site, site.url + "robot")
+    check.that("the window opens at that page", opened.get("url", "").endswith("/robot"), opened)
+    check.that("the CAPTCHA is still there", manager.past_it(site) is False)
+    backend = manager.backend
+    window = next(c for c in backend._contexts.values() if not c.headless)
+    backend._call(lambda: window.ctx.pages[-1].click("button"))  # as the user would
+    check.that("solved: Abdoh may go on", manager.past_it(site) is True)
+    with manager.session(site, read_only=False, use_interactive=True) as page:
+        check.that("and does, in the same window", page.goto(site.url + "other").title == "Other")
+    check.that("the user's page stays open", manager.past_it(site) is True)
+    manager.backend.close_interactive()
+    check.that("a closed window is noticed", manager.past_it(site) is None)
+
+
 def main() -> int:
     if not detect_system_channel():
         print("No Edge or Chrome here: skipped.")
@@ -251,6 +274,10 @@ def main() -> int:
                         run(page, sent, check, folder) if run is parts else run(page, sent, check)
                     except Exception as exc:
                         check.that(f"{run.__name__} went to its end", False, repr(exc)[:500])
+            try:
+                robot(manager, site, check)
+            except Exception as exc:
+                check.that("robot went to its end", False, repr(exc)[:500])
         finally:
             manager.close()
             server.shutdown()

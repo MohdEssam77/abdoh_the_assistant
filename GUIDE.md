@@ -2136,7 +2136,16 @@ setting, signing out and removing it work by voice too ("make the CMS ask first"
 of Moodle in your browser"). It can write in any kind of text box (comments, posts, mail editors),
 open menus and dialogs, follow new tabs, choose in lists, upload a file, read long pages to the
 end, and look at a picture of the page when something has no name. It never types into a password
-field, never solves a CAPTCHA, and stays on the site. Before anything others would see or that
+field, never solves a CAPTCHA, and stays on the site.
+
+**When a site wants you** (a CAPTCHA, or a sign-in Abdoh can't do) in the middle of a task, Abdoh
+says so and opens its window at that very page. Solve it or sign in there: Abdoh notices and goes
+on with the task by itself, without doing again what it had done. Closing the window works too; if
+the CAPTCHA is still there then, it stops and tells you. It waits 15 minutes, and "stop" ends it.
+Some sites don't let even you past a CAPTCHA in a browser that a program can steer; then only your
+own browser helps. Off: **Browser → Open a site that needs me**.
+
+Before anything others would see or that
 can't be undone (post, comment, send, share, like, follow, submit, buy, delete, upload), it stops
 and asks, with the text it would send: a card with a picture of the page on the Browser page, a
 notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or say "yes" / "no".

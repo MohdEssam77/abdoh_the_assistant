@@ -159,6 +159,9 @@ KNOBS: tuple[Knob, ...] = (
          "matters.", "bool", page="memory"),
     Knob("learn_from_days", "Learn about me by itself", "Memory",
          "When a day is over, Abdoh keeps what it learned about you.", "bool", page="memory"),
+    Knob("browser_hand_over", "Open a site that needs me", "General",
+         "When a CAPTCHA or a sign-in stops a task in Abdoh's browser, it opens there for you, "
+         "and Abdoh goes on by itself afterwards.", "bool"),
     Knob("check_updates", "Updates", "General", "Look for a new version once a day.", "bool"),
     Knob("dates_with_ai", "AI reads unclear dates", "General",
          "When a date field can't read what you typed, Enter asks the AI what you mean.", "bool"),

@@ -247,6 +247,8 @@ class Config:
     think_ahead: bool = True
     # From a finished day, with its summary: lasting facts about you go into the memory.
     learn_from_days: bool = True
+    # A CAPTCHA or a sign-in stops a browser task: Abdoh opens its window there, then goes on.
+    browser_hand_over: bool = True
     max_record_seconds: float = 10
     tts_engine: str = "piper"  # piper: natural voices; windows: the Windows voice
     piper_voice_en: str = "en_US-lessac-medium"  # Piper's voice for English ...

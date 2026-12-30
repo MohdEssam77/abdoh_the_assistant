@@ -59,6 +59,10 @@ from abdoh.browser.vault import Site, SiteVault
 
 log = logging.getLogger(__name__)
 
+# What tells a page that wants the user (a CAPTCHA, a sign-in) from the site itself.
+_WALL_JS = """() => [document.title, (document.body ? document.body.innerText : "").slice(0, 4000),
+  [...document.querySelectorAll('input[type="password"]')].some((n) => n.offsetParent !== null)]"""
+
 PUMP_SECONDS = 0.5  # how often the worker lets Playwright deliver events while a window is open
 SESSION_IDLE_SECONDS = 15 * 60  # a session nobody used for this long is closed
 HEADLESS_IDLE_SECONDS = 120.0  # keep a headless browser warm between tasks for instant follow-ups
@@ -228,6 +232,11 @@ class BrowserBackend:
         raise NotImplementedError
 
     def is_interactive_open(self, profile_dir: Path) -> bool:
+        raise NotImplementedError
+
+    def window_pages(self, profile_dir: Path) -> list[tuple[str, str | None]] | None:
+        """(address, "captcha", "needs_login" or None) of each tab in the user's window; None
+        when it's closed."""
         raise NotImplementedError
 
     def open_session(self, profile_dir: Path, *, allowed_origins: list[str] = (),
@@ -628,6 +637,26 @@ class PlaywrightBackend(BrowserBackend):
             return {"ok": True, "url": page.url, "reused": False}
 
         return self._call(work, timeout=90.0)
+
+    def window_pages(self, profile_dir: Path) -> list[tuple[str, str | None]] | None:
+        key = str(Path(profile_dir).resolve())
+
+        def work() -> list[tuple[str, str | None]] | None:
+            c = self._contexts.get(key)
+            if c is None or c.headless:
+                return None
+            found = []
+            for page in list(c.ctx.pages):
+                try:
+                    title, text, password = page.evaluate(_WALL_JS)
+                except Exception:  # on its way to another page: not past it yet
+                    found.append((page.url, "captcha"))
+                    continue
+                wall = detect_login_wall(page.url, title, text, password)
+                found.append((page.url, wall))
+            return found
+
+        return self._call(work, timeout=30.0)
 
     def _watch_page(self, key: str, page) -> None:
         """A tab of the user's window: its downloads go to their Downloads, and where it goes is
@@ -1510,6 +1539,22 @@ class BrowserManager:
         res = self.backend.open_interactive(pdir, url=target)
         self.on_change("browser_status", self.status())
         return {**res, "site": site.to_dict() if site else None}
+
+    def hand_over(self, site: Site, url: str) -> dict:
+        """Open the window at the page that wants the user (else at the site)."""
+        known = self.vault.get(url) if url else None
+        here = known is not None and known.id == site.id
+        return self.open_interactive(url if here else site.url, site.profile)
+
+    def past_it(self, site: Site, signing_in: bool = False) -> bool | None:
+        """Whether the window shows the site again, without a CAPTCHA or a sign-in (None: the
+        user closed it). A sign-in may be on an address of its own (Google, a university's)."""
+        pages = self.backend.window_pages(self.vault.profile_dir(site.profile))
+        if pages is None:
+            return None
+        mine = [wall for url, wall in pages
+                if same_site(url, [site.url]) or (signing_in and wall)]  # fmt: skip
+        return bool(mine) and not any(mine)
 
     def _load_cookies(self, profile_dir: Path) -> list:
         state = self.vault.load_encrypted_state(Path(profile_dir).name) or {}

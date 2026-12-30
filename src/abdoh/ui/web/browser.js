@@ -88,6 +88,7 @@
         </div>
         ${installLine ? `<p class="browser-safety-note">${esc(installLine)}</p>` : ""}
         <p class="browser-safety-note"><span class="brief">${briefHtml("Don't sign in to your bank or password manager here. || Background checks only read. On an “Ask first” site Abdoh can do everything you can, and asks you before anything is sent, posted, bought or deleted. “Read only” sites are only read. It never leaves the site it's working on.", "Safety")}</span></p>
+        <div id="br-hand-over"></div>
       </div>
 
       ${ap ? `
@@ -589,6 +590,10 @@
 
   function bind() {
     const on = (sel, fn) => root.querySelectorAll(sel).forEach((node) => { node.onclick = () => fn(node); });
+    const handOver = toggle(App.settings.browser_hand_over !== false, (value) => saveSettings({ browser_hand_over: value })
+      .then((ok) => { if (!ok) handOver.checked = !value; }), "Open a site that needs me");
+    root.querySelector("#br-hand-over").append(row("Open a site that needs me",
+      "For a CAPTCHA or a sign-in in the middle of a task. || Abdoh opens its window right there and says so. Solve it or sign in, and Abdoh goes on by itself.", handOver));
     on("#br-open-main", () => openBrowser(""));
     on("#br-install", async () => { installLine = "Starting the download…"; await call("browser_install"); refresh(); });
     const url = root.querySelector("#br-url");
