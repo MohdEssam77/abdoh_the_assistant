@@ -46,6 +46,7 @@ PAGE = {
     "working_logo": ("breathe", "turn", "bounce", "still"),
     "after_send": ("end", "stay"),
     "dates_with_ai": (True, False),
+    "quotes_lead_back": (True, False),
 }
 CONFIG_VERSION = 1
 LOG_FILE = "~/.codoh/codoh.log"
@@ -149,6 +150,7 @@ class CodohConfig:
     call_barge_in: bool = True  # talking over Codoh on a call stops it
     call_agent: bool = True  # on a call the chat's own agent answers (a copy of its session)
     tidy_dictation: bool = True  # the orchestrator tidies voice typing into a clean message
+    quotes_lead_back: bool = True  # a quoted part of a sent message, clicked: to where it's from
     dates_with_ai: bool = True  # a day in words the date field can't read: the AI says which
     tts_engine: str = "piper"  # piper | windows | off
     piper_voice_en: str = "en_US-lessac-medium"

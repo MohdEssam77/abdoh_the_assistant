@@ -154,7 +154,7 @@ window.CodohBeside = (() => {
   /* The chat beside asks for something only the main one has: it becomes the main one. A file of the
      same project opens at once, without that. */
   async function inMain(name, args) {
-    const file = name === "openFilePreview" || name === "openWebPreview" || name === "showInTree";
+    const file = name === "openFilePreview" || name === "openPart" || name === "openWebPreview" || name === "showInTree";
     if (!(file && me.folder() && page().folder() === me.folder())) await swap();
     if (B.one || !file) use("main");
     me.parts[name](...args);

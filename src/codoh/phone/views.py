@@ -523,6 +523,8 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         return codoh.cloud_do(chat_id, str(d("action") or ""))
     if route == "/api/codoh/tidy":  # voice typing, tidied (story 294)
         return codoh.tidy_dictation(str(d("text") or "")[:20000], str(d("id") or ""))
+    if route == "/api/codoh/improve":  # the message box's Improve button
+        return codoh.improve_prompt(str(d("text") or "")[:20000], chat_id, str(d("quote") or ""))
     if route == "/api/codoh/when":  # a day in words the date field can't read
         return codoh.when_words(str(d("text") or "")[:200], str(d("now") or ""),
                                 bool(d("day")), bool(d("past")))  # fmt: skip

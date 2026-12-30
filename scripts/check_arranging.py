@@ -489,7 +489,7 @@ async def check_codoh(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
 BAR = """[...document.querySelectorAll('#cx-bar button')].filter((b) => b.offsetParent)
   .map((b) => b.id.slice(3))"""
 EMPTY = '{"box":{"zones":{"left":[],"right":[],"menu":["model","access","where","effort","attach",\
-"context","call","mic","usage","spending","compact","skills","commands","afresh"]}}}'
+"context","improve","call","mic","usage","spending","compact","skills","commands","afresh"]}}}'
 MIXED = '{"box":{"zones":{"left":["attach","effort","usage","model","skills","commands","access"],\
 "right":["where","context","call","spending","mic"],"menu":["compact","afresh"]}}}'
 
@@ -511,10 +511,10 @@ async def check_bar(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
             wrong("all hidden", bar)
         await page.click("#cx-box-more")
         menu = await page.evaluate(MENU)
-        want = ("Model · ", "Access · ", "Where · ", "Effort · ", "Attach", "Context", "Voice call")
+        want = ("Model · ", "Access · ", "Where · ", "Effort · ", "Attach", "Context", "Improve")
         if not all(line.startswith(w) for line, w in zip(menu, want, strict=False)):
             wrong("the menu", menu)
-        if menu[-1] != "Customize this bar" or len(menu) != 16:
+        if menu[-1] != "Customize this bar" or len(menu) != 17:
             wrong("the menu's end", menu)
         await page.get_by_role("menuitem", name="Access").click()
         await page.get_by_role("menuitem", name="Full access").click()
@@ -610,7 +610,7 @@ async def check_row(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
     async with gate:
         url = f"{at['codoh_phone']}?demo&chat=c1"
         context, page = await fresh(browser, url, found, "Codoh's phone", (390, 844))
-        usual = ["attach", "mic", "call", "mention", "model"]
+        usual = ["attach", "mic", "improve", "call", "mention", "model"]
         if (row := await page.evaluate(ROW)) != usual:
             wrong("the usual one", row)
         await page.click("#pc-model-chip")
@@ -621,7 +621,7 @@ async def check_row(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
             await page.click(f'.arr-row[data-name="{name}"] [data-arr="eye"]')
         await page.click('[data-arr="done"]')
         await page.wait_for_timeout(350)
-        want = ["model", "attach", "call", "more"]
+        want = ["model", "attach", "improve", "call", "more"]
         if (row := await page.evaluate(ROW)) != want:
             wrong("after arranging", row)
         if await page.locator(".pc-sheet").count():

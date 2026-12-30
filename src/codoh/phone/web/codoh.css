@@ -47,6 +47,9 @@
 .pc-btn:active { background: var(--panel-2); }
 .pc-btn.accent { background: var(--pc-brand); color: #fff; width: 42px; min-width: 42px; height: 42px; border-radius: 50%; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24); }
 .pc-btn.rec { color: #fff; background: #ef4444; animation: pc-pulse 1.2s ease-in-out infinite; }
+#pc-improve.working .pc-i { animation: pc-fade 1s ease-in-out infinite; color: var(--accent); }
+@keyframes pc-fade { 50% { opacity: .35; } }
+#pc-improve[data-now="better"] { color: var(--accent); }
 .pc-btn.busy, .pc-b.busy { opacity: 0.55; pointer-events: none; }
 .pc-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 14px 14px calc(16px + var(--safe-bottom)); }
 .pc-spacer { flex: 1; }
@@ -628,6 +631,14 @@ div.pc-reply-sel { padding: 0; gap: 0; }
 }
 .pc-quote-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .pc-quote.open .pc-quote-text { display: block; }
+/* back to where it's from, and there again (goto.js) */
+.pc-quote { cursor: pointer; }
+.pc-quote:hover { opacity: 1; }
+::highlight(cx-from) { background-color: color-mix(in srgb, var(--accent) 38%, transparent); color: inherit; }
+.cx-way-back {
+  position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); z-index: 6; padding: 8px 15px; border: 0; border-radius: 999px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow); cursor: pointer;
+}
 .pc-said + .pc-quote { margin-top: 12px; }
 .pc-best { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft, rgba(79, 70, 229, .18)); font-size: 10.5px; font-weight: 650; }
 

@@ -48,6 +48,7 @@
     phone: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3.1-3.1a4 4 0 0 0-5.7-5.7L12 6.3"/><path d="M14 10a4 4 0 0 0-5.7 0l-3.1 3.1a4 4 0 0 0 5.7 5.7l1.1-1.1"/>',
     palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.4.3-2.6 1.8-2.6H18a3 3 0 0 0 3-3C21 7.5 17 3 12 3z"/><path d="M7.5 12h.01M9.5 8h.01M14 7.2h.01M17.2 10h.01" stroke-width="2.6"/>',
+    wand: '<path d="M4 20 15 9M13.5 7.5l3 3"/><path d="M18 3v4M16 5h4M20 12v3M18.5 13.5h3M9 3v3M7.5 4.5h3"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
     minus: '<path d="M5 12h14"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
@@ -940,7 +941,7 @@
         if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
         return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}`, ...HELD, "aria-label": "Your message" },
           el("div", { class: "cx-bubble" },
-            ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text, item.mentions)),
+            ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text, item.mentions, item.id)),
             (item.attachments || []).length
               ? el("div", { class: "cx-msg-atts" }, item.attachments.map((a) => el("button", { class: "cx-msg-att", type: "button",
                 title: `${a.rel || a.name}: click to open it`, onclick: () => viewAttachment(a) },
@@ -1272,20 +1273,58 @@
   const RP = window.CodohReplies;
   When.helper = { on: () => App.settings.dates_with_ai !== false,
     ask: async (text, about) => { const got = await call("codoh_when", text, about); return (got && got.value) || ""; } };
-  const openPart = (part) => openFilePreview(part.path, part.from || 1, 300, part.to || 0);
+  const GT = window.CodohGoTo;
+  const wishes = (name) => (App.settings || {})[name] !== false;
 
-  function quoteNode(quote) {
-    const node = el("div", { class: "cx-quote", title: "Click to see all of it", onclick: () => node.classList.toggle("open") },
+  /* A part of a file, open in Preview with its words lit; its lines may have moved since. */
+  async function openPart(part) {
+    if (inMain("openPart", part)) return;
+    await openFilePreview(part.path, part.from || 1, 300, part.to || 0);
+    const rel = toRelPath(part.path), data = C.pvData.get(rel);
+    if (!data || !data.ok) return;
+    let now = part;
+    if (part.from && data.lines) {
+      now = GT.linesNow(part, data.lines, data.start || 1);
+      if (now.moved) toast("This part of the file was changed since.");
+      else if (now.from !== part.from) await openFilePreview(part.path, now.from, 300, now.to);
+    }
+    const body = $$("#cx-pane-preview .cx-prev-body").find((b) => b._path === rel);
+    if (!body || now.moved) return;
+    const rows = body._rows && now.from ? body._rows.slice(now.from - body._first, now.to - body._first + 1).filter(Boolean).map((row) => row.lastChild) : [body];
+    const range = GT.rangeIn(rows, part.text);
+    if (range) GT.light(range, false);
+  }
+
+  /* The answer these words are from, with them lit. False: it isn't in this chat any more. */
+  function showQuoted(quote, from) {
+    const at = C.at.has(from) ? C.at.get(from) : C.order.length;
+    const id = GT.itemWith(C.order.slice(0, at).map((i) => C.items.get(i)), quote);
+    if (!id) return false;
+    showItem(id);
+    const item = C.items.get(id), box = item.kind === "thread" && boxesReady && ChatBoxes.open(id);
+    const node = box || C.nodes.get(item.kind === "thread" ? item.parent : id), range = node && GT.rangeIn([node], quote);
+    if (range) GT.light(range);
+    GT.wayBack($(".cx-jump-row"), () => showItem(from));
+    return true;
+  }
+
+  function quoteNode(quote, from = "") {
+    const file = RP.source(quote), goes = wishes("quotes_lead_back");
+    const node = el("div", { class: "cx-quote", title: !goes ? "Click to see all of it" : file ? `Open it in ${file.path}` : "Go to where it's from" },
       icon(RP.source(quote) ? "file" : "quote", "small"),
       RP.shownPart(quote, { el, cls: "cx", open: openPart }, (text) => el("span", { class: "cx-quote-text" }, text)));
-    return node;
+    return GT.clickable(node, () => {
+      if (!wishes("quotes_lead_back")) node.classList.toggle("open");
+      else if (file) openPart(file);
+      else if (!showQuoted(quote, from)) { node.classList.toggle("open"); toast("These words aren't in the chat any more."); }
+    });
   }
 
   /* What was said: the parts it answers, each with the words on it below. */
-  function saidNodes(text, mentions) {
+  function saidNodes(text, mentions, id = "") {
     return RP.split(text).flatMap((part) => {
       const mine = (mentions || []).filter((m) => m.at >= part.at && m.at < part.at + part.text.length).map((m) => ({ ...m, at: m.at - part.at }));
-      return [part.quote ? quoteNode(part.quote) : null, part.text ? el("div", { class: "cx-said" }, ...[userText(part.text, mine)].flat()) : null];
+      return [part.quote ? quoteNode(part.quote, id) : null, part.text ? el("div", { class: "cx-said" }, ...[userText(part.text, mine)].flat()) : null];
     });
   }
 
@@ -1894,12 +1933,13 @@
       attach: { label: "Attach files", icon: "clip", line: "Files or images (or paste, or drop them)", run: pickAttachments },
       call: { label: "Voice call", icon: "call", line: "Talk with Codoh", run: () => window.CodohCall && window.CodohCall.toggle() },
       mic: { label: "Voice input", icon: "mic", line: "Speech to text", run: toggleDictation },
+      improve: { label: improves.state() === "better" ? "Back to your own words" : "Improve the prompt", icon: "wand", line: "Clearer and better ordered, nothing left out", run: () => improves.press() },
     };
   }
 
   /* ---------- the bar in your order (story 342A) ---------- */
 
-  const BAR = { model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", call: "cx-call", mic: "cx-mic" };
+  const BAR = { model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", improve: "cx-improve", call: "cx-call", mic: "cx-mic" };
   const TUNED = ["access", "where", "effort"];
   const barNode = (name, root = document) => root.querySelector(`#${BAR[name] || `cx-do-${name}`}`);
 
@@ -3282,6 +3322,7 @@
         el("button", { class: "cx-pill cx-agents-pill", id: "cx-agents", type: "button", hidden: true, "aria-haspopup": "dialog", onclick: (e) => openAgents(e.currentTarget) }),
         el("button", { class: "cx-ctx", id: "cx-ctx", type: "button", hidden: true, onclick: (e) => openContext(e.currentTarget) }),
         el("button", { class: "cx-icon-btn", id: "cx-mic-cancel", type: "button", title: "Cancel recording", hidden: !C.dictating, onclick: () => finishDictation(true) }, icon("x", "small")),
+        el("button", { class: "cx-mic", id: "cx-improve", type: "button", onclick: () => (wordsComing() ? toast("Let the words come in first.") : improves.press()) }, icon("wand", "small")),
         el("button", { class: "cx-mic", id: "cx-call", type: "button", title: "Talk with Codoh (voice call)", onclick: () => window.CodohCall && window.CodohCall.toggle() }, icon("call", "small")),
         el("button", { class: `cx-mic${C.dictating ? " recording" : ""}`, id: "cx-mic", type: "button", title: "Voice input (speech to text)", onclick: toggleDictation }, icon("mic", "small")),
         el("button", { class: "cx-send", id: "cx-send", type: "button", title: "Send", onclick: () => {
@@ -3324,6 +3365,24 @@
     const here = document.activeElement;
     const inBar = here && here.closest && here.closest(".cx-composer");
     if (refocus && (!here || here === document.body || inBar)) box.focus({ preventScroll: true });
+  }
+
+  /* ---------- Improve: the prompt written again by the AI, and back (engine/improve.py) ---------- */
+
+  const improves = RP.improver({ reply: () => C.reply, say: (words) => toast(words),
+    ask: (text, quote) => call("codoh_improve", text, C.chatId || "", quote), changed: () => drawImprove() });
+
+  function drawImprove() {
+    const btn = $("#cx-improve");
+    if (!btn) return;
+    const now = improves.state(), wrap = btn.closest(".cx-box");
+    if (btn.dataset.now === now) return;
+    btn.dataset.now = now;
+    btn.title = RP.IMPROVES[now];
+    btn.setAttribute("aria-label", btn.title);
+    btn.classList.toggle("busy", now === "busy");
+    btn.replaceChildren(icon(now === "better" ? "undo" : "wand", "small"));
+    wrap.classList.toggle("improving", now === "busy");
   }
 
   /* ---------- the box's pills: drawn from the chat, and fitted to one row (story 291) ---------- */
@@ -3576,6 +3635,7 @@
     cloudHint(typedWords());
     drawMirror(box);
     tidiedLine();
+    drawImprove();
     const found = C.reply ? C.reply.words().flatMap((text) => MN.spans(text, knownPath)) : [];
     const key = (list) => list.map((m) => `${m.path}:${m.from}-${m.to}`).join("|");
     const pointed = found.map((m) => ({ ...m, kind: m.path.endsWith("/") || (C.paths && C.paths.set.has(`${m.path}/`)) ? "folder" : "file" }));
@@ -8619,7 +8679,7 @@
     focus: () => { const input = $("#cx-input"); if (input) input.focus(); },
     leave: () => { keepDraft(); hide(); },
     endDictation: () => finishDictation(false),
-    parts: { openInspector, openFilePreview, openWebPreview, showRun, showInTree },
+    parts: { openInspector, openPart, openFilePreview, openWebPreview, showRun, showInTree },
     icon,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
     settingsChanged() { works.again(); },  // the ones the page goes by (PAGE)

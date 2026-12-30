@@ -1767,6 +1767,10 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 }
 .cx-part-words.none { color: var(--faint); }
 .cx-part-words.busy { color: var(--faint); }
+/* Improve, while the AI writes the prompt again */
+#cx-improve.busy .cx-ico { animation: cx-fade 1s ease-in-out infinite; color: var(--accent-text); }
+#cx-improve[data-now="better"] { color: var(--accent-text); }
+.cx-box.improving #cx-input, .cx-box.improving .cx-part-words { opacity: .55; transition: opacity .2s; }
 .cx-part-words mark { color: inherit; background: var(--accent-soft); border-radius: 5px; box-shadow: 0 0 0 1.5px var(--accent-soft); }
 @media (prefers-reduced-motion: reduce) { .cx-part-quote.fresh { animation: none; } }
 .cx-quote {
@@ -1777,6 +1781,14 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-quote > .cx-ico { flex: none; margin-top: 2px; }
 .cx-quote-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .cx-quote.open .cx-quote-text { display: block; }
+/* back to where it's from, and there again (goto.js) */
+.cx-quote { cursor: pointer; }
+.cx-quote:hover { opacity: 1; }
+::highlight(cx-from) { background-color: color-mix(in srgb, var(--accent) 38%, transparent); color: inherit; }
+.cx-way-back {
+  position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); z-index: 6; padding: 8px 15px; border: 0; border-radius: 999px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: var(--pop); cursor: pointer;
+}
 
 /* ----- Story 250: the option the agent recommends ----- */
 .cx-q-opt.best { border-color: var(--accent); }
