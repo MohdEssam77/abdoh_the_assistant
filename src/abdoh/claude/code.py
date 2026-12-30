@@ -207,6 +207,7 @@ def read_events(lines: Iterable[str], on_tool=None, on_step=None) -> Iterator[st
             if info.get("status") == "rejected":
                 raise limit_error(info.get("resetsAt"))
         elif kind == "result":
+            log_usage(event.get("usage"))
             if event.get("is_error") or event.get("subtype", "success") != "success":
                 if not said:
                     log.warning("Claude Code reported an error: %s", str(event)[:300])
@@ -216,6 +217,19 @@ def read_events(lines: Iterable[str], on_tool=None, on_step=None) -> Iterator[st
             return
     if not said:
         raise BrainError(FAILED)
+
+
+def log_usage(usage) -> None:
+    """What a reply used, in the log: to see where the user's plan goes."""
+    if not isinstance(usage, dict):
+        return
+    counts = [
+        int(usage.get(k) or 0)
+        for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    ]
+    new, kept, read = counts
+    answered = int(usage.get("output_tokens") or 0)
+    log.info("Tokens: %d new, %d from the cache, %d answered", new + kept, read, answered)
 
 
 def activity(tool: str) -> str:

@@ -306,6 +306,15 @@ def test_new_message_starts_on_a_new_line():
     assert "".join(read_events(lines)) == "Let me check.\nIt's sunny."
 
 
+def test_the_log_says_what_a_reply_used(caplog):
+    done = json.loads(result("Hello."))
+    done["usage"] = {"input_tokens": 2, "cache_creation_input_tokens": 300,
+                     "cache_read_input_tokens": 40000, "output_tokens": 19}  # fmt: skip
+    with caplog.at_level("INFO"):
+        assert "".join(read_events([json.dumps(done)])) == "Hello."
+    assert "Tokens: 302 new, 40000 from the cache, 19 answered" in caplog.text
+
+
 def test_result_text_is_used_when_nothing_streamed():
     assert "".join(read_events([INIT, result("Hello.")])) == "Hello."
 

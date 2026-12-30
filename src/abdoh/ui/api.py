@@ -1201,6 +1201,11 @@ class AppApi:
         ):
             self._window.set_theme(cfg.theme)
         self._bus.request("settings_changed")
+        for key in changes or {}:  # the phone's Settings follow; this page has it already
+            told = {"key": key, "from": "window"}
+            if key == "theme":
+                told["value"] = cfg.theme
+            self._bus.emit("setting_changed", told)
         return {"ok": True, "settings": settings_view(cfg), "restart": self._restart_needed(cfg)}
 
     def set_munsit_key(self, key) -> dict:

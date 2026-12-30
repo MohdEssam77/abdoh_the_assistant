@@ -1135,7 +1135,7 @@ async function settingChanged(info) {
         applyTheme(result.settings.theme);
       }
     }
-    for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged();
+    for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged(true);
   }
   if (!info || !info.show) return;
   showPage(info.page || "settings");

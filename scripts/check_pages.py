@@ -7,18 +7,23 @@ whose scripts failed. It also checks Codoh's message box at a few window sizes: 
 chat, all its buttons on one row, and a tall box keeping its height after a pick; and Abdoh's
 connector watch asking for fields, not JSON. No Abdoh,
 Codoh, microphone or account needed.
-Usage: python scripts/check_pages.py   (exits 1 when it found one)
+The checks are shared out over a few browsers that work at the same time.
+Usage: python scripts/check_pages.py [names of checks]   (exits 1 when it found one)
 """
 
 import asyncio
 import json
+import os
 import re
+import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 from check_arranging import CHECKS as ARRANGING
 from check_arranging import call_it, carry, frame, tool
 from check_easier import CHECKS as EASIER
+from check_lighter import CHECKS as LIGHTER
 from check_phone_copy import check_phone_copy
 from check_steady import CHECKS as KEEPS_STILL
 from playwright.async_api import TimeoutError as PageTimeout
@@ -37,6 +42,7 @@ CODOH_PHONE_VIEWS = ["", "chat=c1"]
 BAD = re.compile(r"\b(null|undefined|NaN|None)\b")
 LEAST = 40  # characters of text: fewer means the page's scripts didn't run
 AT_ONCE = 6  # pages
+PARTS = max(1, min(3, (os.cpu_count() or 4) // 6))  # browsers
 
 
 def problems(words: str) -> list[str]:
@@ -2844,7 +2850,7 @@ async def check_chat_sites(browser, gate: asyncio.Semaphore) -> list[str]:
     return found
 
 
-async def check_all(edge: str, at: dict[str, str]) -> int:
+async def check_all(edge: str, at: dict[str, str], names=(), part=0, parts=1) -> int:
     kinds = ("", "=empty")
     pages = [("Abdoh", at["abdoh"], f"demo{kind}&page={p}") for kind in kinds for p in PAGES]
     pages += [("Abdoh's phone app", at["abdoh_phone"], f"demo{kind}&{view}")
@@ -2914,14 +2920,23 @@ async def check_all(edge: str, at: dict[str, str]) -> int:
             check_menu_status,
             *ARRANGING,
             *EASIER,
+            *LIGHTER,
             *KEEPS_STILL,
         ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time
-        checks = [step(browser, gate, at) for step in steps]
-        checks += [check_mods(browser, gate), check_chat_sites(browser, gate)]
-        checks += [check_phone_copy(browser, gate)]
-        checks += [check(browser, gate, f"{app} ?{q}", f"{page}?{q}") for app, page, q in pages]
-        found = [line for lines in await asyncio.gather(*checks) for line in lines]
+        wanted = [(step.__name__, partial(step, browser, gate, at)) for step in steps]
+        wanted += [
+            (step.__name__, partial(step, browser, gate))
+            for step in (check_mods, check_chat_sites, check_phone_copy)
+        ]
+        wanted += [
+            ("pages", partial(check, browser, gate, f"{app} ?{q}", f"{page}?{q}"))
+            for app, page, q in pages
+        ]
+        if names:
+            wanted = [(name, run) for name, run in wanted if name in names]
+        mine = [run() for _, run in wanted[part::parts]]
+        found = [line for lines in await asyncio.gather(*mine) for line in lines]
         await browser.close()
     print("\n".join([*found, f"{len(found) or 'None'} found on {len(pages)} pages."]))
     return 1 if found else 0
@@ -2932,8 +2947,16 @@ def main() -> int:
     if edge is None:
         print("Microsoft Edge (or Chrome) wasn't found.")
         return 1
-    with serve_pages() as at:
-        return asyncio.run(check_all(edge, at))
+    args = sys.argv[1:]
+    if args and args[0].startswith("--part="):
+        part, parts = map(int, args.pop(0).removeprefix("--part=").split("/"))
+        with serve_pages() as at:
+            return asyncio.run(check_all(edge, at, args, part, parts))
+    runs = [
+        subprocess.Popen([sys.executable, __file__, f"--part={n}/{PARTS}", *args])
+        for n in range(PARTS)
+    ]
+    return max(run.wait() for run in runs)
 
 
 if __name__ == "__main__":

@@ -4967,6 +4967,7 @@
     if (!C.chat || C.chat.folder !== folder) return;
     const moved = before !== res.stamp || count !== (C.git[folder] || {}).changed;
     if (moved && C.changesOpen && C.inspectorTab === "changes") await loadScm();
+    if (moved || due) await recount(folder);
     if (moved && C.changesOpen && C.inspectorTab === "history") await loadHistory(true);
     const after = await call("codoh_git_stamp", folder);  // it may have moved again while we looked
     if (after && after.ok) C.gitStamps[folder] = after.stamp;
@@ -6007,7 +6008,24 @@
       C.git[C.chat.folder] = { ...git, branch: result.branch, changed: result.changed, ahead: result.ahead, behind: result.behind };
       drawGitChips(C.git[C.chat.folder]);
     }
+    const row = C.changesFolder === folder && C.repos.find((r) => (r.rel || "") === (repo || ""));
+    if (row && (row.changed !== result.changed || row.branch !== result.branch)) {
+      Object.assign(row, { changed: result.changed, branch: result.branch });
+      drawRepoTree();
+      if (repo && git.repos) {  // the folder's own number is all of theirs
+        C.git[folder] = { ...git, each: C.repos, changed: C.repos.reduce((sum, r) => sum + Number(r.changed || 0), 0) };
+        drawGitChips(C.git[folder]);
+      }
+    }
     drawScm();
+  }
+
+  /* The numbers of the repositories inside this one again (a folder of several has them in
+     folderGit): an agent or a terminal may work in one that isn't open. */
+  async function recount(folder) {
+    if (!C.changesOpen || C.inspectorTab !== "changes" || C.repos.length < 2 || (C.git[folder] || {}).each) return;
+    const result = await call("codoh_changes", folder, C.activeRepo);
+    if (result && Array.isArray(result.repos) && C.chat && C.chat.folder === folder) showRepos(folder, result.repos);
   }
 
   /* The field over the changed files (from 8 on). The buttons for all of a group are away while
@@ -7313,6 +7331,14 @@
     if (!info || !C.chat || C.chat.folder !== folder) return;
     C.git[folder] = info.git;
     drawGitChips(info.git);
+    if (info.git && info.git.each) showRepos(folder, info.git.each);
+  }
+
+  /* The numbers beside the repositories, when Changes shows this folder. */
+  function showRepos(folder, repos) {
+    if (C.changesFolder !== folder || JSON.stringify(repos) === JSON.stringify(C.repos)) return;
+    C.repos = repos;
+    drawRepoTree();
   }
 
   function nearBottom() {

@@ -53,6 +53,13 @@ def test_a_refusal_is_not_an_error():
 # ----- Claude stays ready -----
 
 
+def wait_until(true, seconds=3.0):
+    end = time.monotonic() + seconds
+    while not true() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert true()
+
+
 class Brain:
     name = "Claude Code"
     remembers = True
@@ -147,6 +154,36 @@ def test_changed_claude_settings_start_a_new_conversation(tmp_path):
     assert new.warmed == 1 and new.on_activity == daemon._activity
     daemon._use_brain(None)  # Claude turned off
     assert daemon.router.brain is None and new.closed == 1
+
+
+def test_a_reply_ends_with_the_ai_it_began_with(tmp_path):
+    """ "Change it to Sonnet", said in the middle of the answer that does it."""
+    old, new = Brain("a"), Brain("b")
+    daemon, _ = make_daemon(tmp_path, old)
+
+    def reply():
+        yield "Sure."
+        daemon._use_brain(new)
+        assert daemon.router.brain is new and new.warmed == 1  # the next question's
+        assert old.closed == 0
+        yield "It's Sonnet now."
+
+    said = daemon._speak_stream(reply(), time.perf_counter())
+    assert said == "Sure. It's Sonnet now."
+    wait_until(lambda: old.closed == 1)
+    assert new.closed == 0
+
+
+def test_two_changes_in_one_reply_close_both(tmp_path):
+    one, two, three = Brain("a"), Brain("b"), Brain("c")
+    daemon, _ = make_daemon(tmp_path, one)
+    release = daemon._hold(one)
+    daemon._use_brain(two)
+    daemon._use_brain(three)
+    assert (one.closed, two.closed) == (0, 1)
+    release()
+    release()  # said twice: nothing more happens
+    assert (one.closed, two.closed, three.closed) == (1, 1, 0)
 
 
 def test_stopping_abdoh_closes_claude(tmp_path):

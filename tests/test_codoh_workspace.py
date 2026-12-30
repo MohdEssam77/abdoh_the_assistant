@@ -221,6 +221,9 @@ def test_find_repos_and_subfolder_changes_in_non_git_parent(tmp_path):
     assert info["ok"] is True
     assert info["git"]["repos"] == 2
     assert info["git"]["changed"] == 1
+    # Each one's own number, for the page's list of them
+    each = {r["rel"]: r["changed"] for r in info["git"]["each"]}
+    assert each == {"frontend": 0, "services/backend": 1}
 
     # Default changes() auto-selects the subfolder repo with pending changes
     ch = codoh.changes(str(workspace_root))
