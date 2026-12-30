@@ -1709,10 +1709,13 @@ class Daemon:
             if text == "Looking at your screen":
                 # Speak asynchronously so screenshot capture + AI streaming start right away.
                 threading.Thread(
-                    target=self._say_aside, args=(f"{text}.",), name="abdoh-aside", daemon=True
+                    target=self._say_aside,
+                    args=(f"{text}.", True),
+                    name="abdoh-aside",
+                    daemon=True,
                 ).start()
             else:
-                self._say_aside(f"{text}.")
+                self._say_aside(f"{text}.", True)
 
     def _step(self, text: str) -> None:
         """One of Claude's steps ("Reading CV.pdf"): the phone shows it, for its requests."""
@@ -2049,8 +2052,9 @@ class Daemon:
             error = str(value.get("error") or "The board couldn't be made into a PDF.")
             self.bus.emit("phone_note", {"text": error, "for": _phone_id(phone)})
 
-    def _say_aside(self, text: str) -> None:
-        """Say a few words that aren't part of the answer (not shown in the conversation)."""
+    def _say_aside(self, text: str, show: bool = False) -> None:
+        """Say a few words that aren't part of the answer. `show`: what it's doing ("Searching
+        the web."), as a small line in the conversation too; "One moment." isn't."""
         if self._phone_turn:
             self.bus.emit("phone_aside", text)  # the phone shows it; the laptop stays quiet
             return
@@ -2058,6 +2062,8 @@ class Daemon:
             return  # these asides are English; the ticking sound says "still working"
         if self._speak(text):
             log.info("Abdoh (aside): %s", text)  # only what was said: Abdoh reads its own log
+            if show:
+                self.bus.emit("history", text)
         if not self._interrupted.is_set():
             self.bus.emit("status", "Thinking...")
 

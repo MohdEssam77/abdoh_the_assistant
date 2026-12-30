@@ -58,6 +58,16 @@ def test_a_tool_is_announced_when_claude_didnt_say_anything_first():
     assert events(bus, "activity") == ["Searching the web"]
 
 
+def test_what_it_says_its_doing_is_in_the_conversation_too():
+    daemon, bus = make_daemon("")
+    daemon._activity("Searching the web")
+    daemon._say_aside("One moment.")  # only filling the silence
+    assert events(bus, "history") == ["Searching the web."]
+    daemon.voice_enabled = False  # not said: not in it either
+    daemon._activity("Searching the web")
+    assert events(bus, "history") == []
+
+
 def test_a_command_is_shown_never_said():
     daemon, bus = make_daemon("")
     daemon._activity("Running a command")  # "skip 10 seconds": done quietly (story 195)

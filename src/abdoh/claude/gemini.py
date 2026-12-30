@@ -279,6 +279,7 @@ def _pretty(model: str) -> str:
 # ----- your Gemini plan, through Antigravity -----
 
 ANSWER_SECONDS = 300.0
+LOOKING = "Looking it up"
 NOT_INSTALLED = "Antigravity isn't installed: install it under Settings → AI → Gemini plan."
 PLAN_SIGNED_OUT = (
     "Antigravity isn't signed in to your Google account: sign in under Settings → AI → Gemini plan."
@@ -442,7 +443,9 @@ class GeminiPlanBrain(Brain):
             calls.add(call_id)
         name, data = tool_of(call, self.folder())
         log.info("Gemini plan is using %s", name)
-        for notify, value in ((self.on_activity, lambda: activity(name)),
+        # a search that doesn't say where: "your files" would be a guess
+        words = LOOKING if name == "Grep" and not data.get("path") else activity(name)
+        for notify, value in ((self.on_activity, lambda: words),
                               (self.on_step, lambda: _step(name, data))):  # fmt: skip
             if notify:
                 try:

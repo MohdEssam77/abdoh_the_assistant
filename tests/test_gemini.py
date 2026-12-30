@@ -222,6 +222,20 @@ def test_the_plan_does_the_request_as_an_agent(tmp_path):
     assert fake.proc.returncode == -9
 
 
+def test_a_web_search_isnt_called_your_files(tmp_path):
+    def prompt(server, params):
+        for n, raw in enumerate(({"query": "US news today"}, {}, {"SearchPath": "C:/x"})):
+            call = {"toolCallId": f"t{n}", "kind": "search", "title": "news", "rawInput": raw}
+            server.update({"sessionUpdate": "tool_call", **call})
+        server.say("Here's the news.")
+
+    plan = Plan(tmp_path, FakeAgy(prompt))
+    doing = []
+    plan.brain.on_activity = doing.append
+    assert "".join(plan.brain.stream("what's the news?")) == "Here's the news."
+    assert doing == ["Searching the web", "Looking it up", "Looking through some files"]
+
+
 def test_the_plan_blocks_grep_and_bash_outside_claude_folders(tmp_path):
     folder = tmp_path / "work"
     folder.mkdir()

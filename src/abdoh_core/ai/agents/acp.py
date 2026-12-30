@@ -121,6 +121,15 @@ def diffs_of(call: dict, folder: Path | None) -> list[tuple[str, str, str]]:
     return found
 
 
+PATHS = ("file_path", "path", "Path", "AbsolutePath", "TargetFile", "SearchPath", "SearchDirectory")
+
+
+def _is_web_search(raw: dict, path: str) -> bool:
+    """A search with only a `query` (and maybe a `domain`): on the web. One in files says where.
+    Strict, as Abdoh allows the web and files separately."""
+    return bool(raw.get("query")) and not path and set(raw) <= {"query", "domain", "toolSummary"}
+
+
 def tool_of(call: dict, folder: Path | None) -> tuple[str, dict]:
     """An ACP tool call as one of the cards Codoh draws for Claude Code's tools."""
     kind = str(call.get("kind") or "other")
@@ -128,7 +137,7 @@ def tool_of(call: dict, folder: Path | None) -> tuple[str, dict]:
     title = str(call.get("title") or "")
     paths = [str(loc["path"]) for loc in call.get("locations") or []
              if isinstance(loc, dict) and loc.get("path")]  # fmt: skip
-    path = paths[0] if paths else _first(raw, "file_path", "path", "AbsolutePath", "TargetFile")
+    path = paths[0] if paths else _first(raw, *PATHS)
     diffs = diffs_of(call, folder)
     if diffs:
         tool = diffs[0][1] if len(diffs) == 1 else "Edit"
@@ -138,6 +147,8 @@ def tool_of(call: dict, folder: Path | None) -> tuple[str, dict]:
     if kind == "read":
         return "Read", {"file_path": path or title}
     if kind == "search":
+        if _is_web_search(raw, path):  # Gemini's search_web has the same kind as a file search
+            return "WebSearch", {"query": raw["query"]}
         pattern = _first(raw, "query", "pattern", "Query", "Pattern") or title
         return "Grep", {"pattern": pattern, "path": path or None}
     if kind == "execute":
