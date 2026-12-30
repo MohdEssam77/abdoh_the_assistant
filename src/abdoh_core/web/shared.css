@@ -181,3 +181,9 @@ body.customizing [data-away] { opacity: 0.5; }
 @media (max-width: 1080px) { .studio-hint { display: none; } }
 @media (max-width: 760px) { .studio-tool > span:last-child { display: none; } .studio-gap { margin: 0 2px; } }
 @media (prefers-reduced-motion: reduce) { .studio-bar { animation: none; } }
+
+/* An explanation in one short line; the rest is behind "Details" (brief.js). */
+.brief-btn { border: 0; background: none; padding: 1px 3px; margin: -1px -3px; border-radius: 5px; color: var(--accent-text); font: inherit; font-weight: 550; line-height: inherit; cursor: pointer; white-space: nowrap; }
+.brief-btn:hover { text-decoration: underline; }
+.brief-more { display: block; margin-top: 4px; }
+.brief-more[hidden] { display: none; }

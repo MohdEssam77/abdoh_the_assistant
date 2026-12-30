@@ -74,7 +74,7 @@
     const now = (state.data && state.data.settings || App.settings || {})[key] !== false;
     const input = switchControl(now, async (on) => { await call("save_settings", { [key]: on }); await refreshData(); });
     input.setAttribute("aria-label", label);
-    return el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, label), el("small", {}, line)), input);
+    return el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, label), el("small", {}, brief(line, label))), input);
   }
 
   /* A row with a list to choose from, saved under its name. The first one is the usual. */
@@ -83,7 +83,7 @@
     const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": label, "data-setting": key },
       choices.map(([v, l]) => el("option", { value: v, selected: now === v }, l)));
     pick.addEventListener("change", async () => { await call("save_settings", { [key]: pick.value }); await refreshData(); });
-    return el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, label), el("small", {}, line)), pick);
+    return el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, label), el("small", {}, brief(line, label))), pick);
   }
 
   async function refreshData() {
@@ -204,7 +204,7 @@
     if (!state.looking) window.addEventListener("focus", back);
     return el("div", { class: "card" },
       el("h3", {}, "In the cloud"),
-      el("p", { class: "lead" }, "A chat can run on the agent's own cloud, with the same plan, on a copy of your work in a temporary GitHub branch. Each needs GitHub connected once."),
+      el("p", { class: "lead" }, brief("A chat can run on the agent's own cloud, with the same plan. || It works on a copy of your work, in a temporary GitHub branch. Each needs GitHub connected once.")),
       rows);
   }
 
@@ -341,7 +341,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Tell new chats what happened in the others"),
-          el("small", {}, "A very small summary of each chat is kept up to date after its replies. A new chat gets the latest ones of its project with your first message. They're in the project's .codoh folder, which Git ignores.")
+          el("small", {}, brief("A new chat knows what the latest ones in its project were about. || A very small summary of each chat is kept up to date after its replies, and goes along with your first message. They're in the project's .codoh folder, which Git ignores."))
         ),
         switchControl(settings.chat_summaries, async (on) => {
           digestWho.hidden = !on;
@@ -357,7 +357,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Agents react to your messages"),
-          el("small", {}, "The agent can put an emoji on your message. When that says enough, like after a “thanks”, it's the whole reply. Answers to your questions stay in words.")
+          el("small", {}, brief("The agent can put an emoji on your message. || When that says enough, like after a “thanks”, it's the whole reply. Answers to your questions stay in words."))
         ),
         switchControl(settings.agent_reactions !== false, async (on) => {
           await call("save_settings", { agent_reactions: Boolean(on) });
@@ -398,7 +398,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Stop a command that never ends"),
-          el("small", {}, "A command an agent runs that is still going after this long is stopped (it was likely waiting for input). The agent hears it failed and goes on.")
+          el("small", {}, brief("A command that is still going after this long is stopped. || It was likely waiting for input. The agent hears it failed and goes on."))
         ),
         (() => {
           const now = Number(settings.command_limit_minutes ?? 10);
@@ -432,7 +432,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Go on when a limit resets"),
-          el("small", {}, "When no other account can take over, a chat stopped by a used-up limit goes on by itself once the limit resets, if that's within 12 hours.")
+          el("small", {}, brief("A chat stopped by a used-up limit goes on by itself once it resets. || When no other account can take over, and the limit resets within 12 hours."))
         ),
         switchControl(settings.go_on_after_limit !== false, async (on) => {
           await call("save_settings", { go_on_after_limit: on });
@@ -514,7 +514,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Speak up during calls"),
-          el("small", {}, "Off: nothing is said while another app uses the microphone, like a call or a meeting. You still get the notification, and hear what happened after the call.")
+          el("small", {}, brief("Off: nothing is said while another app uses the microphone, like a call. || You still get the notification, and hear what happened after the call."))
         ),
         switchControl(settings.speak_during_calls !== false, async (on) => {
           await call("save_settings", { speak_during_calls: on });
@@ -524,7 +524,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Listen during calls"),
-          el("small", {}, "Codoh hears your answer, and stops when you talk, also while another app uses the microphone, like Discord. What you say to the others isn't for Codoh, and it ignores it.")
+          el("small", {}, brief("Codoh hears your answer also while another app uses the microphone, like Discord. || It stops when you talk, too. What you say to the others isn't for Codoh, and it ignores it."))
         ),
         switchControl(settings.listen_during_calls !== false, async (on) => {
           await call("save_settings", { listen_during_calls: on });
@@ -534,7 +534,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Quiet times"),
-          el("small", {}, "Nothing is said and the phone doesn't ring; the list still shows everything. A chat you write to then still tells you, and afterwards you hear in one sentence what happened.")
+          el("small", {}, brief("Nothing is said and the phone doesn't ring; the list still shows everything. || A chat you write to then still tells you, and afterwards you hear in one sentence what happened."))
         ),
         TimeRange.control({ label: "Quiet times", on: settings.quiet_on, hours: settings.quiet_hours || "23:00-07:30", input: "input",
           save: async ({ on, hours }) => {
@@ -546,7 +546,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Hear your answer"),
-          el("small", {}, "After a spoken alert Codoh listens for a few seconds: say “yes, allow it”, “use Opus” or “now add tests”. You can talk over it too.")
+          el("small", {}, brief("After a spoken alert Codoh listens for a few seconds. || Say “yes, allow it”, “use Opus” or “now add tests”. You can talk over it too."))
         ),
         (() => {
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Hear your answer" },
@@ -558,7 +558,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Music while Codoh talks"),
-          el("small", {}, "What happens to music and videos during a spoken alert or a call with Codoh. They come back after it, and live calls are never paused." + (withAbdoh() ? " While Abdoh runs, it goes by Abdoh's own setting." : ""))
+          el("small", {}, brief("What happens to music and videos while Codoh talks or you're in a call with it. || They come back after it, and live calls are never paused.") + (withAbdoh() ? " While Abdoh runs, it goes by Abdoh's own setting." : ""))
         ),
         (() => {
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Music while Codoh talks" },
@@ -580,7 +580,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "The chat's own agent answers calls"),
-          el("small", {}, "It knows everything it did, answers in about a second and works on meanwhile. Uses its plan like a message does. Off: Codoh's quick AI answers from what it can read in the chat.")
+          el("small", {}, brief("It knows everything it did. Uses its plan like a message does. || It answers in about a second and works on meanwhile. Off: Codoh's quick AI answers from what it can read in the chat."))
         ),
         switchControl(settings.call_agent !== false, async (on) => {
           await call("save_settings", { call_agent: Boolean(on) });
@@ -667,7 +667,9 @@
 
     const sttCard = el("div", { class: "card" },
       el("h3", {}, "Live dictation", sharedBadge({ shared: vm.stt_shared, source: vm.stt_source })),
-      el("p", { class: "lead" }, "Speak directly into the composer." + (withAbdoh() ? " Models are stored in the shared cache so Abdoh and Codoh never download them twice." : "")),
+      el("p", { class: "lead" }, withAbdoh()
+        ? brief("Speak instead of typing your message. || The models are shared with Abdoh, so they're never downloaded twice.")
+        : "Speak instead of typing your message."),
       el("div", { class: "row stack" },
         el("div", { class: "btn-row" },
           el("b", {}, "Speech-to-text model"),
@@ -692,7 +694,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Tidy up voice typing with AI"),
-          el("small", {}, "When you stop, your orchestrator AI fixes punctuation, paragraphs and lists, and leaves out what you said twice by accident, false starts and “um”. A word that was misheard is corrected when the chat makes clear which one you meant. “As I said it” above the box brings your own words back. While you speak, Shift+Enter starts a new line.")
+          el("small", {}, brief("When you stop, your orchestrator AI tidies what you said. || It fixes punctuation, paragraphs and lists, and leaves out what you said twice by accident, false starts and “um”. A word that was misheard is corrected when the chat makes clear which one you meant. “As I said it” above the box brings your own words back. While you speak, Shift+Enter starts a new line."))
         ),
         switchControl(settings.tidy_dictation !== false, async (on) => {
           await call("save_settings", { tidy_dictation: Boolean(on) });
@@ -723,7 +725,7 @@
 
     const mainCard = el("div", { class: "card" },
       el("h3", {}, "Codoh Phone App"),
-      el("p", { class: "lead" }, `Standalone mobile PWA on port ${phone.port || settings.phone_port || 47821} (Tailscale HTTPS :${phone.https_port || settings.phone_https_port || 8443}). Separate from Abdoh's phone app.`),
+      el("p", { class: "lead" }, brief(`Your chats on your phone, in an app of its own, separate from Abdoh's. || It runs on port ${phone.port || settings.phone_port || 47821} (Tailscale HTTPS :${phone.https_port || settings.phone_https_port || 8443}).`)),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Enable Codoh Phone App"),
@@ -899,19 +901,19 @@
         el("span", {}, " Close and open it again (without Shift) to have them back.")) : null,
       el("div", { class: "card" },
         el("h3", {}, "Do it yourself"),
-        el("p", { class: "lead" }, "The window stays as it is, with a dashed line around everything you can change: drag it, give it your own name, or hide it. The projects, the chat's buttons, the message box, the right panel, the Codoh menu and these tabs."),
+        el("p", { class: "lead" }, brief("Drag parts of the window, give them your own name, or hide them. || The window stays as it is, with a dashed line around everything you can change: the projects, the chat's buttons, the message box, the right panel, the Codoh menu and these tabs.")),
         el("button", { class: "btn", type: "button", id: "st-arrange", onclick: () => { state.dialog.close(); window.CodohLayout.open(); } }, "Customize the window")),
       el("div", { class: "card" },
         el("h3", {}, "Chats"),
         choiceRow("working_logo", "Working chats", "How the logo of a chat that works moves in the list, here and on the phone.",
           [["breathe", "Breathe"], ["turn", "Turn"], ["bounce", "Bounce"], ["still", "Still"]]),
-        switchRow("quotes_lead_back", "Quotes lead back", "Click a part you replied to, or added from a file, in a sent message: Codoh goes there and lights up the words. Off: a click shows all of the quote."),
+        switchRow("quotes_lead_back", "Quotes lead back", "Click a quote in a sent message, and Codoh goes to where it's from. || That's a part you replied to, or added from a file; its words are lit up there. Off: a click shows all of the quote."),
         switchRow("fold_prompts", "Fold long prompts", "A long prompt of yours shows its beginning, with Read more under it.")),
       el("div", { class: "card st-theme-make" },
         el("h3", {}, "Ask your AI"),
-        el("p", { class: "lead" }, "For anything else, say what you'd like different and your AI changes it in a chat: rename something, make it bigger, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here."),
+        el("p", { class: "lead" }, brief("For anything else, say what you'd like different and your AI changes it in a chat. || Rename something, make it bigger, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here.")),
         el("div", { class: "st-theme-form" }, box, el("div", { class: "st-theme-go" }, ideas, go)),
-        el("p", { class: "muted small" }, "Only what you see and touch can change. How Codoh works inside (how it runs the agents, its settings) is part of the app and is replaced by every update, so a mod can't change it.")),
+        el("p", { class: "muted small" }, brief("Only what you see and touch can change. || How Codoh works inside (how it runs the agents, its settings) is part of the app and is replaced by every update, so a mod can't change it."))),
       el("div", { class: "card" },
         el("div", { class: "st-mods-head" }, el("h3", {}, "Your changes"),
           mods.some((m) => m.on) ? el("button", { class: "btn small", type: "button", onclick: allModsOff }, "Turn all off") : null),
@@ -978,7 +980,7 @@
     wish.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go.click(); } });
     return el("div", { class: "card st-theme-make" },
       el("h3", {}, "Your themes"),
-      el("p", { class: "lead" }, "Make Codoh look your way. Describe a theme and your AI makes it in a chat: you see every change as it happens, here and on your phone. Only the look changes, never what Codoh does."),
+      el("p", { class: "lead" }, brief("Describe a theme and your AI makes it in a chat. || You see every change as it happens, here and on your phone. Only the look changes, never what Codoh does.")),
       el("div", { class: "st-theme-form" }, name, wish, el("div", { class: "st-theme-go" }, ideas, go)),
       mine.length ? el("div", { class: "st-themes" }, mine) : null);
   }
@@ -1048,8 +1050,8 @@
     const linkCard = el("div", { class: "card" },
       el("h3", {}, "Abdoh", link.installed ? statusTag(Boolean(link.connected), linkLabel, linkLabel) : null),
       el("p", { class: "lead" }, link.installed
-        ? "Abdoh is your voice assistant for the PC. Linked to Codoh, it can tell you what Codoh is doing, take your orders by voice, say when Codoh needs you, and share one speaker queue and speech models with it."
-        : "Abdoh is a separate voice assistant for the PC. It isn't installed on this computer. Codoh works fine without it; install it and it can link to Codoh here."),
+        ? brief("Your voice assistant for the PC. It can work together with Codoh. || Linked, it can tell you what Codoh is doing, take your orders by voice, say when Codoh needs you, and share one speaker queue and speech models with it.")
+        : brief("A separate voice assistant for the PC. It isn't installed on this computer. || Codoh works fine without it; install it and it can link to Codoh here.")),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Link with Abdoh"),
@@ -1088,7 +1090,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Where new chats run"),
-          el("small", {}, "On this computer, in the cloud, or let Codoh choose for each chat. You can change it per chat. Each agent's cloud is set up in the AI tab.")
+          el("small", {}, brief("On this computer, in the cloud, or let Codoh choose for each chat. || You can change it per chat. Each agent's cloud is set up in the AI tab."))
         ),
         (() => {
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Where new chats run" },
@@ -1097,9 +1099,9 @@
           return pick;
         })()
       ),
-      choiceRow("after_send", "When I send a message", "Stay: what you're reading further up doesn't move, here and on the phone. At the end of a chat it's followed as always.",
+      choiceRow("after_send", "When I send a message", "Stay: what you're reading further up doesn't move. || Here and on the phone. At the end of a chat it's followed as always.",
         [["end", "Go to the end"], ["stay", "Stay where I am"]]),
-      switchRow("dates_with_ai", "AI reads unclear dates", "When a date field can't read what you typed, Enter asks your orchestrator AI what you mean. Typing mistakes are understood without it."),
+      switchRow("dates_with_ai", "AI reads unclear dates", "When a date field can't read what you typed, Enter asks your orchestrator AI. || Typing mistakes are understood without it."),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Start at login"),
@@ -1119,7 +1121,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "“Open in Codoh” in Explorer"),
-          el("small", {}, "Right-click a folder and choose it: the project opens with its latest chat. Windows 11 shows it under “Show more options”.")
+          el("small", {}, brief("Right-click a folder and choose it: the project opens with its latest chat. || Windows 11 shows it under “Show more options”."))
         ),
         switchControl(settings.explorer_menu, async (on, input) => {
           const r = await call("explorer_menu_set", on);
@@ -1252,9 +1254,9 @@
       text.textContent = `Installing Codoh ${version}: Codoh closes now and opens again in a moment.`;
       controls.append(el("div", { class: "update-bar busy", role: "progressbar", "aria-label": "Installing", "aria-valuenow": 100, "aria-valuemin": 0, "aria-valuemax": 100 }, el("i", { style: "width:100%" })));
     } else if (upd && upd.available) {
-      text.textContent = going === "failed"
+      text.replaceChildren(going === "failed"
         ? `${state.updating.error || "The update didn't work."} You have ${info.version || App.version || ""}.`
-        : `Codoh ${upd.version} is out. You have ${info.version || App.version || ""}. Installing downloads it here; Codoh then closes and opens again, updated.`;
+        : brief(`Codoh ${upd.version} is out. You have ${info.version || App.version || ""}. || Installing downloads it here; Codoh then closes and opens again, updated.`, "Update"));
       controls.append(el("button", { class: "btn small primary", type: "button", onclick: async (e) => {
         e.currentTarget.disabled = true;
         const r = await call("install_update");

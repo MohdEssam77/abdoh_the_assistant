@@ -1664,7 +1664,7 @@ found too. **Codoh's settings** have the same search, across all tabs and themes
 
 Pages explain things in one short line. **Details** after it shows the rest (examples, limits, where
 something is kept), and **Less** hides it again. What matters for your safety or privacy is always in
-the short line. The searches find what's behind Details too.
+the short line. The searches find what's behind Details too. Codoh's settings do the same.
 
 ### Undo after deleting
 

@@ -537,7 +537,7 @@ async def check_every_button(browser, gate: asyncio.Semaphore, at: dict[str, str
 
 
 # Explanations that can be seen and are longer than a line or so: they belong behind "Details"
-LONG = """(most) => [...document.querySelectorAll("small, p")]
+LONG = """(most) => [...(document.querySelector(".modal") || document).querySelectorAll("small, p")]
   .filter((n) => n.getClientRects().length && !n.closest(".msg, .browser-routine-meta, .role-text")
     && !n.querySelector("small, p"))
   .map((n) => n.innerText.replace(/\\s+/g, " ").trim()).filter((t) => t.length > most)"""
@@ -567,8 +567,9 @@ async def check_side_talk(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
 
 
 async def check_short_texts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
-    """No page of Abdoh explains at length: the rest is behind Details, which opens with a click
-    or a key, leaves the card around it alone, stays open, and is found by the search."""
+    """No page of Abdoh, and no tab of Codoh's settings, explains at length: the
+    rest is behind Details, which opens with a click or a key, leaves the card around it alone,
+    stays open, and is found by the search."""
     found: list[str] = []
     async with gate:
         context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
@@ -604,6 +605,26 @@ async def check_short_texts(browser, gate: asyncio.Semaphore, at: dict[str, str]
             found.append("Abdoh: the search in Settings shows the word Details")
         if not any("another app uses the microphone" in line for line in lines):
             found.append("Abdoh: the search in Settings doesn't find what's behind Details")
+        await context.close()
+        context, page = await fresh(browser, f"{at['codoh']}?demo&settings=ai", found, "Codoh")
+        await page.locator(".brief-btn").first.wait_for()
+        tabs = page.locator(".st-tab")
+        for n in range(await tabs.count()):
+            await tabs.nth(n).click()
+            await page.wait_for_timeout(250)
+            for text in await page.evaluate(LONG, 115):
+                found.append(f"Codoh: a long explanation in Settings, tab {n + 1}: {text}")
+        await tabs.first.click()
+        button = page.locator(".brief-btn").first
+        more = page.locator(".brief-more").first
+        if await more.is_visible():
+            found.append("Codoh: the details of a setting are open from the start")
+        await button.focus()
+        await page.keyboard.press("Enter")
+        await tabs.nth(1).click()
+        await tabs.first.click()
+        if not await more.is_visible() or await button.get_attribute("aria-expanded") != "true":
+            found.append("Codoh: Details doesn't open with Enter, or closes when it's drawn again")
         await context.close()
     return found
 
