@@ -23,6 +23,7 @@ SETTINGS = (
     "plan_prices", "voice_notify", "quiet_on", "quiet_hours", "listen_after_notice",
     "speak_during_calls", "listen_during_calls", "media_while_talking", "run_where",
     "call_barge_in", "call_agent", "tidy_dictation", "dates_with_ai", "quotes_lead_back",
+    "fold_prompts",
     "tts_engine", "piper_voice_en",
     "piper_voice_de", "piper_voice_ar", "tts_rate", "tts_voice", "languages", "speech_engine",
     "arabic_speech", "whisper_model", "speech_model", "use_gpu", "check_updates",

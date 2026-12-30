@@ -55,6 +55,7 @@
     bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
     grip: '<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/>',
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+    seen: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
     unseen: '<path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a14 14 0 0 1-2.7 3.5M6.5 7.6A14.5 14.5 0 0 0 2.5 12c1 2 4.5 6 9.5 6 1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
     box: '<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
     warn: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17h.01"/>',
@@ -1032,8 +1033,9 @@
   const PARTS = {
     done: { time: ".cx-done-time", files: ".cx-reply-changes-btn", fork: ".cx-done-fork" },
     said: { picture: ".cx-msg.ai > .cx-avatar > span", name: ".cx-ai-by" },
-    chats: { logo: ".cx-chat > .cx-chat-logo", time: ".cx-chat > small[data-at]", draft: ".cx-chat-draft", new: ".cx-project-new" },
-    top: { folder: ".cx-chip-folder", find: ".cx-find-btn" },
+    chats: { logo: ".cx-chat > .cx-chat-logo", time: ".cx-chat > small[data-at]", draft: ".cx-chat-draft", new: ".cx-project-new", needs: ".cx-need-you", arrange: "#cx-list-arrange",
+      line: ".cx-brand-name > small", search: ".cx-find", stored: ".cx-archived", open: ".cx-open" },
+    top: { folder: ".cx-chip-folder", find: ".cx-find-btn", ideas: ".cx-suggest" },
     scm: { repos: "#cx-changes-repos", fetch: ".cx-scm-fetch", ai: ".cx-commit-ai" },
   };
   Arrange.parts(Object.keys(PARTS));
@@ -1275,6 +1277,7 @@
     ask: async (text, about) => { const got = await call("codoh_when", text, about); return (got && got.value) || ""; } };
   const GT = window.CodohGoTo;
   const wishes = (name) => (App.settings || {})[name] !== false;
+  window.CodohFold.wished = () => wishes("fold_prompts");
 
   /* A part of a file, open in Preview with its words lit; its lines may have moved since. */
   async function openPart(part) {
@@ -1905,7 +1908,7 @@
       ...pillLines(anchor),
     };
     const menu = CL.box().menu;
-    const names = [...noRoom(), ...menu];
+    const names = [...noRoom(), ...menu].filter((n) => n !== "agents");  // it has its own line, first
     // the context's line is there with its ring on the bar too
     if (!names.includes("context")) names.splice(names.indexOf("spending") + 1 || names.length, 0, "context");
     popover(anchor, [{ options: [
@@ -1930,6 +1933,7 @@
       access: { label: `Access · ${mode[1]}`, icon: mode[3], line: mode[2], run: () => modeMenu(at) },
       where: { label: `Where · ${where[0] === "local" && away() ? `On ${CM.nameOf(away())}` : where[1]}`, icon: where[3], run: () => whereMenu(at) },
       effort: { label: `Effort · ${effort.none || effort.label === "Effort" ? "Auto" : effort.label}`, icon: "gauge", line: effort.title, run: () => effortMenu(at) },
+      route: C.running ? { label: `While it works · ${ROUTES[C.route].label}`, icon: ROUTES[C.route].icon, line: "Where a message goes now", run: () => routeMenu(anchor, C.route, (r) => { C.route = r; updateSend(); }) } : null,
       attach: { label: "Attach files", icon: "clip", line: "Files or images (or paste, or drop them)", run: pickAttachments },
       call: { label: "Voice call", icon: "call", line: "Talk with Codoh", run: () => window.CodohCall && window.CodohCall.toggle() },
       mic: { label: "Voice input", icon: "mic", line: "Speech to text", run: toggleDictation },
@@ -1939,7 +1943,7 @@
 
   /* ---------- the bar in your order (story 342A) ---------- */
 
-  const BAR = { model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", improve: "cx-improve", call: "cx-call", mic: "cx-mic" };
+  const BAR = { route: "cx-route-pill", agents: "cx-agents", model: "cx-model-pill", access: "cx-mode-pill", where: "cx-where-pill", effort: "cx-effort-pill", attach: "cx-attach", context: "cx-ctx", improve: "cx-improve", call: "cx-call", mic: "cx-mic" };
   const TUNED = ["access", "where", "effort"];
   const barNode = (name, root = document) => root.querySelector(`#${BAR[name] || `cx-do-${name}`}`);
 
@@ -1951,7 +1955,7 @@
   }
 
   /* Everything stays in the page, hidden or not, with the same ids: the shortcuts, the / commands
-     and mods find it. The route and agents pills, ⋯ and Send have their own places. */
+     and mods find it. ⋯ and Send have their own places. */
   function arrangeBar(root = document) {
     const bar = root.querySelector("#cx-bar");
     if (!bar) return;
@@ -2265,12 +2269,15 @@
     const zones = projectZones(all.map((g) => g.folder));
     const away = new Set(filter ? [] : unseen()), out = all.filter((g) => away.has(g.folder.path)).length;  // a search shows the hidden ones too
     const groups = [...zones.pinned, ...zones.rest].map((path) => by.get(path)).filter((g) => (g.chats.length || !filter) && !away.has(g.folder.path));
+    const gone = all.filter((g) => away.has(g.folder.path)), card = hiddenCardNow();
+    const shows = !filter && (CL.active() || card.when === "always" || (card.when === "some" && out > 0));
     C.unsent = drafts.chats();
+    const cards = groups.map(projectGroup);
+    if (shows) cards.splice(Math.min(card.at, cards.length), 0, hiddenCard(gone));
     const stored = filter ? 0 : archivedIn();
     const looks = groups.map(({ folder, chats }) => [folder.path, folder.name, folder.exists, placeOf(folder.path), zones.pinned.includes(folder.path), isShut(folder.path), chats.map((c) => [c.id, c.title, c.agent, c.id === C.chatId, chatMark(c), pinned.includes(c.id), Boolean(c.muted)])]);
-    return el("div", { class: "cx-projects", "data-moves-in": "", "data-key": JSON.stringify([looks, filter, stored, out, window.CodohBeside ? window.CodohBeside.id() : ""]) }, groups.length ? groups.map(projectGroup)
-      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : out ? "Every project is hidden." : "Open a folder to start your first chat."),
-    out ? el("button", { class: "cx-archived", type: "button", onclick: openHidden }, icon("unseen", "small"), `Hidden projects (${out})`) : null,
+    return el("div", { class: "cx-projects", "data-moves-in": "", "data-key": JSON.stringify([looks, filter, stored, out, shows, card, hiddenOpen(), CL.active(), gone.map((g) => [g.folder.name, g.chats.map(chatMark)]), window.CodohBeside ? window.CodohBeside.id() : ""]) }, groups.length ? null
+      : el("p", { class: "cx-side-empty" }, filter ? "No titles match." : out ? "Every project is hidden." : "Open a folder to start your first chat."), ...cards,
     stored ? el("button", { class: "cx-archived", type: "button", onclick: openArchive }, icon("box", "small"), `Archived (${stored})`) : null);
   }
 
@@ -2320,17 +2327,31 @@
     if (on) undoToast(`${folder.name} is hidden. Search still finds its chats.`, () => hideProject(folder, false));
   }
 
-  function openHidden() {
-    const list = el("div", { class: "cx-archive" });
-    const dialog = openModal({ title: "Hidden projects", body: el("div", {}, el("p", { class: "cx-use-note" }, "Nothing in them changed, and chats that work there go on. A new chat in one brings it back."), list) });
-    const draw = () => {
-      const { folders = [], chats = [] } = C.state || {}, away = unseen(), here = folders.filter((f) => away.includes(f.path));
-      if (!here.length) { dialog.close(); return; }
-      list.replaceChildren(...here.map((f) => el("div", { class: "cx-archive-row" },
-        el("div", { class: "cx-archive-open" }, icon("folder"), el("b", {}, f.name), el("small", { title: CM.plain(f.path) }, plural(chats.filter((c) => projectOf(c) === f.path).length, "chat"))),
-        el("button", { class: "btn small", type: "button", "aria-label": `Show ${f.name} again`, onclick: () => { hideProject(f, false); draw(); } }, "Show again"))));
-    };
-    draw();
+  /* The card with the hidden ones, among the projects where you put it: only there while something
+     is hidden, always, or never (Customize; `options` of the list's layout). */
+  const HIDDEN = ":hidden", HIDDEN_OPEN = "abdoh.codoh.hiddenOpen";
+  function hiddenCardNow() {
+    const { hidden_card: when = "some", hidden_at: at = "" } = Arrange.value("projects").options || {};
+    return { when, at: at === "" ? Infinity : Number(at) || 0 };
+  }
+  function hiddenOption(change) {
+    const { hidden_card, hidden_at, ...rest } = { ...(Arrange.value("projects").options || {}), ...change };
+    const options = { ...rest, ...(hidden_card && hidden_card !== "some" ? { hidden_card } : {}), ...(hidden_at ? { hidden_at } : {}) };
+    Arrange.set("projects", { options: Object.keys(options).length ? options : undefined });
+  }
+  const hiddenOpen = () => store(HIDDEN_OPEN) === "1";
+
+  function hiddenCard(gone) {
+    const open = CL.active() || hiddenOpen(), name = "Hidden projects";
+    return el("div", { class: `cx-project cx-hidden-card${open ? "" : " shut"}` },
+      el("div", { class: "cx-project-head" },
+        el("button", { class: "cx-hidden-fold", type: "button", "aria-expanded": String(open), "aria-label": `${name} (${gone.length})`, title: "Nothing in them changed, and chats that work there go on. A new chat in one brings it back.",
+          onclick: () => { store(HIDDEN_OPEN, open ? "" : "1"); drawList(); const again = $(".cx-hidden-fold"); if (again) again.focus({ preventScroll: true }); } },
+          icon("down", "cx-caret"), icon("unseen"), el("span", {}, name), open ? null : foldedMark(gone.flatMap((g) => g.chats)), el("small", { class: "cx-project-count" }, String(gone.length)))),
+      !open ? null : gone.length ? gone.map(({ folder, chats }) => el("div", { class: "cx-hidden-row", "data-hidden": folder.path, title: CM.plain(folder.path) },
+        icon("folder", "small"), el("span", {}, folder.name), foldedMark(chats) || el("small", {}, plural(chats.length, "chat")),
+        CL.active() ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Show it in the list again", "aria-label": `Show ${folder.name} again`, onclick: () => hideProject(folder, false) }, icon("seen", "small"))))
+        : el("p", { class: "cx-hidden-none" }, "None now. A project's ⋯ menu hides it."));
   }
 
   /* ---------- pinned projects and chats, and your order (story 343; codoh/pins.py for the phone) ---------- */
@@ -2366,8 +2387,12 @@
         const { rest, ...zones } = Arrange.value("projects").zones || {};
         Arrange.set("projects", { zones: pick.value ? { pinned: [], ...zones, rest: projectZones(folders).rest } : zones });
       }));
-      line.redraw = () => { pick.value = mine() ? "mine" : ""; };
-      return line;
+      const when = el("select", { class: "input", "aria-label": "The Hidden projects card" },
+        el("option", { value: "some" }, "While some are hidden"), el("option", { value: "always" }, "Always"), el("option", { value: "never" }, "Never"));
+      when.addEventListener("change", () => change(["projects"], () => hiddenOption({ hidden_card: when.value })));
+      const both = el("div", {}, line, el("label", { class: "cx-list-sort" }, el("span", {}, "Hidden projects card"), when));
+      both.redraw = () => { pick.value = mine() ? "mine" : ""; when.value = hiddenCardNow().when; };
+      return both;
     };
     C.arrangingList = true;
     Arrange.start({ title: "Your projects", narrow: true, host: $(".cx-projects"), more, cls: "cx-arranging",
@@ -2384,14 +2409,31 @@
   function projectsInPlace() {
     if (C.filter) return null;
     const all = (C.state || {}).folders || [], pinned = pins("projects");
-    const zones = () => projectZones(all), order = () => Object.values(zones()).flat();
+    const seen = (names) => names.filter((p) => !unseen().includes(p)), usual = () => Object.values(zones()).flat();
+    const zones = () => projectZones(all);
+    const order = () => {  // with the card of the hidden ones where it is
+      const names = usual(), next = seen(names)[hiddenCardNow().at];
+      names.splice(next === undefined ? names.length : names.indexOf(next), 0, HIDDEN);
+      return names;
+    };
     const keep = (next) => window.InPlace.change(["projects"], () => Arrange.set("projects", next));
+    const card = hiddenCardNow(), node = $(".cx-hidden-card"), option = (change) => window.InPlace.change(["projects"], () => hiddenOption(change));
+    const hiddens = node && { name: HIDDEN, label: "Hidden projects", node,
+      own: { away: card.when === "never", title: card.when === "never" ? "Show this card" : "Never show this card", toggle: () => option({ hidden_card: card.when === "never" ? "some" : "never" }) },
+      more: [{ id: "always", html: icon("pin").innerHTML, on: card.when === "always", title: card.when === "always" ? "Always shown. Click: only while something is hidden" : "Always show it, also when nothing is hidden",
+        run: () => option({ hidden_card: card.when === "always" ? "some" : "always" }) }] };
     return { place: "projects", order, takes: "Hide it", cls: "inside", pad: 2,
-      items: all.filter((f) => !unseen().includes(f.path)).map((f) => {
+      items: [hiddens, ...all.filter((f) => !unseen().includes(f.path)).map((f) => {
         const head = [...document.querySelectorAll(".cx-project-fold")].find((b) => b.dataset.project === f.path);
         return { name: f.path, label: f.name, node: head && head.closest(".cx-project") };
-      }),
+      })].filter(Boolean),
       store(names, moved) {
+        if (moved === HIDDEN) {
+          const above = seen(names.slice(0, names.indexOf(HIDDEN))).length;
+          option({ hidden_at: above < seen(names).length - 1 ? String(above) : "" });
+          return;
+        }
+        names = names.filter((p) => p !== HIDDEN);
         const others = zones().pinned.filter((p) => p !== moved), at = names.indexOf(moved);
         const pin = at < others.length || (pinned.includes(moved) && at === others.length);
         const top = names.filter((p) => others.includes(p) || (pin && p === moved));
@@ -2399,6 +2441,11 @@
       },
       remove: (path) => keep({ hidden: [...unseen(), path] }) };
   }
+
+  /* The hidden ones, in their card: the eye brings one back. */
+  const hiddenInPlace = () => ({ place: "projects", cls: "inside within", pad: 0,
+    items: [...document.querySelectorAll(".cx-hidden-row")].map((node) => ({ name: node.dataset.hidden, label: node.querySelector("span:not(.cx-ico)").textContent, node, still: true,
+      own: { away: true, title: "Show it in the list again", toggle: () => window.InPlace.change(["projects"], () => Arrange.set("projects", { hidden: unseen().filter((p) => p !== node.dataset.hidden) })) } })) });
 
   /* Whose project it is, when it's another computer's: [its name, can it be reached]. */
   function placeOf(folder) {
@@ -3533,7 +3580,7 @@
     // still too much (your own order): the last ones on the left go into the ⋯ for now, then the right's
     if (over()) {
       const left = [...bar.querySelector(".cx-bar-left").children].filter((n) => n.id !== "cx-box-more").reverse();
-      const right = CL.box().right.map((n) => barNode(n, bar)).filter((n) => n && !(n.id === "cx-mic" && C.dictating));
+      const right = CL.box().right.map((n) => barNode(n, bar)).filter((n) => n && n.id !== "cx-route-pill" && !(n.id === "cx-mic" && C.dictating));
       for (const node of [...left, ...right]) {
         if (!over()) break;
         if (node.offsetParent) node.classList.add("cx-over");
@@ -3573,7 +3620,7 @@
     button.disabled = (!C.running || Boolean(C.editing)) && !typed;
     const pill = $("#cx-route-pill");
     if (pill) {
-      pill.hidden = !C.running || Boolean(C.queueTarget) || Boolean(C.editing);
+      pill.hidden = !CL.active() && (!C.running || Boolean(C.queueTarget) || Boolean(C.editing));
       pill.className = `cx-pill cx-route-pill route-${C.route}`;
       pill.replaceChildren(icon(ROUTES[C.route].icon), el("span", { class: "cx-route-text" }, ROUTES[C.route].label), icon("down", "small"));
       pill.setAttribute("aria-label", `Where a message goes while Codoh works: ${ROUTES[C.route].label}`);
@@ -3836,6 +3883,7 @@
     const commands = [
       { kind: "command", title: "New chat", line: "In this project", run: () => newChat() },
       { kind: "command", title: "Open a folder…", line: "Start in another project", run: () => openFolder() },
+      ...(archivedIn() ? [{ kind: "command", title: "Archived chats", line: "Open one, or bring it back", run: () => openArchive() }] : []),
       { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },
       ...(C.chat ? TERM_SIZES.map(([size, name, line]) => ({ kind: "command", title: `Terminal: ${name}`, line, run: () => { if (!C.termOpen) toggleTerminal(); sizeTerminal(size); } })) : []),
       { kind: "command", title: "Files", line: "The project's files", run: () => openInspector("files") },
@@ -4515,10 +4563,10 @@
     if (!btn) return;
     const all = subagents();
     const working = all.filter(busyAgent).length;
-    const sig = `${all.length}:${working}`;
+    const sig = `${all.length}:${working}:${CL.active()}`;
     if (btn.dataset.sig !== sig) {  // drawn again only when it changed
       btn.dataset.sig = sig;
-      btn.hidden = !all.length;
+      btn.hidden = !all.length && !CL.active();  // there to be moved while you customize
       btn.classList.toggle("working", working > 0);
       btn.title = working ? `Agent map: ${working} of ${all.length} working` : `Agent map: ${all.length} agent${all.length === 1 ? "" : "s"}`;
       btn.setAttribute("aria-label", btn.title);
@@ -8690,6 +8738,8 @@
       fillPills();
       arrangeTools();
       Arrange.parts(Object.keys(PARTS), CL.active());
+      drawAgents();
+      updateSend();
       drawList();
     },
     /* What Customize needs of the window (customize.js). */
@@ -8697,6 +8747,7 @@
       parts: PARTS,
       chat: () => Boolean(C.chat),
       projects: projectsInPlace,
+      hiddenProjects: hiddenInPlace,
       pill: (name) => barNode(name),
       tool: (place, name) => $(`#cx-thread [data-place="${place}"] [data-tool="${name}"]`),
       /* One of the simple parts (PARTS): the last that's in sight. */

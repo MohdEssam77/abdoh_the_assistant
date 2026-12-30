@@ -10,7 +10,7 @@ window.CodohLayout = (() => {
   const PANEL = [["files", "Files", "file"], ["preview", "Preview", "code"], ["changes", "Changes", "diff"], ["history", "History", "clock"]];
   const APP = [["phone", "Phone app", "phone"], ["abdoh", "Abdoh", "link"], ["alerts", "Spoken alerts", "volume"], ["spending", "Spending", "coins"], ["themes", "Themes", "palette"], ["customize", "Customize the window", "arrange", true], ["settings", "Settings", "sliders", true]];
   const BOX = [["model", "Model", "sparkle"], ["access", "Access", "shield"], ["where", "Where it runs", "monitor"], ["effort", "Effort", "gauge"], ["attach", "Attach files", "clip"],
-    ["context", "Context", "list"], ["improve", "Improve the prompt", "wand"], ["call", "Voice call", "call"], ["mic", "Voice input", "mic"],
+    ["route", "Where a message goes while it works", "sparkle"], ["agents", "Agent map", "agents"], ["context", "Context", "list"], ["improve", "Improve the prompt", "wand"], ["call", "Voice call", "call"], ["mic", "Voice input", "mic"],
     ["usage", "Usage", "gauge"], ["spending", "Spending", "coins"], ["compact", "Compact now", "shrink"], ["skills", "Skills", "sparkle"], ["commands", "Commands", "command"], ["afresh", "Start afresh", "refresh"]];
   // on a message, when the mouse is on it (codoh.js: ON_IT)
   const MINE = [["edit", "Edit from here", "pencil"], ["fork", "Fork from here", "branch"], ["prompt", "Save as a prompt", "bookmark"], ["copy", "Copy", "copy"]];
@@ -18,10 +18,11 @@ window.CodohLayout = (() => {
   // what only shows or doesn't, where it is (codoh.js: PARTS)
   const DONE = [["time", "How long it took", "clock"], ["files", "Changed files", "diff"], ["fork", "Fork from here", "branch"]];
   const SAID = [["picture", "Picture", "sparkle"], ["name", "Name", "sparkle"]];
-  const CHATS = [["logo", "Logo", "sparkle"], ["time", "Time", "clock"], ["draft", "Draft", "pencil"], ["new", "New chat in a project", "plus"]];
-  const TOP = [["folder", "Folder", "folder"], ["find", "Find in this chat", "search"]];
+  const CHATS = [["logo", "Logo", "sparkle"], ["time", "Time", "clock"], ["draft", "Draft", "pencil"], ["new", "New chat in a project", "plus"], ["needs", "What needs you", "clock"], ["arrange", "Pin and reorder projects", "arrange"],
+    ["line", "Your coding assistant", "sparkle"], ["search", "Search chats", "search"], ["stored", "Archived", "box"], ["open", "Open a folder", "folder"]];
+  const TOP = [["folder", "Folder", "folder"], ["find", "Find in this chat", "search"], ["ideas", "Ideas in a new chat", "sparkle"]];
   const SCM = [["repos", "Repositories", "folder"], ["fetch", "Fetch", "refresh"], ["ai", "Write the message with AI", "sparkle"]];
-  const SIDES = { left: ["model", "access", "where", "effort", "attach"], right: ["context", "improve", "call", "mic"], menu: ["usage", "spending", "compact", "skills", "commands", "afresh"] };
+  const SIDES = { left: ["model", "access", "where", "effort", "attach"], right: ["route", "agents", "context", "improve", "call", "mic"], menu: ["usage", "spending", "compact", "skills", "commands", "afresh"] };
 
   const box = () => Arrange.zones("box", SIDES);
   const names = (items) => items.map(([name]) => name);
@@ -53,6 +54,7 @@ window.CodohLayout = (() => {
     const simple = (place, list, there = true) => (there ? { place, hide: true, pad: 1, items: items(place, list, (name) => arranging.part(place, name), () => ({ still: true })) } : null);
     return [
       arranging.projects(),
+      arranging.hiddenProjects(),
       simple("chats", CHATS),
       simple("top", TOP, arranging.chat()),
       simple("said", SAID, arranging.chat()),

@@ -48,7 +48,7 @@ async def tool(page, place: str, name: str, what: str) -> None:
     """The pencil ("rename") or the eye on something's line."""
     scroll = "(f) => f.item.node.scrollIntoView({ block: 'center' })"
     await page.locator(frame(place, name)).evaluate(scroll)
-    await page.hover(frame(place, name))
+    await page.hover(frame(place, name), position={"x": 12, "y": 10})  # not what lies in it
     await page.click(f'{frame(place, name)} [data-do="{what}"]')
     await page.wait_for_timeout(60)
 
@@ -644,7 +644,8 @@ LIST = """[...document.querySelectorAll('.cx-project')].map((p) =>
 
 async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """Codoh's projects while you customize: dragged into your order, pinned among the pinned ones,
-    hidden and back with Undo, and Reset leaves them alone."""
+    hidden and back with Undo or from the card of the hidden ones, which moves and stays or goes as
+    you like; and Reset leaves them alone."""
     found: list[str] = []
 
     def wrong(what: str, got) -> None:
@@ -666,6 +667,38 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await page.click('[data-tool="undo"]')
         if (now := await page.evaluate(paths)) != [second, first]:
             wrong("Undo", now)
+        # the hidden ones' card: open while customizing, also when empty; its rows bring them back
+        cards = """[...document.querySelectorAll('.cx-projects > .cx-project')]
+          .map((n) => n.classList.contains('cx-hidden-card') ? 'hidden' : 'project')"""
+        await tool(page, "projects", css[first], "eye")
+        await tool(page, "projects", css[first], "eye")  # its row in the card
+        if (now := await page.evaluate(paths)) != [second, first]:
+            wrong("back from the card", now)
+        await carry(page, "projects", ":hidden", css[second], after=False)
+        if (now := await page.evaluate(cards)) != ["hidden", "project", "project"]:
+            wrong("the card dragged up", now)
+        if (now := await page.evaluate(paths)) != [second, first]:
+            wrong("dragging the card changed the projects' order", now)
+        await tool(page, "projects", ":hidden", "always")
+        await page.click('[data-tool="done"]')
+        if (now := await page.evaluate(cards)) != ["hidden", "project", "project"]:
+            wrong("always there", now)
+        if await page.get_by_role("button", name="Hidden projects (0)").count() != 1:
+            wrong("always there", "it doesn't say it's empty")
+        await page.evaluate("CodohLayout.open()")
+        await page.wait_for_selector(frame("projects", ":hidden"))
+        await tool(page, "projects", ":hidden", "eye")
+        await tool(page, "projects", css[first], "eye")
+        await page.click('[data-tool="done"]')
+        if (now := await page.evaluate(cards)) != ["project"]:
+            wrong("never there", now)
+        await page.evaluate("CodohLayout.open()")
+        await page.wait_for_selector(frame("projects", ":hidden"))
+        await tool(page, "projects", ":hidden", "eye")
+        await tool(page, "projects", css[first], "eye")
+        for name in ("agents", "route"):  # there to be moved, though nothing works now
+            if not await page.locator(frame("box", name)).count():
+                wrong("the message box", f"no {name} to move")
         await tool(page, "head", "run", "eye")
         await page.click('[data-tool="reset"]')
         await page.click('[data-tool="done"]')

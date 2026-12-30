@@ -1115,8 +1115,10 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   project's menu (⋯, or a right-click). The phone folds them the same way.
 - **Hide a project**: **Hide project** in its menu takes it out of the list with its chats, on the
   computer and the phone, with Undo. Nothing in it changes and its chats go on working; one that
-  needs you still counts in "2 need you", and search still finds them. **Hidden projects (2)** at the
-  end of the list shows them again; so does a new chat there, or opening the folder.
+  needs you still counts in "2 need you", and search still finds them. The card **Hidden projects** in
+  the list opens to show them: the eye brings one back; so does a new chat there, or opening the
+  folder. In **Customize the window** the card is always open; drag it where you like, and choose
+  whether it's there only while something is hidden, always (the pin), or never (the eye).
 - **Hide a chat**: that's **Archive**: in a chat's menu it takes it out of the list (with Undo), so the list stays
   short and light. **Archived (12)** at the end of the list opens them, search still finds them, and
   a new message brings a chat back. **Archive older chats…** in a project's menu does it for the ones
@@ -1275,7 +1277,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   and @files are checked, and when one is missing your prompt stays as it was. In a reply to several
   parts each part is done by itself. On the phone too. Move it or hide it in Customize.
 - **Long prompts are folded**: one of more than about 14 lines shows its first 10, and **Read
-  more** under it, in the window and on the phone. Search opens it where the words are.
+  more** under it, in the window and on the phone. Search opens it where the words are. Off:
+  Settings → Customize → **Fold long prompts**.
 - **A changed picture** shows as it was and as it is, side by side, in Changes, in History and in
   what a reply changed; a click makes both bigger. On the phone they're one below the other.
 - **Pictures in an answer**: when an agent puts a picture of the project (a screenshot, a chart)
@@ -1800,8 +1803,10 @@ fork button" does it as well. With the keyboard, Tab gets to a message and then 
 phone they're behind a long press on your message (in an answer: select words, then **⋯**), with
 **Customize these** at the end; the phone keeps its own choice. What only shows can go too: the time, the
 changed files and Fork at the end of a reply, an answer's picture and name, the logo, time and Draft of a
-chat in the list, **+** at a project, the folder and the search in the top bar, and in the Changes tab Repositories, Fetch and the AI button at the message. What needs
-you always shows, and a chat that works keeps its logo. **Right panel**, **Codoh menu** and **Settings tabs** in
+chat in the list, **+** at a project, "1 needs you", the search, "Archived" and "Open a folder" in the list,
+the folder and the search in the top bar, the ideas in a new chat, and in the Changes tab Repositories,
+Fetch and the AI button at the message. The **agent map**'s button and the one for where a message goes
+while it works can be moved or hidden too. A chat that works keeps its logo. **Right panel**, **Codoh menu** and **Settings tabs** in
 the bar open those, to change them the same way. Pin projects and chats to keep them on top, and choose **My order** for the
 projects. On a call or through Abdoh: "hide the Run button in Codoh", "pin this chat". Your layout is
 applied first and mods after it, so a mod wins. It's kept in `layout.json` in each app's data folder.

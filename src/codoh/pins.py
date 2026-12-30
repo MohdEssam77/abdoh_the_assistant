@@ -2,7 +2,9 @@
 projects latest first or as you arranged them. Kept in layout.json (abdoh_core/layout.py):
 
     "projects": {"zones": {"pinned": [folder, ...], "rest": [folder, ...]},   (rest: your order)
-                 "hidden": [folder, ...]}   (out of the list, with their chats)
+                 "hidden": [folder, ...],   (out of the list, with their chats)
+                 "options": {"hidden_card": "always" | "never",   (else: while some are hidden)
+                             "hidden_at": "2"}}   (that card's place: after two projects)
     "chats": {"zones": {"pinned": [id, ...]}}
 
 The window sorts its list itself (codoh.js); the phone gets its list sorted from here.
@@ -52,6 +54,9 @@ def arrange(layout: LayoutStore, home: dict) -> dict:
         if path in folders:
             folders[path]["hidden"] = True
     home["folders"] = [folders[p] for p in (*zones["pinned"], *zones["rest"])]
+    options = layout.place("projects").get("options", {})  # the card with the hidden ones
+    home["hidden_card"] = options.get("hidden_card", "some")
+    home["hidden_at"] = options.get("hidden_at", "")
     order = {chat: i for i, chat in enumerate(pinned(layout, "chats"))}
     for chat in home["chats"]:
         if chat["id"] in order:

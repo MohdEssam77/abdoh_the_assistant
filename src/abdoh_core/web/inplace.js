@@ -13,7 +13,9 @@
      zones: [{id, names, menu, rect()}]: parts to move between; `menu`: where hiding moves to;
      tray: {anchor, label}: what's in the menu, shown over `anchor` to be dragged out;
      order(): the names as they are, store(names, the one moved), remove(name) (takes: what its button says), rename(name, text): its own ways}
-   An item: title: the element or text with its name, `usual`: that name if you give none; fixed:
+   An item: own: {away, title, toggle()}: its eye does something of its own; more: [{id, title,
+   on, html, run()}]: further buttons on it (what they do can be undone when it's a change());
+   title: the element or text with its name, `usual`: that name if you give none; fixed:
    can't be hidden; still: can't be moved; open(): what a click does; fold(): a click beside its
    name; only: just a name; fresh: an empty one, that asks for its words; long: so many letters. */
 "use strict";
@@ -99,23 +101,25 @@ window.InPlace = (() => {
   }
 
   function dress(frame, group, item) {
-    const hidden = Boolean(away(group, item));
+    const hidden = Boolean(item.own ? item.own.away : away(group, item));
     Object.assign(frame, { group, item, away: hidden, clip: clipsOf(item.node) });
-    const canHide = !item.fixed && !item.only && (group.hide || group.remove || group.zones);
+    const canHide = Boolean(!item.fixed && !item.only && (item.own || group.hide || group.remove || group.zones));
     const last = !hidden && group.least && group.items.filter((i) => !away(group, i)).length <= group.least;
-    const now = [hidden, canHide, last, Boolean(item.title), item.label, group.cls, item.only, item.still].join("|");
+    const now = [hidden, canHide, last, Boolean(item.title), item.label, group.cls, item.only, item.still, item.own && item.own.title, ...(item.more || []).map((m) => m.title)].join("|");
     if (frame.dataset.now === now) return;
     frame.dataset.now = now;
     frame.at = "";  // its classes are new: place() adds small, low and gone again
     frame.className = `ip-frame${group.cls ? ` ${group.cls}` : ""}${hidden ? " away" : ""}${item.only ? " only" : ""}${item.still ? " still" : ""}`;
     frame.dataset.place = group.place;
     frame.dataset.name = item.name;
-    const can = [item.still ? "" : "the arrows move it", canHide ? `Delete ${group.remove ? "takes it away" : hidden ? "shows it" : "hides it"}` : "", item.title ? "F2 renames it" : ""].filter(Boolean).join(", ");
+    const can = [item.still ? "" : "the arrows move it", canHide ? `Delete: ${item.own ? item.own.title.toLowerCase() : group.remove ? "takes it away" : hidden ? "shows it" : "hides it"}` : "", item.title ? "F2 renames it" : ""].filter(Boolean).join(", ");
     frame.setAttribute("aria-label", `${item.label}${hidden ? ", hidden" : ""}${can ? `: ${can}` : ""}`);
     const tool = (what, title, html, run, off = false) => el("button", { type: "button", tabindex: "-1", "data-do": what, title, "aria-label": `${title}: ${item.label}`, disabled: off, html, onclick: (e) => { e.stopPropagation(); run(); } });
     frame.tools.replaceChildren(...[
       item.title ? tool("rename", "Give it your own name", ICONS.pen, () => rename(frame)) : null,
-      canHide ? tool("eye", last ? "One always stays" : group.remove ? group.takes || "Take it away" : hidden ? "Show it" : group.zones ? "Hide it in the ⋯ menu" : "Hide it",
+      ...(item.more || []).map((m) => { const b = tool(m.id, m.title, m.html, () => redraw([group.place], m.run)); b.setAttribute("aria-pressed", String(Boolean(m.on))); return b; }),
+      item.own ? tool("eye", item.own.title, Arrange.icon(hidden ? "off" : "eye"), () => toggle(frame))
+        : canHide ? tool("eye", last ? "One always stays" : group.remove ? group.takes || "Take it away" : hidden ? "Show it" : group.zones ? "Hide it in the ⋯ menu" : "Hide it",
         group.remove ? ICONS.out : Arrange.icon(hidden ? "off" : "eye"), () => toggle(frame), last) : null,
     ].filter(Boolean));
     frame.classList.toggle("bare", !frame.tools.children.length);
@@ -257,6 +261,12 @@ window.InPlace = (() => {
   function toggle(frame) {
     const { group, item, away: hidden } = frame;
     const next = neighbour(frame);
+    if (item.own) {
+      redraw([group.place], item.own.toggle);
+      say(`${item.label} is ${hidden ? "shown" : "hidden"}.`);
+      if (!frame.isConnected && next) next.focus({ preventScroll: true });
+      return;
+    }
     if (group.remove) { redraw([group.place], () => group.remove(item.name)); say(`${item.label} is gone from here.`); if (next) next.focus({ preventScroll: true }); return; }
     if (group.zones) {
       const at = zonesOf(group), menu = group.zones.find((z) => z.menu);

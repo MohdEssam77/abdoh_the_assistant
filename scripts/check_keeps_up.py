@@ -138,6 +138,10 @@ async def check_keeps_up(browser, gate: asyncio.Semaphore) -> list[str]:
             await more.click()
             if abs((await bubble.bounding_box())["height"] - low) > 2:
                 wrong("Show less doesn't fold it again")
+            await page.evaluate("S.page = { ...S.page, fold_prompts: false }; CodohFold.look()")
+            if (await bubble.bounding_box())["height"] < 2 * low or await more.is_visible():
+                wrong("a long prompt is still folded though that's off")
+            await page.evaluate("S.page = { ...S.page, fold_prompts: true }; CodohFold.look()")
 
             laptop.video = folder / "clip.webm"
             laptop.video.write_bytes(base64.b64decode(await page.evaluate(RECORD)))

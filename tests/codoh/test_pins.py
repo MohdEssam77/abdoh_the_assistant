@@ -53,6 +53,15 @@ def test_a_hidden_project_is_marked_and_keeps_its_pin(tmp_path):
     assert "hidden" not in layout.place("projects")
 
 
+def test_the_phone_knows_where_the_hidden_ones_card_is(tmp_path):
+    codoh = Codoh(tmp_path)
+    home = views.home(codoh)
+    assert (home["hidden_card"], home["hidden_at"]) == ("some", "")
+    codoh.layout.save("projects", {"options": {"hidden_card": "always", "hidden_at": "1"}})
+    home = views.home(codoh)
+    assert (home["hidden_card"], home["hidden_at"]) == ("always", "1")
+
+
 def test_opened_again_or_with_a_new_chat_its_back(world):  # noqa: F811
     codoh, folder = world.codoh, str(world.project)
     codoh.open_folder(folder)

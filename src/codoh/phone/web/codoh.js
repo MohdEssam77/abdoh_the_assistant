@@ -431,7 +431,16 @@ window.PhoneCodoh = (() => {
     else nodes.push(el("h4", { class: "pc-section" }, "Projects"));
     if (!folders.length && !away.length) nodes.push(empty("Open a project in Codoh on your computer first; then its chats show here."));
     const shut = store.get("shut", {});
-    for (const f of folders) {
+    let left = !words.length && h.hidden_card !== "never" && (away.length || h.hidden_card === "always");  // the card with the hidden ones
+    const hiddenOnes = (n) => {
+      if (!left || n < (h.hidden_at ? Number(h.hidden_at) : Infinity)) return;
+      left = false;
+      nodes.push(el("button", { class: "pc-new-in pc-archived", type: "button", onclick: () => (away.length
+        ? choose("Hidden projects", away.map((f) => ({ label: f.name, line: `${plural(f.chats, "chat")}. Tap to show it again`, icon: "folder", run: () => hideProject(f, false) })))
+        : toast("No project is hidden now.")) }, icon("folder"), `Hidden projects (${away.length})`));
+    };
+    for (const [n, f] of folders.entries()) {
+      hiddenOnes(n);
       const mine = chats.filter((c) => projectOf(c) === f.path);
       if (words.length && !mine.length) continue;
       const isShut = shut[f.path] && !words.length;
@@ -447,7 +456,7 @@ window.PhoneCodoh = (() => {
         nodes.push(el("button", { class: "pc-new-in", type: "button", onclick: () => newChatSheet(f.path) }, icon("plus"), `New chat in ${f.name}`));
       }
     }
-    if (away.length) nodes.push(el("button", { class: "pc-new-in pc-archived", type: "button", onclick: () => choose("Hidden projects", away.map((f) => ({ label: f.name, line: `${plural(f.chats, "chat")}. Tap to show it again`, icon: "folder", run: () => hideProject(f, false) }))) }, icon("folder"), `Hidden projects (${away.length})`));
+    hiddenOnes(Infinity);
     if (h.archived && !words.length) nodes.push(el("button", { class: "pc-new-in pc-archived", type: "button", onclick: archiveSheet }, icon("box"), `Archived (${h.archived})`));
     list.replaceChildren(...nodes, el("div", { id: "pc-found" }));
     drawFound();
@@ -1563,6 +1572,7 @@ window.PhoneCodoh = (() => {
   /* What the pages do as it's set in Codoh (codoh/config.py PAGE). */
   const wish = (name, usual) => (S.page || {})[name] || usual;
   const wishes = (name) => (S.page || {})[name] !== false;
+  window.CodohFold.wished = () => wishes("fold_prompts");
   const GT = window.CodohGoTo;
 
   When.helper = { on: () => wishes("dates_with_ai"),

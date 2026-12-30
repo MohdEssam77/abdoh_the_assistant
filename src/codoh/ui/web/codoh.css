@@ -119,6 +119,17 @@
 .cx-project-head { display: flex; align-items: center; gap: 2px; padding-right: 2px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .cx-project-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 4px 6px 6px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .cx-project-fold:hover { color: var(--text); }
+/* the hidden ones, in a card of their own */
+.cx-hidden-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 6px 8px 6px 6px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cx-hidden-fold:hover { color: var(--text); }
+.cx-hidden-fold > span:not(.cx-ico, .cx-folded-works) { flex: 1; min-width: 0; }
+.cx-hidden-fold .cx-caret { width: 13px; height: 13px; flex: none; transition: transform 0.15s; }
+.cx-project.cx-hidden-card.shut:is(:hover, :focus-within) .cx-project-count { display: inline; }
+.cx-hidden-row { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 12px; border-radius: 12px; color: var(--muted); font-size: 13px; }
+.cx-hidden-row:hover { background: var(--hover); color: var(--text); }
+.cx-hidden-row > span:not(.cx-ico, .cx-folded-works) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-hidden-row small { flex: none; color: var(--faint); font-size: 11.5px; }
+.cx-hidden-none { margin: 0; padding: 4px 12px 8px; color: var(--faint); font-size: 12.5px; }
 .cx-project-fold .cx-caret { width: 13px; height: 13px; flex: none; transition: transform 0.15s; }
 .cx-project.shut .cx-caret { transform: rotate(-90deg); }
 /* folded: its buttons take the place of the count */
@@ -2039,8 +2050,8 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
    keeps its logo in the list, and a reply its tick. */
 [data-off~="done.time"] .cx-done-time, [data-off~="done.files"] .cx-reply-changes, [data-off~="done.fork"] .cx-done-fork,
 [data-off~="said.name"] .cx-ai-by, [data-off~="said.picture"] .cx-msg.ai > .cx-avatar > span,
-[data-off~="chats.logo"] .cx-chat > .cx-chat-logo:not(.running), [data-off~="chats.time"] .cx-chat > small[data-at], [data-off~="chats.draft"] .cx-chat-draft, [data-off~="chats.new"] .cx-project-new,
-[data-off~="top.folder"] .cx-chip-folder, [data-off~="top.find"] .cx-find-btn,
+[data-off~="chats.logo"] .cx-chat > .cx-chat-logo:not(.running), [data-off~="chats.time"] .cx-chat > small[data-at], [data-off~="chats.draft"] .cx-chat-draft, [data-off~="chats.new"] .cx-project-new, [data-off~="chats.needs"] .cx-need-you, [data-off~="chats.arrange"] #cx-list-arrange, [data-off~="chats.line"] .cx-brand-name > small, [data-off~="chats.search"] .cx-find, [data-off~="chats.stored"] .cx-archived, [data-off~="chats.open"] .cx-open,
+[data-off~="top.folder"] .cx-chip-folder, [data-off~="top.find"] .cx-find-btn, [data-off~="top.ideas"] .cx-suggest,
 [data-off~="scm.repos"] #cx-changes-repos, [data-off~="scm.fetch"] .cx-scm-fetch, [data-off~="scm.ai"] .cx-commit-ai { display: none; }
 [data-off~="said.picture"] .cx-msg.ai[data-lane] > .cx-avatar { background: none; }
 [data-off~="said.picture"] .cx-msg.ai[data-lane] > .cx-avatar::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2.5px var(--lane); }
@@ -2049,6 +2060,8 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .fold-words { max-height: calc(var(--fold-lines, 10) * 1.5em); overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 3em), transparent); mask-image: linear-gradient(#000 calc(100% - 3em), transparent); }
 .fold.open > .fold-words { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .fold-more { display: block; margin: 4px 0 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+[data-unfolded] .fold > .fold-words { max-height: none; -webkit-mask-image: none; mask-image: none; }
+[data-unfolded] .fold > .fold-more { display: none; }
 .fold-more:hover { text-decoration: underline; }
 
 /* ----- videos ----- */

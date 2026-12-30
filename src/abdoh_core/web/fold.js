@@ -19,9 +19,14 @@ window.CodohFold = (() => {
     button.setAttribute("aria-expanded", String(open));
   }
 
+  /* Folding is a setting (`wished`, given by the page). It's the page that shows all of them then,
+     so changing it needs nothing drawn again. */
+  function look() { document.documentElement.toggleAttribute("data-unfolded", !api.wished()); }
+
   /* `nodes`, the message's words, as they are or in a box that folds. */
   function wrap(id, text, nodes) {
     if (!isLong(text)) return nodes;
+    look();
     const box = document.createElement("div");
     box.className = "fold";
     box.style.setProperty("--fold-lines", String(SHOWN));
@@ -50,5 +55,6 @@ window.CodohFold = (() => {
     if (box && !box.classList.contains("open")) set(box, box._fold, true);
   }
 
-  return { wrap, reveal, isLong };
+  const api = { wrap, reveal, isLong, look, wished: () => true };
+  return api;
 })();
