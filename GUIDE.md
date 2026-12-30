@@ -1664,7 +1664,7 @@ found too. **Codoh's settings** have the same search, across all tabs and themes
 
 Pages explain things in one short line. **Details** after it shows the rest (examples, limits, where
 something is kept), and **Less** hides it again. What matters for your safety or privacy is always in
-the short line. The searches find what's behind Details too.
+the short line. The searches find what's behind Details too. Codoh's settings do the same.
 
 ### Undo after deleting
 
@@ -2024,8 +2024,7 @@ command Good evening.") and the page shows it at once.
 Ask, on the computer or the phone: "talk a bit faster", "just play a sound when you do
 something", "give me longer answers", "I speak Arabic too", "use Munsit for Arabic", "change
 your hotkey to ctrl+alt+a", "stop remembering things". Abdoh changes it at once and says what it changed ("Changed Speed: 195
-words a minute"). Asked on the computer, its window comes up on the Settings page, on that
-setting, lit for a moment; asked on the phone, the window only shows the new value.
+words a minute"). Its window doesn't come up for this; an open Settings page shows the new value.
 
 - Every setting in `config.yaml`: the voice, how it answers and listens, languages, speech
   recognition (Munsit or Whisper for Arabic, the model, the graphics card), wake words, the
@@ -2054,8 +2053,8 @@ computer failed and another way worked, it keeps a **lesson** ("WhatsApp: maximi
 window"). Ask "what do you know about me?", or say "forget that". It never keeps passwords,
 keys, card numbers or health details unless you explicitly ask.
 
-- The **Memory** page lists everything, with how full it is (at most 60 entries and 4000
-  characters; when it's nearly full, Claude merges or forgets something first). Add, edit and
+- The **Memory** page lists everything, with how full it is (at most 150 entries and
+  10,000 characters; when it's nearly full, Claude merges or forgets something first). Add, edit and
   delete entries there.
 - **Remember things about me** (`memory`) on that page: off, nothing new is kept and nothing is
   sent to Claude; what's there stays until you delete it.
@@ -2100,7 +2099,8 @@ keys, card numbers or health details unless you explicitly ask.
 - **Learn about me by itself** (`learn_from_days`): the request that writes a day's summary also
   gives back lasting facts (three a day at most) and dates ahead, only from what you said yourself.
   They're on the Memory page as "Learned by itself": edit or delete them. It takes no extra
-  request, and stops when the memory is nearly full (90 entries or 6,000 characters).
+  request, and stops when the memory is nearly full (150 entries or 10,000
+  characters).
 - **Ask about earlier conversations**: "yesterday you explained an automaton, how many states
   did it have?", "what was the price of that flight last month?", "which lamps did we pick in
   October?". It works the same whichever AI answers. The AI has its notes of the last days with

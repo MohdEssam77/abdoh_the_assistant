@@ -815,39 +815,6 @@ function lampsSetting(value) {
 }
 
 /* A settings row: title, help text, and a control on the right. */
-/* An explanation kept short: "The short line. || The rest." shows the line, and the rest behind
-   "Details". The same everywhere; what was opened stays open when a page draws itself again. */
-const briefOpen = new Set();
-const isBrief = (text) => typeof text === "string" && text.includes(" || ");
-
-function brief(text, about = "") {
-  if (!isBrief(text)) return text;
-  const node = el("span", { class: "brief" });
-  node.innerHTML = briefHtml(text, about);
-  return node;
-}
-
-/* The same as markup, for the pages built from text. Nothing in it is taken as markup. */
-function briefHtml(text, about = "") {
-  const safe = (s) => el("i", {}, s).innerHTML.replace(/"/g, "&quot;");
-  const [short, more] = text.split(" || ");
-  const open = briefOpen.has(more);
-  return `${safe(short)} <button type="button" class="brief-btn" aria-expanded="${open}"${about ? ` aria-label="Details: ${safe(about)}"` : ""}>${open ? "Less" : "Details"}</button>`
-    + `<span class="brief-more"${open ? "" : " hidden"}>${safe(more)}</span>`;
-}
-
-document.addEventListener("click", (event) => {
-  const button = event.target instanceof Element && event.target.closest(".brief-btn");
-  if (!button) return;
-  event.preventDefault();  // not the card or the switch around it
-  event.stopPropagation();
-  const more = button.nextElementSibling;
-  more.hidden = !more.hidden;
-  button.setAttribute("aria-expanded", String(!more.hidden));
-  button.textContent = more.hidden ? "Details" : "Less";
-  briefOpen[more.hidden ? "delete" : "add"](more.textContent);
-}, true);
-
 function row(title, help, control) {
   if (control && control.className === "switch" && control.getAttribute("aria-label") === "On or off") control.setAttribute("aria-label", title);
   return el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, title), help ? el("small", {}, brief(help, title)) : null), control);
@@ -1168,8 +1135,8 @@ function notForMe(text) {
 }
 
 /* Abdoh changed one of its own settings (you asked it, here or on the phone, or the phone's
-   Settings): the page shows the new value, and when you asked here, goes to it and lights it. */
-async function settingChanged(info) {
+   Settings): an open page shows the new value, where it is. */
+async function settingChanged() {
   const result = await call("settings");
   if (result) {
     App.settings = result.settings;
@@ -1183,10 +1150,6 @@ async function settingChanged(info) {
     }
     for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged(true);
   }
-  if (!info || !info.show) return;
-  showPage(info.page || "settings");
-  setTimeout(() => showSetting(info.section, info.label), 250);
-  toast(info.text);
 }
 
 /* To a setting on the page that's open, by its card's title and its own name, and lit. */

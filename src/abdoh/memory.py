@@ -20,8 +20,8 @@ from abdoh_core.files import read_text, write_atomic
 log = logging.getLogger(__name__)
 
 KINDS = ("fact", "lesson")
-MAX_ENTRIES = 90
-MAX_CHARS = 6000  # all the entries together, so the instructions stay short
+MAX_ENTRIES = 150
+MAX_CHARS = 10_000  # all the entries together (about 2,500 tokens, once per conversation)
 MAX_ENTRY_CHARS = 300
 NEARLY_FULL = 300  # characters left at which Claude is told to merge or forget first
 FORGET_MATCH = 85  # how close "forget ..." must be to an entry (0-100)

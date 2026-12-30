@@ -228,7 +228,7 @@
       wrap.replaceChildren(...[
         el("div", { class: "card" },
           el("h3", {}, "Your computers"),
-          el("p", { class: "lead" }, "See and use the chats of your other computers here, and move a chat to another one with its code and unsaved changes. The computers talk to each other directly, over your private Tailscale network."),
+          el("p", { class: "lead" }, brief("See and use the chats of your other computers here, and move a chat to another one. || A chat moves with its code and unsaved changes. The computers talk to each other directly, over your private Tailscale network.")),
           el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, state.name), el("small", {}, "This computer")), el("span", { class: "tag good" }, "Here")),
           linked(),
           M.machines.length ? el("div", { class: "row" },
