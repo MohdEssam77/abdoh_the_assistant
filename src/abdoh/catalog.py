@@ -504,8 +504,13 @@ FEATURES: list[dict] = [
         "what": "Sign in with your Claude plan (Claude Code), ChatGPT plan (and Codex), or Gemini "
         "plan (Antigravity), or add Anthropic, Gemini, or OpenRouter API keys. Abdoh never sees "
         "your passwords; keys and tokens stay locally on this computer.",
-        "say": [],
-        "steps": ["Settings → AI.", "Connect one or several, and set the order you prefer."],
+        "say": ["Think harder", "Set Gemini to medium effort"],
+        "steps": [
+            "Settings → AI.",
+            "Connect one or several, and set the order you prefer.",
+            "Under an account's Options: its model, and its effort (lower answers sooner and "
+            "uses less).",
+        ],
         "where": {"page": "settings", "label": "Settings → AI"},
         "tips": ["Press Test in Settings → AI to see which account answers."],
     },

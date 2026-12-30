@@ -93,7 +93,17 @@ _CHOICES = {
     "wake_media_action": WAKE_MEDIA_ACTIONS,
     "wake_call_action": WAKE_CALL_ACTIONS,
     "watching_in_calls": WATCH_CALL_ACTIONS,
-    "claude.effort": ("", "low", "medium", "high", "max"),
+    "claude.effort": ("", "low", "medium", "high", "xhigh", "max"),
+    **{
+        f"claude.{name}": ("", "none", "minimal", "low", "medium", "high", "xhigh", "max")
+        for name in (
+            "api_effort",
+            "chatgpt_effort",
+            "gemini_effort",
+            "gemini_key_effort",
+            "openrouter_effort",
+        )
+    },
     "ink_color": INK_COLORS,
 }
 _LIST_CHOICES = {"claude.actions": CLAUDE_ACTIONS}
@@ -150,6 +160,11 @@ LABELS = {
     "claude.connectors": "Connectors Claude may use",
     "claude.code_path": "Where Claude Code is",
     "claude.effort": "How hard Claude thinks",
+    "claude.api_effort": "How hard Claude thinks (API key)",
+    "claude.chatgpt_effort": "How hard ChatGPT thinks",
+    "claude.gemini_effort": "How hard Gemini thinks (plan)",
+    "claude.gemini_key_effort": "How hard Gemini thinks (API key)",
+    "claude.openrouter_effort": "How hard OpenRouter's model thinks",
     "keep_unclear_clips": "Keep recordings it couldn't make out",
     "use_gpu": "Use the graphics card",
     "claude.actions": "Things Claude may do",

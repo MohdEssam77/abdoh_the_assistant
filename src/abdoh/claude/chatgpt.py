@@ -29,9 +29,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from abdoh.claude import brain as _brain
-from abdoh.claude import work
+from abdoh.claude import effort, work
 from abdoh.claude.brain import (
-    RAW_SYSTEM,
     Brain,
     BrainError,
     connection_error,
@@ -508,7 +507,8 @@ class Session:
         raise _error(UNREACHABLE)
 
     def models(self) -> list[dict]:
-        """The models this connection may use, in OpenAI's order: [{"id", "name"}]."""
+        """The models this connection may use, in OpenAI's order: [{"id", "name", "efforts",
+        "default_effort"}] (no efforts when the list doesn't say them)."""
         for attempt in (1, 2):
             token = self.access_token(force=attempt == 2)
             try:
@@ -522,11 +522,21 @@ class Session:
             if r.status_code != 200:
                 raise _error(problem(r.status_code, _body(r)))
             found = r.json().get("models") or []
-            return [
-                {"id": m["slug"], "name": m.get("display_name") or m["slug"]}
+            models = [
+                {
+                    "id": m["slug"],
+                    "name": m.get("display_name") or m["slug"],
+                    "efforts": effort.sort(
+                        level.get("effort")
+                        for level in m.get("supported_reasoning_levels") or []
+                        if isinstance(level, dict)
+                    ),
+                    "default_effort": str(m.get("default_reasoning_level") or ""),
+                }
                 for m in found
                 if m.get("slug") and m.get("visibility", "list") == "list"
             ]
+            return effort.learn("chatgpt", models)
         raise _error(SIGNED_OUT)
 
     def sign_out(self) -> bool:
@@ -629,7 +639,7 @@ class ChatGPTBrain(Brain):
             url = f"data:{image_type(image_png)};base64,{data}"
             content.append({"type": "input_image", "image_url": url})
         instructions = (
-            RAW_SYSTEM
+            self._raw_system()
             if raw
             else system_prompt(
                 self.cfg,
@@ -638,12 +648,15 @@ class ChatGPTBrain(Brain):
                 stamped=True,
             )
         )
+        model = self.model
+        how_hard = effort.to_send(self.cfg, "chatgpt", model)
         return {
-            "model": self.model,
+            "model": model,
             "instructions": instructions,
             "input": [{"type": "message", "role": "user", "content": content}],
             "stream": True,
             "store": False,
+            **({"reasoning": {"effort": how_hard}} if how_hard else {}),
         }
 
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
@@ -652,18 +665,24 @@ class ChatGPTBrain(Brain):
         if not self.account.plan_usage:
             raise _error(NO_PLAN_USAGE if self.account.connected else SIGNED_OUT)
         body = self.request(prompt, image_png)
-        for attempt in (1, 2):
-            token = self.session.access_token(force=attempt == 2)  # a 401: a fresh one, once
+        renew = False
+        for _ in range(3):
+            token = self.session.access_token(force=renew)  # a 401: a fresh one, once
             headers = {"Authorization": f"Bearer {token}"}
             try:
                 with self._client().stream(
                     "POST", f"{API}/responses", json=body, headers=headers
                 ) as r:
-                    if r.status_code == 401 and attempt == 1:
+                    if r.status_code == 401 and not renew:
                         r.read()
+                        renew = True
                         continue
                     if r.status_code != 200:
                         r.read()
+                        if "reasoning" in body and effort.refused(r.status_code, r.text):
+                            effort.not_with("chatgpt", body["model"])
+                            body = {k: v for k, v in body.items() if k != "reasoning"}
+                            continue
                         raise _error(problem(r.status_code, _body(r), body["model"]))
                     yield from self._events(r.iter_lines(), body["model"])
                     return

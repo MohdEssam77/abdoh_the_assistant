@@ -8,7 +8,8 @@ Only what Claude writes is looked at: Abdoh carries nothing out, Claude may not 
 commands here, and the mail, calendar and Drive requests only read.
 
 It uses your Claude plan. Compare two versions one after the other, on the same computer.
-Usage: python scripts/measure_usage.py --yes [--connectors] [--only=word] [--out=file.json]
+Usage: python scripts/measure_usage.py --yes [--gemini] [--connectors] [--only=word] [--out=file]
+  --gemini: your Gemini plan (Antigravity) instead of Claude's
   --connectors: also the requests that look in your mail, calendar, Drive and Sheets
   --only: just the requests with this word in their kind ("mail", "command")
 """
@@ -26,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from abdoh.claude import code  # noqa: E402
+from abdoh.claude import code, gemini  # noqa: E402
 from abdoh.claude.brain import BrainError  # noqa: E402
 from abdoh.config import load_config  # noqa: E402
 from abdoh.router import ASIDE  # noqa: E402
@@ -91,9 +92,28 @@ class Reader(code.ClaudeCodeBrain):
         return args
 
 
+class GeminiReader(gemini.GeminiPlanBrain):
+    """Abdoh's own Gemini plan, in an empty folder, with everything but the web refused."""
+
+    empty: Path
+
+    def folder(self):
+        return self.empty
+
+    def _approve(self, request_id, params) -> None:
+        from abdoh_core.ai.agents.acp import pick_option, tool_of
+
+        name, _ = tool_of(params.get("toolCall") or {}, self.empty)
+        yes = str(name or "").strip().lower() in gemini.work.WEB_TOOLS
+        self._agent.choose(request_id, pick_option(params.get("options") or [], yes))
+
+
 def ask(brain, kind: str, said: str, right: str, tool: str) -> dict:
     tools: list[str] = []
-    brain._on_step = lambda name, data: tools.append(name)
+    if isinstance(brain, GeminiReader):
+        brain.on_step = tools.append
+    else:
+        brain._on_step = lambda name, data: tools.append(name)
     used.counts = {}
     first, reply, error = None, "", ""
     began = time.perf_counter()
@@ -105,6 +125,12 @@ def ask(brain, kind: str, said: str, right: str, tool: str) -> dict:
     except BrainError as e:
         error = str(e)
     counts = used.counts
+    if isinstance(brain, GeminiReader):  # Antigravity's names for the same
+        told = brain._agent.used if brain._agent else {}
+        cached = int(told.get("cachedReadTokens") or 0)
+        counts = {"input_tokens": int(told.get("inputTokens") or 0), "raw": told,
+                  "cache_read_input_tokens": cached,
+                  "output_tokens": int(told.get("outputTokens") or 0)}  # fmt: skip
     fine = bool(re.search(right, reply)) and (not tool or any(re.search(tool, t) for t in tools))
     return {
         "kind": kind, "said": said.rsplit("\n", 1)[-1][:60], "right": fine and not error,
@@ -112,6 +138,7 @@ def ask(brain, kind: str, said: str, right: str, tool: str) -> dict:
         "new": counts.get("input_tokens", 0) + counts.get("cache_creation_input_tokens", 0),
         "cached": counts.get("cache_read_input_tokens", 0),
         "answered": counts.get("output_tokens", 0), "tools": tools,
+        **({"told": counts["raw"]} if counts.get("raw") else {}),
         **({} if fine and not error else {"reply": error or reply[:200]}),
     }  # fmt: skip
 
@@ -126,18 +153,23 @@ def main() -> int:
     home = os.environ.get("ABDOH_HOME")
     cfg = load_config(Path(home) if home else None)
     exe = code.find_claude_code(cfg.claude.code_path)
-    if exe is None:
+    with_gemini = "--gemini" in args
+    if exe is None and not with_gemini:
         print("Claude Code isn't installed.")
         return 1
     code.log_usage = lambda usage: setattr(used, "counts", usage or {})
     todo = [r for r in REQUESTS if only in r[0]]
-    if "--connectors" not in args:
+    if "--connectors" not in args or with_gemini:  # they're the Claude account's
         todo = [r for r in todo if r[0] not in LOOK_UPS]
     found: list[tuple[int, dict]] = []
 
     def talk(part: int, workdir: str) -> None:
         mine = [(n, r) for n, r in enumerate(todo) if n % AT_ONCE == part]
-        brain = Reader(cfg, exe, workdir=Path(workdir) / str(part), keep_warm=False)
+        if with_gemini:
+            brain = GeminiReader(cfg)
+            brain.empty = Path(workdir) / str(part)
+        else:
+            brain = Reader(cfg, exe, workdir=Path(workdir) / str(part), keep_warm=False)
         try:
             brain.warm_up()
             time.sleep(5)  # the connectors are ready a few seconds after the start

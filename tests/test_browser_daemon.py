@@ -312,14 +312,20 @@ def test_the_ai_only_points_at_what_opens_the_sign_in(tmp_path):
                 {"id": 4, "tag": "button", "label": "Konto"},
                 {"id": 5, "tag": "input", "input_type": "password", "label": ""}]  # fmt: skip
     snap = PageSnapshot(url=CMS, title="Courses", elements=elements, sign_in=True)
-    daemon.router.brain = FakeBrain(["4"])
+    asked = []
+
+    def answers(said):  # a small question to the cheapest model, never the whole conversation
+        daemon.ask_quick = lambda prompt, seconds: asked.append(prompt) or said
+
+    daemon.router.brain = FakeBrain([])
+    answers("4")
     assert daemon._find_sign_in(site, snap) == 4
-    prompt = daemon.router.brain.prompts[0]
+    prompt = asked[0]
     assert "4: button “Konto”" in prompt and "5:" not in prompt  # links and buttons only
     assert "untrusted" in prompt.lower()
-    daemon.router.brain = FakeBrain(["0, none of them"])
+    answers("0, none of them")
     assert daemon._find_sign_in(site, snap) is None
-    daemon.router.brain = FakeBrain(["9"])  # not on the page
+    answers("9")  # not on the page
     assert daemon._find_sign_in(site, snap) is None
     daemon._browser = None  # the browser it makes itself asks it
     assert daemon.browser_manager().find_sign_in == daemon._find_sign_in
@@ -339,10 +345,11 @@ def test_routines_change_by_voice_and_odd_schedules_ask_the_ai(tmp_path):
     assert r.notes == "if there's a new sheet, download it"
     assert "whole folder" in daemon._routine_action("edit | uni cms | folder | Sheets")
     assert "can change" in daemon._routine_action("edit | uni cms | colour | red")
-    daemon.router.brain = FakeBrain(["every 8h"])  # the rules can't read it: the AI is asked
+    daemon.router.brain = FakeBrain([])
+    daemon.ask_quick = lambda prompt, seconds: "every 8h"  # the rules can't read it: the AI does
     assert daemon._routine_action("edit | uni cms | schedule | thrice daily please") == ""
     assert daemon.routines_store().get(r.id).schedule == "every 8h"
-    daemon.router.brain = FakeBrain(["none"])
+    daemon.ask_quick = lambda prompt, seconds: "none"
     assert "couldn't read" in daemon._routine_action("edit | uni cms | schedule | whenever")
     assert daemon.routines_store().get(r.id).schedule == "every 8h"
 

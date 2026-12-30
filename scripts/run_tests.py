@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LONG = 25  # seconds: a file that takes longer is shared out test by test
 TIMES = Path(tempfile.gettempdir()) / "abdoh-test-times.json"
-PARTS = max(2, min(8, (os.cpu_count() or 4) // 2))
+PARTS = max(2, min(14, (os.cpu_count() or 4) * 7 // 10))
 
 
 def known() -> dict[str, float]:

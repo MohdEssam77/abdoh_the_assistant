@@ -16,6 +16,7 @@ aren't settings.
 import json
 from dataclasses import dataclass, fields
 
+from abdoh.claude.changing import changing
 from abdoh.config import ClaudeConfig, Config
 from abdoh_core.quiet import quiet_range
 
@@ -62,6 +63,7 @@ def _voices():
 
 _ENGLISH, _GERMAN = _voices()
 
+MANY = 60  # more models than this don't go on the phone
 QUIET_HELP = "Routine news waits until they're over. Urgent news still comes through."
 KNOBS: tuple[Knob, ...] = (
     Knob("tts_rate", "Speed", "Voice", "How fast Abdoh talks.", "number", low=120, high=260,
@@ -221,6 +223,11 @@ _PLACES = {
     "claude.openrouter_model": ("settings", "AI"),
     "claude.openrouter_image_model": ("settings", "AI"),
     "claude.effort": ("settings", "AI"),
+    "claude.api_effort": ("settings", "AI"),
+    "claude.chatgpt_effort": ("settings", "AI"),
+    "claude.gemini_effort": ("settings", "AI"),
+    "claude.gemini_key_effort": ("settings", "AI"),
+    "claude.openrouter_effort": ("settings", "AI"),
     "claude.fallback": ("settings", "AI"),
     "claude.background_after_seconds": ("settings", "Advanced"),
     "claude.background_minutes": ("settings", "Advanced"),
@@ -446,6 +453,44 @@ def view(cfg: Config) -> list[dict]:
     return out
 
 
+def ai_section(cfg: Config, account: str, models: list[dict]) -> dict | None:
+    """The phone's "AI" card: the model and the effort of the account that answers, with what
+    `models` (abdoh.claude.setup.account_models) says it has."""
+    from abdoh.claude import effort
+    from abdoh_core.ai.agents.models import effort_of
+
+    if account not in effort.SETTINGS or not models:
+        return None
+    which, how = effort.MODELS[account], effort.SETTINGS[account]
+    saved = getattr(cfg.claude, which)
+    now = next((m for m in models if saved == m["id"] or saved in m.get("ids", ())), None)
+    if now is None and not saved and account == "chatgpt":
+        now = models[0]  # Automatic: its first
+    rows = []
+
+    def choice(key: str, label: str, help: str, value: str, choices: list) -> None:
+        rows.append({"key": f"claude.{key}", "label": label, "help": help, "kind": "choice",
+                     "value": value, "choices": choices, "low": 0, "high": 0, "step": 1,
+                     "unit": "", "restart": False})  # fmt: skip
+
+    if len(models) <= MANY:  # OpenRouter's hundreds are picked on the computer
+        listed = [[m["id"], m["name"]] for m in models]
+        if not any(value == "" for value, _ in listed) and account in ("chatgpt", "gemini"):
+            listed.insert(0, ["", "Automatic"])
+        value = now["id"] if now is not None and saved else saved
+        if not any(value == v for v, _ in listed):
+            listed.append([value, value])
+        choice(which, "Model", "A faster one starts talking sooner.", value, listed)
+    efforts = (now or {}).get("efforts") or []
+    if efforts:
+        chosen = getattr(cfg.claude, how)
+        value = effort.nearest(chosen, efforts) or ("" if chosen else effort_of(models, saved))
+        own = "As my Claude account" if account == "api" else "The model's own"
+        choice(how, "Effort", "Lower answers sooner and uses less.", value,
+               [["", own], *([e, effort.NAMES[e]] for e in efforts)])  # fmt: skip
+    return {"title": "AI", "settings": rows} if rows else None
+
+
 def for_claude(cfg: Config | None = None) -> str:
     """The lines that tell Claude what it may change: the everyday ones, then every
     other one with what it is now."""
@@ -465,6 +510,8 @@ def for_claude(cfg: Config | None = None) -> str:
     lines.append("Other settings (* ask user first):")
     for k in _OTHERS.values():
         now = current(k, cfg)
+        if k.key.endswith("_effort"):  # the other accounts' own: one line for all, below
+            continue
         if k.kind == "number":
             what = f"{_num(k.low)}..{_num(k.high)}"
         elif k.kind == "choice":
@@ -478,7 +525,11 @@ def for_claude(cfg: Config | None = None) -> str:
         shown_now = json.dumps(now, ensure_ascii=False) if not isinstance(now, bool) else now
         if k.key == "claude.instructions" and len(str(now)) > 80:
             shown_now = json.dumps(str(now)[:80] + "...", ensure_ascii=False)
-        lines.append(f"{k.key}{mark}: {what}{after}; now {shown_now}")
+        value = changing("Your settings now", f"; now {shown_now}", instead="",
+                         apart=f"{k.key}: {shown_now}")  # fmt: skip
+        lines.append(f"{k.key}{mark}: {what}{after}{value}")
+    more = [k.key for k in _OTHERS.values() if k.key.endswith("_effort")]
+    lines.append(f"{', '.join(more)}: the same for the other AI accounts, or none|minimal")
     return "\n".join(lines)
 
 

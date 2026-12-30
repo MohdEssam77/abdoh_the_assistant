@@ -33,7 +33,7 @@ LOOKUPS = 3
 SHORTEST = 15 * 60  # checked at most every 15 minutes
 DEFAULT = 3600
 
-QUESTION = """Check this for the user now: {what}
+QUESTION = """Check this for the user now ({now}): {what}
 They asked you to keep an eye on it, and you check by yourself every {every}; they aren't \
 here, so don't talk to them. Find out the way you would if they asked (look in their mail \
 with ACTION mail: search, their calendar with ACTION calendar: list, their WhatsApp or \
@@ -105,11 +105,15 @@ def verdict(answer: str) -> tuple[bool | None, str]:
     return None, " ".join(lines)
 
 
+def _now() -> str:
+    return time.strftime("%A %Y-%m-%d %H:%M")
+
+
 def run_check(ask: Callable[[str], str], lookup: Callable[[str, str], str], what: str,
               every: int, news: str = "") -> str:  # fmt: skip
     """One check: ask the AI, do the look-ups it wants (only those), ask again with them.
     `news`: new chat messages that came (nudge), to judge first."""
-    question = QUESTION.format(what=what, every=every_text(every))
+    question = QUESTION.format(what=what, every=every_text(every), now=_now())
     if news:
         question += "\n" + NEWS.format(news=news)
     answer = ask(question)

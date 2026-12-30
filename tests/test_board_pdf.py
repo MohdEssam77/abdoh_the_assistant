@@ -402,7 +402,7 @@ def test_the_app_saves_the_pdf_under_the_ai_name(tmp_path, monkeypatch):
     monkeypatch.setattr("abdoh.board_pdf.subprocess.run", FakeEdge())
 
     class Daemon:
-        def _ask_ai(self, prompt, seconds):
+        def ask_quick(self, prompt, seconds):
             return "Finite automaton for ab"
 
     api = AppApi(Bus(), UiState(), Config(app_dir=tmp_path), open_path=lambda p: None)

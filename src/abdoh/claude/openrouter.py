@@ -16,13 +16,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from abdoh.about import about
-from abdoh.claude import work
+from abdoh.claude import effort, work
 from abdoh.claude.brain import (
     BUSY,
     CREDIT,
     KEY,
     MODEL,
-    RAW_SYSTEM,
     Brain,
     BrainError,
     connection_error,
@@ -91,7 +90,7 @@ class OpenRouterBrain(Brain):
             url = f"data:{image_type(image_png)};base64,{data}"
             content.append({"type": "image_url", "image_url": {"url": url}})
         system = (
-            RAW_SYSTEM
+            self._raw_system()
             if raw
             else system_prompt(
                 self.cfg,
@@ -100,8 +99,10 @@ class OpenRouterBrain(Brain):
                 stamped=True,
             )
         )
+        how_hard = effort.to_send(self.cfg, "openrouter", self.model)
         return {
             "model": self.model,
+            **({"reasoning": {"effort": how_hard}} if how_hard else {}),
             "max_tokens": self.cfg.claude.max_tokens,
             "stream": True,
             "messages": [
@@ -144,7 +145,7 @@ class OpenRouterBrain(Brain):
         """The streamed response, once it says 200. Asked once more (nothing was said yet)
         when the model's provider is busy, or with fewer tokens when the credit can't pay for
         all of them ("You requested up to 4000 tokens, but can only afford 3514")."""
-        for attempt in range(2):
+        for attempt in range(3):
             with self._http().stream(
                 "POST", f"{API}/chat/completions", json=body, headers=headers
             ) as response:
@@ -153,6 +154,10 @@ class OpenRouterBrain(Brain):
                     return
                 response.read()
             message = _message(response.text)
+            if "reasoning" in body and effort.refused(response.status_code, message):
+                effort.not_with("openrouter", body["model"])
+                body = {k: v for k, v in body.items() if k != "reasoning"}
+                continue
             if attempt == 0 and response.status_code in BUSY_STATUSES:
                 log.info("OpenRouter said %s: asking once more", response.status_code)
                 time.sleep(RETRY_SECONDS)

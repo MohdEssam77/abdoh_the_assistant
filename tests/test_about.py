@@ -103,7 +103,7 @@ def test_claude_code_gets_it_in_its_instructions_and_with_each_message(tmp_path)
         def flush(self):
             pass
 
-    session = type("S", (), {"proc": type("P", (), {"stdin": Pipe()})(), "told": ""})()
+    session = type("S", (), {"proc": type("P", (), {"stdin": Pipe()})(), "told": ("", "")})()
     brain._send(session, "what mode is on")
     assert "mode on: Movie" in sent[0] and "what mode is on" in sent[0]
 
@@ -145,7 +145,7 @@ def test_about_knows_self_settings_and_new_features(tmp_path):
     text = about(Config(app_dir=tmp_path, theme="dark", wake_media_action="pause"))
     assert "You can't change settings yourself" not in text
     assert "ACTION setting" in text
-    assert "appearance theme: dark" in text
+    assert "Appearance theme: dark" in text
     assert "music and videos pause on wake" in text
     assert "Codoh tells you itself when a coding chat is done" in text
     assert "integrated terminal" in text

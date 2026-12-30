@@ -24,13 +24,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from abdoh.about import about
-from abdoh.claude import work
+from abdoh.claude import effort, work
 from abdoh.claude.brain import (
     BUSY,
     KEY,
     LIMIT,
     MODEL,
-    RAW_SYSTEM,
+    READ,
+    SEEK,
     SIGNED_OUT,
     UNREACHABLE,
     Brain,
@@ -87,7 +88,7 @@ class GeminiKeyBrain(Brain):
             url = f"data:{image_type(image_png)};base64,{data}"
             content.append({"type": "image_url", "image_url": {"url": url}})
         system = (
-            RAW_SYSTEM
+            self._raw_system()
             if raw
             else system_prompt(
                 self.cfg,
@@ -96,8 +97,10 @@ class GeminiKeyBrain(Brain):
                 stamped=True,
             )
         )
+        how_hard = effort.to_send(self.cfg, "gemini_key", self.model)
         return {
             "model": self.model,
+            **({"reasoning_effort": how_hard} if how_hard else {}),
             "max_tokens": self.cfg.claude.max_tokens,
             "stream": True,
             "messages": [
@@ -145,7 +148,7 @@ class GeminiKeyBrain(Brain):
     def _answer(self, body: dict, headers: dict):
         """The streamed response, once it says 200. Google's "high demand" (503) usually passes
         in a moment: asked once more before it's said (nothing was said yet then)."""
-        for attempt in range(2):
+        for attempt in range(3):
             with self._http().stream(
                 "POST", f"{API}/chat/completions", json=body, headers=headers
             ) as response:
@@ -153,11 +156,16 @@ class GeminiKeyBrain(Brain):
                     yield response
                     return
                 response.read()
+            message = _message(response.text)
+            if "reasoning_effort" in body and effort.refused(response.status_code, message):
+                effort.not_with("gemini_key", body["model"])
+                body = {k: v for k, v in body.items() if k != "reasoning_effort"}
+                continue
             if attempt == 0 and response.status_code in BUSY_STATUSES:
                 log.info("Gemini said %s: asking once more", response.status_code)
                 time.sleep(RETRY_SECONDS)
                 continue
-            raise self._problem(response.status_code, _message(response.text))
+            raise self._problem(response.status_code, message)
 
     def _problem(self, status: int, message: str) -> BrainError:
         """What to say when Google says no (its own message goes to the log)."""
@@ -257,6 +265,8 @@ def key_models(key: str, http=None) -> list[dict]:
         found.sort(key=lambda m: m["id"], reverse=True)
         if not any(m["id"] == DEFAULT_MODEL for m in found):
             found.insert(0, {"id": DEFAULT_MODEL, "name": "Gemini Flash (the newest)"})
+        for m in found:
+            m["efforts"] = effort.gemini(m["id"])
         _models.update(at=time.monotonic(), key=key, list=found)
         return found
 
@@ -318,12 +328,13 @@ class GeminiPlanBrain(Brain):
         self._session = ""  # active main session id (for stop_now / legacy fallback)
         self._main_sid = ""
         self._main_turns = 0
-        self._main_model = ""
+        self._main_model: tuple = ()  # the model and effort it was started with
         self._main_folder = None
         self._main_told = ""  # the instructions the main conversation has
         self._main_last_at = 0.0
         self._main_active = False
         self._raw_sessions: set[str] = set()  # tool-free apart(raw=True) sessions
+        self._seeking: set[str] = set()  # those of them that may read the web (SEEK)
         self._apart_tls = threading.local()
         self._closed = False
 
@@ -344,6 +355,22 @@ class GeminiPlanBrain(Brain):
     @property
     def model(self) -> str:
         return self.cfg.claude.gemini_model.strip()
+
+    @property
+    def _setup_now(self) -> tuple:
+        return self.model, effort.chosen(self.cfg, "gemini")
+
+    def _model_for(self, session: dict) -> str:
+        """The model a new session runs: of one whose efforts are separate models
+        ("Gemini Helium (Low)", "(Medium)"), the one with the chosen effort."""
+        from abdoh_core.ai.agents.acp import current_model, models_of
+        from abdoh_core.ai.agents.models import fold_efforts, pick_variant
+
+        model, how_hard = self._setup_now
+        if not how_hard:
+            return model
+        base = model or current_model(session)
+        return pick_variant(fold_efforts(models_of(session)), base, how_hard) if base else ""
 
     def _start(self):
         from abdoh_core.ai.agents import agy_setup
@@ -376,8 +403,9 @@ class GeminiPlanBrain(Brain):
             return
         name, data = tool_of(params.get("toolCall") or {}, self.folder())
         sid = str(params.get("sessionId") or self._session)
-        if sid in self._raw_sessions:
-            yes = False
+        if sid in self._raw_sessions:  # no tools; a check that looks things up: the web
+            web = str(name or "").strip().lower() in work.WEB_TOOLS
+            yes = web and sid in self._seeking and bool(self.cfg.claude.allow_web)
         else:
             yes = work.allowed(self.cfg, name, data, base=self.folder())
         log.info("Gemini plan asked to use %s: %s", name, "allowed" if yes else "refused")
@@ -427,8 +455,10 @@ class GeminiPlanBrain(Brain):
     ) -> list[dict]:
         from abdoh_core.ai.agents.acp import image_block
 
-        if self._raw_mode():
-            text = prompt
+        kind = getattr(self._apart_tls, "raw", False)
+        if kind:
+            check = kind in (READ, SEEK) and first_turn
+            text = f"{self._raw_system()}\n\n{prompt}" if check else prompt
         else:
             state = self.state_now()
             said = stamped_user(prompt, state, before_state=True)
@@ -463,7 +493,7 @@ class GeminiPlanBrain(Brain):
         )
 
     @contextmanager
-    def apart(self, seconds: float, *, raw: bool = False):
+    def apart(self, seconds: float, *, raw: bool | str = False):
         """Run this thread's questions in a dedicated ACP session reused across steps inside
         this block (never touching the user's main conversation)."""
         prev_active = getattr(self._apart_tls, "active", False)
@@ -472,7 +502,7 @@ class GeminiPlanBrain(Brain):
         prev_sid = getattr(self._apart_tls, "sid", "")
         prev_turns = getattr(self._apart_tls, "turns", 0)
         self._apart_tls.active = True
-        self._apart_tls.raw = bool(raw)
+        self._apart_tls.raw = raw
         self._apart_tls.seconds = seconds
         self._apart_tls.sid = ""
         self._apart_tls.turns = 0
@@ -483,6 +513,7 @@ class GeminiPlanBrain(Brain):
             if sid:
                 with self._lock:
                     self._raw_sessions.discard(sid)
+                    self._seeking.discard(sid)
                     self._calls_by_session.pop(sid, None)
             self._apart_tls.active = prev_active
             self._apart_tls.raw = prev_raw
@@ -498,11 +529,13 @@ class GeminiPlanBrain(Brain):
         if raw and sid:
             with self._lock:
                 self._raw_sessions.add(sid)
-        if self.model:
+                if getattr(self._apart_tls, "raw", False) == SEEK:
+                    self._seeking.add(sid)
+        if model := self._model_for(session):
             try:
-                agent.set_model(sid, self.model)
+                agent.set_model(sid, model)
             except AppServerError as e:
-                log.info("Gemini plan: no model %s (%s)", self.model, e)
+                log.info("Gemini plan: no model %s (%s)", model, e)
         return sid
 
     def _stale(self, folder, now: float) -> bool:
@@ -512,7 +545,7 @@ class GeminiPlanBrain(Brain):
             not self._main_sid
             or self._main_turns >= self.MAX_TURNS
             or (self._main_last_at and now - self._main_last_at > self.IDLE_SECONDS)
-            or self._main_model != self.model
+            or self._main_model != self._setup_now
             or self._main_folder != folder
         )
 
@@ -529,7 +562,7 @@ class GeminiPlanBrain(Brain):
             sid = self._new_session(agent, folder, raw=False)
             self._main_sid = sid
             self._main_turns = 0
-            self._main_model = self.model
+            self._main_model = self._setup_now
             self._main_folder = folder
             self._main_last_at = now
             self._session = sid

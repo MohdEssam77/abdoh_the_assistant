@@ -565,6 +565,11 @@ The window names the AI that answers: Settings → AI shows e.g. "ChatGPT: your 
 "ChatGPT" or "Gemini" where they used to say Claude. Features only Claude has (files, Gmail and
 Calendar, Codoh) still say Claude.
 
+**Effort: how hard it thinks.** Under each account's **Options**, below its model. It lists only what that
+model has (a model without it has no such row); lower answers sooner and uses less. Pick another model that
+lacks your effort and it takes the nearest one. Or say "think harder", "set Gemini to medium effort", "which effort
+are you on?". On the phone, Settings starts with the model and effort of the AI that answers.
+
 **Or your ChatGPT plan** (ChatGPT Plus or Pro): Settings → AI card → **Continue with ChatGPT**.
 OpenAI's page opens in your browser (OpenAI's own "Sign in with ChatGPT" for apps on your
 computer); choose your account and allow Abdoh to use your plan. The card then shows the
@@ -2938,6 +2943,7 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `claude.order` | `[code, chatgpt, gemini, api, openrouter, gemini_key]` | Automatic's order of your AI accounts |
 | `claude.fallback` | `true` | Automatic: when an account can't answer (limit, credit, key...), the next one does |
 | `claude.effort` | `low` | How hard Claude thinks; `low` answers fastest |
+| `claude.api_effort`, `claude.chatgpt_effort`, `claude.gemini_effort`, `claude.gemini_key_effort`, `claude.openrouter_effort` | empty | The same for your other AI accounts. Empty: the API key as `claude.effort`, the others as their model does by itself |
 | `claude.allow_web` | `true` | Let Claude search the web (Claude Code) |
 | `claude.allow_files` | `true` | Let Claude work with the files in your user folder and run PowerShell; it asks before deleting or overwriting (Claude Code) |
 | `claude.folders` | `[]` | Only these folders for Claude's file work; empty means your whole user folder |

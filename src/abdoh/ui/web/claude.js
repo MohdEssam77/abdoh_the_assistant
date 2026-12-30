@@ -123,7 +123,7 @@
       } }, "Install Claude Code"));
     }
     return account(state, { id: "code", name: "Claude account", line, status, buttons,
-      options: state.installed && state.signed_in ? [speedPart()] : [] });
+      options: state.installed && state.signed_in ? claudeModelPart("code") : [] });
   }
   /* "How do I get a key?": a few short steps, with the pages to open. */
   const KEY_HELP = {
@@ -244,9 +244,45 @@
       } }, "Remove"),
     ];
     return account(state, { id, name: spec.name, line, status: chip(source === "environment" ? "From Windows" : "Saved", "good"), buttons,
-      options: id === "openrouter" ? [modelPart(state), picturePart()] : id === "gemini_key" ? [geminiModelPart(state, "key")] : [] });
+      options: id === "openrouter" ? [...modelPart(state), picturePart()] : id === "gemini_key" ? geminiModelPart(state, "key") : claudeModelPart("api") });
   }
+  /* How hard an account's model thinks (abdoh/claude/effort.py): a row below its model, with
+     only what that model offers; without efforts there's no row. show(model, picked) draws it;
+     with a model you just picked, an effort it lacks becomes the nearest it has. */
+  const EFFORTS = { none: "No thinking first", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  const EFFORT_SETTING = { code: "effort", api: "api_effort", chatgpt: "chatgpt_effort", gemini: "gemini_effort", gemini_key: "gemini_key_effort", openrouter: "openrouter_effort" };
+  function nearestEffort(effort, efforts) {
+    const order = Object.keys(EFFORTS), at = order.indexOf(effort);
+    return efforts.slice().sort((a, b) => Math.abs(order.indexOf(a) - at) - Math.abs(order.indexOf(b) - at) || order.indexOf(b) - order.indexOf(a))[0];
+  }
+  function effortPart(id) {
+    const setting = EFFORT_SETTING[id];
+    const select = el("select", { class: "input compact", "aria-label": `${ACCOUNT_NAMES[id]}: effort` });
+    const box = row("Effort", "Lower answers sooner and uses less.", select);
+    box.hidden = true;
+    const show = async (model, picked = false) => {
+      const efforts = (model && model.efforts) || [];
+      box.hidden = !efforts.length;
+      if (!efforts.length) return;
+      const saved = App.settings.claude[setting] || "";
+      // "Gemini Helium (Low)" was picked when each effort was a model of its own
+      const fixed = !saved && model.variants ? Object.keys(model.variants).find((e) => model.variants[e] === App.settings.claude.gemini_model) : "";
+      const now = saved ? (efforts.includes(saved) ? saved : nearestEffort(saved, efforts)) : fixed || "";
+      const own = id === "api" ? "The same as my Claude account" : model.default_effort && EFFORTS[model.default_effort] ? `The model's own (${EFFORTS[model.default_effort].toLowerCase()})` : "The model's own";
+      select.replaceChildren(...[["", own], ...efforts.map((e) => [e, EFFORTS[e] || e])].map(([v, text]) => el("option", { value: v, selected: v === now }, text)));
+      select.value = now;
+      if (picked && saved && now !== saved && await saveSettings({ claude: { [setting]: now } }, true)) {
+        toast(`${model.name} has no “${EFFORTS[saved]}” effort: it uses ${EFFORTS[now]}.`);
+      }
+    };
+    select.addEventListener("change", async () => {
+      if (await saveSettings({ claude: { [setting]: select.value } }, true)) toast("Effort saved: it counts from the next question.");
+    });
+    return { row: box, show };
+  }
+
   function modelPart(state) {
+    const effort = effortPart("openrouter");
     const current = state.openrouter_model || "openrouter/auto";
     const select = el("select", { class: "input compact", "aria-label": "OpenRouter model", style: "width:340px;max-width:46vw" },
       el("option", { value: current, selected: true }, current));
@@ -261,7 +297,9 @@
     };
     filter.addEventListener("input", fill);
     select.addEventListener("change", async () => {
-      if (await saveSettings({ claude: { openrouter_model: select.value } })) toast("Model saved.");
+      if (!(await saveSettings({ claude: { openrouter_model: select.value } }, true))) return;
+      toast("Model saved.");
+      effort.show(all.find((m) => m.id === select.value), true);
     });
     call("openrouter_models").then((result) => {
       if (!result) return;
@@ -270,8 +308,9 @@
       if (!all.some((m) => m.id === current)) all.unshift({ id: current, name: current, price: "", images: false });
       fill();
       select.value = current;
+      effort.show(all.find((m) => m.id === current));
     });
-    return row("OpenRouter model", help, el("div", { class: "btn-row" }, filter, select));
+    return [row("OpenRouter model", help, el("div", { class: "btn-row" }, filter, select)), effort.row];
   }
 
   /* The model that makes pictures on the board ([picture: draw: ...]), its price, the credit. */
@@ -403,7 +442,7 @@
       }, 1000);
     }
     return account(state, { id: "gemini", name: "Gemini plan", line, status, buttons,
-      options: s.state === "ready" ? [geminiModelPart(state, "plan")] : [] });
+      options: s.state === "ready" ? geminiModelPart(state, "plan") : [] });
   }
   function geminiAgain(body, state) {  // still busy: ask again in a second
     const block = body.querySelector('.ai-account[data-account="gemini"]');
@@ -413,7 +452,11 @@
   /* The Gemini model: the plan's (what Antigravity offers) or the key's (what Google lists). */
   function geminiModelPart(state, which) {
     const setting = which === "plan" ? "gemini_model" : "gemini_key_model";
-    const current = state[setting] || "";
+    const effort = effortPart(which === "plan" ? "gemini" : "gemini_key");
+    const saved = state[setting] || "";
+    let models = [];
+    // a model whose efforts are separate models ("Gemini Helium (Low)") is one here
+    const find = (id) => models.find((m) => m.id === id || (m.ids || []).includes(id));
     const select = el("select", { class: "input compact", "aria-label": "Gemini model", style: "width:280px;max-width:42vw" },
       el("option", {}, "Loading…"));
     const help = el("span", {}, which === "plan"
@@ -421,16 +464,20 @@
       : "The Gemini models your key may use. Flash is quick and cheap; Pro thinks harder.");
     call("gemini_models").then((result) => {
       if (!result) return;
-      const models = result[which] || [];
+      models = result[which] || [];
+      const current = (find(saved) || { id: saved }).id;
       if (!result.ok && !models.length) { help.textContent = result.error; select.replaceChildren(el("option", {}, "Not available")); return; }
       const first = which === "plan" ? [el("option", { value: "", selected: !current }, "Antigravity's default")] : [];
       select.replaceChildren(...first, ...models.map((m) => el("option", { value: m.id, selected: m.id === current }, m.name)));
-      if (current && !models.some((m) => m.id === current)) select.append(el("option", { value: current, selected: true }, current));
+      if (current && !find(current)) select.append(el("option", { value: current, selected: true }, current));
+      effort.show(find(saved));
     });
     select.addEventListener("change", async () => {
-      if (await saveSettings({ claude: { [setting]: select.value } })) toast("Model saved.");
+      if (!(await saveSettings({ claude: { [setting]: select.value } }, true))) return;
+      toast("Model saved.");
+      effort.show(find(select.value), true);
     });
-    return row("Gemini model", help, select);
+    return [row("Gemini model", help, select), effort.row];
   }
 
   /* Your ChatGPT plan: OpenAI's "Sign in with ChatGPT" for apps on your own computer. */
@@ -468,7 +515,7 @@
     return account(state, { id: "chatgpt", name: "ChatGPT plan",
       line: el("span", {}, `Connected as ${who}. Eligible requests use your plan. `, link("Manage usage", CHATGPT_USAGE_URL)),
       status: chip("Connected", "good"), buttons: [testButton("chatgpt", body), reconnect, disconnect],
-      options: [chatgptModelPart(), codexPart()] });
+      options: [...chatgptModelPart(), codexPart()] });
   }
   /* Automatic: when one account can't answer, the next one does (claude.fallback). */
   function fallbackPart(body) {
@@ -512,6 +559,9 @@
   }
 
   function chatgptModelPart() {
+    const effort = effortPart("chatgpt");
+    let models = [];
+    const find = (id) => models.find((m) => m.id === id) || (id ? null : models[0]);
     const select = el("select", { class: "input compact", "aria-label": "ChatGPT model", style: "width:260px;max-width:42vw" },
       el("option", {}, "Loading…"));
     const help = el("span", {}, "The models your plan may use in Abdoh. One that sees images can look at your screen.");
@@ -519,16 +569,20 @@
       if (!result) return;
       if (!result.ok) { help.textContent = result.error; select.replaceChildren(el("option", {}, "Not available")); return; }
       const chosen = result.chosen || "";
+      models = result.models;
       const first = result.models[0];
       select.replaceChildren(
         el("option", { value: "", selected: !chosen }, first ? `Automatic (${first.name})` : "Automatic"),
         ...result.models.map((m) => el("option", { value: m.id, selected: m.id === chosen }, m.name)));
       if (chosen && !result.models.some((m) => m.id === chosen)) select.append(el("option", { value: chosen, selected: true }, chosen));
+      effort.show(find(chosen));
     });
     select.addEventListener("change", async () => {
-      if (await saveSettings({ claude: { chatgpt_model: select.value } })) toast("Model saved.");
+      if (!(await saveSettings({ claude: { chatgpt_model: select.value } }, true))) return;
+      toast("Model saved.");
+      effort.show(find(select.value), true);
     });
-    return row("ChatGPT model", help, select);
+    return [row("ChatGPT model", help, select), effort.row];
   }
 
   async function connectChatGPT(button, body) {
@@ -591,14 +645,32 @@
     return el("div", { class: "ai-use" }, ...rows);
   }
 
-  function speedPart() {
-    const current = (App.settings.claude || {}).code_model || "";
-    const choices = [["", "Your Claude Code default"], ["haiku", "Fastest answers (Haiku)"], ["sonnet", "Balanced (Sonnet)"], ["opus", "Most capable (Opus)"]];
-    if (!choices.some(([v]) => v === current)) choices.push([current, current]);
-    const select = el("select", { class: "input compact", "aria-label": "Claude model" },
-      choices.map(([v, text]) => el("option", { value: v, selected: v === current }, text)));
-    select.addEventListener("change", () => saveSettings({ claude: { code_model: select.value } }));
-    return row("Model", "A faster model starts talking sooner and uses less of your plan.", select);
+  /* Claude's model and effort: your plan's (which: "code"), or your API key's ("api"). */
+  function claudeModelPart(which) {
+    const setting = which === "code" ? "code_model" : "model";
+    const effort = effortPart(which);
+    const current = () => (App.settings.claude || {})[setting] || "";
+    const usual = which === "code" ? [["", "Your Claude Code default"], ["haiku", "Fastest answers (Haiku)"], ["sonnet", "Balanced (Sonnet)"], ["opus", "Most capable (Opus)"]] : [];
+    let models = [];
+    const find = (id) => models.find((m) => m.id === id);
+    const select = el("select", { class: "input compact", "aria-label": which === "code" ? "Claude model" : "Claude API model" });
+    const fill = () => {
+      const more = models.filter((m) => !usual.some(([v]) => v === m.id)).map((m) => [m.id, m.name]);
+      const choices = [...usual, ...more];
+      if (!choices.some(([v]) => v === current())) choices.push([current(), current()]);
+      select.replaceChildren(...choices.map(([v, text]) => el("option", { value: v, selected: v === current() }, text)));
+    };
+    fill();
+    call("claude_models", which).then((result) => {
+      if (!result || !result.ok) return;
+      models = result.models;
+      fill();
+      effort.show(find(current()));
+    });
+    select.addEventListener("change", async () => {
+      if (await saveSettings({ claude: { [setting]: select.value } })) effort.show(find(select.value), true);
+    });
+    return [row("Model", which === "code" ? "A faster model starts talking sooner and uses less of your plan." : "A faster model starts talking sooner and costs less.", select), effort.row];
   }
 
   /* Test an account (`which`), or the one that answers now (""): one word from it. */

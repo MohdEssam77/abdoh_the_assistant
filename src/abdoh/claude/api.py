@@ -5,13 +5,12 @@ import logging
 from collections.abc import Iterator
 
 from abdoh.about import about
-from abdoh.claude import work
+from abdoh.claude import effort, work
 from abdoh.claude.brain import (
     BUSY,
     CREDIT,
     KEY,
     MODEL,
-    RAW_SYSTEM,
     UNREACHABLE,
     Brain,
     BrainError,
@@ -64,7 +63,7 @@ class ApiBrain(Brain):
         content.append({"type": "text", "text": text})
         model = self.cfg.claude.model
         system = (
-            RAW_SYSTEM
+            self._raw_system()
             if raw
             else system_prompt(
                 self.cfg,
@@ -79,18 +78,21 @@ class ApiBrain(Brain):
             "system": system,
             "messages": [{"role": "user", "content": content}],
         }
-        if self.cfg.claude.effort:
-            params["output_config"] = {"effort": self.cfg.claude.effort}
+        if how_hard := effort.to_send(self.cfg, "api", model):
+            params["output_config"] = {"effort": how_hard}
         if model in FALLBACK_MODELS:
             params["betas"] = [FALLBACK_BETA]
             params["fallbacks"] = "default"
         return params
 
     def stream(self, prompt: str, image_png: bytes | None = None) -> Iterator[str]:
+        yield from self._reply(self.request(prompt, image_png))
+
+    def _reply(self, request: dict) -> Iterator[str]:
         import anthropic
 
         try:
-            with self._sdk().beta.messages.stream(**self.request(prompt, image_png)) as stream:
+            with self._sdk().beta.messages.stream(**request) as stream:
                 yield from stream.text_stream
                 message = stream.get_final_message()
             if message.stop_reason == "refusal":
@@ -122,6 +124,11 @@ class ApiBrain(Brain):
                 kind=UNREACHABLE,
             ) from e
         except anthropic.APIStatusError as e:
+            if "output_config" in request and effort.refused(e.status_code, str(e)):
+                effort.not_with("api", request["model"])
+                del request["output_config"]
+                yield from self._reply(request)
+                return
             log.error("Claude request failed: %s", e)
             if "credit balance" in str(e).lower():
                 raise BrainError(

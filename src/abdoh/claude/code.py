@@ -13,7 +13,10 @@ two are left out; --restricted still keeps your settings, hooks, plugins and CLA
 only the tools of the connectors you allowed are permitted (a server-wide rule such as
 mcp__claude_ai_Gmail); anything else needs permission, which is denied. Checked with Claude Code
 2.1.327: the connectors are ready a few seconds after the process starts (warm_up), and a
-connector that isn't allowed is refused.
+connector that isn't allowed is refused. Their tools' descriptions are long (about 65,000 tokens
+for Google's five, in every conversation, also for "skip this song"), so Claude gets Claude Code's
+ToolSearch with them: it's told the tools' names, and loads a description when it needs that tool
+(ABDOH_EPIC_28.md, story 381).
 
 With claude.allow_files, Claude can also read and change files in your home folder (--add-dir)
 and run PowerShell commands; otherwise file access is limited to that empty folder. Requests go
@@ -34,16 +37,18 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from abdoh.about import about
+from abdoh.claude import changing
 from abdoh.claude.brain import (
-    RAW_SYSTEM,
+    SEEK,
     SIGNED_OUT,
     UNREACHABLE,
     Brain,
     BrainError,
     added_since,
     image_type,
+    marked_prompt,
+    raw_system,
     stamp,
-    system_prompt,
 )
 from abdoh.config import Config
 from abdoh_core.proc import (
@@ -73,6 +78,9 @@ WORKDIR = Path.home() / ".abdoh" / "claude"
 SCREENSHOT = "screenshot.png"
 # Tools for working with your files (claude.allow_files), on top of Read.
 FILE_TOOLS = ["Write", "Edit", "Glob", "Grep", "PowerShell" if sys.platform == "win32" else "Bash"]
+
+WEB_TOOLS = ("WebSearch", "WebFetch")
+FIND_TOOLS = "ToolSearch"  # a connector's tools are loaded when Claude looks for them
 
 # What to show (and say) while Claude uses a tool.
 TOOL_ACTIVITY = {
@@ -140,6 +148,39 @@ def list_connectors(exe: Path, run=subprocess.run, workdir: Path = WORKDIR) -> l
             state = "failed"
         found.append({"name": match["name"], "status": state})
     return found
+
+
+def plan_models(exe: Path, popen=subprocess.Popen, workdir: Path = WORKDIR) -> list[dict]:
+    """The models your plan has in Claude Code, each with its efforts ({"id", "name",
+    "efforts"}; "" is Claude Code's default). It says so as it starts: Claude isn't asked
+    anything, and it takes about a quarter of a second."""
+    from abdoh_core.ai.agents.claude import models_from
+
+    brain = ClaudeCodeBrain(Config(), exe, popen=popen, workdir=workdir, folders={},
+                            keep_warm=False)  # fmt: skip
+    session = brain._start(raw=True)
+    limit = threading.Timer(15, session.proc.kill)
+    limit.daemon = True
+    limit.start()
+    ask = {"type": "control_request", "request_id": "abdoh-models"}
+    ask["request"] = {"subtype": "initialize", "hooks": None}
+    try:
+        session.proc.stdin.write(json.dumps(ask) + "\n")
+        session.proc.stdin.flush()
+        for line in session.proc.stdout:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "control_response":
+                found = models_from((event.get("response") or {}).get("response") or {})
+                return [{**m, "id": "" if m["id"] == "default" else m["id"]} for m in found]
+    except (OSError, ValueError):
+        log.debug("Claude Code didn't say its models", exc_info=True)
+    finally:
+        limit.cancel()
+        session.close()
+    raise BrainError("Couldn't ask Claude Code for your plan's models.")
 
 
 def limit_error(resets_at=None) -> BrainError:
@@ -243,7 +284,9 @@ class _Session:
     def __init__(self, proc, stderr):
         self.proc = proc
         self.stderr = stderr  # a temporary file with what it printed about errors
-        self.told = ""  # the instructions it has (Abdoh's), as they were when it started
+        # The instructions it has (Abdoh's): the fixed ones, and the notes for its first message
+        self.told = ("", "")
+        self.begun = False  # its first message was sent
         self.turns = 0
         self.busy = False
         # The request being read from it (see ClaudeCodeBrain._ask and detach):
@@ -344,7 +387,7 @@ class ClaudeCodeBrain(Brain):
         if self.cfg.claude.allow_files:
             tools += FILE_TOOLS
         if self.cfg.claude.allow_web:
-            tools += ["WebSearch", "WebFetch"]
+            tools += WEB_TOOLS
         return tools
 
     def file_dirs(self) -> list[Path]:
@@ -358,15 +401,17 @@ class ClaudeCodeBrain(Brain):
                 dirs.append(folder)
         return dirs
 
-    def command(self, prompt_file: Path, *, raw: bool = False) -> list[str]:
-        if raw:
-            tools = ""
-            connectors: list[str] = []
-            allowed = ""
-        else:
-            tools = ",".join(self.tools())
+    def command(self, prompt_file: Path, *, raw: bool | str = False) -> list[str]:
+        """`raw`: a conversation apart, without tools (True, READ) or with those that look
+        things up (SEEK)."""
+        connectors: list[str] = []
+        mine: list[str] = []
+        if not raw or raw == SEEK:
             connectors = [connector_rule(name) for name in self.cfg.claude.connectors]
-            allowed = ",".join([*self.tools(), *connectors])
+            mine = [t for t in self.tools() if not raw or t in WEB_TOOLS]
+            mine += [FIND_TOOLS] if connectors else []
+        tools = ",".join(mine)
+        allowed = ",".join([*mine, *connectors])
         args = [
             str(self.exe),
             "-p",
@@ -402,8 +447,11 @@ class ClaudeCodeBrain(Brain):
         return args
 
     def instructions(self) -> str:
+        return changing.whole(self._marked())
+
+    def _marked(self) -> str:
         files = self.cfg.claude.allow_files
-        return system_prompt(
+        return marked_prompt(
             self.cfg,
             connectors=self.cfg.claude.connectors,
             about=about(self.cfg, "code"),
@@ -418,7 +466,7 @@ class ClaudeCodeBrain(Brain):
         """Everything a running Claude Code process was started with."""
         return (
             self.command(Path("prompt")),
-            self.instructions(),
+            changing.split(self._marked())[0],
             self.cfg.claude.timeout_seconds,
         )
 
@@ -430,6 +478,11 @@ class ClaudeCodeBrain(Brain):
             and self._started_with is not None
             and self._started_with == other._setup()
         )
+
+    def adopt(self, other: "ClaudeCodeBrain") -> None:
+        """The open conversation goes on; what's new in `other`'s settings goes with the next
+        message (see _added)."""
+        self.cfg, self.folders, self.only = other.cfg, other.folders, other.only
 
     def status(self) -> str:
         self._find_moved()
@@ -448,12 +501,17 @@ class ClaudeCodeBrain(Brain):
 
     # ----- the process -----
 
-    def _start(self, *, raw: bool = False) -> _Session:
+    def _start(self, *, raw: bool | str = False) -> _Session:
         self._find_moved()
         try:
             self.workdir.mkdir(parents=True, exist_ok=True)
-            prompt_file = self.workdir / ("system-prompt-raw.txt" if raw else "system-prompt.txt")
-            prompt_file.write_text(RAW_SYSTEM if raw else self.instructions(), "utf-8")
+            kind = raw if isinstance(raw, str) else "raw"
+            name = f"system-prompt-{kind}.txt" if raw else "system-prompt.txt"
+            prompt_file = self.workdir / name
+            # What changes in a day comes with the first message (abdoh/claude/changing.py)
+            mine = ("", "") if raw else changing.split(self._marked())
+            told = raw_system(self.cfg, raw, connectors=True) if raw else mine[0]
+            prompt_file.write_text(told, "utf-8")
         except OSError as e:
             log.error("Couldn't prepare Claude Code workdir (%s): %s", self.workdir, e)
             raise BrainError(START_FAILED, kind=UNREACHABLE) from e
@@ -479,7 +537,7 @@ class ClaudeCodeBrain(Brain):
         session = _Session(proc, stderr)
         if not raw:
             self._started_with = self._setup()
-            session.told = self._started_with[1]
+            session.told = mine
         return session
 
     def _take_session(self) -> _Session:
@@ -490,7 +548,7 @@ class ClaudeCodeBrain(Brain):
             if kept is not None and not kept.busy and kept.alive():
                 kept.busy = True  # the same conversation, for the next step of the same work
                 return kept
-            extra = self._start(raw=bool(getattr(self._apart, "raw", False)))
+            extra = self._start(raw=getattr(self._apart, "raw", False))
             extra.busy = extra.extra = True
             self._apart.session = extra
             return extra
@@ -568,16 +626,21 @@ class ClaudeCodeBrain(Brain):
     # ----- asking -----
 
     def _added(self, session: _Session) -> str:
-        """What the user connected or changed since this conversation began: it's told now."""
-        if not session.told:
+        """What comes before a message: with the conversation's first one the notes that change
+        (as they are now), later what the user connected or changed since."""
+        if not session.told[0]:
             return ""
-        now = self.instructions()
-        news, session.told = added_since(session.told, now), now
-        if news:
+        now = fixed, notes = changing.split(self._marked())
+        if session.begun:
+            news = added_since("\n".join(session.told), "\n".join(now))
+        else:
+            news = added_since(session.told[0], fixed) + notes
+        if news and session.begun:
             log.info("Told Claude what was added to its instructions")
+        session.told, session.begun = now, True
         if session is self._session and self._started_with is not None:
             command, _, seconds = self._started_with
-            self._started_with = (command, now, seconds)  # it knows them: see same_setup
+            self._started_with = (command, fixed, seconds)  # it knows them: see same_setup
         return news
 
     def _for_new(self, session: _Session, prompt: str) -> str:
@@ -589,11 +652,15 @@ class ClaudeCodeBrain(Brain):
 
     def _send(self, session: _Session, prompt: str, image: bytes | None = None) -> None:
         raw = bool(getattr(self._apart, "raw", False))
-        content = prompt if raw else stamp(self._added(session) + prompt, state=self.state_now())
+        news = "" if raw else self._added(session)
+        content = prompt if raw else stamp(prompt, state=self.state_now())
         if image:  # inline (story 265): no Read tool, no round trip for Claude to see it
             data = base64.standard_b64encode(image).decode("ascii")
             source = {"type": "base64", "media_type": image_type(image), "data": data}
             content = [{"type": "image", "source": source}, {"type": "text", "text": content}]
+        if news:
+            after = content if isinstance(content, list) else [{"type": "text", "text": content}]
+            content = [{"type": "text", "text": news}, *after]
         message = {"type": "user", "message": {"role": "user", "content": content}}
         session.proc.stdin.write(json.dumps(message) + "\n")
         session.proc.stdin.flush()
@@ -690,13 +757,13 @@ class ClaudeCodeBrain(Brain):
         session.timer.start()
 
     @contextmanager
-    def apart(self, seconds: float, *, raw: bool = False):
+    def apart(self, seconds: float, *, raw: bool | str = False):
         """Questions this thread asks inside it go to a conversation of their own (closed
         after), with `seconds` for each answer: checks Abdoh makes by itself (story 191) stay
         out of the user's conversation. All the questions inside go to that one conversation
         (one process: the steps of a browser task don't each start Claude Code)."""
         self._apart.seconds = seconds
-        self._apart.raw = bool(raw)
+        self._apart.raw = raw
         self._apart.session = None
         try:
             yield
@@ -795,7 +862,7 @@ class ClaudeCodeBrain(Brain):
     def _on_step(self, tool: str, data: dict) -> None:
         """A tool's details (the phone shows them as steps: abdoh/doing.py)."""
         notify = self.on_step
-        if not notify:
+        if not notify or tool == FIND_TOOLS:
             return
         path = str((data or {}).get("file_path") or "") if isinstance(data, dict) else ""
         if tool == "Read" and path.replace("\\", "/").rsplit("/", 1)[-1] == SCREENSHOT:
@@ -810,7 +877,7 @@ class ClaudeCodeBrain(Brain):
     def _on_tool(self, tool: str) -> None:
         log.info("Claude is using %s", tool)
         notify = self.on_activity
-        if notify:
+        if notify and tool != FIND_TOOLS:  # only a step to the tool that does it
             try:
                 notify(activity(tool))
             except Exception:

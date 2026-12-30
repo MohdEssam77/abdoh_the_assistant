@@ -406,10 +406,13 @@ def test_same_setup_keeps_the_conversation_and_adopt_takes_new_settings():
     new_claude, new_chatgpt = Scripted("Claude", remembers=True), Scripted("ChatGPT", "new")
     other = chain(Clock(), code=new_claude, chatgpt=new_chatgpt)
     claude.same_setup = lambda o: o is new_claude
+    took = []
+    claude.adopt = took.append
     assert brain.same_setup(other)
     assert not brain.same_setup(chain(Clock(), chatgpt=new_chatgpt, code=new_claude))  # order
     brain.adopt(other)
     assert old_chatgpt.closed and not claude.closed
+    assert took == [new_claude]  # the open conversation goes on with the new settings
     assert brain.link("code") is claude and brain.link("chatgpt") is new_chatgpt
     claude.same_setup = lambda o: False
     assert not brain.same_setup(chain(Clock(), code=new_claude, chatgpt=new_chatgpt))

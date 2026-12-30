@@ -136,7 +136,14 @@ class ClaudeConfig:
     fallback: bool = True
     # Pictures made by AI on the board (with an OpenRouter key): the model that makes them
     openrouter_image_model: str = "black-forest-labs/flux-3-image-klein"
-    effort: str = "low"
+    effort: str = "low"  # how hard Claude thinks (your Claude account)
+    # The other accounts' own (abdoh/claude/effort.py). Empty: the API key as `effort`, the
+    # others whatever their model does by itself.
+    api_effort: str = ""
+    chatgpt_effort: str = ""
+    gemini_effort: str = ""
+    gemini_key_effort: str = ""
+    openrouter_effort: str = ""
     allow_web: bool = True  # Claude Code may search the web
     allow_files: bool = True  # Claude Code may work with your files and run commands
     allow_screen: bool = True  # Claude may look at the screen you're using when you ask about it
