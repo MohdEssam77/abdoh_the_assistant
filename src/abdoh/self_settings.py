@@ -160,6 +160,8 @@ KNOBS: tuple[Knob, ...] = (
     Knob("learn_from_days", "Learn about me by itself", "Memory",
          "When a day is over, Abdoh keeps what it learned about you.", "bool", page="memory"),
     Knob("check_updates", "Updates", "General", "Look for a new version once a day.", "bool"),
+    Knob("dates_with_ai", "AI reads unclear dates", "General",
+         "When a date field can't read what you typed, Enter asks the AI what you mean.", "bool"),
     Knob("theme", "Appearance", "General", "Abdoh's app theme: light, dark, or the same as "
          "Windows.", "choice",
          (("system", "Same as Windows"), ("light", "Light"), ("dark", "Dark"))),

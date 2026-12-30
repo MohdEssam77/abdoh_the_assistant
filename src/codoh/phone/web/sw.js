@@ -20,6 +20,7 @@ const PAGE = [
   "chatsearch.js",
   "later.js",
   "fold.js",
+  "when.js",
   "owncopy.js",
   "find.js",
   "graph.js",

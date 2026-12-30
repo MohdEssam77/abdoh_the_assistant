@@ -1358,9 +1358,9 @@ select.input.cn-perm { width: auto; flex: none; min-height: 32px; padding: 4px 3
 .cn-qr img, .cn-qr-wait { width: 196px; height: 196px; border-radius: var(--radius); background: #fff; padding: 8px; box-sizing: border-box; flex: none; }
 .cn-qr-wait { display: grid; place-items: center; color: #555; font-size: 12.5px; text-align: center; }
 .cn-qr p { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; max-width: 300px; }
-.cn-away-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 0 0; }
-.cn-away-form .input[type="text"] { flex: 1 1 260px; }
-.cn-away-form .input[type="datetime-local"] { flex: 0 1 220px; }
+.cn-away-form { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin: 12px 0 0 0; }
+.cn-away-form > .input { flex: 1 1 260px; }
+.cn-away-form > .when { flex: 0 1 270px; }
 .cn-away .cn-card-foot { margin-left: 0; }
 .cn-away.on { border-color: var(--accent); }
 @media (max-width: 620px) { .cn-qr { flex-direction: column; align-items: flex-start; margin-left: 0; } }

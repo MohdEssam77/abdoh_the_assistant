@@ -1270,6 +1270,8 @@
      reads as "about this part". */
 
   const RP = window.CodohReplies;
+  When.helper = { on: () => App.settings.dates_with_ai !== false,
+    ask: async (text, about) => { const got = await call("codoh_when", text, about); return (got && got.value) || ""; } };
   const openPart = (part) => openFilePreview(part.path, part.from || 1, 300, part.to || 0);
 
   function quoteNode(quote) {
@@ -7999,7 +8001,7 @@
   /* A day and a time (and, for one that waits, its words). */
   function askTime(title, at, text = null) {
     return new Promise((resolve) => {
-      const time = el("input", { class: "input", type: "datetime-local", value: CodohLater.field(at), min: CodohLater.field(Date.now() / 1000), "aria-label": "When" });
+      const time = When.field({ cls: "input", value: CodohLater.field(at), min: CodohLater.field(Date.now() / 1000), inline: true });
       const words = text === null ? null : el("textarea", { class: "input", rows: 4, "aria-label": "The message" });
       if (words) words.value = text;
       let done = false;

@@ -69,6 +69,14 @@
     return input;
   }
 
+  /* A row with a switch, saved under its name; on is the usual. */
+  function switchRow(key, label, line) {
+    const now = (state.data && state.data.settings || App.settings || {})[key] !== false;
+    const input = switchControl(now, async (on) => { await call("save_settings", { [key]: on }); await refreshData(); });
+    input.setAttribute("aria-label", label);
+    return el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, label), el("small", {}, line)), input);
+  }
+
   /* A row with a list to choose from, saved under its name. The first one is the usual. */
   function choiceRow(key, label, line, choices) {
     const now = (state.data && state.data.settings || App.settings || {})[key] || choices[0][0];
@@ -1088,6 +1096,7 @@
       ),
       choiceRow("after_send", "When I send a message", "Stay: what you're reading further up doesn't move, here and on the phone. At the end of a chat it's followed as always.",
         [["end", "Go to the end"], ["stay", "Stay where I am"]]),
+      switchRow("dates_with_ai", "AI reads unclear dates", "When a date field can't read what you typed, Enter asks your orchestrator AI what you mean. Typing mistakes are understood without it."),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Start at login"),

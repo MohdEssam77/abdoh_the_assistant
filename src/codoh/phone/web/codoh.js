@@ -1562,6 +1562,10 @@ window.PhoneCodoh = (() => {
   /* What the pages do as it's set in Codoh (codoh/config.py PAGE). */
   const wish = (name, usual) => (S.page || {})[name] || usual;
 
+  const wishes = (name) => (S.page || {})[name] !== false;
+  When.helper = { on: () => wishes("dates_with_ai"),
+    ask: async (text, about) => { const got = await call("POST", "/api/codoh/when", { text, ...about }, { timeout: 24000 }); return (got && got.value) || ""; } };
+
   const blockNodes = new Map();
   function blocks() {
     const out = [];
@@ -2464,10 +2468,10 @@ window.PhoneCodoh = (() => {
 
   function askTime(at) {
     return new Promise((done) => {
-      const time = el("input", { class: "pc-input", type: "datetime-local", value: CodohLater.field(at), min: CodohLater.field(Date.now() / 1000), "aria-label": "When" });
+      const time = When.field({ cls: "pc-input", value: CodohLater.field(at), min: CodohLater.field(Date.now() / 1000), inline: true });
       const s = sheet("Send it at", time, { gone: () => done(0), actions: [
         el("button", { class: "pc-b", type: "button", onclick: () => s.shut() }, "Cancel"),
-        el("button", { class: "pc-b primary", type: "button", onclick: () => { done(CodohLater.read(time.value)); s.shut(); } }, "OK"),
+        el("button", { class: "pc-b primary", type: "button", onclick: () => { if (!time.value) return time.focus(); done(CodohLater.read(time.value)); s.shut(); } }, "OK"),
       ] });
     });
   }

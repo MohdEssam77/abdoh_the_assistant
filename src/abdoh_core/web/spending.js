@@ -14,7 +14,7 @@ window.CodohSpending = (() => {
 .sp-body { display: grid; gap: 14px; min-width: 0; }
 .sp-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--muted); }
 .sp-pick[hidden] { display: none; }
-.sp-pick label { display: inline-flex; align-items: center; gap: 6px; }
+.sp-pick label { display: inline-flex; align-items: baseline; gap: 6px; } .sp-pick .when { width: 150px; }
 .sp-pick input, .sp-pick button { padding: 7px 12px; border: 0; border-radius: 12px; background: var(--field, var(--panel-2)); color: var(--text); font: inherit; }
 .sp-pick button { background: transparent; cursor: pointer; } .sp-pick button:hover { background: var(--panel-2); }
 .sp-pick p { flex-basis: 100%; }
@@ -199,7 +199,12 @@ window.CodohSpending = (() => {
     /* The spans and the days picked stay in place; only the numbers under them are drawn again. */
     const seg = el("div", { class: "sp-seg", role: "radiogroup", "aria-label": "How far back" }, SPANS.map(([id, words]) => el("button", { type: "button", role: "radio", "data-span": id,
       onclick: () => { span = id; keep(SPAN, id); draw(true); if (id === "custom") ask(); } }, words)));
-    const [from, to] = ["From", "To"].map((words, n) => el("input", { type: "date", "aria-label": `${words} this day`, onchange: picked, onblur: () => { if (!valid()) say(); }, "data-day": n }));
+    const [from, to] = ["From", "To"].map((words, n) => {
+      const box = When.field({ day: true, quick: false, past: true, label: `${words} this day`, early: "Codoh keeps the numbers for a year.", late: "That day hasn't come yet." });
+      box.dataset.day = n;
+      box.addEventListener("change", () => { picked(); if (!valid()) say(); });
+      return box;
+    });
     const wrong = el("p", { class: "sp-note", role: "alert" });
     const whole = (back) => () => {  // this month so far, or the one before
       const now = new Date(), first = new Date(now.getFullYear(), now.getMonth() - back, 1);
@@ -215,8 +220,7 @@ window.CodohSpending = (() => {
 
     function valid() { return Boolean(from.value && to.value && from.value >= from.min && to.value <= to.max && from.value <= to.value); }
     function say() {
-      wrong.textContent = valid() ? "" : !from.value || !to.value ? "Pick both days." : from.value > to.value ? "The first day is after the last one."
-        : to.value > to.max ? "That day hasn't come yet." : "Codoh keeps the numbers for a year.";
+      wrong.textContent = valid() || from.wrong || to.wrong ? "" : !from.value || !to.value ? "Pick both days." : "The first day is after the last one.";
       wrong.hidden = !wrong.textContent;
     }
     function picked() {  // (a year being typed is no day yet: said when you leave the box)

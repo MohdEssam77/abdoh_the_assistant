@@ -1257,6 +1257,14 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   answer, an attached one in its viewer. On the phone it opens from **Files** or the answer. It
   comes in pieces, so it starts at once and you can jump in it. An AVI or WMV, or a codec Windows
   doesn't have, only opens in its own app.
+- **A day and a time** (Send later's *Pick a time*, Spending's own days, and Abdoh's away reply):
+  type it as you'd say it, in English or German: `tomorrow 9`, `fri 14:30`, `3 jan 5pm`,
+  `in 2 hours`, `morgen 18 Uhr`, `3.1. 9:30`. Under the box it says what it understood. Or use the
+  quick picks, the month and the slider for the time (− and + move it by five minutes; ↑ and ↓ in
+  the box by a day). Typing mistakes are fine (`tomorow 9`, `firday`). What it still can't read
+  ("the last weekday of the month, after lunch"): **Enter** asks your AI, and you see what it
+  understood before anything is sent. Off: **Settings → General → AI reads unclear dates**, in
+  each app.
 - **Long prompts are folded**: one of more than about 14 lines shows its first 10, and **Read
   more** under it, in the window and on the phone. Search opens it where the words are.
 - **A changed picture** shows as it was and as it is, side by side, in Changes, in History and in
