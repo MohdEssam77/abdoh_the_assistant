@@ -93,18 +93,17 @@ KNOBS: tuple[Knob, ...] = (
          "Off: while you're in a call or meeting, “Hey Abdoh” does nothing. The hotkey still "
          "works.", "bool"),
     Knob("speak_during_calls", "Speak up during calls", "Conversation",
-         "Off: while you're in a call or meeting, Abdoh says nothing by itself (news, reminders, "
-         "finished work). It shows in the chat, and is said after the call.", "bool"),
+         "Off: in a call or meeting, news, reminders and finished work wait in the chat until "
+         "it's over.", "bool"),
     Knob("watching_in_calls", "Watching the screen during calls", "Conversation",
-         "While it watches or controls your screen it listens without the wake word. In a "
-         "call: the same, the AI is told about the call, or only the wake word.", "choice",
+         "In a call, while it watches or controls your screen: with or without the wake word.",
+         "choice",
          (("listen", "Listen as usual"), ("warn", "Tell the AI"),
           ("stop", "Wait for the wake word"))),
     Knob("wake_word_interrupts", "Interrupt with the wake word", "Conversation",
          "Say “Hey Abdoh” while it talks to stop it.", "bool"),
     Knob("wake_media_action", "Music and videos on wake", "Conversation",
-         "When Abdoh wakes while music or a video is playing: leave it as is, lower its volume, "
-         "or pause it and resume afterwards.", "choice",
+         "What they do when Abdoh wakes: go on, get quieter, or pause until it's done.", "choice",
          (("pause", "Pause playback"), ("duck", "Lower volume"), ("nothing", "Keep as is"))),
     Knob("wake_call_action", "Live calls on wake", "Conversation",
          "When Abdoh wakes during a live call (calls are never paused): leave it as is or lower "

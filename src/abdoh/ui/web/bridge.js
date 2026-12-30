@@ -230,15 +230,15 @@ const Bridge = (() => {
     ]) demoTalks[date] = { label, headline, summary, exchanges: [] };
     /* Settings → Advanced: the speech models (abdoh/models.py) and a pretend download. */
     const demoModels = [
-      { id: "parakeet-v3", name: "Parakeet v3", line: "English, German and 23 more European languages, and the most accurate for its speed. Comes with the app. On a graphics card with 4 GB or more it runs there (downloads 2.4 GB once), otherwise on the processor.", size_mb: 0, gpu: true, ready: true },
+      { id: "parakeet-v3", name: "Parakeet v3", line: "English, German and 23 more European languages. The most accurate for its speed. Comes with the app. On a graphics card with 4 GB or more it runs there (downloads 2.4 GB once), otherwise on the processor.", size_mb: 0, gpu: true, ready: true },
       { id: "parakeet-v2", name: "Parakeet v2", line: "English only. As accurate as v3 in English, a little better on clear speech, and as fast. Processor only. Downloads 630 MB.", size_mb: 630, gpu: false, ready: false },
       { id: "canary-180m-flash", name: "Canary 180M Flash", line: "English, German, Spanish or French, one language at a time (it must be told which). Small and quick, but makes more mistakes than Parakeet. Processor only. Downloads 215 MB.", size_mb: 215, gpu: false, ready: false },
       { id: "canary-1b-v2", name: "Canary 1B v2", line: "One of Parakeet's 25 languages at a time (it must be told which). About as accurate as Parakeet, but half as fast, and it needs about 1.2 GB of memory. Processor only. Downloads 1 GB.", size_mb: 1030, gpu: false, ready: false },
       { id: "whisper-base", name: "Whisper base", line: "Any language. Small and quick, but makes clearly more mistakes than Parakeet. Processor only. Downloads 150 MB.", size_mb: 150, gpu: false, ready: false },
       { id: "whisper-small", name: "Whisper small", line: "Any language. Good accuracy, slower than Parakeet and less accurate in English and German. Processor only. Downloads 490 MB.", size_mb: 490, gpu: false, ready: false },
-      { id: "whisper-medium", name: "Whisper medium", line: "Any language, more accurate than small, but slow without a strong processor (a second or more for each request). Processor only. Downloads 1.5 GB.", size_mb: 1530, gpu: false, ready: false },
+      { id: "whisper-medium", name: "Whisper medium", line: "Any language, more accurate than small. Slow without a strong processor (a second or more for each request). Processor only. Downloads 1.5 GB.", size_mb: 1530, gpu: false, ready: false },
       { id: "whisper-large-v3-turbo", name: "Whisper large-v3 turbo", line: "Any language, very accurate. Needs a strong computer: on a laptop processor each request takes 5 seconds or more. Processor only. Downloads 1.6 GB.", size_mb: 1620, gpu: false, ready: false },
-      { id: "whisper-large-v3", name: "Whisper large-v3", line: "Any language, the most accurate Whisper and the slowest: 6 seconds or more for each request on a laptop processor, and about 1.7 GB of memory. Processor only. Downloads 3.1 GB.", size_mb: 3090, gpu: false, ready: false },
+      { id: "whisper-large-v3", name: "Whisper large-v3", line: "Any language, the most accurate Whisper. Also the slowest: 6 seconds or more for each request on a laptop processor, and about 1.7 GB of memory. Processor only. Downloads 3.1 GB.", size_mb: 3090, gpu: false, ready: false },
     ];
     let demoUsing = "parakeet-v3";
     let demoStatus = {};
@@ -455,7 +455,7 @@ const Bridge = (() => {
       backup_load: async (picked) => ({ ok: true, undo: "demo", problems: [], done: picked.map((id) => ({ id, title: { commands: "Commands", modes: "Modes", settings: "Settings" }[id], count: 3 })) }),
       boot: async () => ({
         shortcuts: demoKeys, layout: demoLayout, version: "0.25.4", platform: "win32", demo: true, settings,
-        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, wake_call: params.get("demo") === "wake" ? { id: "w1", title: "Wake-up call", text: "Good morning! It's 7 AM. Time to get up. Say “I'm up”, or “ten more minutes”.", snooze: true, round: 1, check: false } : null, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "Speech recognition runs on your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
+        state: { status: "Starting...", claude: "", wake: "", hearing: "", mode: currentMode, role: currentRole, listening: { on: !!currentRole, now: !!currentRole }, voice: true, history, jobs: params.get("demo") === "empty" ? [] : demoJobs, watching: params.get("demo") === "empty" ? [] : demoWatching, away: demoAway, wake_call: params.get("demo") === "wake" ? { id: "w1", title: "Wake-up call", text: "Good morning! It's 7 AM. Time to get up. Say “I'm up”, or “ten more minutes”.", snooze: true, round: 1, check: false } : null, board: currentRole || params.has("picture") ? demoBoard : [], pictures: demoPictures, gpu: "On your NVIDIA GeForce RTX 3050 6GB Laptop GPU (6 GB): about twice as fast, with less memory." },
       }),
       events: async (wait) => {  // as the app does: it waits until there's something
         for (const end = Date.now() + (wait || 0) * 1000; !queue.length && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));

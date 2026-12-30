@@ -50,7 +50,7 @@
   function render() {
     const on = App.settings.memory !== false;
     $("#memory-switch").replaceChildren(row("Remember things about me",
-      on ? `Abdoh keeps what you tell it about yourself and what it learns, and ${ai()} gets it with your requests.`
+      on ? `Kept on this computer. ${Ai()} gets it with your requests.`
         : `Off: nothing new is kept, and nothing here is sent to ${ai()}. What's below stays until you delete it.`,
       toggle(on, (value, input) => saveSettings({ memory: value }).then((ok) => { if (!ok) input.checked = !value; render(); }), "Remember things about me")),
       keepRow(on), summaryRow(on));
@@ -96,7 +96,7 @@
     const keep = memoryOn && App.settings.keep_conversations !== false;
     const n = App.settings.conversation_days || talks.keep_days || 7;
     const help = !memoryOn ? "Off while memory is off."
-      : keep ? "What you say and what Abdoh answers stay on this computer, word for word, so you can ask about them later (“what did we talk about yesterday?”)."
+      : keep ? "Word for word, on this computer, so you can ask about them later. || What you say and what Abdoh answers. Ask “what did we talk about yesterday?”, for example."
         : "Off: nothing new is kept. The days below are deleted when their time is up, or delete them now.";
     return row("Keep conversations", help, keepSwitch("keep_conversations", "Keep conversations", keep, memoryOn, "conversation_days", WORDS_FOR, n));
   }
@@ -106,7 +106,7 @@
     const possible = memoryOn && App.settings.keep_conversations !== false;
     const on = possible && App.settings.day_summaries !== false;
     const help = !possible ? "Off while conversations aren't kept."
-      : on ? `When a day is over, ${ai()} sums it up: what you wanted, what came out, what's still open. Abdoh remembers it long after the words are gone.`
+      : on ? `Remembered long after the words are gone. || When a day is over, ${ai()} sums it up: what you wanted, what came out, what's still open.`
         : "Off: Abdoh forgets a day when its words are deleted.";
     return row("A summary of each day", help, keepSwitch("day_summaries", "A summary of each day", on, possible, "summary_days", SUMMARIES_FOR, App.settings.summary_days || 365));
   }
@@ -116,9 +116,9 @@
     const keep = App.settings.memory !== false && App.settings.keep_conversations !== false;
     $("#conv-title").textContent = list.length ? `Conversations since ${talks.since}` : "Conversations";
     const words = lasting(talks.keep_days, WORDS_FOR);
-    $("#conv-lead").textContent = !list.length && !keep ? "Not kept: switch on “Keep conversations” above."
+    $("#conv-lead").replaceChildren(brief(!list.length && !keep ? "Not kept: switch on “Keep conversations” above."
       : App.settings.day_summaries === false ? `Kept on this computer for ${words}, then deleted. ${Ai()} sees a part only when you ask about it.`
-        : `The words stay on this computer for ${words}, the summaries for ${lasting(App.settings.summary_days || 365, SUMMARIES_FOR)}. ${Ai()} gets the notes of the last days with your requests, the rest only when you ask about it.`;
+        : `The words stay here for ${words}, the summaries for ${lasting(App.settings.summary_days || 365, SUMMARIES_FOR)}. || They stay on this computer. ${Ai()} gets the notes of the last days with your requests, the rest only when you ask about it.`, "Conversations"));
     $("#conv-forget").hidden = !list.length;
     $("#conv-search").hidden = list.length < 5 && !found;
     const shown = found ? list.filter((d) => found.has(d.date)) : earlier ? list : list.slice(0, FIRST);

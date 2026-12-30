@@ -76,7 +76,7 @@
   }
 
   function card(title, lead, ...rows) {
-    return el("div", { class: "card" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, lead) : null, rows);
+    return el("div", { class: "card" }, el("h2", {}, title), lead ? el("p", { class: "lead" }, brief(lead, title)) : null, rows);
   }
 
   /* A choice with the value it has now, also when that isn't one of the usual ones (from the phone). */
@@ -133,8 +133,8 @@
     const options = [[KAREEM, "Kareem (this computer)"], ...list.map((v) => [v.name, v.label])];
     if (!options.some(([name]) => name === current)) options.push([current, cloud ? `${current.slice(7)} (Munsit)` : current]);
     const help = !settings.has_munsit_key
-      ? "More natural Arabic voices come with a Munsit key (Speech recognition, below)."
-      : cloud ? "A Munsit voice: each sentence is made in CNTXT AI's cloud. If it can't be reached, Kareem speaks."
+      ? "More natural ones come with a Munsit key (Speech recognition, below)."
+      : cloud ? "Made in CNTXT AI's cloud. || Each sentence goes there. If it can't be reached, Kareem speaks."
         : munsit && !munsit.ok ? "Couldn't load Munsit's voices just now." : "Or one of Munsit's voices, in the cloud: by dialect.";
     return row("Arabic voice", help, el("div", { class: "btn-row" },
       select(options, current, (value) => saveSettings({ piper_voice_ar: value }), "Arabic voice"),
@@ -182,18 +182,18 @@
       row("Voice replies", "Speak answers out loud. Turn off to only see them here.",
         toggle($("#voice-toggle").checked, (on) => call("set_voice", on), "Voice replies")),
       row("Kind of voice", natural
-        ? "Natural voices, made on this computer. The first time Abdoh speaks a new language, its voice downloads (about 60 MB)."
+        ? "Made on this computer. || The first time Abdoh speaks a new language, its voice downloads (about 60 MB)."
         : "The Windows voice. Natural voices sound much better, especially in German.",
         select([["piper", "Natural (recommended)"], ["windows", "Windows voice"]], natural ? "piper" : "windows",
           (value) => saveSettings({ tts_engine: value }).then(() => render()), "Kind of voice")),
-      natural ? row("English voice", isKokoro(settings.piper_voice_en) ? "A Kokoro voice: more natural. The first time, about 330 MB download while the backup voice speaks." : null,
+      natural ? row("English voice", isKokoro(settings.piper_voice_en) ? "A Kokoro voice: more natural. || The first time, about 330 MB download while the backup voice speaks." : null,
         voicePick("piper_voice_en", ENGLISH_VOICES, "English voice", "en")) : null,
       natural ? row("German voice", null, voicePick("piper_voice_de", GERMAN_VOICES, "German voice", "de")) : null,
       natural && (settings.languages || []).includes("ar") ? arabicVoiceRow(settings, munsit) : null,
       natural ? downloadRow() : null,
       row(natural ? "Backup voice" : "Voice", natural
         ? "Speaks only until a natural voice is ready."
-        : list.length ? "For English. Replies in other languages use a voice for that language, if Windows has one (add voices in Windows Settings → Time & language → Speech)." : "No voices found.",
+        : list.length ? "For English. || Replies in other languages use a voice for that language, if Windows has one. Add voices in Windows Settings → Time & language → Speech." : "No voices found.",
         select(voiceOptions, settings.tts_voice || "", (value) => saveSettings({ tts_voice: value }), "Voice")),
       row("Speed", speedText, speed),
       natural ? null : row("Hear it", "Play a short sample with this voice and speed.", testButton("Test voice")));
@@ -313,11 +313,11 @@
     sensitivity.addEventListener("change", () => saveSettings({ wake_word_threshold: Number(sensitivity.value) }));
     return card("Wake word and hotkey", null,
       el("div", { class: "row stack" }, el("div", { class: "label" }, el("b", {}, "Wake words"),
-        el("small", {}, "The wake word model listens for “Hey Abdoh” and “Ya Abdoh”. The words here are removed from what you say or type, so they never become part of a request.")), words.box),
+        el("small", {}, brief("Abdoh listens for “Hey Abdoh” and “Ya Abdoh”. || The words here are removed from what you say or type, so they never become part of a request.", "Wake words"))), words.box),
       row("Sensitivity", "Left: wakes more easily. Right: fewer false wake-ups.",
         el("div", { class: "range-wrap" }, sensitivity, el("div", { class: "range-ends" }, el("span", {}, "More easily"), el("span", {}, "Fewer mistakes")))),
-      row("Only my voice", "Say “Hey Abdoh” ten times (some close, some from across the room) and talk for 20 seconds, and only your voice wakes it. Then you can move Sensitivity to the left without false wake-ups. The recordings stay on this computer.", voiceCheck()),
-      row("Keep unclear recordings", "When Abdoh hears you after its name but can't make out the words, keep that recording for a day, to find out why. Only those, only on this computer. Turning it off deletes them.",
+      row("Only my voice", "Only you can wake it. The recordings stay on this computer. || You say “Hey Abdoh” ten times (some close, some from across the room) and talk for 20 seconds. Then you can move Sensitivity to the left without false wake-ups.", voiceCheck()),
+      row("Keep unclear recordings", "For a day, only on this computer, to find out why. || When Abdoh hears you after its name but can't make out the words, it keeps that recording. Only those. Turning it off deletes them.",
         toggle(settings.keep_unclear_clips, (on, input) => saveSettings({ keep_unclear_clips: on }).then((ok) => { if (!ok) input.checked = !on; }), "Keep unclear recordings")),
       row("Longest request", "How long one request may be. It ends by itself when you stop talking.",
         number("Longest request", settings.max_record_seconds ?? 10, 3, 60, "seconds", (n) => saveSettings({ max_record_seconds: n }))),
@@ -464,7 +464,7 @@
         el("div", { class: "btn-row", style: "margin-top:10px" }, find));
     };
     call("lamps").then((state) => draw((state && state.lamps) || []));
-    return card("Lamps", "WiZ smart lamps on your Wi-Fi. Say “turn on the lamp”, “desk lamp blue”, “lights party fast” or “dim the lights to 30 percent”, or use them in your modes and commands.", body);
+    return card("Lamps", "WiZ smart lamps on your Wi-Fi. || Say “turn on the lamp”, “desk lamp blue”, “lights party fast” or “dim the lights to 30 percent”, or use them in your modes and commands.", body);
   }
 
   /* ---------- conversation ---------- */
@@ -501,10 +501,10 @@
     const claude = settings.claude || {};
     const save = (changes, input, on) => saveSettings(changes).then((ok) => { if (!ok) input.checked = !on; });
     return card("Conversation", "How talking with Abdoh flows.",
-      row("When it does something for you", "“Open Spotify”, “volume 30”, “work mode”: it does it and plays a short sound, or says what it did. It speaks anyway if something goes wrong.",
+      row("When it does something for you", "Play a short sound, or say what it did. || For “open Spotify”, “volume 30”, “work mode”. It speaks anyway if something goes wrong.",
         select([["sound", "A short sound"], ["words", "Say what it did"]], settings.confirm_actions || "sound",
           (value) => saveSettings({ confirm_actions: value }), "When it does something for you")),
-      row("Keep listening after a reply", `After ${ai()} answers a question, Abdoh listens for a few more seconds, so you can go on without the wake word. Not after it did something for you. Say “thanks” or just stay quiet to end.`,
+      row("Keep listening after a reply", `Go on for a few seconds without “Hey Abdoh”. || After ${ai()} answers a question, not after Abdoh did something for you. Say “thanks” or just stay quiet to end.`,
         el("div", { class: "btn-row" },
           settings.follow_up_seconds > 0 ? number("Seconds it keeps listening", settings.follow_up_seconds, 1, 30, "seconds", (n) => saveSettings({ follow_up_seconds: n })) : null,
           toggle(settings.follow_up_seconds > 0, (on, input) => {
@@ -513,18 +513,18 @@
           }, "Keep listening after a reply"))),
       row("Longest spoken answer", "How many sentences an answer may have, at most.",
         number("Longest spoken answer", claude.voice_reply_max_sentences ?? 4, 1, 20, "sentences", (n) => saveSettings({ claude: { voice_reply_max_sentences: n } }))),
-      row("Keep listening in a lesson", "While a role (Act as) explains on the board with this window open, just talk: no “Hey Abdoh” needed. It goes back to the wake word after this long without a word from either of you, when you hide the window, or when you tell it to stop listening. Off: always the wake word.",
+      row("Keep listening in a lesson", "No “Hey Abdoh” needed while a role explains on the board. || With this window open, just talk. It goes back to the wake word after this long without a word from either of you, when you hide the window, or when you tell it to stop listening. Off: always the wake word.",
         lessonListening(settings)),
-      row("Watching your screen", "When you ask Abdoh to watch what you do (“watch me fill this in and tell me if I get it wrong”), it looks at your screen when it changes, and you can talk without “Hey Abdoh”. Live: it checks several times a second and looks as soon as what you did settles, about half a second later. Say “stop watching” to end it; it also ends after 20 quiet minutes. Each look uses a little of your plan.",
+      row("Watching your screen", "How often it looks while you ask it to watch. Each look uses a little of your plan. || Say “watch me fill this in and tell me if I get it wrong”. It looks at your screen when it changes, and you can talk without “Hey Abdoh”. Live: it checks several times a second and looks as soon as what you did settles, about half a second later. Say “stop watching” to end it; it also ends after 20 quiet minutes.",
         select(withNow([["live", "Live, as soon as it settles"], ["3", "At most every 3 seconds"], ["5", "At most every 5 seconds"], ["10", "At most every 10 seconds"], ["20", "At most every 20 seconds"]],
           settings.watch_live !== false ? "live" : String(Number(settings.watch_seconds ?? 5)), `At most every ${Number(settings.watch_seconds ?? 5)} seconds`),
           settings.watch_live !== false ? "live" : String(Number(settings.watch_seconds ?? 5)),
           (value) => saveSettings(value === "live" ? { watch_live: true } : { watch_live: false, watch_seconds: Number(value) }), "How quickly Abdoh reacts while watching")),
-      row("Draw on your screen", `When ${ai()} looks at your screen, it can point, circle and draw arrows right on it, like a teacher with a pen: where to click, what to read, one step at a time. Click where it points and it shows you the next step. Press Esc twice to clear it (and stop it). Only you see the marks: they stay out of screenshots and never block a click.`,
+      row("Draw on your screen", `${Ai()} can point, circle and draw arrows right on it. Esc twice clears it. || It shows you where to click and what to read, one step at a time, like a teacher with a pen. Click where it points and it shows you the next step. Only you see the marks: they stay out of screenshots and never block a click.`,
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => call("show_drawing") }, "Show me"),
           toggle(settings.draw_on_screen !== false, (on, input) => save({ draw_on_screen: on }, input, on).then(() => render()), "Draw on your screen"))),
-      settings.draw_on_screen !== false ? row("Ink", "The colour it draws with, and how long a mark stays before it fades.",
+      settings.draw_on_screen !== false ? row("Ink", "The colour, and how long a mark stays.",
         el("div", { class: "btn-row" },
           select([["cyan", "Cyan"], ["violet", "Violet"], ["green", "Green"], ["amber", "Amber"], ["pink", "Pink"], ["white", "White"]],
             settings.ink_color || "cyan", (value) => saveSettings({ ink_color: value }), "Ink colour"),
@@ -535,13 +535,13 @@
         toggle(claude.listen_after_question, (on, input) => save({ claude: { listen_after_question: on } }, input, on), "Answer questions right away")),
       row("Stop when I start talking", App.hearing
         ? `Not available on this computer: ${App.hearing}.`
-        : "Abdoh goes quiet as soon as it hears you, and listens. Say “okay” and it goes on; say “wait” and it stops. Works best with headphones or the volume not too loud.",
+        : "Abdoh goes quiet as soon as it hears you. || Say “okay” and it goes on; say “wait” and it stops. Works best with headphones or the volume not too loud.",
         App.hearing ? null : toggle(settings.voice_interrupts, (on, input) => save({ voice_interrupts: on }, input, on).then(() => render()), "Stop when I start talking")),
       settings.voice_interrupts && !App.hearing ? row("How easily your voice stops Abdoh", "Higher reacts sooner; lower is for loud rooms, or when Abdoh stops by itself.",
         select([["low", "Low"], ["medium", "Medium (recommended)"], ["high", "High"]], settings.voice_interrupt_sensitivity,
           (value) => saveSettings({ voice_interrupt_sensitivity: value }), "How easily your voice stops Abdoh")) : null,
       row("Music and videos when Abdoh wakes",
-        "What happens to playing music or videos while Abdoh listens and answers. Pause stops the player if media is playing and resumes when done.",
+        "While Abdoh listens and answers. || Pause stops the player if something is playing, and goes on when Abdoh is done.",
         select([
           ["pause", "Pause playback"],
           ["duck", `Lower volume (${settings.duck_percent}%)`],
@@ -550,7 +550,7 @@
           (value) => saveSettings({ wake_media_action: value }).then(() => render()),
           "Music and videos when Abdoh wakes")),
       row("Live calls when Abdoh wakes",
-        "Live calls are never paused: choose whether to lower their volume or leave them untouched.",
+        "Lower their volume, or leave them as they are.",
         select([
           ["duck", `Lower volume (${settings.duck_percent}%)`],
           ["nothing", "Keep as is"],
@@ -564,12 +564,12 @@
         duckRange.addEventListener("change", () => saveSettings({ duck_percent: Number(duckRange.value) }));
         return row("Lowered volume limit", duckText, duckRange);
       })() : null,
-      row("Wake during calls", "Off: while you're in a call or meeting (another app uses the microphone), “Hey Abdoh” does nothing. The hotkey still works.",
+      row("Wake during calls", "Off: “Hey Abdoh” does nothing in a call. The hotkey still works. || A call or meeting is when another app uses the microphone.",
         toggle(settings.wake_during_calls, (on, input) => save({ wake_during_calls: on }, input, on), "Wake during calls")),
-      row("Speak up during calls", "Off: while you're in a call or meeting, Abdoh says nothing by itself: no news, no finished work, and timers and reminders only ring. It shows in the chat, and you hear about it after the call.",
+      row("Speak up during calls", "Off: in a call, timers and reminders only ring. || Abdoh says nothing by itself then: no news, no finished work. It shows in the chat, and you hear about it after the call.",
         toggle(settings.speak_during_calls, (on, input) => save({ speak_during_calls: on }, input, on), "Speak up during calls")),
       row("Watching the screen during calls",
-        "While Abdoh watches or controls your screen, it listens without “Hey Abdoh”. During a call it can go on as usual, tell the AI you're in a call, or wait for the wake word.",
+        "Whether it listens without “Hey Abdoh” then, too. || While Abdoh watches or controls your screen, it listens without the wake word. During a call it can go on as usual, tell the AI you're in a call, or wait for the wake word.",
         select([["listen", "Listen as usual"], ["warn", "Tell the AI I'm in a call"], ["stop", "Wait for the wake word"]],
           settings.watching_in_calls || "listen", (value) => saveSettings({ watching_in_calls: value }), "Watching the screen during calls")),
       row("Interrupt with the wake word", "Say “Hey Abdoh” while Abdoh is talking to stop it and say something new.",
@@ -593,14 +593,14 @@
         if (st.running_chats) extra.push(`${st.running_chats} running`);
         if (st.waiting_chats) extra.push(`${st.waiting_chats} waiting`);
         help = extra.length
-          ? `Codoh is running and linked to Abdoh (${extra.join(", ")}). Say “what is Codoh doing?” or “tell Codoh …” anytime.`
-          : "Codoh is running and linked to Abdoh. Say “what is Codoh doing?” or “tell Codoh …” anytime.";
+          ? `Linked (${extra.join(", ")}). Say “what is Codoh doing?” or “tell Codoh …”.`
+          : "Linked. Say “what is Codoh doing?” or “tell Codoh …”.";
       } else if (installed) {
         tag = el("span", { class: "tag" }, "Installed (not running)");
         help = "Codoh is installed on this computer. Open it to connect it with Abdoh over localhost.";
       } else {
         tag = el("span", { class: "tag" }, "Not installed");
-        help = "Codoh is Abdoh's separate multi-agent coding desktop app. Install it to connect coding workflows with Abdoh.";
+        help = "Codoh is a separate app for coding with AI agents.";
       }
       statusHelp.textContent = help;
       const buttons = [tag];
@@ -633,7 +633,7 @@
     statusRow.querySelector(".label").append(statusHelp);
     const box = card(
       "Codoh (Coding App)",
-      "Optional local link to standalone Codoh so you can ask Abdoh about your coding chats. Codoh tells you itself when a chat is done or needs you.",
+      "Ask Abdoh about your coding chats. || An optional link on this computer to Codoh, the coding app. Codoh tells you itself when a chat is done or needs you.",
       statusRow,
     );
     box.id = "codoh-card";
@@ -643,7 +643,7 @@
   /* ---------- speech recognition ---------- */
 
   /* On a suitable graphics card speech recognition runs there: the switch, and how it's going. */
-  const GPU_HINT = "Faster speech recognition with less memory, on a graphics card with 4 GB or more of its own. Downloads 2.4 GB once.";
+  const GPU_HINT = "Faster, with less memory. Downloads 2.4 GB once. || Needs a graphics card with 4 GB or more of its own.";
 
   function gpuRow(settings) {
     const line = row("Use the graphics card", App.gpu || GPU_HINT,
@@ -674,13 +674,13 @@
       return button;
     }));
     const lighter = settings.speech_engine === "whisper";
-    const how = munsit ? "Arabic goes to Munsit; the other languages stay with the fastest model on this computer."
-      : !fast ? "With these languages Abdoh uses the Whisper model below. It's slower, and it answers in the language you spoke."
+    const how = munsit ? "Arabic goes to Munsit; the others stay on this computer."
+      : !fast ? "These need the Whisper model below, which is slower."
       : lighter ? "The lighter Whisper model: less memory, more mistakes."
-        : "English and German work without choosing: Abdoh hears which one you spoke, with the fastest and most accurate model. Add any other language you speak here.";
-    return card("Speech recognition", munsit ? "How Abdoh turns what you say into text. Arabic is sent to Munsit; everything else runs on this computer."
-      : "How Abdoh turns what you say into text. Everything runs on this computer.",
-      el("div", { class: "row stack" }, el("div", { class: "label" }, el("b", {}, "Languages you speak to Abdoh"), el("small", {}, how)), picks),
+        : "English and German always work. || Abdoh hears which one you spoke, with the fastest and most accurate model. Add any other language you speak here.";
+    return card("Speech recognition", munsit ? "Arabic is sent to Munsit; everything else runs on this computer."
+      : "Everything runs on this computer.",
+      el("div", { class: "row stack" }, el("div", { class: "label" }, el("b", {}, "Languages you speak to Abdoh"), el("small", {}, brief(how, "Languages"))), picks),
       ...(chosen.has("ar") ? arabicRows(settings) : []),
       picked ? row("Model", `${picked.name}, chosen in Advanced below.`,
         el("button", { class: "btn small", onclick: openAdvanced }, "Change")) : null,
@@ -698,8 +698,8 @@
 
   function arabicRows(settings) {
     const rows = [row("Arabic", settings.arabic_speech === "munsit"
-      ? "Munsit, made for Arabic and its dialects. What you say is sent to CNTXT AI's cloud; English and other languages stay on this computer."
-      : "Whisper, on this computer. Munsit (in the cloud) is usually faster and more accurate for Arabic.",
+      ? "What you say in Arabic is sent to CNTXT AI's cloud. || Munsit is made for Arabic and its dialects. English and other languages stay on this computer."
+      : "Whisper, on this computer. || Munsit (in the cloud) is usually faster and more accurate for Arabic.",
       select([["whisper", "Whisper (this computer)"], ["munsit", "Munsit (cloud)"]], settings.arabic_speech || "whisper",
         (value) => saveSettings({ arabic_speech: value }).then((ok) => ok && refreshModels()), "Arabic speech recognition"))];
     if (settings.arabic_speech !== "munsit") return rows;
@@ -759,16 +759,16 @@
     box.append(...[
       el("summary", {},
         el("div", { class: "label" }, el("h2", {}, el("span", { html: svg("wrench"), style: "display:contents" }), "Advanced"),
-          el("small", {}, "The speech and voice models, and Abdoh's log. The recommended models work well for most people.")),
+          el("small", {}, "The speech and voice models, and Abdoh's log.")),
         el("span", { class: "chev", html: svg("down") })),
       el("div", { class: "advanced-group" }, "Speech recognition"),
-      el("p", { class: "advanced-lead" }, `The models that understand ${languages.join(" and ")}. Choosing one downloads it while Abdoh keeps listening, switches when it's ready, and deletes the one it replaced if that was downloaded.`),
+      el("p", { class: "advanced-lead" }, brief(`The models that understand ${languages.join(" and ")}. || Choosing one downloads it while Abdoh keeps listening, switches when it's ready, and deletes the one it replaced if that was downloaded.`, "Models")),
       unfit ? el("p", { class: "error-text" }, "The model you chose doesn't understand your languages, so Abdoh uses the recommended one.") : null,
       el("div", { class: "model-list", id: "speech-models" }, (models.speech || []).map((m) => speechItem(m, models))),
       el("div", { class: "advanced-group" }, "Voice"),
       el("div", { class: "model-list" }, voiceItems()),
       custom ? el("div", { class: "advanced-back" },
-        el("small", {}, "Parakeet and the natural voices, as Abdoh comes. Downloaded models you no longer use are deleted."),
+        el("small", {}, "As Abdoh comes. Downloaded models you no longer use are deleted."),
         el("button", { class: "btn small", onclick: backToRecommended }, "Back to recommended")) : null,
       ...logPart(),
     ].filter(Boolean)); // append() would write out a null
@@ -798,7 +798,7 @@
     }, text);
     return [
       el("div", { class: "advanced-group", id: "log-part" }, "Log"),
-      el("p", { class: "advanced-lead" }, "What Abdoh heard, did and why, today and yesterday (older days are deleted). Abdoh can read it too: ask “why did you stop talking?” or “check your logs”."),
+      el("p", { class: "advanced-lead" }, brief("What Abdoh heard, did and why, today and yesterday. || Older days are deleted. Abdoh can read it too: ask “why did you stop talking?” or “check your logs”.", "Log")),
       el("div", { class: "log-view" },
         el("div", { class: "log-tools" },
           el("div", { class: "seg", role: "group", "aria-label": "Which entries" },
@@ -869,6 +869,14 @@
     if (await call("send", asked)) showPage("home");
   }
 
+  /* A model in a line: what it understands and what it downloads; how good and quick, in Details. */
+  function modelLine(line) {
+    const parts = line.split(/(?<=\.) (?=[A-Z])/);
+    const now = parts.filter((p, i) => i === 0 || p.startsWith("Downloads") || p.startsWith("Comes with"));
+    const more = parts.filter((p) => !now.includes(p));
+    return more.length ? brief(`${now.join(" ")} || ${more.join(" ")}`) : line;
+  }
+
   function speechItem(m, models) {
     const status = models.status || {};
     const mine = status.id === m.id;
@@ -883,7 +891,7 @@
         el("div", { class: "model-name" }, el("b", {}, m.name),
           m.recommended ? el("span", { class: "tag good" }, "Recommended") : null,
           m.using ? el("span", { class: "tag on" }, "In use") : null),
-        el("small", {}, m.line)),
+        el("small", {}, modelLine(m.line))),
       action);
     if (busy) item.append(progressLine(status, m, current));
     if (failed) item.append(el("p", { class: "error-text model-note" }, `${m.name} isn't ready: ${status.error} Abdoh keeps using ${current ? current.name : "the model it has"}. Try again later.`));
@@ -926,11 +934,11 @@
     const kokoro = engine === "piper" && isKokoro(App.settings.piper_voice_en);
     const now = engine === "windows" ? "windows" : kokoro ? "kokoro" : "piper";
     const VOICES = [
-      ["piper", "Natural voices (Piper)", "English and German voices made on this computer. Another language's voice downloads once, about 60 MB.", true,
+      ["piper", "Natural voices (Piper)", "Made on this computer. || English and German. Another language's voice downloads once, about 60 MB.", true,
         { tts_engine: "piper", piper_voice_en: "en_US-lessac-medium" }],
-      ["kokoro", "Kokoro for English", "More natural English voices, American and British (choose one under Voice above); German stays with Piper. Processor only, about as quick as Piper. Downloads 330 MB once.", false,
+      ["kokoro", "Kokoro for English", "More natural English voices. Downloads 330 MB once. || American and British: choose one under Voice above. German stays with Piper. Processor only, about as quick as Piper.", false,
         { tts_engine: "piper", piper_voice_en: "kokoro:af_heart" }],
-      ["windows", "Windows voice", "The voices that come with Windows: nothing to download, but they sound flat, especially in German.", false,
+      ["windows", "Windows voice", "Nothing to download, but they sound flat, especially in German.", false,
         { tts_engine: "windows" }],
     ];
     return VOICES.map(([id, name, line, recommended, changes]) => {
@@ -941,7 +949,7 @@
           el("div", { class: "model-name" }, el("b", {}, name),
             recommended ? el("span", { class: "tag good" }, "Recommended") : null,
             mine ? el("span", { class: "tag on" }, later ? "After a restart" : "In use") : null),
-          el("small", {}, line)),
+          el("small", {}, brief(line, name))),
         mine
           ? later ? el("button", { class: "btn small", onclick: () => call("restart") }, "Restart now") : null
           : el("button", { class: "btn small", onclick: () => saveSettings(changes, true).then((ok) => ok && refreshModels()) }, "Use"));
@@ -1063,7 +1071,7 @@
             if (result) toast(result.error, true);
           } else toast(on ? "Abdoh will start when you sign in." : "Abdoh won't start by itself.");
         }, "Start at sign-in")),
-      row("Quiet hours", "Routine news waits until they're over. Urgent news still comes through, and timers, reminders and wake-up calls ring.",
+      row("Quiet hours", "Routine news waits. Urgent news, timers, reminders and wake-up calls don't.",
         TimeRange.control({ label: "Quiet hours", on: settings.quiet_hours_on, hours: settings.quiet_hours, input: "input compact",
           save: async ({ on, hours }) => {
             const saved = await saveSettings(hours ? { quiet_hours: hours } : { quiet_hours_on: on }, true);
@@ -1075,7 +1083,7 @@
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => call("open_folder", "data") }, "Open data folder"),
           el("button", { class: "btn small", onclick: () => call("open_folder", "logs") }, "Open logs"))),
-      row("Backup", "What you set up here in one file: settings, commands, modes, roles and more. Never keys or passwords.",
+      row("Backup", "Settings, commands, modes and more in one file. Never keys or passwords.",
         el("div", { class: "btn-row" },
           el("button", { class: "btn small", onclick: () => need("backup.js").then(() => Backup.save()) }, "Save…"),
           el("button", { class: "btn small", onclick: () => need("backup.js").then(() => Backup.load({ loaded: () => settingChanged(null), undo: (id) => id })) }, "Load…"))),

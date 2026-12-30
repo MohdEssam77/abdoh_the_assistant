@@ -132,12 +132,20 @@ const Find = (() => {
      `words`: other names people use ({"Microphone": "mic headset"}). Lists of what's yours, not
      settings (data-yours), aren't in it. */
   const named = (n) => [...n.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join("").trim() || n.textContent.trim();
+  /* What's said about it, also what's behind its Details, without the buttons in it. */
+  function said(node) {
+    if (!node.querySelector("button")) return node.textContent.trim();
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll("button").forEach((button) => button.remove());
+    return copy.textContent.replace(/\s+/g, " ").trim();
+  }
+
   function rows(root, words = {}) {
     const seen = new Map();
     return [...root.querySelectorAll("h2, h3, b, .field > label, .row > label")].filter((node) => !node.closest("[data-yours]")).map((node) => {
       const title = named(node), box = node.closest(".card"), head = box && box.querySelector("h2, h3");
       const about = node.parentElement.querySelector(":scope > small") || (node === head && box.querySelector("small, .lead"));
-      const line = [head && node !== head ? named(head) : "", about ? about.textContent.trim() : ""].filter(Boolean).join(" · ");
+      const line = [head && node !== head ? named(head) : "", about ? said(about) : ""].filter(Boolean).join(" · ");
       const nth = seen.get(title) || 0;  // the same name can be there twice
       seen.set(title, nth + 1);
       return { title, line, words: words[title] || "", node, nth };

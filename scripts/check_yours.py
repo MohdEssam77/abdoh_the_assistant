@@ -536,7 +536,57 @@ async def check_every_button(browser, gate: asyncio.Semaphore, at: dict[str, str
     return found
 
 
+# Explanations that can be seen and are longer than a line or so: they belong behind "Details"
+LONG = """(most) => [...document.querySelectorAll("small, p")]
+  .filter((n) => n.getClientRects().length && !n.closest(".msg, .browser-routine-meta, .role-text")
+    && !n.querySelector("small, p"))
+  .map((n) => n.innerText.replace(/\\s+/g, " ").trim()).filter((t) => t.length > most)"""
+
+
+async def check_short_texts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """No page of Abdoh explains at length: the rest is behind Details, which opens with a click
+    or a key, leaves the card around it alone, stays open, and is found by the search."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
+        for name in await page.evaluate(
+            "[...document.querySelectorAll('.nav [data-page]')].map((b) => b.dataset.page)"
+        ):
+            await page.evaluate("(name) => showPage(name)", name)
+            await page.wait_for_timeout(250)
+            await page.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
+            for text in await page.evaluate(LONG, 115):
+                found.append(f"Abdoh: a long explanation on {name}: {text}")
+        await page.evaluate("showPage('permissions')")
+        row = page.locator("#perm-content .row", has_text="Use your mouse and keyboard")
+        more, button = row.locator(".brief-more"), row.locator(".brief-btn")
+        if await more.is_visible() or await button.get_attribute("aria-expanded") != "false":
+            found.append("Abdoh: the details of a permission are open from the start")
+        await button.focus()
+        await page.keyboard.press("Enter")
+        await page.evaluate("App.pages.permissions.show()")
+        if not await more.is_visible() or await button.get_attribute("aria-expanded") != "true":
+            found.append("Abdoh: Details doesn't open with Enter, or closes when the page is drawn")
+        await page.evaluate("showPage('settings')")
+        card = page.locator("#settings-content details.collapsible", has=page.locator(
+            "summary .brief-btn")).first  # fmt: skip
+        was = await card.evaluate("(card) => card.open")
+        await card.locator("summary .brief-btn").click()
+        if await card.evaluate("(card) => card.open") != was:
+            found.append("Abdoh: Details on a card of Settings opens or closes the card")
+        lines = await page.evaluate(
+            "Find.rows(document.querySelector('#settings-content')).map((r) => r.line)"
+        )
+        if any("Details" in line or "Less " in line for line in lines):
+            found.append("Abdoh: the search in Settings shows the word Details")
+        if not any("another app uses the microphone" in line for line in lines):
+            found.append("Abdoh: the search in Settings doesn't find what's behind Details")
+        await context.close()
+    return found
+
+
 CHECKS = [
+    check_short_texts,
     check_every_button,
     check_abdohs_messages,
     check_parts,

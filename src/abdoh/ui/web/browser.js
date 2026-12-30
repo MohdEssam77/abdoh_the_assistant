@@ -72,7 +72,7 @@
     root.innerHTML = `
       <div class="page-head">
         <h1>Abdoh's browser</h1>
-        <p>A browser of Abdoh's own, apart from your Chrome or Edge. Sign in to your sites there yourself (passwords, 2FA, the CMS), and Abdoh can read them for you and keep track of deadlines. The AI never sees your passwords.</p>
+        <p><span class="brief">${briefHtml("Sign in to your sites there, and Abdoh reads them for you. The AI never sees your passwords. || A browser of Abdoh's own, apart from your Chrome or Edge. You sign in yourself (passwords, 2FA, the CMS), and Abdoh can keep track of deadlines too.", "Abdoh's browser")}</span></p>
       </div>
 
       <div class="card browser-launcher">
@@ -87,7 +87,7 @@
           <span class="browser-pill">${esc(engineText(st))}</span>
         </div>
         ${installLine ? `<p class="browser-safety-note">${esc(installLine)}</p>` : ""}
-        <p class="browser-safety-note">Don't sign in to your bank or password manager here. Background checks only read, and only on the site's own addresses; on an “Ask first” site Abdoh asks you before it submits or sends anything.</p>
+        <p class="browser-safety-note"><span class="brief">${briefHtml("Don't sign in to your bank or password manager here. || Background checks only read, and only on the site's own addresses. On an “Ask first” site Abdoh asks you before it submits or sends anything.", "Safety")}</span></p>
       </div>
 
       ${ap ? `
@@ -103,7 +103,7 @@
 
       ${waiting.length ? `
         <div class="banner browser-auth-banner" data-kind="warn">
-          <div class="text"><b>Sign in again:</b> ${esc(waiting.map((r) => r.name).join(", "))} paused until you do. Sign in, then close the window: Abdoh checks and goes on. When Edge offers to save the password, say Save: then Abdoh signs in by itself next time.</div>
+          <div class="text"><b>Sign in again:</b> ${esc(waiting.map((r) => r.name).join(", "))} paused until you do. <span class="brief">${briefHtml("Sign in, then close the window. || Abdoh checks and goes on. When Edge offers to save the password, say Save: then Abdoh signs in by itself next time.", "Sign in again")}</span></div>
           <button class="btn small primary" id="br-relogin">Sign in again</button>
         </div>` : ""}
 

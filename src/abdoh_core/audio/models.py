@@ -119,7 +119,7 @@ PARAKEET_V2_FILES = (
 SPEECH_MODELS: tuple[SpeechModel, ...] = (
     SpeechModel(
         "parakeet-v3", "Parakeet v3",
-        "English, German and 23 more European languages, and the most accurate for its speed. "
+        "English, German and 23 more European languages. The most accurate for its speed. "
         "Comes with the app. On a graphics card with 4 GB or more it runs there (downloads 2.4 "
         "GB once), otherwise on the processor.",
         "parakeet", PARAKEET_LANGUAGES, 670, gpu=True, bundled=True,
@@ -192,7 +192,7 @@ SPEECH_MODELS: tuple[SpeechModel, ...] = (
     ),
     SpeechModel(
         "whisper-medium", "Whisper medium",
-        "Any language, more accurate than small, but slow without a strong processor (a second "
+        "Any language, more accurate than small. Slow without a strong processor (a second "
         "or more for each request). Processor only. Downloads 1.5 GB.",
         "whisper", None, 1530, size="medium",
         downloads=_whisper(
@@ -215,7 +215,7 @@ SPEECH_MODELS: tuple[SpeechModel, ...] = (
     ),
     SpeechModel(
         "whisper-large-v3", "Whisper large-v3",
-        "Any language, the most accurate Whisper and the slowest: 6 seconds or more for each "
+        "Any language, the most accurate Whisper. Also the slowest: 6 seconds or more for each "
         "request on a laptop processor, and about 1.7 GB of memory. Processor only. Downloads "
         "3.1 GB.",
         "whisper", None, 3090, size="large-v3",
