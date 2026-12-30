@@ -309,14 +309,16 @@ FEATURES: list[dict] = [
         "section": "do",
         "title": "Abdoh's private browser",
         "icon": "globe",
-        "line": "A separate browser where you sign into portals once so Abdoh can read them.",
+        "line": "A separate browser where you sign in once, so Abdoh can read and do things there.",
         "what": "Abdoh has its own isolated browser profile (never touching your personal Chrome "
         "or Edge). Sign into university portals like Saarland CMS once—handling passwords, SSO, "
-        "and 2FA yourself—and Abdoh can read logged-in pages and track updates safely.",
+        "and 2FA yourself—and Abdoh can read logged-in pages, track updates, and do what you can "
+        "do there: comment, fill in, download, upload. It asks before anything is sent or deleted.",
         "say": [
             "Open your browser",
             "Open CMS in your browser",
             "Check my CMS courses",
+            "Comment on Anna's last LinkedIn post that I agree",
         ],
         "steps": [
             "Open the Browser page (or click Open Browser on Home).",

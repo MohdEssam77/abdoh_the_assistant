@@ -21,8 +21,8 @@ log = logging.getLogger(__name__)
 _SCENES = ", ".join(n for n in _lights.SCENES if n not in _lights.WHITE_FIRST)
 # What Claude is allowed to do, with the help text shown to it in the system prompt.
 ACTION_HELP: dict[str, str] = {
-    "open_url": "ACTION open_url: <url>   (a website, or a search such as "
-    "https://www.google.com/search?q=weather+tomorrow)",
+    "open_url": "ACTION open_url: <url>   (in the user's own browser: a website, or a "
+    "search such as https://www.google.com/search?q=weather+tomorrow)",
     "play_youtube": "ACTION play_youtube: <what to play>   (starts the top YouTube video for "
     "that search, e.g. lofi hip hop radio)",
     "open_app": "ACTION open_app: <app name>   (an installed program, e.g. Spotify; if it's "

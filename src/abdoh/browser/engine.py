@@ -43,6 +43,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from abdoh.browser import page as page_tools
 from abdoh.browser.policy import (
     action_verdict,
     check_request,
@@ -51,6 +52,7 @@ from abdoh.browser.policy import (
     normalize_origin,
     origin_allowed,
     redact_snapshot,
+    same_site,
     signed_in_pages,
 )
 from abdoh.browser.vault import Site, SiteVault
@@ -62,7 +64,8 @@ SESSION_IDLE_SECONDS = 15 * 60  # a session nobody used for this long is closed
 HEADLESS_IDLE_SECONDS = 120.0  # keep a headless browser warm between tasks for instant follow-ups
 HEADLESS_SKIP_RESOURCES = frozenset({"image", "media", "font"})
 NAV_TIMEOUT_MS = 30_000
-MAX_ELEMENTS = 120
+MAX_ELEMENTS = 160
+MAX_TABS = 6  # that a site may open next to the one Abdoh works in
 MAX_TAB_STEPS = 200  # where one tab of the user's window went, the latest
 COOKIE_SECONDS = 15.0  # how often the window's sign-ins are noted (and after each page)
 FILL_WAIT_SECONDS = 4.0  # how long Edge may take to fill in a sign-in form it knows
@@ -77,61 +80,8 @@ def _session_only(cookies: list) -> list:
 
 
 # Numbers the page's links, buttons and fields (data-abdoh-id, so an action can find them again),
-# and reads its text. Password values never leave the page.
-_SNAPSHOT_JS = """() => {
-  const els = [];
-  const nodes = document.querySelectorAll(
-    'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], ' +
-    '[role="tab"], [role="menuitem"], [onclick]'
-  );
-  const visible = (el) => {
-    const r = el.getBoundingClientRect();
-    const s = window.getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
-  };
-  let idx = 0;
-  for (const el of nodes) {
-    el.removeAttribute('data-abdoh-id');
-    if (idx >= __MAX__ || !visible(el)) continue;
-    const tag = el.tagName.toLowerCase();
-    const itype = (el.getAttribute('type') || '').toLowerCase();
-    if (tag === 'input' && itype === 'hidden') continue;
-    idx += 1;
-    el.setAttribute('data-abdoh-id', String(idx));
-    const label = (
-      el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') ||
-      el.getAttribute('title') || el.getAttribute('value') || el.getAttribute('name') || ''
-    ).replace(/\\s+/g, ' ').trim().slice(0, 120);
-    const value = itype === 'password' ? '' : String(el.value || '').slice(0, 120);
-    els.push({
-      id: idx, tag, input_type: itype, label, value,
-      role: (el.getAttribute('role') || '').toLowerCase(),
-      name: (el.getAttribute('name') || '').slice(0, 80),
-      href: tag === 'a' ? (el.href || '').slice(0, 300) : '',
-    });
-  }
-  const password = [...document.querySelectorAll('input[type="password"]')].some(visible);
-  const text = (document.body ? document.body.innerText : '').trim().slice(0, 40000);
-  // A way to sign in, or out, also out of sight (in a menu): signed out or in.
-  const said = (el) => String(el.textContent || el.value || el.getAttribute('aria-label') || '')
-    .replace(/\\s+/g, ' ').trim().slice(0, 60);
-  const path = (url) => { try { return new URL(url, location.href).pathname; } catch (e) {
-    return ''; } };
-  const OUT = /\\b(?:log ?out|sign ?out|abmelden|ausloggen)\\b/i;
-  const IN = /^\\W*(?:log ?in|sign ?in|anmelden|einloggen)\\b/i;
-  const OUT_PATH = /(?:log-?out|sign-?out|abmelden)/i;
-  const IN_PATH = /\\/(?:log-?in|sign-?in|anmelden)\\b/i;
-  const controls = [...document.querySelectorAll(
-    'a[href], button, input[type="submit"], [role="button"], [role="menuitem"]')];
-  const forms = [...document.querySelectorAll('form[action]')];
-  const signOut = controls.some((el) => OUT.test(said(el)) ||
-      OUT_PATH.test(path(el.getAttribute('href') || ''))) ||
-    forms.some((f) => OUT_PATH.test(path(f.getAttribute('action'))));
-  const signIn = !!document.querySelector('input[type="password"]') ||
-    controls.some((el) => IN.test(said(el)) || IN_PATH.test(path(el.getAttribute('href') || '')));
-  return { title: document.title || '', text, elements: els, hasPassword: password, signIn,
-           signOut };
-}""".replace("__MAX__", str(MAX_ELEMENTS))
+# and reads its text (browser/page.py). Password values never leave the page.
+_SNAPSHOT_JS = page_tools.snapshot_js(0, MAX_ELEMENTS)
 
 # The way to a site's sign-in from a page that shows it signed out: a link to its sign-in page,
 # the page of a sign-in form kept in a menu (the CMS's Login menu), or a button that opens it
@@ -246,6 +196,14 @@ class PageSnapshot:
     sign_in: bool = False  # the page shows a way to sign in (a Login link, menu or form)
     sign_out: bool = False  # ... and a way to sign out (so it's signed in)
     no_way_in: bool = False  # signing in again found no way to the site's sign-in
+    # For a task, not for checks (they compare `text`): what's below the text's first part and
+    # in the page's frames; the dialog or menu in front; what's written in a box and not sent;
+    # how many more elements there are; what the page said (a message box, a tab that closed)
+    rest: str = ""
+    front: str = ""
+    writing: str = ""
+    more: int = 0
+    said: str = ""
 
 
 class BrowserBackend:
@@ -282,9 +240,14 @@ class BrowserBackend:
         raise NotImplementedError
 
     def act(self, sid: str, action: dict, wait_ms: int = 350) -> PageSnapshot:
-        """Do one action ({"action": "click", "id": 3}, type, select, press, scroll, download)
+        """Do one action ({"action": "click", "id": 3}, type, select, press, scroll, download...)
         on the element numbered in the last snapshot; the page after it."""
         raise NotImplementedError
+
+    def element_for(self, sid: str, action: dict) -> dict | None:
+        """What an action without a number is about: the thing at its point (x, y), or the
+        field the cursor is in."""
+        return None
 
     def snapshot(self, sid: str, screenshot: bool = False) -> PageSnapshot:
         raise NotImplementedError
@@ -424,6 +387,15 @@ class _Session:
     can_sign_in: bool = False  # a background tab: Abdoh may sign in with what Edge keeps
     signing_in: float = 0.0  # until when its sign-in pages (and their forms) are let through
     login_origins: list[str] = field(default_factory=list)  # the sign-in pages it went to
+    pages: list[Any] = field(default_factory=list)  # its tabs: `page`, and those behind it
+    where: dict[int, Any] = field(default_factory=dict)  # element number -> its frame
+    typed: list[str] = field(default_factory=list)  # what Abdoh wrote, without spaces
+    said: list[str] = field(default_factory=list)  # what the page said meanwhile
+    acting: bool = False  # doing something the AI chose
+    approved: bool = False  # ... that the user said yes to
+
+    def __post_init__(self) -> None:
+        self.pages = self.pages or [self.page]
 
 
 class PlaywrightBackend(BrowserBackend):
@@ -773,19 +745,64 @@ class PlaywrightBackend(BrowserBackend):
                          can_sign_in=c.headless)  # fmt: skip
             if not c.headless:  # a tab in the user's window: only this tab is Abdoh's
                 page.route("**/*", lambda route: self._check(s, route))
-            page.on("download", s.downloads.append)
             c.sessions.add(sid)
             self._sessions[sid] = s
+            self._watch_tab(sid, s, page)
             return sid
 
         return self._call(work, timeout=90.0)
 
+    def _watch_tab(self, sid: str, s: _Session, page) -> None:
+        """A tab of a session: its downloads, message boxes, and the tabs it opens (they become
+        the one Abdoh works in, until they close)."""
+
+        def ours() -> bool:  # (a headless browser's tab is used again by the next session)
+            return self._sessions.get(sid) is s
+
+        def dialog(box) -> None:
+            if not ours():
+                return
+            yes = box.type in ("beforeunload", "alert") or (s.approved and box.type == "confirm")
+            if box.type != "beforeunload":
+                answer = "" if box.type == "alert" else " (answered yes)" if yes else (
+                    " (answered no: that needs the user's OK)")  # fmt: skip
+                s.said.append(f"The page said “{str(box.message)[:300]}”{answer}.")
+            box.accept() if yes else box.dismiss()
+
+        def closed(gone) -> None:
+            if gone in s.pages:
+                s.pages.remove(gone)
+            if ours() and s.page == gone and s.pages:
+                s.page = s.pages[-1]
+                s.said.append("The tab closed; this is the one before it.")
+
+        def opened(tab) -> None:
+            if not ours():
+                return
+            if len(s.pages) >= MAX_TABS:
+                tab.close()
+                return
+            c = self._contexts.get(s.key)
+            if c is None or not c.headless:  # in the user's window: under Abdoh's rules too
+                tab.route("**/*", lambda route: self._check(s, route))
+            s.pages.append(tab)
+            s.page = tab
+            self._watch_tab(sid, s, tab)
+
+        page.on("download", lambda d: s.downloads.append(d) if ours() else None)
+        page.on("dialog", dialog)
+        page.on("popup", opened)
+        page.on("close", closed)
+
     def _route(self, key: str, route) -> None:
+        mine = [s for s in self._sessions.values() if s.key == key]
         try:
             page = route.request.frame.page
-        except Exception:  # a service worker's request: not a page Abdoh reads
+        except Exception:  # a service worker's request, or a tab that's only just opening
             page = None
-        s = next((s for s in self._sessions.values() if s.key == key and s.page == page), None)
+        s = next((s for s in mine if page is not None and page in s.pages), None)
+        if s is None:  # a tab that what Abdoh just did opens (it may hide who opened it)
+            s = next((s for s in mine if s.acting), None)
         if s is None:
             route.abort()
             return
@@ -810,9 +827,13 @@ class PlaywrightBackend(BrowserBackend):
                     and origin not in s.login_origins):  # fmt: skip
                 s.login_origins.append(origin)
             allowed, read_only = [*s.allowed, *s.login_origins], False
+        try:
+            in_frame = getattr(req.frame, "parent_frame", None) is not None
+        except Exception:
+            in_frame = False
         ok, reason = check_request(req.url, req.method, is_navigation=navigation,
                                    resource_type=req.resource_type, allowed_origins=allowed,
-                                   read_only=read_only)  # fmt: skip
+                                   read_only=read_only, in_frame=in_frame)  # fmt: skip
         if ok:
             route.continue_()
             return
@@ -820,7 +841,10 @@ class PlaywrightBackend(BrowserBackend):
             s.login_hits.append(req.url)
         elif navigation or req.method.upper() != "GET":
             s.blocked.append(f"{reason}: {req.method} {req.url[:120]}")
-        route.abort()
+        if navigation and s.acting:
+            route.abort("aborted")  # (stays on the page it's on, not on an error page)
+        else:
+            route.abort()
 
     def _session(self, sid: str) -> _Session:
         s = self._sessions.get(sid)
@@ -845,8 +869,33 @@ class PlaywrightBackend(BrowserBackend):
                     page.wait_for_load_state("domcontentloaded", timeout=10_000)
                 except Exception:
                     pass
-        elements, text = redact_snapshot(raw.get("elements") or [], raw.get("text") or "")
+        elements, whole = redact_snapshot(raw.get("elements") or [], raw.get("text") or "")
+        text, rest = whole[: page_tools.TEXT_CHARS], whole[page_tools.TEXT_CHARS :]
+        s.where = {e["id"]: page for e in elements if e.get("id")}
+        parts = [rest, str(raw.get("shadow") or "")]
+        front, writing = str(raw.get("front") or ""), str(raw.get("writing") or "")
+        more = int(raw.get("more") or 0)
+        for frame, _box in page_tools.frames(page):
+            if len(elements) >= MAX_ELEMENTS:
+                break
+            try:
+                inside = frame.evaluate(page_tools.snapshot_js(len(elements), MAX_ELEMENTS))
+            except Exception:  # gone, or still loading
+                continue
+            found, words = redact_snapshot(inside.get("elements") or [], inside.get("text") or "")
+            s.where.update({e["id"]: frame for e in found if e.get("id")})
+            elements += found
+            parts += [words, str(inside.get("shadow") or "")]
+            front = front or str(inside.get("front") or "")
+            writing = writing or str(inside.get("writing") or "")
+            more += int(inside.get("more") or 0)
+        rest = redact_snapshot([], "\n\n".join(p for p in parts if p.strip()))[1]
+        for e in elements:
+            e["written"] = bool(writing)
+            value = page_tools.squash(e.get("value") or "")
+            e["mine"] = bool(value) and any(value in typed for typed in s.typed)
         s.elements = elements
+        said, s.said = " ".join(s.said), []
         title = str(raw.get("title") or "")
         wall = (
             "needs_login"
@@ -858,13 +907,14 @@ class PlaywrightBackend(BrowserBackend):
         shot = ""
         if screenshot:
             try:
-                shot = base64.b64encode(page.screenshot(type="png")).decode("ascii")
+                shot = base64.b64encode(page.screenshot(type="png", scale="css")).decode("ascii")
             except Exception:
                 log.debug("Couldn't take the browser's picture", exc_info=True)
         return PageSnapshot(url=page.url, title=title, text=text, elements=elements,
                             login_wall=wall, screenshot_b64=shot, downloads=saved,
                             sign_in=bool(raw.get("signIn")),
-                            sign_out=bool(raw.get("signOut")))  # fmt: skip
+                            sign_out=bool(raw.get("signOut")), rest=rest, front=front,
+                            writing=writing, more=more, said=said)  # fmt: skip
 
     def _save_downloads(self, s: _Session) -> list[str]:
         saved: list[str] = []
@@ -925,6 +975,8 @@ class PlaywrightBackend(BrowserBackend):
                 s.page.wait_for_load_state("networkidle", timeout=min(wait_ms * 2, 2500))
             except Exception:
                 pass  # pages that keep talking: read what's there
+        if not s.read_only:  # a page to work on: wait until it has drawn itself
+            page_tools.settle(s.page, 400, 4000)
         return self._read(s)
 
     def goto(self, sid: str, url: str, wait_ms: int = 1200) -> PageSnapshot:
@@ -1078,56 +1130,162 @@ class PlaywrightBackend(BrowserBackend):
             page.wait_for_timeout(400)
         return form
 
+    def element_for(self, sid: str, action: dict) -> dict | None:
+        return self._call(lambda: self._element_for(self._session(sid), action))
+
+    @staticmethod
+    def _element_for(s: _Session, action: dict) -> dict | None:
+        if action.get("id") is not None:
+            return next((e for e in s.elements if e.get("id") == action["id"]), None)
+        try:
+            if str(action.get("action") or "").lower() == "click_at":
+                return page_tools.element_at(s.page, float(action["x"]), float(action["y"]))
+            return page_tools.focused(s.page)
+        except Exception:
+            log.debug("Couldn't see what an action is about", exc_info=True)
+            return None
+
+    def _element_to_act_on(self, s: _Session, action: dict) -> dict | None:
+        """The element, and after the user's yes the very one they said yes to: the page may have
+        changed while they thought about it. Raises LookupError when it isn't there."""
+        if not action.get("approved") or not action.get("label"):
+            return self._element_for(s, action)
+        if action.get("id") is not None:
+            self._read(s)
+            element = page_tools.same_element(s.elements, action)
+        else:
+            element = self._element_for(s, action)
+            if (element or {}).get("label") != action["label"]:
+                element = None
+        if element is None:
+            raise LookupError(f"“{action['label']}” isn't there as it was: the page changed.")
+        return element
+
     def act(self, sid: str, action: dict, wait_ms: int = 350) -> PageSnapshot:
         def work() -> PageSnapshot:
             s = self._session(sid)
             kind = str(action.get("action") or "").lower()
-            element = next((e for e in s.elements if e.get("id") == action.get("id")), None)
+            try:
+                element = self._element_to_act_on(s, action)
+            except LookupError as exc:
+                return replace(self._read(s), error=str(exc))
             verdict, why = action_verdict(action, element, s.read_only)
             if verdict == "blocked" or (verdict == "approval" and not action.get("approved")):
                 return PageSnapshot(url=s.page.url, elements=s.elements,
                                     error=why or "Not allowed without your OK.")  # fmt: skip
             s.login_hits.clear()
-            page = s.page
+            s.blocked.clear()
+            s.acting, s.approved = True, bool(action.get("approved"))
+            error = ""
             try:
-                if kind == "scroll":
-                    page.mouse.wheel(0, int(action.get("dy") or 700))
-                elif kind == "wait":
-                    page.wait_for_timeout(min(int(action.get("ms") or 800), 5000))
-                else:
-                    if element is None:
-                        return PageSnapshot(
-                            url=page.url,
-                            elements=s.elements,
-                            error=f"There's no element {action.get('id')} on the page.",
-                        )
-                    target = page.locator(f'[data-abdoh-id="{element["id"]}"]').first
-                    if kind in ("type", "fill"):
-                        target.fill(str(action.get("text") or ""), timeout=10_000)
-                    elif kind == "select":
-                        target.select_option(label=str(action.get("text") or ""), timeout=10_000)
-                    elif kind == "press":
-                        target.press(str(action.get("key") or "Enter"), timeout=10_000)
-                    elif kind == "download":
-                        with page.expect_download(timeout=30_000) as info:
-                            target.click(timeout=10_000)
-                        if info.value not in s.downloads:  # the page's listener has it already
-                            s.downloads.append(info.value)
-                    else:  # click
-                        target.click(timeout=10_000)
+                self._do(s, kind, action, element)
+                self._let_it_finish(s, wait_ms)
             except Exception as exc:
-                if s.login_hits:
-                    return PageSnapshot(url=s.login_hits[0], login_wall="needs_login")
-                return PageSnapshot(url=page.url, elements=s.elements,
-                                    error=f"Couldn't {kind}: {exc}")  # fmt: skip
+                if not s.login_hits:
+                    error = f"Couldn't {kind}: {str(exc).split('Call log:')[0].strip()[:600]}"
+            finally:
+                s.acting = s.approved = False
+            if s.login_hits:
+                return PageSnapshot(url=s.login_hits[0], login_wall="needs_login")
+            self._leave_empty_tab(s)
+            elsewhere = next((b for b in s.blocked if ": GET" in b), "")
+            if not error and elsewhere and not s.read_only:
+                error = f"It leads to another website, which isn't opened here ({elsewhere})."
+            snap = self._read(s)
+            return replace(snap, error=error or snap.error)
+
+        return self._call(work, timeout=150.0)
+
+    @staticmethod
+    def _let_it_finish(s: _Session, wait_ms: int) -> None:
+        for _ in range(2):  # (twice when the tab closed meanwhile, or another opened)
+            page = s.page
+            page_tools.settle(page, 250, 2500)
             try:
-                page.wait_for_load_state("domcontentloaded", timeout=NAV_TIMEOUT_MS)
                 page.wait_for_timeout(min(max(wait_ms, 0), 4000))
             except Exception:
                 pass
-            return self._read(s)
+            if s.page == page:
+                return
 
-        return self._call(work)
+    @staticmethod
+    def _leave_empty_tab(s: _Session) -> None:
+        """A tab that opened and wasn't allowed to go anywhere closes again."""
+        if len(s.pages) > 1 and s.page.url in ("", "about:blank"):
+            empty = s.pages.pop()
+            s.page = s.pages[-1]
+            try:
+                empty.close()
+            except Exception:
+                pass
+
+    def _do(self, s: _Session, kind: str, action: dict, element: dict | None) -> None:
+        """One action on the page, already allowed."""
+        page = s.page
+        text = str(action.get("text") or "")
+        if kind == "wait":
+            page.wait_for_timeout(min(int(action.get("ms") or 1500), 8000))
+            return
+        if kind == "click_at":
+            page.mouse.click(float(action["x"]), float(action["y"]))
+            return
+        numbered = action.get("id") is not None
+        if element is None and (numbered or kind not in ("scroll", "press")):
+            if kind in ("type", "fill") and not numbered:
+                raise LookupError("the cursor isn't in a field: click into it first.")
+            raise LookupError(f"there's no element {action.get('id')} on the page.")
+        target = None
+        if numbered:
+            frame = s.where.get(element["id"], page)
+            target = frame.locator(f'[data-abdoh-id="{element["id"]}"]').first
+        if kind == "scroll":
+            far = abs(int(action.get("dy") or 700))
+            if target is not None:
+                target.scroll_into_view_if_needed(timeout=5000)
+                target.hover(timeout=5000)
+            else:
+                page.mouse.move(*page.evaluate(page_tools.MIDDLE_JS))
+            up = action.get("up") or int(action.get("dy") or 1) < 0
+            page.mouse.wheel(0, -far if up else far)
+        elif kind in ("type", "fill"):
+            s.typed.append(page_tools.squash(text))
+            if target is not None:
+                page_tools.put_text(page, target, element, text, bool(action.get("replace")))
+                return
+            if action.get("replace"):
+                page.keyboard.press("ControlOrMeta+A")
+            page_tools.type_keys(page, text)
+        elif kind == "select":
+            if element.get("tag") != "select":
+                raise LookupError("it isn't a plain list: click it, then the option.")
+            try:
+                target.select_option(label=text, timeout=5000)
+            except Exception:
+                target.select_option(value=text, timeout=3000)
+        elif kind == "press":
+            key = str(action.get("key") or "Enter")
+            target.press(key, timeout=10_000) if target is not None else page.keyboard.press(key)
+        elif kind == "hover":
+            target.hover(timeout=8000)
+        elif kind == "upload":
+            path = Path(str(action.get("path") or "")).expanduser()
+            if not path.is_file():
+                raise LookupError(f"there's no file {path}.")
+            if element.get("tag") == "input" and element.get("input_type") == "file":
+                target.set_input_files(str(path), timeout=10_000)
+            else:
+                with page.expect_file_chooser(timeout=8000) as chooser:
+                    page_tools.click(target)
+                chooser.value.set_files(str(path))
+        elif kind == "download":
+            with page.expect_download(timeout=30_000) as info:
+                page_tools.click(target)
+            if info.value not in s.downloads:  # the page's listener has it already
+                s.downloads.append(info.value)
+        elif kind in ("click", "submit", "check", "uncheck"):
+            page_tools.click(target)
+        else:
+            raise LookupError("there's no such action.")
 
     def snapshot(self, sid: str, screenshot: bool = False) -> PageSnapshot:
         return self._call(lambda: self._read(self._session(sid), screenshot=screenshot))
@@ -1155,7 +1313,8 @@ class PlaywrightBackend(BrowserBackend):
                         pass
                 c.idle_since = time.monotonic()
             else:
-                s.page.close()
+                for page in list(s.pages):
+                    page.close()
         except Exception:
             pass
 
@@ -1267,7 +1426,8 @@ class BrowserSession:
 
     def goto(self, url: str) -> PageSnapshot:
         url = str(url or "").strip() or self.site.url
-        if not origin_allowed(url, self.site.allowed_origins):
+        ours = origin_allowed if self.read_only else same_site
+        if not ours(url, self.site.allowed_origins):
             return PageSnapshot(url=url, error=f"{url} isn't part of {self.site.name}.")
         snap = self.manager.backend.goto(self.sid, url)
         if self._signed_out(snap):
@@ -1277,6 +1437,9 @@ class BrowserSession:
 
     def act(self, action: dict) -> PageSnapshot:
         return self._seen(self.manager.backend.act(self.sid, action))
+
+    def element_for(self, action: dict) -> dict | None:
+        return self.manager.backend.element_for(self.sid, action)
 
     def snapshot(self, screenshot: bool = False) -> PageSnapshot:
         return self._seen(self.manager.backend.snapshot(self.sid, screenshot=screenshot))
@@ -1323,7 +1486,7 @@ class BrowserManager:
 
     def open_interactive(self, url: str = "", profile: str = "") -> dict:
         """Open (or bring up) Abdoh's window, at `url` when given. A new address becomes one
-        of the sites (read-only); whether it's signed in shows at the next check."""
+        of the sites ("Ask first"); whether it's signed in shows at the next check."""
         target = str(url or "").strip()
         site: Site | None = None
         if target:

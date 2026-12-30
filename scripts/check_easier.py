@@ -2,6 +2,7 @@
 (ABDOH_EPIC_27.md): shortcuts, searches, undo, and what came with them."""
 
 import asyncio
+from datetime import datetime
 
 from check_arranging import fresh
 from playwright.async_api import TimeoutError as TooLate
@@ -1096,6 +1097,8 @@ async def check_later(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
     async with gate:
         address = f"{at['codoh']}?demo&chat=demo-1&late"
         context, page = await fresh(browser, address, found, "Codoh")
+        # (in the afternoon: at half past one at night, 2 AM is too soon for the computer to sleep)
+        await page.clock.set_system_time(datetime.now().replace(hour=15, minute=0))
         box, send = page.locator("#cx-input"), page.locator("#cx-send")
         await box.fill("Then run the long tests")
         await send.click(button="right")

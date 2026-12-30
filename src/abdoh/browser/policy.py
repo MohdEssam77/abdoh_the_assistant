@@ -48,12 +48,64 @@ _LOGIN_TITLE_RE = re.compile(
     r"authentication required|anmelden|einloggen)\b",
     re.I,
 )
+# What sends, buys, deletes or signs up: asked about wherever it says so, links too.
 _MUTATING_LABEL_RE = re.compile(
     r"\b(?:submit|send|pay|buy|purchase|checkout|order|delete|remove|drop|erase|"
     r"transfer|wire|publish|post|comment|reply|enroll|unenroll|unregister|withdraw|"
-    r"register|confirm|save changes|apply now|absenden|kaufen|bezahlen|l[öo]schen)\b",
+    r"register|confirm|save changes|apply now|absenden|kaufen|bezahlen|l[öo]schen|"
+    r"unsubscribe|deactivate|"
+    r"senden|abschicken|ver[öo]ffentlichen|bestellen|entfernen|k[üu]ndigen|"
+    r"envoyer|publier|acheter|payer|supprimer|commander|"
+    r"enviar|publicar|comprar|pagar|eliminar|borrar|"
+    r"invia|pubblica|acquista|paga|elimina|"
+    r"verzenden|versturen|plaatsen|kopen|betalen|verwijderen)\b"
+    r"|(?:إرسال|ارسال|نشر|شراء|دفع|حذف|تأكيد)",
     re.I,
 )
+# What others see or what changes something, when it's a button that begins with it. (A link or a
+# long text with such a word in it is something to read.)
+_ACTS_RE = re.compile(
+    r"^\W*(?:(?:react|vote|check|sign|log|place|join)\s+)?"
+    r"(?:repost|retweet|tweet|share|like|unlike|love|upvote|downvote|vote|follow|unfollow|"
+    r"connect|invite|accept|decline|reject|block|unblock|report|leave|join|book|reserve|"
+    r"subscribe|donate|bid|discard|archive|save|update|apply|merge|approve|revoke|grant|"
+    r"authori[sz]e|disconnect|upload|sign up|log ?out|sign ?out|out|up|empty|"
+    r"teilen|gef[äa]llt|folgen|entfolgen|vernetzen|annehmen|ablehnen|blockieren|melden|"
+    r"beitreten|verlassen|buchen|reservieren|abonnieren|speichern|abmelden|verwerfen|"
+    r"partager|aimer|suivre|accepter|refuser|enregistrer|"
+    r"compartir|me gusta|seguir|aceptar|rechazar|guardar|"
+    r"condividi|mi piace|segui|accetta|rifiuta|salva|"
+    r"delen|volgen|accepteren|weigeren|opslaan)\b"
+    r"|^\W*(?:مشاركة|إعجاب|متابعة|قبول|رفض|حفظ)",
+    re.I,
+)
+# They only open the box to write in, until something is written: "Comment" under a post.
+_WRITE_RE = re.compile(
+    r"^\W*(?:comment|reply|share|start a post|create (?:a )?post|write|kommentieren|kommentar|"
+    r"antworten|teilen|beitrag beginnen|commenter|r[ée]pondre|partager|comentar|responder|"
+    r"compartir|commenta|rispondi|condividi|reageren|beantwoorden|delen)\b(?!.*\b(?:now|"
+    r"instantly|jetzt|sofort)\b)",
+    re.I,
+)
+# A cookie banner is in the way of everything, and nobody is asked about it.
+_COOKIES_RE = re.compile(
+    r"^\W*(?:accept all|reject all|allow all|decline all|alle akzeptieren|alle ablehnen|"
+    r"only necessary|necessary only|nur notwendige|tout accepter|tout refuser)\W*$"
+    r"|^\W*(?:accept|reject|allow|decline|save|confirm)\b.{0,30}\bcookies?\b",
+    re.I,
+)
+# Keys that only move around a page. Others are shortcuts there: "e" archives a mail in Gmail.
+_MOVING_KEYS = frozenset(
+    {"escape", "tab", "shift+tab", "arrowup", "arrowdown", "arrowleft", "arrowright", "pageup",
+     "pagedown", "home", "end"}
+)  # fmt: skip
+# Two-part endings under which each name is someone else's site (example.co.uk, me.github.io).
+_SHARED_ENDINGS = frozenset(
+    {"github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "web.app",
+     "firebaseapp.com", "herokuapp.com", "blogspot.com", "wordpress.com", "azurewebsites.net",
+     "cloudfront.net", "amazonaws.com", "notion.site", "myshopify.com", "sharepoint.com",
+     "appspot.com", "run.app", "ngrok.io", "ngrok.app", "onrender.com", "fly.dev"}
+)  # fmt: skip
 
 
 def normalize_origin(url: str) -> str:
@@ -86,6 +138,33 @@ def origin_allowed(url: str, allowed_origins: list[str] | tuple[str, ...] | set[
     return origin in allowed
 
 
+def _site_of(url: str) -> str:
+    """The name a site is registered under: www.linkedin.com -> linkedin.com, a.b.co.uk ->
+    b.co.uk. An address by number, or a computer at home, is its own."""
+    host = (urlparse(normalize_origin(url)).hostname or "").rstrip(".")
+    labels = host.split(".")
+    if len(labels) < 3 or re.fullmatch(r"[\d.]+", host) or ":" in host:
+        return host
+    ending = ".".join(labels[-2:])
+    second_level = len(labels[-1]) == 2 and (
+        len(labels[-2]) <= 3 or labels[-2] in ("gov", "edu", "org", "com", "net")
+    )
+    return ".".join(labels[-3:]) if second_level or ending in _SHARED_ENDINGS else ending
+
+
+def same_site(url: str, allowed_origins: list[str] | tuple[str, ...] | set[str]) -> bool:
+    """Whether `url` is one of these addresses or another part of the same site
+    (api.example.com for www.example.com), as secure as them."""
+    if origin_allowed(url, allowed_origins):
+        return True
+    site = _site_of(url)
+    secure = normalize_origin(url).startswith("https://")
+    return bool(site) and any(
+        _site_of(o) == site and (secure or normalize_origin(o).startswith("http://"))
+        for o in allowed_origins if o
+    )  # fmt: skip
+
+
 def detect_login_wall(
     url: str,
     title: str = "",
@@ -96,8 +175,10 @@ def detect_login_wall(
 
     Returns ``"captcha"``, ``"needs_login"``, or ``None``. Never attempts bypass.
     """
-    combined = _CAPTCHA_NOTICE.sub("", f"{title}\n{text[:4000]}")
-    if _CAPTCHA_RE.search(combined) or _CAPTCHA_TITLE_RE.search(title or ""):
+    combined = _CAPTCHA_NOTICE.sub("", f"{title}\n{text}")
+    # (a page that asks for one says little else; a long one only talks about it)
+    asks = len(combined) < 2500 and _CAPTCHA_RE.search(combined)
+    if asks or _CAPTCHA_TITLE_RE.search(title or ""):
         return "captcha"
     if is_login_url(url):
         return "needs_login"
@@ -158,8 +239,14 @@ def check_request(
     resource_type: str = "document",
     allowed_origins: list[str] | tuple[str, ...] | set[str] = (),
     read_only: bool = True,
+    in_frame: bool = False,
 ) -> tuple[bool, str]:
     """Decide whether a Playwright network request may proceed.
+
+    Where Abdoh may change something (not `read_only`), a site works as in any browser: its
+    other parts (api.example.com), what its pages load and send by themselves, and what's shown
+    in a frame of them (`in_frame`: an editor, a payment form). The page itself never leaves the
+    site, so nothing a page says can take Abdoh elsewhere.
 
     Returns ``(allowed, reason)`` where ``reason`` is ``""`` when allowed, else one of:
     ``"needs_login"``, ``"read_only_blocked"``, ``"origin_blocked"``, ``"invalid_scheme"``.
@@ -175,6 +262,9 @@ def check_request(
     meth = str(method or "GET").upper()
     is_mutating = meth not in SAFE_METHODS
 
+    if not read_only and (not is_navigation or in_frame):
+        return True, ""
+
     if is_navigation and detect_login_wall(raw) == "needs_login":
         if not allowed_origins or not origin_allowed(raw, allowed_origins):
             return False, "needs_login"
@@ -184,7 +274,8 @@ def check_request(
 
     if allowed_origins:
         if is_navigation or is_mutating:
-            if not origin_allowed(raw, allowed_origins):
+            ours = origin_allowed if read_only else same_site
+            if not ours(raw, allowed_origins):
                 return False, "origin_blocked"
         elif resource_type not in STATIC_RESOURCE_TYPES:
             # Allow same-origin XHR/fetch; block cross-origin data beacons/exfiltration
@@ -223,29 +314,76 @@ def is_password_field(element: dict) -> bool:
     return itype == "password" or "password" in name or "passwort" in name
 
 
+def needs_ok(action: dict, element: dict) -> bool:
+    """Whether a click changes something others see, or that can't be undone, going by what it's
+    on: what the site calls it, what kind of button it is, and what's written on the page."""
+    label = str(element.get("label") or action.get("label") or "")
+    tag = str(element.get("tag") or "").lower()
+    role = str(element.get("role") or "").lower()
+    if element.get("editor") or tag in ("textarea", "select", "option"):
+        return False  # only puts the cursor there
+    kind = str(element.get("input_type") or "").lower()
+    if tag == "input" and kind not in ("submit", "image", "button", "reset"):
+        return False
+    if _COOKIES_RE.search(label):
+        return False
+    href = str(element.get("href") or "").split("#")[0]
+    if tag == "a" and href.startswith("http") and role in ("", "link"):
+        return bool(_MUTATING_LABEL_RE.search(label))
+    if element.get("submit") or kind == "submit" or role == "switch":
+        return not element.get("search")
+    written = bool(element.get("written", True))  # not known: as if
+    if _WRITE_RE.search(label):
+        return written
+    if _MUTATING_LABEL_RE.search(label[:60]):
+        return True
+    return bool(_ACTS_RE.search(label)) and not element.get("popup")  # (that opens a menu)
+
+
+def _press_needs_ok(key: str, element: dict) -> bool:
+    """Enter sends in many boxes (and with Ctrl in the others), space presses a button, and
+    outside a text box letters are the site's shortcuts."""
+    key = key.lower().replace("control", "ctrl")
+    last = key if key == "+" else key.rsplit("+", 1)[-1]
+    tag, kind = element.get("tag"), str(element.get("input_type") or "")
+    field = (
+        bool(element.get("editor"))
+        or tag == "textarea"
+        or (tag == "input" and kind not in ("submit", "image", "button", "checkbox", "radio"))
+    )
+    if key in _MOVING_KEYS or key == "shift+enter":
+        return False
+    if last in ("enter", "return"):
+        return not (element.get("search") and key == last)
+    return not field or key.startswith(("ctrl+", "meta+", "alt+"))
+
+
 def action_verdict(action: dict, element: dict | None, read_only: bool) -> tuple[str, str]:
     """What may happen to one agent action: ("ok" | "approval" | "blocked", why).
 
     Typing stays inside the page until something is sent, so it's allowed (never into a
-    password field: Abdoh doesn't sign in). Submitting, sending, buying, deleting... is blocked on
-    a read-only site and needs the user's explicit OK on an ask-first site."""
+    password field: Abdoh doesn't sign in), except over what someone wrote in an editor before.
+    Submitting, sending, buying, deleting, sharing... is blocked on a read-only site and needs the
+    user's explicit OK on an ask-first site: by what the site calls the button, and whenever the
+    AI itself says that it changes something ("changes": true). It can't say the opposite."""
     element = element or {}
     kind = str(action.get("action") or "").strip().lower()
     label = str(action.get("label") or element.get("label") or "")
     if kind in ("type", "fill") and is_password_field(element):
         return "blocked", "Abdoh never types into password fields: sign in yourself."
-    if kind in ("type", "fill", "select", "scroll", "wait", "read", "goto"):
+    if kind in ("scroll", "wait", "read", "goto", "look", "hover", "find", "more", "download"):
         return "ok", ""
-    if kind == "press" and str(action.get("key") or "").lower() != "enter":
-        return "ok", ""
-    mutating = kind in ("press", "submit", "upload", "check", "uncheck") or is_mutating_action(
-        kind,
-        label=label,
-        role=str(element.get("role") or ""),
-        tag=str(element.get("tag") or ""),
-        input_type=str(element.get("input_type") or ""),
-    )
-    if not mutating:
+    if kind in ("type", "fill", "select"):
+        over = action.get("replace") and element.get("editor") and element.get("value")
+        mutating = bool(over) and not element.get("mine")
+    elif kind == "press":
+        mutating = _press_needs_ok(str(action.get("key") or "enter"), element)
+    elif kind in ("click", "click_at"):
+        unknown = kind == "click_at" and not element.get("known", bool(element.get("label")))
+        mutating = unknown or needs_ok(action, {**element, "label": element.get("label") or label})
+    else:  # submit, upload, check, uncheck
+        mutating = True
+    if not mutating and action.get("changes") is not True:
         return "ok", ""
     if read_only:
         return "blocked", f"'{label or kind}' would change something, and this site is read-only."

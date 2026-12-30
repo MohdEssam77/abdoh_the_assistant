@@ -849,7 +849,7 @@ const Bridge = (() => {
       browser_status: async () => ({ enabled: true, interactive_open: false, busy: false, channel: "msedge", sites: demoBrowser.sites.length }),
       browser_open: async (url) => {
         if (url && !demoBrowser.sites.some((s) => s.url.includes(url))) {
-          demoBrowser.sites.push({ id: `s-${Date.now()}`, name: url.replace(/^https?:\/\//, "").split("/")[0], url: url.startsWith("http") ? url : `https://${url}`, trust: "read_only", login_status: "ok" });
+          demoBrowser.sites.push({ id: `s-${Date.now()}`, name: url.replace(/^https?:\/\//, "").split("/")[0], url: url.startsWith("http") ? url : `https://${url}`, trust: "ask_first", login_status: "ok" });
         }
         return { ok: true, status: { enabled: true, interactive_open: true, busy: false, channel: "msedge", sites: demoBrowser.sites.length } };
       },
@@ -927,6 +927,7 @@ const Bridge = (() => {
     sites: [
       { id: "cms-sic", name: "Saarland CMS (SIC)", url: "https://cms.sic.saarland/", trust: "read_only", login_status: "ok" },
       { id: "cms-cispa", name: "CISPA CMS", url: "https://cms.cispa.saarland/", trust: "read_only", login_status: "ok" },
+      { id: "linkedin", name: "LinkedIn", url: "https://www.linkedin.com/feed/", trust: "ask_first", login_status: "ok" },
       { id: "moodle", name: "University Moodle", url: "https://moodle.uni-saarland.de/", trust: "ask_first", login_status: "needs_login" },
     ],
     routines: [

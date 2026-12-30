@@ -1438,7 +1438,7 @@ class Daemon:
         brain = self.router.brain
         if brain is None:
             return "No AI is connected to use Abdoh's browser."
-        site = mgr.vault.find(raw)
+        site = mgr.vault.for_task(raw)
         if site is None:
             sites = mgr.vault.list_sites()
             if len(sites) != 1:
