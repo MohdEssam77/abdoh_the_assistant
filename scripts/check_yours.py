@@ -543,6 +543,29 @@ LONG = """(most) => [...document.querySelectorAll("small, p")]
   .map((n) => n.innerText.replace(/\\s+/g, " ").trim()).filter((t) => t.length > most)"""
 
 
+async def check_side_talk(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """What Abdoh heard and left alone, as you said it to someone else: faint, and one click
+    answers it after all; or not shown."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['abdoh']}?demo", found, "Abdoh")
+        heard = "(said) => { HANDLERS.history(`You: ${said}`); HANDLERS.not_for_me(said); }"
+        await page.evaluate(heard, "Mum, I'm coming in a minute")
+        row = page.locator(".msg.not-mine")
+        if await row.count() != 1 or "Mum" not in await row.inner_text():
+            found.append("Abdoh: what wasn't for it isn't shown faintly")
+        await row.get_by_role("button", name="It was for you").click()
+        await page.locator(".msg.abdoh", has_text="now I've got it").wait_for()
+        if await row.count():
+            found.append("Abdoh: “It was for you” leaves the faint message there")
+        await page.evaluate("App.settings.show_not_for_me = false")
+        await page.evaluate(heard, "And the hotel?")
+        if await page.locator(".msg.you", has_text="And the hotel?").count():
+            found.append("Abdoh: what wasn't for it is shown though that's off")
+        await context.close()
+    return found
+
+
 async def check_short_texts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """No page of Abdoh explains at length: the rest is behind Details, which opens with a click
     or a key, leaves the card around it alone, stays open, and is found by the search."""
@@ -587,6 +610,7 @@ async def check_short_texts(browser, gate: asyncio.Semaphore, at: dict[str, str]
 
 CHECKS = [
     check_short_texts,
+    check_side_talk,
     check_every_button,
     check_abdohs_messages,
     check_parts,

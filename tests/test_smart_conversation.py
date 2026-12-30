@@ -12,7 +12,7 @@ from test_router import FakeBrain, setup  # noqa: F401 - setup is a fixture
 from abdoh.config import Config
 from abdoh.events import Bus
 from abdoh.local_skills import LocalSkills
-from abdoh.router import ASIDE
+from abdoh.meant import NOTE
 from abdoh.system_skills import Done, Question
 
 
@@ -158,7 +158,7 @@ def test_speech_after_a_reply_may_be_ignored(setup):  # noqa: F811
     router, _, _ = setup
     router.brain = FakeBrain(("ACTION ignore: not for me\n",))
     assert " ".join(router.handle("did you feed the cat", aside=True)) == ""
-    assert router.brain.asked[0][0].startswith(ASIDE)
+    assert router.brain.asked[0][0].startswith(NOTE[:40])
     assert router.last_turn.ignored is True
 
 
@@ -167,7 +167,7 @@ def test_ignoring_is_only_allowed_right_after_a_reply(setup):  # noqa: F811
     router.brain = FakeBrain(("ACTION ignore: not for me\n", "The cat was fed."))
     assert " ".join(router.handle("did you feed the cat")) == "The cat was fed."
     assert router.last_turn.ignored is False
-    assert not router.brain.asked[0][0].startswith(ASIDE)
+    assert not router.brain.asked[0][0].startswith(NOTE[:40])
 
 
 def test_meant_for_abdoh_after_all_is_answered(setup):  # noqa: F811

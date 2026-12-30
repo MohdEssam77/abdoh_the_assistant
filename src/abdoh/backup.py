@@ -26,7 +26,7 @@ SETTINGS = (
     "morning_brief", "morning_brief_spoken", "lesson_listen_seconds", "watch_seconds",
     "watch_minutes", "watch_live", "draw_on_screen", "ink_color", "ink_seconds",
     "wake_word_interrupts", "wake_during_calls", "speak_during_calls",
-    "watching_in_calls",
+    "watching_in_calls", "side_talk", "show_not_for_me",
     "keep_unclear_clips", "voice_interrupts",
     "voice_interrupt_sensitivity", "duck_others", "duck_percent", "wake_media_action",
     "wake_call_action", "memory", "keep_conversations", "conversation_days", "day_summaries",

@@ -17,6 +17,7 @@ from abdoh.config import (
     CLAUDE_ACTIONS,
     CLAUDE_BACKENDS,
     INK_COLORS,
+    SIDE_TALK,
     SPEECH_ENGINES,
     THEMES,
     WAKE_CALL_ACTIONS,
@@ -93,6 +94,7 @@ _CHOICES = {
     "wake_media_action": WAKE_MEDIA_ACTIONS,
     "wake_call_action": WAKE_CALL_ACTIONS,
     "watching_in_calls": WATCH_CALL_ACTIONS,
+    "side_talk": SIDE_TALK,
     "claude.effort": ("", "low", "medium", "high", "xhigh", "max"),
     **{
         f"claude.{name}": ("", "none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -148,6 +150,8 @@ LABELS = {
     "wake_media_action": "Music and videos on wake",
     "wake_call_action": "Live calls on wake",
     "watching_in_calls": "Watching the screen during calls",
+    "side_talk": "When you talk to someone else",
+    "show_not_for_me": "Show what wasn't for Abdoh",
     "mail_send_without_asking": "Send emails without asking first",
     "allow_run": "Run programs and commands on this computer",
     "allow_power": "Sleep, shut down and restart the computer",

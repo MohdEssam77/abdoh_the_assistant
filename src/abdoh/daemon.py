@@ -308,6 +308,7 @@ class Daemon:
         self._foreground_check: Callable[[], bool | None] | None = None
         self._board_shown = False
         self._last_exchange = float("-inf")
+        self._talked_before = float("-inf")  # ... before what's being heard now
         self._listening_now = False  # ... so Abdoh keeps listening right now (as last told)
         self.stop_event = threading.Event()
         self.mic = None  # the open microphone
@@ -384,6 +385,7 @@ class Daemon:
         self._quiet_since = 0.0  # when Abdoh's voice last stopped (time.monotonic)
         self._sample_lock = threading.Lock()  # one voice sample at a time (Settings' Test)
         router.on_thinking = self._thinking
+        router.quick = self.ask_quick  # "is that said to me?" (meant.py)
         router.on_activity = self._activity
         router.on_action = self._did
         router.say_now = self._say_now
@@ -3409,6 +3411,7 @@ class Daemon:
         replace_you, self._replace_you = self._replace_you, False
         self._turn_board = {}
         if not itself:
+            self._talked_before = self._last_exchange
             self._last_exchange = time.monotonic()  # you're talking with Abdoh
         if not phone and not itself:
             self._brief_first()
@@ -3492,8 +3495,29 @@ class Daemon:
         if not voice:
             self._unduck_unless_listening()  # a typed request: its reply is over
         self._quiet_for_hearing()
+        if voice and not phone:
+            self._whom_it_was_for(text, aside)
         self._status_idle()
         return reply
+
+    def _whom_it_was_for(self, text: str, aside) -> None:
+        """What was heard and wasn't for Abdoh leaves the conversation again (the window shows
+        it faintly, to put a mistake right), and doesn't keep the microphone open."""
+        ignored = bool(getattr(self.router, "ignoring", False))
+        talk = getattr(self.router, "talk", None)
+        if talk is not None:
+            talk.add(text, not ignored)
+        if not ignored:
+            return
+        self.bus.emit("not_for_me", text)
+        if aside:
+            self.router.wasnt_for_me()
+            self._last_exchange = self._talked_before
+
+    def meant_you(self, text: str) -> None:
+        """ "It was for you" in the window: it's answered after all."""
+        self.router.talk.was_mine(text)
+        self.handle_text(text)
 
     def _to_wake_call(self, text: str, voice, phone, woken, spoken) -> str | None:
         """Your answer to a wake-up call that's ringing (story 344B); None: it isn't one."""
@@ -5045,6 +5069,8 @@ class Daemon:
             given = value if isinstance(value, dict) else {"text": value}
             if text := str(given.get("text") or "").strip():
                 self.handle_text(text, files=given.get("files"))
+        elif kind == "meant_you":  # it left it alone, but it was for it
+            self.meant_you(str(value or ""))
         elif kind == "command":  # one of your commands, by its name
             self.handle_text(str(value), command=str(value))
         elif kind == "phone":  # the phone page (phone/hub.py): {"text", "spoken"?, "files"?}
@@ -5988,11 +6014,13 @@ class Daemon:
             self._recording = True
             self._interrupted.clear()
             return
-        self._last_exchange = time.monotonic()
         self._warm_speech()
-        self._duck()
         self._recording = True
         self._interrupted.clear()
+        talk = getattr(self.router, "talk", None)
+        if talk is not None and talk.elsewhere() and self.cfg.side_talk != "all":
+            return  # you're talking to someone else: the music stays as it is
+        self._duck()
         self.bus.emit("status", "Listening to you...")
 
     def _self_edited(self, kind: str) -> None:

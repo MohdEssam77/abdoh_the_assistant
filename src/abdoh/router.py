@@ -89,6 +89,7 @@ from abdoh.computer import length_left
 from abdoh.config import Config
 from abdoh.desk import clock_text
 from abdoh.local_skills import LocalSkills
+from abdoh.meant import QUICK_RESTS, QUICK_SECONDS, Talk, says_no, says_yes
 from abdoh.steps import split_steps
 from abdoh.system_skills import CONFIRM_SECONDS, Done, Failed, Question
 
@@ -118,11 +119,7 @@ PAUSE_QUESTION = (
 KEEP_LISTENING = "Okay, I'll keep listening."
 WATCH_OFF = ("off", "stop", "end", "done", "no", "none", "finished")
 # What the user says while Abdoh watches: it comes with a picture of their screen.
-WATCHING = (
-    "(You're watching the user's screen: {goal}. {kind} The picture is their screen now. They "
-    "said this without your name: usually to you, about what they're doing. If it's clearly "
-    "meant for someone else in the room, write only the line ACTION ignore: not for me.)\n"
-)
+WATCHING = "(You're watching the user's screen: {goal}. {kind} The picture is their screen now.)\n"
 # What Claude speaks up about, and how the user changes it ("stop suggesting for now").
 WATCH_KIND = {
     False: "You speak up about mistakes only. If they want suggestions too, write the line "
@@ -283,11 +280,6 @@ PHONE_CALL_ASIDE = (
     "clearly random background chatter from someone else nearby, garbled noise, or not addressed "
     "to you at all, write only the line ACTION ignore: not for me, and nothing else. Otherwise "
     "answer normally.)\n"
-)
-ASIDE = (
-    "(Said right after your last reply, without your name. It may be meant for someone else "
-    "in the room. If it isn't meant for you, write only the line ACTION ignore: not for me, "
-    "and nothing else.)\n"
 )
 # Said after the wake word, which a video, music or people talking nearby can set off by mistake.
 # {heard}: how clearly the name was heard (see woken_note).
@@ -554,6 +546,11 @@ class Router:
         self._mail_seen: list[tuple[float, dict]] = []  # emails just looked at (story 208)
         self._day: list[tuple[datetime, str, str]] | None = None  # today's exchanges (story 209)
         self.ignoring = False  # the request now wasn't meant for Abdoh (no "Let me think")
+        self.talk = Talk()  # whom you were talking to (meant.py)
+        self.quick: Callable[[str, float], str] | None = None  # a small model's word (daemon)
+        self._quick_rests = 0.0  # it had no answer in time: not asked again until then
+        self._unsure = False  # you may be talking to someone else: only the AI decides
+        self._last_words = (0.0, 0.0)  # when you talked to it before this (watch, control)
         self._offer: ClaudeTurn | None = None  # Abdoh asked whether to save this as a command
         self._offer_at = 0.0
         self._answering: ClaudeTurn | None = None  # the request being handled answers the offer
@@ -702,6 +699,14 @@ class Router:
             return prefix
         self._requests += 1
         said = remove_wake_words(text, self.wake_words) or request
+        self._last_words = (getattr(self.watch, "last_word", 0.0), self.control_last_word)
+        named = strip_wake_words(text, self.wake_words) != normalize(text)
+        self._unsure = bool(
+            aside in (True, OVER_REPLY)
+            and not (self.phone or named or self.brain is None)
+            and self.cfg.side_talk != "all"
+            and self.talk.elsewhere()
+        )
         if self.watching:
             from abdoh.local_skills import stop_watching
 
@@ -728,9 +733,11 @@ class Router:
                     return CONTROL_OFF
                 self.start_control_mode()
                 return STARTED_CONTROLLING
-        told = self._told_to_stop(text, request, loose=bool(aside))
+        told = self._told_to_stop(text, request, loose=bool(aside) and not self._unsure)
         if told is not None:
             return told
+        if self._unsure and self._to_someone_else(said):
+            return ""
         self._unanswered = None
         self.answer_words = remove_wake_words(text, self.wake_words) or request
         answered = self._answer_to_asked(request)
@@ -748,7 +755,7 @@ class Router:
         offered = self._answering = self._open_offer()
         exact = match_command(request, self.registry.commands, 100)  # one of yours, as it is
         whole = exact or offered or self.sent_files or self.phone_camera or self.control_mode
-        steps = [] if whole else split_steps(original)
+        steps = [] if whole or self._unsure else split_steps(original)
         if offered is not None and self.brain is not None:
             reply = self._answer_offer(offered, original)
         elif steps:
@@ -766,6 +773,44 @@ class Router:
             reply = f"{prefix} {reply}".strip()
             return Question(reply) if asks else reply
         return _prepend(prefix, reply) if prefix else reply
+
+    def _doing(self) -> str:
+        """What the two of you are doing while it listens without its name."""
+        role = self.acting.current if self.acting is not None else None
+        if self.control_mode:
+            return "You're using their screen for them, as they say."
+        if self.watching:
+            return f"You're watching their screen: {self.watch.goal}."
+        if role is not None:
+            return f"You're their {role.name}, and a talk or lesson with them is going on."
+        return "You just answered them."
+
+    def _to_someone_else(self, said: str) -> bool:
+        """You were just talking to someone else, and this is still for them: a small model says
+        so, and the AI (with its picture of the screen) isn't asked. When it can't tell, the AI
+        decides; when it says it's for Abdoh, it's handled as always."""
+        if self.quick is None or time.monotonic() < self._quick_rests:
+            return False
+        verdict = self.quick(self.talk.question(said, self._doing()), QUICK_SECONDS)
+        if not verdict:  # too slow here, or none answers: waiting for it each time is worse
+            log.info("The quick look had no answer: the AI decides by itself for a while")
+            self._quick_rests = time.monotonic() + QUICK_RESTS
+        if says_no(verdict):
+            log.info("Still said to someone else: staying quiet")
+            self.ignoring = True
+            return True
+        if says_yes(verdict):
+            self._unsure = False
+        return False
+
+    def wasnt_for_me(self) -> None:
+        """It doesn't count as talking with Abdoh: the watch and control mode end after as many
+        quiet minutes as if nothing had been said."""
+        watch, control = self._last_words
+        if self.watch is not None and self.watching:
+            self.watch.last_word = watch
+        if self.control_mode:
+            self.control_last_word = control
 
     def _and_the_rest(self, stopped: str, said: str, stops, aside, woken) -> Reply:
         """Stopping was done: what else was asked with it ("play the video and ...") is done
@@ -971,9 +1016,11 @@ class Router:
         about_it = self.sent_files or (self.phone and self.phone_camera)
         if about_it and self.brain is not None:
             # it came with a file, or a picture of the phone's camera: answer about it directly
-            note = _aside_note(aside) if aside else ""
+            note = self._aside_note(aside) if aside else ""
             prompt = self._unclear_note() + note + self._with_context(original)
             return self._ask(prompt, original, aside=bool(aside))
+        if self._unsure:  # not a command by its words alone: you may be telling someone else
+            return self._ask_claude(request, original, aside, woken)
         if (
             self.control_mode
             and self.on_control is not None
@@ -1002,11 +1049,19 @@ class Router:
         # 5. Ask Claude
         return self._ask_claude(request, original, aside, woken)
 
+    def _aside_note(self, aside: bool | str) -> str:
+        """The note for something said without its name: whom it's for is the AI's to decide,
+        with what's needed for that (or the note given: over a reply, on a phone call)."""
+        if isinstance(aside, str) and aside != OVER_REPLY:
+            return aside
+        note = self.talk.note(self._doing(), self.cfg.side_talk)
+        return (OVER_REPLY if aside == OVER_REPLY else "") + note
+
     def _heard_note(self, aside: bool | str, woken: Wake) -> str:
         """What the AI is told about words that may not have been meant for it."""
         if not (aside or woken):
             return ""
-        note = _aside_note(aside) if aside else woken_note(woken)
+        note = self._aside_note(aside) if aside else woken_note(woken)
         return note + (ON_CALL if not self.phone and self.on_call() else "")
 
     def _ask_claude(
@@ -1020,12 +1075,14 @@ class Router:
             if self.control_mode and self.cfg.claude.allow_screen and self.cfg.claude.allow_control:
                 # Live Control Mode: screenshot + elements go immediately on Turn 1
                 call = ON_CALL if aside and not self.phone and self.warn_watching() else ""
-                prompt = self._notes() + CONTROL_MODE_NOTE + call + prompt
+                who = self._aside_note(aside) if aside else ""
+                prompt = self._notes() + CONTROL_MODE_NOTE + who + call + prompt
                 return self._ask(prompt, original, screen=True, aside=True)
             if self.watching and self.cfg.claude.allow_screen:
                 # Watching the screen: what they say comes with a picture of it
                 # said without the name, or after a wake word that may be a mistake
                 note = self._watching_note() if aside else self._heard_note(False, woken)
+                note += self._aside_note(aside) if aside else ""
                 if aside and not self.phone and self.warn_watching():
                     note += ON_CALL
                 prompt = self._notes() + note + prompt
@@ -3319,12 +3376,6 @@ def _all_of(asks: list[_Asked]) -> _Asked:
 def _drain(items: list[str]) -> Iterator[str]:
     while items:
         yield items.pop(0)
-
-
-def _aside_note(aside: bool | str) -> str:
-    """The note for something said without the wake word: after a reply (True), or the one
-    given (OVER_REPLY: heard while Abdoh talked)."""
-    return aside if isinstance(aside, str) else ASIDE
 
 
 def _prepend(first: str, rest: Iterator[str]) -> Iterator[str]:
