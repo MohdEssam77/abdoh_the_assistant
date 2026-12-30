@@ -96,8 +96,21 @@ MANY = "<!doctype html><title>Many</title>" + "".join(
 ROBOT = """<!doctype html><title>Just a moment...</title><p>Verify you are human</p>
 <button onclick="document.title='News';
   document.querySelector('p').textContent='Welcome'">OK</button>"""
+PAGED = """<!doctype html><title>Paged</title>
+<style>html, body { margin: 0; height: 100%; overflow: hidden }
+main { height: 100vh; overflow-y: auto } p { height: 500px }</style>
+<main><p>Part 1</p><p>and more</p><p>of it</p><i></i></main>
+<script>
+  let part = 1;
+  new IntersectionObserver(async (seen) => {
+    if (!seen.some((one) => one.isIntersecting)) return;
+    await fetch("/next", { method: "POST", body: "next" });
+    part += 1;
+    document.querySelector("i").insertAdjacentHTML("beforebegin", `<p>Part ${part}</p>`);
+  }).observe(document.querySelector("i"));
+</script>"""
 PAGES = {"/feed": FEED, "/model": MODEL, "/parts": PARTS, "/frame": FRAME, "/other": OTHER,
-         "/many": MANY, "/robot": ROBOT}  # fmt: skip
+         "/many": MANY, "/robot": ROBOT, "/pages": PAGED}  # fmt: skip
 
 
 @dataclass
@@ -143,6 +156,21 @@ def named(snap, label: str, nth: int = 0, **also) -> dict:
     if len(found) <= nth:
         raise LookupError(f"no “{label}” among {[e['label'] for e in snap.elements][:40]}")
     return found[nth]
+
+
+def paged(manager, site, sent, check) -> None:
+    """A feed that asks for its next part with a POST, as LinkedIn's does: held back while only
+    reading (and said), and there with "Ask first"."""
+    sent.clear()
+    with manager.session(site, read_only=True) as page:
+        page.goto(site.url + "pages")
+        said = [page.act({"action": "scroll"}).said for _ in range(3)][-1]
+        check.that("only reading: nothing is sent", not sent, sent)
+        check.that("... and why nothing more comes is said", "Ask first" in said, said)
+    with manager.session(site, read_only=False) as page:
+        page.goto(site.url + "pages")
+        text = [page.act({"action": "scroll"}).text for _ in range(3)][-1]
+        check.that("with “Ask first” the next part comes", "Part 2" in text, text[-80:])
 
 
 def feed(page, sent, check) -> None:
@@ -274,6 +302,10 @@ def main() -> int:
                         run(page, sent, check, folder) if run is parts else run(page, sent, check)
                     except Exception as exc:
                         check.that(f"{run.__name__} went to its end", False, repr(exc)[:500])
+            try:
+                paged(manager, site, sent, check)
+            except Exception as exc:
+                check.that("paged went to its end", False, repr(exc)[:500])
             try:
                 robot(manager, site, check)
             except Exception as exc:

@@ -2154,7 +2154,8 @@ change it, or say "call the CMS Uni CMS". Opening it the first time turns on `cl
 **Install Chromium** on the Browser page downloads one (about 150 MB). Each site you open
 becomes a card with its setting: **Ask first** (the default: Abdoh can do everything you can there,
 and asks before anything is sent, posted, bought or deleted), **Read only** (it reads, never sends
-a form; sites added before this version stay as they were) or **Blocked**. **Sign out** (press twice) clears
+a form; sites added before this version stay as they were; some, like LinkedIn's feed, only load
+more posts with a kind of request it holds back, and Abdoh says so) or **Blocked**. **Sign out** (press twice) clears
 the profile's cookies; **Remove** forgets the site and pauses its routines.
 
 **Ask it to do things there.** "What's due on the CMS?", "download the ML sheet 4 PDF from

@@ -186,6 +186,14 @@ class ProfileBusy(RuntimeError):
     """Abdoh's browser window has this profile open, and the work may not use it."""
 
 
+# Some sites load more with the kind of request that also changes things (LinkedIn's feed does)
+NO_MORE_READING = (
+    "Nothing new came. This site may only load more with a kind of request that isn't let through "
+    "while only reading: say so if the user needs more. With “Ask first” for this site (on "
+    "Abdoh's Browser page) it can."
+)
+
+
 @dataclass
 class PageSnapshot:
     url: str
@@ -400,6 +408,8 @@ class _Session:
     where: dict[int, Any] = field(default_factory=dict)  # element number -> its frame
     typed: list[str] = field(default_factory=list)  # what Abdoh wrote, without spaces
     said: list[str] = field(default_factory=list)  # what the page said meanwhile
+    held_back: bool = False  # the page asked for something in a way that reading isn't allowed
+    words: str = ""  # the page's text as it was read last
     acting: bool = False  # doing something the AI chose
     approved: bool = False  # ... that the user said yes to
 
@@ -869,6 +879,8 @@ class PlaywrightBackend(BrowserBackend):
         if reason == "needs_login":
             s.login_hits.append(req.url)
         elif navigation or req.method.upper() != "GET":
+            if reason == "read_only_blocked" and req.resource_type in ("fetch", "xhr"):
+                s.held_back = True
             s.blocked.append(f"{reason}: {req.method} {req.url[:120]}")
         if navigation and s.acting:
             route.abort("aborted")  # (stays on the page it's on, not on an error page)
@@ -1220,7 +1232,11 @@ class PlaywrightBackend(BrowserBackend):
             elsewhere = next((b for b in s.blocked if ": GET" in b), "")
             if not error and elsewhere and not s.read_only:
                 error = f"It leads to another website, which isn't opened here ({elsewhere})."
-            snap = self._read(s)
+            before, snap = s.words, self._read(s)
+            s.words = snap.text + snap.rest
+            if (kind == "scroll" and not action.get("up") and not error
+                    and s.read_only and s.held_back and s.words == before):  # fmt: skip
+                snap = replace(snap, said=f"{snap.said} {NO_MORE_READING}".strip())
             return replace(snap, error=error or snap.error)
 
         return self._call(work, timeout=150.0)
