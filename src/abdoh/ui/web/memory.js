@@ -7,7 +7,7 @@
 
 (() => {
   const KINDS = [["fact", "About you"], ["lesson", "Lesson (what works on this computer)"]];
-  const state = { entries: [], ahead: [], error: null, chars: 0, max_entries: 90, max_chars: 6000 };
+  const state = { entries: [], ahead: [], error: null, chars: 0, max_entries: 150, max_chars: 10000 };
   const talks = { days: [], keep_days: 7, since: "" }; // the conversations kept
   const FIRST = 7; // days shown before "Show earlier days"
   let earlier = false; // ... pressed

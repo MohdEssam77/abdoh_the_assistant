@@ -556,7 +556,7 @@ const Bridge = (() => {
       undelete: async (id) => { if (!undos[id]) return { ok: false, error: "That can't be taken back any more." }; undos[id](); delete undos[id]; return { ok: true }; },
       start_role: async (name) => { currentRole = name; push("role", name); push("listening", { on: true, now: true }); push("history", `Abdoh: Acting as ${name}.`); },
       stop_role: async () => { currentRole = ""; push("board", null); push("role", ""); push("listening", { on: false, now: false }); push("history", "Abdoh: Stopped acting."); },
-      memory: async () => ({ ok: true, entries: memory, max_entries: 90, max_chars: 6000, ahead: demoAhead, chars: memory.reduce((n, e) => n + e.text.length, 0) }),
+      memory: async () => ({ ok: true, entries: memory, max_entries: 150, max_chars: 10000, ahead: demoAhead, chars: memory.reduce((n, e) => n + e.text.length, 0) }),
       forget_ahead: async (text) => { const before = demoAhead; demoAhead = demoAhead.filter((n) => n.text !== text); return { ok: true, undo: undoable(() => { demoAhead = before; }) }; },
       add_memory: async (text, kind) => {
         if (!text.trim()) return { ok: false, error: "There's nothing to remember." };
@@ -989,7 +989,7 @@ const Bridge = (() => {
       everything: async () => ({ commands: [], modes: [], mode: null, roles: [], role: "", lamps: [], settings: [] }),
       modes: async () => ({ ok: true, modes: [], templates: [], current: null, displays: [], outputs: [], icons: {}, roles: [] }),
       roles: async () => ({ ok: true, roles: [], suggestions: [], current: null }),
-      memory: async () => ({ ok: true, entries: [], max_entries: 90, max_chars: 6000, chars: 0 }),
+      memory: async () => ({ ok: true, entries: [], max_entries: 150, max_chars: 10000, chars: 0 }),
       conversations: async () => ({ days: [], keep_days: 7, since: "", since_date: "" }),
       displays: async () => ({ displays: [] }),
       lamps: async () => ({ lamps: [], options: { colours: [], whites: [], scenes: [] } }),

@@ -2054,8 +2054,8 @@ computer failed and another way worked, it keeps a **lesson** ("WhatsApp: maximi
 window"). Ask "what do you know about me?", or say "forget that". It never keeps passwords,
 keys, card numbers or health details unless you explicitly ask.
 
-- The **Memory** page lists everything, with how full it is (at most 60 entries and 4000
-  characters; when it's nearly full, Claude merges or forgets something first). Add, edit and
+- The **Memory** page lists everything, with how full it is (at most 150 entries and
+  10,000 characters; when it's nearly full, Claude merges or forgets something first). Add, edit and
   delete entries there.
 - **Remember things about me** (`memory`) on that page: off, nothing new is kept and nothing is
   sent to Claude; what's there stays until you delete it.
@@ -2100,7 +2100,8 @@ keys, card numbers or health details unless you explicitly ask.
 - **Learn about me by itself** (`learn_from_days`): the request that writes a day's summary also
   gives back lasting facts (three a day at most) and dates ahead, only from what you said yourself.
   They're on the Memory page as "Learned by itself": edit or delete them. It takes no extra
-  request, and stops when the memory is nearly full (90 entries or 6,000 characters).
+  request, and stops when the memory is nearly full (150 entries or 10,000
+  characters).
 - **Ask about earlier conversations**: "yesterday you explained an automaton, how many states
   did it have?", "what was the price of that flight last month?", "which lamps did we pick in
   October?". It works the same whichever AI answers. The AI has its notes of the last days with
