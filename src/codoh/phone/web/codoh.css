@@ -132,7 +132,7 @@
 .pc-chat-main small { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-chat-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; color: var(--faint); font-size: 12px; }
 .pc-live { width: 9px; height: 9px; border-radius: 50%; }
-.pc-live.running { background: #3b82f6; animation: pc-pulse 1.6s ease-in-out infinite; }
+.pc-live.running { background: #3b82f6; }  /* still: the logo moves */
 .pc-live.needs { background: #f59e0b; }
 .pc-live.done { background: #10b981; }
 .pc-chat-side .pc-chat-done { color: #10b981; font-weight: 650; }

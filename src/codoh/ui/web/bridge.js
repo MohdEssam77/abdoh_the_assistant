@@ -37,6 +37,7 @@
 
   const settings = {
     theme: params.get("theme") || "system",
+    working_logo: "breathe", after_send: "end",
     ai_order: ["code", "chatgpt", "gemini", "api", "openrouter", "gemini_key"],
     fallback: true,
     go_on_after_limit: true,
@@ -51,7 +52,7 @@
     steps_at_once: false,
     default_mode: "ask",
     default_effort: "",
-    voice_notify: true, speak_during_calls: true, quiet_on: false, quiet_hours: "23:00-07:30",
+    voice_notify: true, speak_during_calls: true, listen_during_calls: true, quiet_on: false, quiet_hours: "23:00-07:30",
     call_barge_in: true,
     call_agent: true,
     command_limit_minutes: 10,
@@ -937,6 +938,7 @@ function demoRoute(chat, text, route) {
     codoh_export: async (id, kind) => ({ ok: true, path: `C:\\Users\\you\\Documents\\${codoh.chats[id].title}.${kind}` }),
     codoh_export_text: async (id) => ({ ok: true, text: `# ${codoh.chats[id].title}\n` }),
     codoh_showing: async () => {},
+    codoh_ahead: async () => {},
     codoh_mute: async (id, on = true) => { codoh.chats[id].muted = on; return { ok: true }; },
     codoh_archive: async (id, on = true) => {
       const chat = codoh.chats[id];

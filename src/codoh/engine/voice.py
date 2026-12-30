@@ -77,11 +77,11 @@ line for each thing). Without that line nothing happens, whatever your words say
 send | <what the coding agent of this chat should do, complete and clear>
 set | <a model, a mode (ask first, auto-edit, plan only, full access), an effort (default, or low \
 to max) or where it runs (here, in the cloud)>
-allow (what it waits for the user to allow)
+allow (what it waits for the user to allow; whatever means yes is a yes, however they say it)
 always (allow it, and the same kind of thing for the rest of the chat; the rest still asks. "Don't \
 ask me any more" is allow, and also set | full access)
-deny (don't allow it)
-answer | <the user's answer to its question>
+deny (don't allow it; an unclear answer is neither: ask)
+answer | <the user's answer to its question> (a question only; allow or deny is for the rest)
 stop
 skip (only the step running now)
 to | <one agent or model of the chat> | <the message for it>
@@ -656,8 +656,12 @@ def _answer(codoh, about: str, words: str) -> Result:
     if item is None:
         return Result(NOTHING_WAITING)
     if item.get("tool") != QUESTION:  # "yes" to an approval
-        yes = re.match(r"^(yes|yeah|ok|okay|sure|allow|go ahead|do it)\b", words.lower())
-        return _decide(codoh, about, "allow" if yes else "deny")
+        said = words.lower()
+        if re.match(r"^(yes|yeah|ok|okay|sure|allow|go ahead|do it)\b", said):
+            return _decide(codoh, about, "allow")
+        if re.match(r"^(no|nope|deny|don'?t|do not|never|not)\b", said):
+            return _decide(codoh, about, "deny")
+        return Result("Should I allow it?", chat=chat)  # "absolutely" isn't a no
     questions = (item.get("input") or {}).get("questions") or []
     answers = {}
     for q in questions:

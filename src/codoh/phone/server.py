@@ -30,6 +30,7 @@ from abdoh_core.phone.push import KEYS_FILE, Notifications
 from abdoh_core.phone.tailscale import Tailscale
 from abdoh_core.web import SHARED_WEB_DIR
 from codoh import custom_themes
+from codoh.config import for_page
 from codoh.engine.calls import CallBrain
 from codoh.engine.export import KINDS
 from codoh.machines import Machines, unmark
@@ -388,6 +389,7 @@ class CodohPhoneServer:
             phones=self.phones,
             voice=voice,
             theme=getattr(cfg, "theme", "system"),
+            page=for_page(cfg),
         )
         try:  # the user's own themes, so a phone can wear one from the start
             self.hub.set_custom_themes(custom_themes.all_themes(Path(cfg.app_dir)))

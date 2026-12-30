@@ -494,7 +494,7 @@ window.PhoneCodoh = (() => {
         el("button", { class: "pc-sw delete", type: "button", onclick: () => deleteChat(c) }, "Delete")),
       el("button", { class: `pc-chat ${state}${c.offline ? " off" : ""}`, type: "button",
         onclick: () => (c.offline ? toast(`${c.on} can't be reached. Is it on, with Codoh open?`) : openChat(c.id)) },
-        logo({ agent: c.agent, account: c.account, model: c.model }),
+        logo({ agent: c.agent, account: c.account, model: c.model }, state === "running"),
         el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.pinned ? icon("pin", "pc-pinned") : null, c.muted ? icon("mute", "pc-pinned") : null, c.title),
           el("small", { class: goesOnAt(c) || (c.later_at && !state) ? "pc-goes-on" : null }, line)),
         el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null,
@@ -1141,7 +1141,7 @@ window.PhoneCodoh = (() => {
     P.chatId = id;
     P.chat = (P.home && (P.home.chats || []).find((c) => c.id === id)) || { id, title: "Codoh", agent: "claude" };
     P.chat = { ...P.chat };
-    P.rev = 0; P.mark = ""; P.items = new Map(); P.order = []; P.queue = []; P.paused = false; P.route = "auto";
+    P.rev = 0; P.mark = ""; P.items = new Map(); P.order = []; P.from = null; P.queue = []; P.paused = false; P.route = "auto";
     P.tab = "chat"; P.fresh = 0; P.atEnd = true; P.focus = item; P.running = false; P.status = ""; P.control = null;
     P.branch = ""; P.branchFor = ""; P.filesRel = ""; P.hist = null; P.lost = false; P.wasMoved = false;
     blockNodes.clear();
@@ -1186,6 +1186,7 @@ window.PhoneCodoh = (() => {
       P.atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
       if (P.atEnd) P.fresh = 0;
       jumpButtons();
+      if (P.from && thread.scrollTop < 1.5 * thread.clientHeight) drawAbove();
     }, { passive: true });
     setTimeout(() => drawChatHead(), 0);
     return { node, gone: () => { leaveEdit(); keepDraft(); keepSeen(); if (P.mic) P.mic.leave(P.chatId); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
@@ -1514,6 +1515,10 @@ window.PhoneCodoh = (() => {
       drawCopy(data.copy || null);
     }
     let added = 0;
+    if (!cached && !P.rev && !first) {  // the whole chat, after its kept end: what's older goes before that
+      for (const item of data.items || []) P.items.set(item.id, item);
+      P.order = (data.items || []).map((item) => item.id);
+    }
     for (const item of data.items || []) {
       if (!P.items.has(item.id)) { P.order.push(item.id); if (!first && item.kind !== "user") added++; }
       P.items.set(item.id, item);
@@ -1534,10 +1539,15 @@ window.PhoneCodoh = (() => {
     else if (added) { P.fresh += added; jumpButtons(); }
   }
 
-  function logo(by) {
+  function logo(by, running = false) {
     const key = window.Logos ? window.Logos.of(by || {}) : "claude";
-    return el("span", { class: `pc-avatar logo-${key}`, html: window.Logos ? window.Logos.svg(key) : "" });
+    const node = el("span", { class: `pc-avatar logo-${key}${running ? " works" : ""}`, html: window.Logos ? window.Logos.svg(key) : "" });
+    if (!running || !window.Logos) return node;
+    if (!P.works) P.works = window.Logos.moving(".pc-avatar.works", () => wish("working_logo", "breathe"));
+    return P.works.wear(node);
   }
+  /* What the pages do as it's set in Codoh (codoh/config.py PAGE). */
+  const wish = (name, usual) => (S.page || {})[name] || usual;
 
   const blockNodes = new Map();
   function blocks() {
@@ -1556,11 +1566,38 @@ window.PhoneCodoh = (() => {
     return out;
   }
 
+  /* A long chat opens at its end: only that's drawn, from the block P.from on ("": from the start;
+     null: not known yet). What's above comes as you scroll up to it, or at once when something
+     needs it. A part begins at a message of yours. */
+  const PART = 16;
+  function partBefore(all, end, much) {
+    let sum = 0;
+    for (let n = end - 1; n > 0; n--) {
+      sum += all[n].kind === "tools" ? 0.5 : 1 + String(all[n].items[0].text || "").length / 1000;
+      if (sum >= much && all[n].kind === "user") return n;
+    }
+    return 0;
+  }
+
+  function drawAbove(everything = false) {
+    const thread = document.getElementById("pc-thread");
+    if (!thread || !P.from) return;
+    const all = blocks(), from = everything ? 0 : partBefore(all, all.findIndex((b) => b.key === P.from), PART * 2);
+    P.from = from > 0 ? all[from].key : "";
+    const first = thread.firstElementChild, y = first ? first.getBoundingClientRect().top : 0;
+    const holds = thread.scrollTop > 0 && CSS.supports("overflow-anchor", "auto");  // an iPhone's browser doesn't hold the page itself
+    drawThread();
+    if (!holds && first && first.isConnected) thread.scrollTop += first.getBoundingClientRect().top - y;
+  }
+
   function drawThread() {
     const thread = document.getElementById("pc-thread");
     if (!thread) return;
-    const nodes = [];
-    for (const b of blocks()) {
+    const nodes = [], all = blocks();
+    let from = P.from === "" ? 0 : all.findIndex((b) => b.key === P.from);
+    if (from < 0) from = partBefore(all, all.length, PART);
+    P.from = from ? all[from].key : "";
+    for (const b of all.slice(from)) {
       const sig = `${b.items.map((i) => `${i.id}:${i.rev}`).join(",")}|${b.extra || ""}|${P.wrap}`;
       let known = blockNodes.get(b.key);
       if (!known || known.sig !== sig) {
@@ -1940,7 +1977,9 @@ window.PhoneCodoh = (() => {
   }
 
   function scrollToItem(id) {
-    const node = document.querySelector(`#pc-thread [data-id="${CSS.escape(id)}"]`);
+    const find = () => document.querySelector(`#pc-thread [data-id="${CSS.escape(id)}"]`);
+    if (!find()) drawAbove(true);
+    const node = find();
     if (!node) return;
     node.scrollIntoView({ block: "center", behavior: "smooth" });
     node.classList.add("pc-flash");
@@ -1960,7 +1999,7 @@ window.PhoneCodoh = (() => {
     latest.hidden = P.atEnd;
     const foot = thread.parentNode.querySelector(".pc-composer");
     if (foot) latest.style.bottom = `${foot.offsetHeight + 12}px`;
-    document.getElementById("pc-latest-n").textContent = P.fresh ? ` ${P.fresh} new` : "";
+    document.getElementById("pc-latest-n").textContent = P.sentAway ? "Sent · go to the end" : P.fresh ? ` ${P.fresh} new` : "";
     const card = thread.querySelector(".pc-card.ask.waiting");
     let off = false;
     if (card) { const r = card.getBoundingClientRect(), t = thread.getBoundingClientRect(); off = r.bottom < t.top + 10 || r.top > t.bottom - 10; }
@@ -2201,9 +2240,10 @@ window.PhoneCodoh = (() => {
       keepDraft();
     }
     const entry = { chatId, node: pendingNode(text, atts) };
+    const stay = wish("after_send", "end") === "stay" && !P.atEnd;
     P.sending.push(entry);
     drawThread();
-    toEnd(true);
+    if (stay) { P.sentAway = true; setTimeout(() => { P.sentAway = false; jumpButtons(); }, 5000); jumpButtons(); } else toEnd(true);
     const r = await tryCall("POST", "/api/codoh/send", body);
     P.sending = P.sending.filter((s) => s !== entry);
     if (!r || !r.ok) {
@@ -2221,7 +2261,7 @@ window.PhoneCodoh = (() => {
     }
     if (r.move) followMove(r.move);  // Codoh picked another computer
     else if (r.queued && r.route !== "stop") toast("Codoh gets that when this reply ends");
-    P.atEnd = true;
+    if (!stay) P.atEnd = true;
     drawThread();
   }
 

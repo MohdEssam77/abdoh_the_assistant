@@ -131,6 +131,8 @@ class CodohVoiceService:
         self._reload_devices = reload_devices
         self._devices_stale = False  # something was plugged in or out since they were read
         self._others_recording = others_recording
+        self.tell_page: Callable[[str], None] | None = None  # a line on Codoh's page
+        self._told_deaf = False
         self.talk = None  # CodohCall: says a notice on a call, or hears what you answer to it
 
         self._ducker: Ducker | None = None  # pauses or lowers the music when Abdoh isn't there
@@ -459,23 +461,37 @@ class CodohVoiceService:
             return False
         asks = still is not None or text.endswith("?")
         seconds = ANSWER_SECONDS if asks else REMARK_SECONDS
-        if self._hears_answer(chat, asks) and self.talk.say_and_hear(text, chat, seconds, still):
-            return True
+        if self._hears_answer(chat, asks):
+            if self.talk.say_and_hear(text, chat, seconds, still):
+                return True
+            self._cant_hear()
         return self.talk.tell(text, still)
 
     def _hears_answer(self, chat: str, asks: bool) -> bool:
         """After this notice Codoh listens to what you answer: if you want that, no other notice
-        waits to be said, there's a speech model, and you aren't talking with others (a call, a
-        meeting: another program has the microphone)."""
+        waits to be said, there's a speech model, and, with "listen during calls" off, you aren't
+        talking with others (a call, a meeting: another program has the microphone)."""
         wish = str(getattr(self.cfg, "listen_after_notice", "always"))
         if not chat or wish == "off" or (wish == "questions" and not asks):
             return False
         if not self._queue.empty() or not self._can_transcribe():
             return False
+        if getattr(self.cfg, "listen_during_calls", True):
+            return True
         others = self._others_recording()
         if others:
             log.info("No answer is awaited: %s uses the microphone", ", ".join(others))
         return not others
+
+    def _cant_hear(self) -> None:
+        """The microphone didn't open for an answer, and another program has it (Windows shares
+        it, unless a program wants it alone): said on the page, once."""
+        if self._told_deaf or self.tell_page is None or getattr(self.talk, "on", False):
+            return
+        others = self._others_recording()
+        if others:
+            self._told_deaf = True
+            self.tell_page(f"Codoh can't hear you while {others[0]} keeps the microphone.")
 
     def _wait_for_dictation(self) -> None:
         """A notice said while you dictate would be written down too: it waits."""

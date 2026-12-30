@@ -124,3 +124,38 @@ def test_a_long_command_comes_whole_when_its_step_is_opened(world, chat):
     asked = {"id": chat, "item": step["id"], "title": "1"}
     whole = views.get(world.codoh, "/api/codoh/output", asked, False)["title"]
     assert whole == world.codoh.step_title(chat, step["id"]) and command in whole
+
+
+def test_a_chat_you_point_at_is_read_ahead(world, monkeypatch):
+    """Story 387: its file is read once, outside the lock, and only one is kept for a moment."""
+    from codoh.engine import manager as engine
+
+    one = world.new_chat()
+    two = world.new_chat()
+    world.codoh._chats.clear()  # as after a start
+    read, load = [], world.codoh.store.load
+    monkeypatch.setattr(world.codoh.store, "load", lambda cid: read.append(cid) or load(cid))
+    world.codoh.read_ahead(one)
+    world.codoh.read_ahead(one)
+    assert read == [one] and one not in world.codoh._chats  # it isn't open
+    assert world.codoh.chat(one)["ok"] and read == [one]  # opened: not read again
+    world.codoh.read_ahead(two)
+    world.codoh.store.delete(two)
+    assert not world.codoh.chat(two)["ok"]  # deleted meanwhile
+    monkeypatch.setattr(engine, "AHEAD_SECONDS", 0.01)
+    three = world.new_chat()
+    world.codoh._chats.clear()
+    world.codoh.read_ahead(three)
+    end = time.monotonic() + 3
+    while world.codoh._ahead[0] and time.monotonic() < end:
+        time.sleep(0.01)
+    assert world.codoh._ahead == ("", None)
+
+
+def test_a_chat_says_how_many_items_it_has(world):
+    """The page kept a chat's items and asks only for what's new: it sees when some are gone."""
+    cid = world.new_chat()
+    world.codoh.send(cid, "hello")
+    all_of_them = world.codoh.chat(cid)
+    later = world.codoh.chat(cid, all_of_them["rev"])
+    assert later["items"] == [] and later["count"] == len(all_of_them["items"]) > 0

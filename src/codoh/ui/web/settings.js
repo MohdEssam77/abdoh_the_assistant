@@ -69,6 +69,15 @@
     return input;
   }
 
+  /* A row with a list to choose from, saved under its name. The first one is the usual. */
+  function choiceRow(key, label, line, choices) {
+    const now = (state.data && state.data.settings || App.settings || {})[key] || choices[0][0];
+    const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": label, "data-setting": key },
+      choices.map(([v, l]) => el("option", { value: v, selected: now === v }, l)));
+    pick.addEventListener("change", async () => { await call("save_settings", { [key]: pick.value }); await refreshData(); });
+    return el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, label), el("small", {}, line)), pick);
+  }
+
   async function refreshData() {
     const [settings, accounts, models, voiceModels, mics, phone, link, info, updating] = await Promise.all([
       call("get_settings"),
@@ -505,6 +514,16 @@
       ),
       el("div", { class: "row" },
         el("div", { class: "label" },
+          el("b", {}, "Listen during calls"),
+          el("small", {}, "Codoh hears your answer, and stops when you talk, also while another app uses the microphone, like Discord. What you say to the others isn't for Codoh, and it ignores it.")
+        ),
+        switchControl(settings.listen_during_calls !== false, async (on) => {
+          await call("save_settings", { listen_during_calls: on });
+          await refreshData();
+        })
+      ),
+      el("div", { class: "row" },
+        el("div", { class: "label" },
           el("b", {}, "Quiet times"),
           el("small", {}, "Nothing is said and the phone doesn't ring; the list still shows everything. A chat you write to then still tells you, and afterwards you hear in one sentence what happened.")
         ),
@@ -518,7 +537,7 @@
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Hear your answer"),
-          el("small", {}, "After a spoken alert Codoh listens for a few seconds: say “yes, allow it”, “use Opus” or “now add tests”. Not while another app uses the microphone, like a meeting.")
+          el("small", {}, "After a spoken alert Codoh listens for a few seconds: say “yes, allow it”, “use Opus” or “now add tests”. You can talk over it too.")
         ),
         (() => {
           const pick = el("select", { class: "input", style: "width:auto;min-width:160px", "aria-label": "Hear your answer" },
@@ -873,6 +892,10 @@
         el("h3", {}, "Do it yourself"),
         el("p", { class: "lead" }, "The window stays as it is, with a dashed line around everything you can change: drag it, give it your own name, or hide it. The projects, the chat's buttons, the message box, the right panel, the Codoh menu and these tabs."),
         el("button", { class: "btn", type: "button", id: "st-arrange", onclick: () => { state.dialog.close(); window.CodohLayout.open(); } }, "Customize the window")),
+      el("div", { class: "card" },
+        el("h3", {}, "Chats"),
+        choiceRow("working_logo", "Working chats", "How the logo of a chat that works moves in the list, here and on the phone.",
+          [["breathe", "Breathe"], ["turn", "Turn"], ["bounce", "Bounce"], ["still", "Still"]])),
       el("div", { class: "card st-theme-make" },
         el("h3", {}, "Ask your AI"),
         el("p", { class: "lead" }, "For anything else, say what you'd like different and your AI changes it in a chat: rename something, make it bigger, add a menu item or a button for something Codoh already does. Each change is a mod you can switch off here."),
@@ -1063,6 +1086,8 @@
           return pick;
         })()
       ),
+      choiceRow("after_send", "When I send a message", "Stay: what you're reading further up doesn't move, here and on the phone. At the end of a chat it's followed as always.",
+        [["end", "Go to the end"], ["stay", "Stay where I am"]]),
       el("div", { class: "row" },
         el("div", { class: "label" },
           el("b", {}, "Start at login"),

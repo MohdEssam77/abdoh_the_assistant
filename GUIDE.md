@@ -849,8 +849,11 @@ stops it.
   speech model and the agent's copy are only started once somebody talks.
 - "Hey Abdoh" works meanwhile: Abdoh keeps the microphone too, and what you say to Abdoh isn't taken
   for an answer.
-- Codoh doesn't listen while another program uses the microphone (a call, a meeting, a recording),
-  while another notice waits to be said, or without a speech model on the computer. The log says so.
+- During a call with others (another program uses the microphone, like Discord) it listens too, and
+  stops when you talk over it. Settings → Voice → "Listen during calls" (on) turns that off. What you
+  say to the others isn't for Codoh, which ignores it.
+- Codoh doesn't listen while another notice waits to be said, or without a speech model on the
+  computer.
 - Settings → Voice → "Speak up during calls" (on) off: no notice is said while another program uses
   the microphone. The notification comes as always, and a few seconds after the call you hear the
   notice, or how many chats had news. What you're told on a call with Codoh itself stays.
@@ -1216,10 +1219,13 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
 - **Chats named by AI**: a new chat gets a short name from what you asked (one small call to
   the AI Abdoh already uses); a name you gave is never replaced. **Name it with AI** in a
   chat's menu asks again.
-- **The chats list is live**: a chat that works in the background blinks, one that waits for your
+- **The chats list is live**: the logo of a chat that works moves (Settings → Customize → "Working
+  chats": breathe, turn, bounce or still; the phone does the same), one that waits for your
   answer says **Needs you**, and one that finished since you last looked is bold with **Done**
   (also in the phone app; reading it on either one clears it on both). **Draft** marks a chat
   with a message you didn't send yet.
+- **When I send a message** (Settings → General): the chat goes to its end, or stays where you're
+  reading (also on the phone). A button then leads down, and back to where you were.
 - **Panes**: drag the border of the chats list or the right pane (Files, Preview, Changes,
   History) to resize it; drag far enough and it closes. **Ctrl+B** hides the chats list (a dot
   on its button shows other chats still working), and the right pane can fill the window (Esc

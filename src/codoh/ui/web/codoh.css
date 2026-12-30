@@ -80,9 +80,11 @@
 .cx-chat-logo { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; }
 .cx-chat-logo svg, .cx-chat-logo img { width: 16px; height: 16px; }
 .cx-chat > .cx-wait-dot { margin: 0 4px; }  /* in line with the logos */
-/* .cx-dot.running and .cx-wait-dot blink by a timer (codoh.js): an endless animation of a small dot
+.cx-chat-logo.running > *, .cx-dot.running { transform-origin: center; }
+.cx-folded-works { display: inline-flex; margin-right: 2px; }
+/* What works moves by one clock (abdoh_core/web/logos.js): an endless animation of something small
    keeps the whole window drawing, for as long as a chat works or waits for you */
-@keyframes cx-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
+@keyframes cx-dot-pulse { 50% { transform: scale(1.5); opacity: 0.55; } }
 
 /* ----- the chats list ----- */
 .cx-side {
@@ -484,6 +486,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-insp-refresh:disabled { cursor: progress; }
 @media (prefers-reduced-motion: reduce) { .cx-insp-refresh.spinning .cx-ico { animation: none; opacity: 0.45; } }
 .cx-wait-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); flex: none; }
+.cx-wait-dot.begins { animation: cx-dot-pulse 1.1s ease-in-out 1; }
 .cx-output { position: relative; }
 .cx-output pre {
   margin: 0; padding: 10px 12px; max-height: 340px; overflow: auto; background: var(--cx-code-bg); color: var(--cx-code-text);
@@ -980,7 +983,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-term-tab-x .cx-ico.small svg { width: 11px; height: 11px; }
 .cx-term-dot {
   width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none;
-  animation: cx-pulse 1.2s ease-in-out infinite;
+  animation: cx-dot-pulse 1.2s ease-in-out infinite;
 }
 .cx-term-add { flex: none; }
 .cx-term-cwd {
@@ -1113,7 +1116,7 @@ body.customizing .modal-back { padding-bottom: 78px; }
 
 /* The inspector panel takes room: the header and the composer say less. */
 @container cxmain (max-width: 560px) { .cx-title { display: none; } }
-.cx-working.waiting .cx-orb { background: var(--warn); animation: cx-pulse 1.2s ease-in-out infinite; }
+.cx-working.waiting .cx-orb { background: var(--warn); animation: cx-dot-pulse 1.2s ease-in-out 3; }  /* then still: you may be away for hours */
 .cx-working.waiting .cx-shimmer { animation: none; color: var(--warn); background: none; }
 
 /* ----- small windows: the chats list and the changes slide over ----- */
@@ -1363,8 +1366,8 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   to { opacity: 1; filter: none; transform: none; }
 }
 .cx-name-in { animation: cx-name-in .5s ease-out; }
-.cx-title.cx-naming { opacity: .55; animation: cx-pulse 1.2s ease-in-out infinite; }
-@keyframes cx-pulse { 50% { opacity: .3; } }
+.cx-title.cx-naming { opacity: .55; animation: cx-fade 1.2s ease-in-out infinite; }
+@keyframes cx-fade { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .cx-name-in, .cx-title.cx-naming { animation: none; } }
 
 /* Story 236: @ files and folders. The box's mentions are marked on a layer behind it (same
@@ -1475,7 +1478,7 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 }
 .cx-commit-box textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .cx-commit-ai { position: absolute; right: 4px; top: 4px; color: var(--accent-text); }
-.cx-commit-ai.busy .cx-ico { animation: cx-pulse 1s ease-in-out infinite; }
+.cx-commit-ai.busy .cx-ico { animation: cx-fade 1s ease-in-out infinite; }
 .cx-commit-row { display: flex; gap: 0; }
 .cx-commit-btn { flex: 1; justify-content: center; border-top-right-radius: 0; border-bottom-right-radius: 0; display: inline-flex; align-items: center; gap: 6px; }
 .cx-commit-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(0, 0, 0, .2); padding: 0 8px; }
@@ -1612,7 +1615,7 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   border: 1px solid var(--border); font-size: 14px; line-height: 1.2; animation: cx-react-pop 0.28s ease-out;
 }
 @keyframes cx-react-pop { from { opacity: 0; transform: scale(0.4); } 70% { transform: scale(1.15); } to { opacity: 1; transform: none; } }
-.cx-react.deciding .cx-react-emoji { animation: cx-pulse 1.1s ease-in-out infinite; }
+.cx-react.deciding .cx-react-emoji { animation: cx-fade 1.1s ease-in-out infinite; }
 .cx-react.not_sent { color: var(--danger); }
 .cx-react.done { color: var(--accent-text); }
 .cx-react-dot { opacity: 0.6; }
@@ -1621,7 +1624,6 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
 }
 .cx-react .cx-link:hover { text-decoration: underline; }
 @keyframes cx-react-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
-@keyframes cx-pulse { 50% { opacity: 0.35; } }
 .cx-sidecard {
   margin: -4px 0 0 auto; max-width: 78%; min-width: min(420px, 78%); border-left: 2px dashed var(--accent);
   background: var(--accent-soft); border-radius: 4px 12px 12px 4px; padding: 8px 12px 6px;
@@ -1770,6 +1772,8 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
   color: var(--text); cursor: pointer; box-shadow: var(--pop);
 }
 .cx-jump[hidden] { display: none; }
+.cx-jump.says { display: flex; align-items: center; gap: 7px; width: auto; padding: 0 15px 0 11px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.cx-jump.back .cx-ico { transform: rotate(180deg); }
 .cx-jump:hover { background: var(--accent); color: var(--on-accent); }
 .cx-jump.new::after {
   content: ""; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%;
@@ -1937,7 +1941,7 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-am-text small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cx-am-time { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .cx-am-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--good); }
-.cx-am-row.running .cx-am-dot { background: var(--info); animation: cx-pulse 1.4s ease-in-out infinite; }
+.cx-am-row.running .cx-am-dot { background: var(--info); animation: cx-dot-pulse 1.4s ease-in-out infinite; }
 .cx-am-row.waiting .cx-am-dot { background: var(--warn); }
 .cx-am-row.failed .cx-am-dot { background: var(--danger); }
 .cx-am-row.stopped .cx-am-dot { background: var(--faint); }

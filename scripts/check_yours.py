@@ -1,0 +1,197 @@
+"""Part of check_pages.py: what ABDOH_EPIC_28.md changed in Codoh works in real pages."""
+
+import asyncio
+
+from check_arranging import fresh
+from measure_chats import GIVE, OPEN, made_up
+
+# How big the first working logo is, about 60 times a second for `ms` milliseconds
+SIZES = """async (ms) => {
+  const sizes = [], end = performance.now() + ms;
+  while (performance.now() < end) {
+    const logo = document.querySelector(".cx-chat-logo.running > *");
+    const m = logo ? new DOMMatrix(getComputedStyle(logo).transform) : null;
+    sizes.push(m ? Math.hypot(m.a, m.b) : 0);
+    if (sizes.length === 40) window.redrawn = !!document.querySelector(".cx-find input")
+      .dispatchEvent(new Event("input"));  // the list is drawn again in the middle
+    await new Promise(requestAnimationFrame);
+  }
+  return sizes;
+}"""
+
+
+async def check_working_logo(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The logo of a chat that works grows and shrinks without a jump, also when the list is drawn
+    again meanwhile, and stays still when that's chosen."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(
+            browser, f"{at['codoh']}?demo&chat=demo-cloud&cloud=running", found, "Codoh"
+        )
+        await page.emulate_media(reduced_motion="no-preference")
+        await page.locator(".cx-chat-logo.running").first.wait_for()
+        await page.evaluate("Codoh.settingsChanged()")
+        sizes = await page.evaluate(SIZES, 2700)
+        steps = [abs(b - a) for a, b in zip(sizes, sizes[1:], strict=False)]
+        if not 1.12 < max(sizes) < 1.15 or min(sizes) < 0.999:
+            found.append(f"Codoh: the working logo is {min(sizes):.2f} to {max(sizes):.2f} big")
+        if max(steps) > 0.045:
+            found.append(f"Codoh: the working logo jumps by {max(steps):.3f}")
+        await page.evaluate("""App.settings.working_logo = "still", Codoh.settingsChanged()""")
+        if max(await page.evaluate(SIZES, 300)) != 1:
+            found.append("Codoh: the working logo moves though it should stay still")
+        await context.close()
+    return found
+
+
+async def check_stays(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """With "Stay where I am", three messages sent while reading further up move nothing; the
+    button leads to the end and back. Without it, sending goes to the end."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        top = "document.querySelector('#cx-scroll').scrollTop"
+        line = "document.querySelector('.cx-msg').getBoundingClientRect().top"
+        await page.evaluate("App.settings.after_send = 'stay'")
+        await page.evaluate(f"{top} = 60")
+        before = await page.evaluate(line)
+        for words in ("One more thing", "And another", "And the last"):
+            await page.locator("#cx-input").click()
+            await page.keyboard.type(words)
+            await page.keyboard.press("Enter")
+            await page.wait_for_timeout(250)
+        if (now := await page.evaluate(line)) != before:
+            found.append(f"Codoh: sending moved what you read from {before} to {now}")
+        jump = page.locator("#cx-jump.says")
+        if "Sent" not in await jump.inner_text():
+            found.append("Codoh: the button doesn't say that the message went out")
+        await jump.click()
+        await page.locator("#cx-jump.back").click()
+        if abs(await page.evaluate(line) - before) > 1:
+            found.append("Codoh: 'Back to where I was' leads somewhere else")
+        await page.evaluate("App.settings.after_send = 'end'")
+        await page.locator("#cx-input").click()
+        await page.keyboard.type("Now go down")
+        await page.keyboard.press("Enter")
+        await page.wait_for_timeout(250)
+        if await page.evaluate("""() => { const s = document.querySelector("#cx-scroll");
+          return s.scrollHeight - s.scrollTop - s.clientHeight; }""") > 160:  # fmt: skip
+            found.append("Codoh: sending doesn't go to the end")
+        await context.close()
+    return found
+
+
+async def check_long_chat(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A long chat opens at its end with only that drawn; scrolling up brings the rest in order
+    and without a jump; a found message, Ctrl+F and where you were reach what isn't drawn."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-2", found, "Codoh")
+        items = made_up(60, 20, 4, 2)
+        await page.evaluate(GIVE, items)
+        await page.evaluate(OPEN, "demo-3")
+        rounds = """[...document.querySelectorAll("#cx-thread > .cx-msg.user")]
+          .map((n) => Number(/Round (\\d+)/.exec(n.textContent)[1]))"""
+        end = """(() => { const s = document.querySelector("#cx-scroll");
+          return s.scrollHeight - s.scrollTop - s.clientHeight; })()"""
+        seen = await page.evaluate(rounds)
+        if seen[-1] != 59 or len(seen) > 20 or await page.evaluate(end) > 2:
+            found.append(f"Codoh: a long chat opens with rounds {seen}")
+        # up to the start, a bit at a time: what's read moves by what's scrolled, no more
+        jumped = await page.evaluate("""async () => {
+          const s = document.querySelector("#cx-scroll"), thread = document.querySelector("#cx-thread");
+          const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+          let worst = 0;
+          for (let n = 0; n < 900 && s.scrollTop > 0; n += 1) {
+            const mark = [...thread.children].find((c) => c.getBoundingClientRect().bottom > 100);
+            const before = mark.getBoundingClientRect().top, by = Math.min(400, s.scrollTop);
+            s.scrollTop -= by;
+            await frame();
+            worst = Math.max(worst, Math.abs(mark.getBoundingClientRect().top - before - by));
+          }
+          return worst;
+        }""")  # fmt: skip  # noqa: E501
+        if jumped > 2:
+            found.append(f"Codoh: scrolling up through a long chat jumps by {jumped:.0f} px")
+        if (seen := await page.evaluate(rounds)) != list(range(60)):
+            found.append(f"Codoh: scrolling up shows the rounds {seen}")
+        # where you were, after another chat
+        away = """[...document.querySelectorAll("#cx-thread > .cx-msg.user")]
+          .find((n) => n.textContent.includes("Round 7:")).getBoundingClientRect().top"""
+        await page.evaluate(f"document.querySelector('#cx-scroll').scrollTop += {away} - 200")
+        await page.wait_for_timeout(80)
+        was = await page.evaluate(away)
+        await page.evaluate(OPEN, "demo-2")
+        await page.evaluate(OPEN, "demo-3")
+        if abs(await page.evaluate(away) - was) > 2:
+            found.append("Codoh: a long chat doesn't open where you were")
+        # going back asks only for what's new; when some are gone (a rewind), for all again
+        now = "[...document.querySelectorAll('#cx-thread > .cx-msg.user')].pop().textContent"
+        await page.evaluate("""() => { const real = App.api.codoh_chat; window.asked = [];
+          App.api.codoh_chat = async (id, since, ...more) => { window.asked.push(since);
+            const got = await real(id, 0, ...more), all = got.items;
+            if (window.gone) all.splice(-window.gone);
+            const items = since ? [] : all;
+            return id === 'demo-3' ? { ...got, items, count: all.length } : got; }; }""")
+        for gone, asked, last in ((0, 1, "Round 59"), (26, 2, "Round 58")):
+            await page.evaluate(OPEN, "demo-2")
+            await page.evaluate(f"window.gone = {gone}, window.asked = []")
+            await page.evaluate("Codoh.show('demo-3')")
+            await page.evaluate(f"document.querySelector('#cx-scroll').scrollTop = 1e9, {gone}")
+            if last not in await page.evaluate(now) or (await page.evaluate("asked"))[0] == 0:
+                found.append(f"Codoh: back at a chat with {gone} gone, its last message is wrong")
+            if (await page.evaluate("asked")).count(0) != asked - 1:
+                found.append(f"Codoh: back at a chat asks for {await page.evaluate('asked')}")
+        await page.evaluate("window.gone = 0")
+        # a message found in the list, and Ctrl+F
+        first = next(i["id"] for i in items if "Round 3:" in i.get("text", ""))
+        await page.evaluate(OPEN, "demo-2")
+        await page.evaluate(f"Codoh.goToMessage('demo-3', '{first}', 'Round 3')")
+        await page.wait_for_timeout(700)
+        there = await page.evaluate(away.replace("Round 7:", "Round 3:"))
+        if not 60 < there < 860:
+            found.append(f"Codoh: a found message is at {there:.0f}")
+        if len(await page.evaluate(rounds)) != 60:
+            found.append("Codoh: Ctrl+F doesn't reach the whole chat")
+        await context.close()
+    return found
+
+
+async def check_long_chat_phone(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """The same on the phone; and the second time, when it shows the end it kept before the rest
+    comes, everything is still in order."""
+    found: list[str] = []
+    async with gate:
+        size = (390, 844)
+        context, page = await fresh(browser, f"{at['codoh_phone']}?demo", found, "Codoh", size)
+        items = [{**i, "rev": 1} for i in made_up(60, 20, 4, 2)]
+        await page.evaluate("""(items) => { const real = CodohDemo.api;
+          CodohDemo.api = async (method, path, body) => { const got = await real(method, path, body);
+            return path.startsWith("/api/codoh/chat?") ? { ...got, rev: 9, running: false, queue_items: [],
+              items: path.includes("since=0") ? items : [] } : got; }; }""", items)  # fmt: skip  # noqa: E501
+        rounds = """[...document.querySelectorAll("#pc-thread > .pc-msg.user")]
+          .map((n) => Number(/Round (\\d+)/.exec(n.textContent)[1]))"""
+        for time in ("first", "second"):
+            await page.locator(".pc-chat").first.click()
+            await page.wait_for_function(f"{rounds}.length > 0")
+            await page.wait_for_timeout(900)
+            seen = await page.evaluate(rounds)
+            if seen[-1] != 59 or len(seen) > 25 or seen != sorted(seen):
+                found.append(f"Codoh's phone app: the {time} time a long chat shows {seen}")
+            await page.evaluate("""async () => { const t = document.querySelector("#pc-thread");
+              for (let n = 0; n < 900 && t.scrollTop > 0; n += 1) { t.scrollTop -= 500;
+                await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); } }""")
+            if (seen := await page.evaluate(rounds)) != list(range(60)):
+                found.append(f"Codoh's phone app: the {time} time, scrolled up, it shows {seen}")
+            await page.locator(".pc-chatview .pc-head [aria-label=Back]").click()
+            await page.wait_for_timeout(400)
+        await context.close()
+    return found
+
+
+CHECKS = [
+    check_long_chat_phone,
+    check_long_chat,
+    check_stays,
+    check_working_logo,
+]

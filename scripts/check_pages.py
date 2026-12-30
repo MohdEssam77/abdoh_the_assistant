@@ -26,6 +26,7 @@ from check_easier import CHECKS as EASIER
 from check_lighter import CHECKS as LIGHTER
 from check_phone_copy import check_phone_copy
 from check_steady import CHECKS as KEEPS_STILL
+from check_yours import CHECKS as YOURS
 from playwright.async_api import TimeoutError as PageTimeout
 from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
@@ -2921,6 +2922,7 @@ async def check_all(edge: str, at: dict[str, str], names=(), part=0, parts=1) ->
             *ARRANGING,
             *EASIER,
             *LIGHTER,
+            *YOURS,
             *KEEPS_STILL,
         ]
         # none needs another's result, so they go side by side, AT_ONCE pages at a time

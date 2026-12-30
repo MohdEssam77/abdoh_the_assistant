@@ -286,7 +286,7 @@ function layoutChanged() {
 
 /* ----- What happens in Codoh ----- */
 
-const FOR_PANE = new Set(["layout", "shortcuts", "themes", "voice"]);  // the list of chats goes with codoh.js
+const FOR_PANE = new Set(["layout", "shortcuts", "themes", "voice", "page_settings"]);  // the list of chats goes with codoh.js
 
 function onShellEvent([kind, value]) {
   if (window.CodohBeside && FOR_PANE.has(kind)) window.CodohBeside.event([kind, value]);
@@ -311,6 +311,11 @@ function onShellEvent([kind, value]) {
     customThemes(value);
   } else if (kind === "setting_changed" && value && value.key === "theme") {
     applyTheme(value.value);
+  } else if (kind === "say") {
+    toast(value);
+  } else if (kind === "page_settings") {
+    App.settings = { ...App.settings, ...value };
+    if (window.Codoh) window.Codoh.settingsChanged();
   } else if (kind === "settings" && window.CodohSettings) {
     window.CodohSettings.onSettings();
   } else if (kind === "download" && window.CodohSettings && window.CodohSettings.onDownload) {

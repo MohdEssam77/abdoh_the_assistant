@@ -130,6 +130,8 @@ def test_voice_act_and_spoken_summary_helpers(world, tmp_path: Path):
             "input": {"file_path": "styles.css", "old_string": "a", "new_string": "b"},
         }
     )
+    unsure = voice.act(world.codoh, "answer | absolutely, go for it", roots=roots)
+    assert unsure.said == "Should I allow it?" and eng.answers == []  # it isn't taken for a no
     allow_res = voice.act(world.codoh, "allow", roots=roots)
     assert allow_res.said == ""
     assert eng.answers[-1][:2] == ("r1", True)
