@@ -256,8 +256,13 @@ class Daemon:
         from abdoh.brief import Brief
 
         self._brief = Brief(lambda: self.cfg.morning_brief, self.cfg.app_dir)  # story 190
+        from abdoh.ahead import Ahead
         from abdoh.watching import Watching
 
+        self.ahead = Ahead(  # what's ahead for you, for the AI
+            self.cfg.app_dir, self._calendar_or_none, self._reminders_set,
+            lambda: self.cfg.memory and self.cfg.think_ahead,
+        )  # fmt: skip
         self.watching = Watching(  # things Abdoh keeps an eye on (story 191)
             self.cfg.app_dir, self._check_watch, self._watch_turned_yes,
             on_change=lambda items: self.bus.emit("watching", items),
@@ -406,7 +411,8 @@ class Daemon:
         self._held_back = None  # what the routines hold for the user's OK: `held_back`
         self._keep_alive_thread = None  # reading the sites that sign people out when unused
         router.on_routine = self._routine_action
-        router.on_memory = lambda: self.bus.emit("memory", None)  # the Memory page refreshes
+        router.on_memory = self._memory_changed
+        router.on_calendar = self.ahead.again  # read at the next look, in seconds
         router.on_self_edit = self._self_edited
         router.on_board_pdf = self._save_board  # the page prints it
         router.on_call = lambda: bool(self._others_recording())
@@ -2842,6 +2848,22 @@ class Daemon:
             self.to_phones(text, "Reminder")
         self.announce(text, phone)
 
+    def _calendar_or_none(self):
+        finder = getattr(self.router, "_calendar", None)
+        try:
+            return finder() if finder is not None else None
+        except Exception:
+            log.debug("No calendar", exc_info=True)
+            return None
+
+    def _reminders_set(self) -> list[dict]:
+        reminders = getattr(getattr(self.router, "computer", None), "_reminders", None)
+        return reminders.items() if reminders is not None else []
+
+    def _memory_changed(self) -> None:
+        self.ahead.compose()  # it may be something on a day
+        self.bus.emit("memory", None)  # the Memory page refreshes
+
     @property
     def calendar_heads_up(self):
         """Abdoh speaks up before calendar events (story 186): made on first use."""
@@ -2849,16 +2871,8 @@ class Daemon:
         if heads_up is None:
             from abdoh.heads_up import HeadsUp
 
-            def calendar():
-                finder = getattr(self.router, "_calendar", None)
-                try:
-                    return finder() if finder is not None else None
-                except Exception:
-                    log.debug("No calendar for heads-ups", exc_info=True)
-                    return None
-
             heads_up = self._heads_up = HeadsUp(
-                calendar, lambda: self.cfg.calendar_heads_up_minutes, self._event_soon
+                self._calendar_or_none, lambda: self.cfg.calendar_heads_up_minutes, self._event_soon
             )
         return heads_up
 
@@ -3478,7 +3492,8 @@ class Daemon:
         kept = self._conversations()
         try:
             exchanges = kept.day(day)
-            summary = summarize(day, exchanges, ask)
+            known, learn = self._learn_from(day)
+            summary = summarize(day, exchanges, ask, known, learn)
             if summary is None:
                 tries = self._sum_unclear[day] = self._sum_unclear.get(day, 0) + 1
                 log.warning("The AI's answer was no summary of %s (%d)", day, tries)
@@ -3495,6 +3510,35 @@ class Daemon:
             self._sum_next = time.monotonic() + self.SUM_UP_AGAIN
         finally:
             self._summing = False
+
+    def _learn_from(self, day: date) -> tuple[str, Callable | None]:
+        """(what the memory has, what to do with the facts and dates of that day), for its
+        summary; None with learn_from_days off."""
+        from abdoh.day_summary import FACT_ALIKE
+        from abdoh.memory import Memory, MemoryChangeError, nearly_full
+
+        if not (self.cfg.memory and self.cfg.learn_from_days):
+            return "", None
+        memory, notes = Memory(self.cfg.app_dir / "memory.yaml"), self.ahead.notes
+        known = [f"- {e.text}" for e in memory.entries() if e.kind == "fact"]
+        known += [f"- {n['date']}: {n['text']}" for n in notes.all()]
+
+        def learn(facts: list[str], dates: list[tuple[date, str]]) -> None:
+            for fact in facts:
+                try:  # what you tell it yourself keeps its room
+                    entries = memory.load()
+                    if nearly_full(entries) or memory.find(fact, entries, FACT_ALIKE):
+                        continue
+                    memory.add(fact, own=True)
+                except MemoryChangeError as e:
+                    log.info("Didn't keep a fact of %s: %s", day, e)
+            for when, what in dates:
+                notes.add(when, what, said=day)
+            if facts or dates:
+                log.info("Learned from %s: %d facts, %d dates", day, len(facts), len(dates))
+                self._memory_changed()
+
+        return "\n".join(known), learn
 
     def _heard_unclear(self, audio: bytes) -> None:
         """You spoke after the wake word but no words came out. A soft sound, no words and no
@@ -3585,6 +3629,7 @@ class Daemon:
             ("the timers", lambda: timers is not None and timers.ring_overdue()),
             ("the reminders", lambda: reminders is not None and reminders.ring_overdue()),
             ("the first AI", lambda: self._first_ai_again(now)),
+            ("what's ahead", self.ahead.tick),
             ("the days' summaries", lambda: self._sum_up_days(now)),
             ("the morning brief", self._brief_by_itself),
             ("the watches", lambda: self.watching.tick()),
@@ -5020,6 +5065,8 @@ class Daemon:
         elif kind == "forget_today":  # the Memory page deleted today's conversation
             self.router.forget_today()
             self.bus.emit("chat_clear")
+        elif kind == "memory_changed":  # the page deleted something on a day
+            self._memory_changed()
         elif kind == "today_back":  # ... and took it back: the chat's lines
             self.router.today_back()
             self.bus.emit("chat_back", list(value or []))
@@ -5229,6 +5276,7 @@ class Daemon:
         self.use_starts(later=True)
         if self.device_watch is not None:
             self.device_watch.start(self.stop_event)
+        self.ahead.tick()  # known before your first question
         threading.Thread(target=self._housekeeping, name="abdoh-housekeeping", daemon=True).start()
         if self.wake is not None:
             threading.Thread(target=self.wake.store.run, args=(self.stop_event,),

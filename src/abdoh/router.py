@@ -12,7 +12,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -528,6 +528,7 @@ class Router:
         self.phone_camera = ""  # the phone camera's picture with the request (a path), or ""
         self.phone_screen = False  # ... and it's a screenshot of the phone (story 180)
         self.on_memory: Callable[[], None] = lambda: None  # the memory changed (the page)
+        self.on_calendar: Callable[[], None] = lambda: None  # Abdoh changed the calendar
         # Claude changed a command, mode or role ("command", "mode", "role"): the pages refresh.
         self.on_self_edit: Callable[[str], None] = lambda kind: None
         self._editor = None  # abdoh.self_edit.SelfEditor, made when first needed
@@ -2246,6 +2247,8 @@ class Router:
         from abdoh.google.calendar import connected_calendar
 
         client = connected_calendar(self.cfg)
+        if client is not None:
+            client.on_change = lambda: self.on_calendar()
         self._calendar_client = client
         self._calendar_stamp = stamp
         return client
@@ -2837,12 +2840,34 @@ class Router:
             log.info("Couldn't %s %r: %s", kind, arg, e)
             return False, str(e)
 
+    @staticmethod
+    def _note_ahead(notes, text: str, day: str) -> bool:
+        """Something on one day, kept until it's past (False: no such day, or it's past)."""
+        try:
+            if not notes.add(date.fromisoformat(day), text):
+                return False
+        except ValueError:
+            return False
+        log.info("Noted something for %s", day)
+        return True
+
     def _memory_action(self, kind: str, arg: str) -> str:
         """ACTION remember, lesson or forget. Returns "" when done, or what to say."""
         from abdoh.memory import Memory, MemoryChangeError
 
         memory = Memory(self.cfg.app_dir / "memory.yaml")
         try:
+            dated = kind == REMEMBER and re.fullmatch(r"(.+?)\s*\|\s*(\d{4}-\d{2}-\d{2})\W*", arg)
+            if dated or kind == FORGET:
+                from abdoh.ahead import Notes
+
+                notes = Notes(self.cfg.app_dir, lambda: self._today().date())
+                if dated and self._note_ahead(notes, *dated.groups()):
+                    self.on_memory()
+                    return ""
+                if kind == FORGET and memory.find(arg) is None and notes.forget(arg):
+                    self.on_memory()
+                    return ""
             if kind == FORGET:
                 entry = memory.forget(arg)
                 log.info("Forgot: %s", entry.text)

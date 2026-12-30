@@ -835,7 +835,10 @@ class AppApi:
             entries = self._memory().load()
         except MemoryFileError as e:
             return {**result, "ok": False, "error": str(e), "chars": 0}
-        return {**result, "entries": [e.as_item() for e in entries], "chars": size(entries)}
+        from abdoh.ahead import Notes
+
+        return {**result, "entries": [e.as_item() for e in entries], "chars": size(entries),
+                "ahead": Notes(self._cfg.app_dir).all()}  # fmt: skip
 
     def _memory_change(self, change) -> dict:
         from abdoh.memory import MemoryChangeError
@@ -853,6 +856,22 @@ class AppApi:
         return self._memory_change(
             lambda memory: memory.change(str(old_text or ""), str(text or ""), str(kind))
         )
+
+    def forget_ahead(self, text) -> dict:
+        """Something on one day (ahead.py) needn't be remembered."""
+        from abdoh.ahead import Notes
+
+        notes = Notes(self._cfg.app_dir)
+        gone = notes.forget(str(text or ""))
+        if gone is None:
+            return {"ok": False, "error": "That isn't there any more."}
+        self._bus.request("memory_changed")
+
+        def restore() -> None:
+            notes.add(date.fromisoformat(gone["date"]), gone["text"])
+            self._bus.request("memory_changed")
+
+        return {"ok": True, "undo": self._undos.keep(restore)}
 
     def forget_memory(self, text) -> dict:
         undo = ""

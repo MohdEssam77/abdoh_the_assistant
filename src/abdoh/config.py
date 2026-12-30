@@ -242,6 +242,11 @@ class Config:
     # Once a day is over, the AI sums it up; the summaries stay much longer than the words.
     day_summaries: bool = True
     summary_days: int = 365
+    # What's ahead (calendar, reminders, dates you mentioned) goes to the AI with each new
+    # conversation, so it brings up what matters by itself (ahead.py).
+    think_ahead: bool = True
+    # From a finished day, with its summary: lasting facts about you go into the memory.
+    learn_from_days: bool = True
     max_record_seconds: float = 10
     tts_engine: str = "piper"  # piper: natural voices; windows: the Windows voice
     piper_voice_en: str = "en_US-lessac-medium"  # Piper's voice for English ...

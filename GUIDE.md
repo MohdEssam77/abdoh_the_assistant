@@ -2047,6 +2047,17 @@ keys, card numbers or health details unless you explicitly ask.
   small requests needs none. When no AI can answer (a used-up limit), it's written later, and the
   day's words wait for it (a month at most). The days you still have get theirs too. Deleting a day
   deletes its summary.
+- **Bring up what's ahead** (`think_ahead`): with each new conversation the AI gets, in one line,
+  your calendar of the next 45 days (when Google Calendar is connected), your reminders and the
+  dates you mentioned ("my exam is on the 20th"). So when you plan something for a day, it says by
+  itself what else is on, without you asking for the calendar, and only when it matters. The
+  calendar is read in the background every 15 minutes and after Abdoh changed it; no answer waits
+  for it, and it isn't written to the disk. The dates you mentioned are under **Coming up** on the
+  Memory page (`ahead.json`) until they're past. Off: the AI looks in the calendar only when asked.
+- **Learn about me by itself** (`learn_from_days`): the request that writes a day's summary also
+  gives back lasting facts (three a day at most) and dates ahead, only from what you said yourself.
+  They're on the Memory page as "Learned by itself": edit or delete them. It takes no extra
+  request, and stops when the memory is nearly full (90 entries or 6,000 characters).
 - **Ask about earlier conversations**: "yesterday you explained an automaton, how many states
   did it have?", "what was the price of that flight last month?", "which lamps did we pick in
   October?". It works the same whichever AI answers. The AI has its notes of the last days with
@@ -2971,6 +2982,8 @@ model and language need a restart (the Settings page offers a **Restart now** bu
 | `conversation_days` | `7` | How many days conversations are kept word for word (1 to 30) |
 | `day_summaries` | `true` | When a day is over, the AI sums it up; `false`: no summaries |
 | `summary_days` | `365` | How many days the summaries are kept (30 to 3650) |
+| `think_ahead` | `true` | The AI knows your coming events, reminders and dates from the start and brings them up when it matters |
+| `learn_from_days` | `true` | Lasting facts and dates from each finished day go into the memory (needs `day_summaries`) |
 | `reminders_to_phone` | `true` | Reminders set on the laptop, heads-ups and what Abdoh kept an eye on also come to your phones |
 | `calendar_heads_up_minutes` | `10` | Abdoh speaks up this many minutes before a calendar event (0 = off) |
 | `morning_brief` | `""` | The brief of the day, from this time (`08:00`); `""` = off |

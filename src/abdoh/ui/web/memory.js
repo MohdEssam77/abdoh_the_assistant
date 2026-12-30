@@ -7,7 +7,7 @@
 
 (() => {
   const KINDS = [["fact", "About you"], ["lesson", "Lesson (what works on this computer)"]];
-  const state = { entries: [], error: null, chars: 0, max_entries: 60, max_chars: 4000 };
+  const state = { entries: [], ahead: [], error: null, chars: 0, max_entries: 90, max_chars: 6000 };
   const talks = { days: [], keep_days: 7, since: "" }; // the conversations kept
   const FIRST = 7; // days shown before "Show earlier days"
   let earlier = false; // ... pressed
@@ -17,7 +17,7 @@
     const [result, kept] = await Promise.all([call("memory"), call("conversations")]);
     if (kept) Object.assign(talks, kept);
     if (!result) return;
-    Object.assign(state, { entries: result.entries || [], error: result.ok ? null : result.error,
+    Object.assign(state, { entries: result.entries || [], ahead: result.ahead || [], error: result.ok ? null : result.error,
       chars: result.chars || 0, max_entries: result.max_entries, max_chars: result.max_chars });
     render();
   }
@@ -42,9 +42,32 @@
     return el("div", { class: "memory-item" },
       el("span", { class: "cmd-icon", html: svg(lesson ? "lesson" : "memory") }),
       el("div", { class: "memory-text" }, el("b", {}, entry.text),
-        entry.added ? el("small", {}, `${lesson ? "Learned" : "Added"} ${entry.added}`) : null),
+        entry.added ? el("small", {}, `${entry.own ? "Learned by itself" : lesson ? "Learned" : "Added"} ${entry.added}`) : null),
       el("button", { class: "icon-btn", title: "Edit", "aria-label": "Edit", html: svg("pencil"), onclick: () => openEditor(entry) }),
       el("button", { class: "icon-btn", title: "Delete", "aria-label": "Delete", html: svg("trash"), onclick: () => forget(entry) }));
+  }
+
+  /* Something on one day that you told Abdoh, kept until it's past (ahead.py). */
+  function aheadItem(note) {
+    const day = new Date(`${note.date}T12:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    return el("div", { class: "memory-item" },
+      el("span", { class: "cmd-icon", html: svg("calendar") }),
+      el("div", { class: "memory-text" }, el("b", {}, note.text), el("small", {}, day)),
+      el("button", { class: "icon-btn", title: "Delete", "aria-label": "Delete", html: svg("trash"), onclick: () => forget(note, "forget_ahead") }));
+  }
+
+  /* Knowing what's coming, and learning from each finished day. */
+  function switchRow(key, label, help, enabled) {
+    const input = toggle(enabled && App.settings[key] !== false, (value) => saveSettings({ [key]: value }).then((ok) => { if (!ok) input.checked = !value; render(); }), label);
+    input.disabled = !enabled;
+    return row(label, help, input);
+  }
+  const aheadRow = (on) => switchRow("think_ahead", "Bring up what's ahead", !on ? "Off while memory is off."
+    : `${Ai()} knows what's coming and mentions it when it matters. || With each new conversation it gets your calendar of the next six weeks, your reminders and the dates you mentioned.`, on);
+  function learnRow(on) {
+    const possible = on && App.settings.keep_conversations !== false && App.settings.day_summaries !== false;
+    return switchRow("learn_from_days", "Learn about me by itself", !possible ? "Needs the summary of each day."
+      : "What matters from each day goes into the list below. || At most three facts a day, only from what you said yourself. Delete what you don't want kept.", possible);
   }
 
   function render() {
@@ -53,15 +76,16 @@
       on ? `Kept on this computer. ${Ai()} gets it with your requests.`
         : `Off: nothing new is kept, and nothing here is sent to ${ai()}. What's below stays until you delete it.`,
       toggle(on, (value, input) => saveSettings({ memory: value }).then((ok) => { if (!ok) input.checked = !value; render(); }), "Remember things about me")),
-      keepRow(on), summaryRow(on));
+      aheadRow(on), keepRow(on), summaryRow(on), learnRow(on));
     $("#memory-error").hidden = !state.error;
     $("#memory-error-text").textContent = state.error ? `${state.error} Fix it in memory.yaml (Settings → Your files), then come back.` : "";
     const facts = state.entries.filter((e) => e.kind !== "lesson");
     const lessons = state.entries.filter((e) => e.kind === "lesson");
     $("#memory-list").replaceChildren(
+      state.ahead.length ? el("div", { class: "memory-group" }, "Coming up") : null, ...state.ahead.map(aheadItem),
       facts.length ? el("div", { class: "memory-group" }, "About you") : null, ...facts.map(item),
       lessons.length ? el("div", { class: "memory-group" }, "Lessons") : null, ...lessons.map(item));
-    $("#memory-empty").hidden = !!state.entries.length || !!state.error;
+    $("#memory-empty").hidden = !!state.entries.length || !!state.ahead.length || !!state.error;
     $("#memory-usage").textContent = state.entries.length
       ? `${state.entries.length} of ${state.max_entries} entries, ${Math.round((100 * state.chars) / state.max_chars)}% full`
       : "";
@@ -250,8 +274,8 @@
       options.map(([v, label]) => el("option", { value: v, selected: v === value }, label)));
   }
 
-  async function forget(entry) {
-    const result = await call("forget_memory", entry.text);
+  async function forget(entry, how = "forget_memory") {
+    const result = await call(how, entry.text);
     if (result && result.ok) { undoToast("Forgotten.", result.undo, load); load(); }
     else if (result) toast(result.error, true);
   }

@@ -20,8 +20,8 @@ from abdoh_core.files import read_text, write_atomic
 log = logging.getLogger(__name__)
 
 KINDS = ("fact", "lesson")
-MAX_ENTRIES = 60
-MAX_CHARS = 4000  # all the entries together, so the instructions stay short
+MAX_ENTRIES = 90
+MAX_CHARS = 6000  # all the entries together, so the instructions stay short
 MAX_ENTRY_CHARS = 300
 NEARLY_FULL = 300  # characters left at which Claude is told to merge or forget first
 FORGET_MATCH = 85  # how close "forget ..." must be to an entry (0-100)
@@ -52,9 +52,11 @@ class Entry:
     text: str
     kind: str = "fact"
     added: str = ""  # YYYY-MM-DD
+    own: bool = False  # Abdoh learned it by itself, from a finished day (day_summary.py)
 
     def as_item(self) -> dict:
-        return {"text": self.text, "kind": self.kind, "added": self.added}
+        item = {"text": self.text, "kind": self.kind, "added": self.added}
+        return {**item, "own": True} if self.own else item
 
 
 def clean(text: str) -> str:
@@ -78,7 +80,8 @@ def parse(data) -> list[Entry]:
         kind = str(item.get("kind") or "fact")
         if kind not in KINDS:
             raise MemoryFileError(f"Entry {i} in your memory file: kind must be fact or lesson.")
-        entries.append(Entry(clean(item["text"]), kind, str(item.get("added") or "")))
+        added, own = str(item.get("added") or ""), item.get("own") is True
+        entries.append(Entry(clean(item["text"]), kind, added, own))
     return entries
 
 
@@ -115,7 +118,7 @@ class Memory:
             log.warning("%s", e)
             return []
 
-    def add(self, text: str, kind: str = "fact") -> Entry:
+    def add(self, text: str, kind: str = "fact", own: bool = False) -> Entry:
         """Remember something new. The same thing again is kept once."""
         text = clean(text)
         if not text:
@@ -130,11 +133,13 @@ class Memory:
             return same
         if len(entries) >= MAX_ENTRIES or size(entries) + len(text) > MAX_CHARS:
             raise MemoryChangeError(FULL)
-        entry = Entry(text, kind, self.today().isoformat())
+        entry = Entry(text, kind, self.today().isoformat(), own)
         self._write([*entries, entry])
         return entry
 
-    def find(self, text: str, entries: list[Entry] | None = None) -> Entry | None:
+    def find(
+        self, text: str, entries: list[Entry] | None = None, alike: float = FORGET_MATCH
+    ) -> Entry | None:
         """The entry meant by `text`: the same words, or very nearly."""
         entries = self.load() if entries is None else entries
         exact = next((e for e in entries if _same(e.text, text)), None)
@@ -142,7 +147,7 @@ class Memory:
             return exact
         scored = [(fuzz.ratio(clean(text).casefold(), e.text.casefold()), e) for e in entries]
         best = max(scored, default=(0, None), key=lambda pair: pair[0])
-        return best[1] if best[0] >= FORGET_MATCH else None
+        return best[1] if best[0] >= alike else None
 
     def forget(self, text: str) -> Entry:
         """Forget the entry meant by `text`. Raises MemoryChangeError if there's none."""
