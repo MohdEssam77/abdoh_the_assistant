@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from abdoh_core.phone.devices import Phones, phone_name
 from abdoh_core.phone.push import PushProblem
+from abdoh_core.ranges import asked
 from abdoh_core.text import utf8
 from abdoh_core.web import SHARED_SCRIPTS, SHARED_WEB_DIR
 
@@ -101,6 +102,20 @@ class Response:
 def answer(data, status: int = 200) -> Response:
     body = utf8(json.dumps(data, ensure_ascii=False))
     return Response(status, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
+
+
+def file_answer(path: Path, kind: str, extra: dict, headers: dict) -> Response:
+    """A file, or the piece of it that was asked for (a video, a PDF)."""
+    size, start, status = path.stat().st_size, 0, 200
+    length, extra = size, {**extra, "Accept-Ranges": "bytes"}
+    try:
+        piece = asked(headers.get("range"), size)
+    except ValueError:
+        return Response(416, b"", kind, {"Content-Range": f"bytes */{size}"})
+    if piece is not None:
+        start, length, status = piece[0], piece[1] - piece[0] + 1, 206
+        extra["Content-Range"] = f"bytes {piece[0]}-{piece[1]}/{size}"
+    return Response(status, b"", kind, extra, path=path, start=start, size=length)
 
 
 def error(status: int, message: str) -> Response:

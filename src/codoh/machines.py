@@ -33,6 +33,7 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 from abdoh_core.files import read_saved, write_atomic
 from abdoh_core.phone.devices import CODE_SECONDS, Phones, clean_code
 from codoh.engine.moving import STEPS, Moves
+from codoh.engine.workspace import VIDEO_TYPES
 from codoh.spread import Spread
 
 log = logging.getLogger(__name__)
@@ -81,6 +82,9 @@ REFUSED = {
     401: "It isn't linked with this computer any more. Link it again.",
     404: "Update Codoh there.",
 }
+
+
+FETCHED_FOR = 3 * 3600  # seconds a video of another computer stays here to be played
 
 
 def mark(machine: str, value: str) -> str:
@@ -594,6 +598,22 @@ class Machines:
             raise LookupError(f"{machine.name} can't be reached.") from e
         except Refused as e:
             raise LookupError(e.words or "That file isn't there.") from e
+
+    def fetch(self, machine_id: str, query: dict) -> Path:
+        """The same, into a file of its own that's deleted after a while (LookupError)."""
+        room = self.moves.room
+        room.mkdir(parents=True, exist_ok=True)
+        ending = Path(str(query.get("path") or "")).suffix.lower()
+        path = room / f"{secrets.token_hex(8)}{ending if ending in VIDEO_TYPES else '.file'}"
+        try:
+            self.file(machine_id, query, path)
+        except LookupError:
+            path.unlink(missing_ok=True)
+            raise
+        gone = threading.Timer(FETCHED_FOR, lambda: path.unlink(missing_ok=True))
+        gone.daemon = True
+        gone.start()
+        return path
 
     # ----- moving a chat -----
 

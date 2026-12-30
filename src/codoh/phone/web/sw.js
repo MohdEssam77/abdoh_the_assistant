@@ -19,6 +19,7 @@ const PAGE = [
   "prompts.js",
   "chatsearch.js",
   "later.js",
+  "fold.js",
   "owncopy.js",
   "find.js",
   "graph.js",
@@ -108,6 +109,6 @@ async function fromPhone(request) {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;  // never kept
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) return;  // never kept
   event.respondWith(fromPhone(event.request));
 });

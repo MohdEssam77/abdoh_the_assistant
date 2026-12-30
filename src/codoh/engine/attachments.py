@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 
 from codoh.engine import workspace
+from codoh.engine.workspace import VIDEO_TYPES
 
 MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024  # 15 MB per file
 MAX_ATTACHMENTS = 8
@@ -198,8 +199,9 @@ def located(store_root: Path, chat_id: str, folder: str | Path, items: list | No
     return out
 
 
-def view(path: Path, name: str = "") -> dict:
-    """What the page's viewer shows: a picture or a PDF as a data URL, a text file as text,
+def view(path: Path, name: str = "", offer=None) -> dict:
+    """What the page's viewer shows: a picture or a PDF as a data URL, a text file as text, a
+    video as a link (`offer(file, type)` gives it: only for this computer's window),
     anything else only its name, size and type (it opens in its own app)."""
     mime = _mime_of(path)
     shown = name or re.sub(r"^[0-9a-f]{12}-", "", path.name)
@@ -208,6 +210,8 @@ def view(path: Path, name: str = "") -> dict:
     if out["kind"] == "image" or mime == "application/pdf":
         data = base64.b64encode(path.read_bytes()).decode("ascii")
         out["data"] = f"data:{mime};base64,{data}"
+    elif path.suffix.lower() in VIDEO_TYPES and offer is not None:
+        out["video"] = offer(path, VIDEO_TYPES[path.suffix.lower()])
     elif mime.startswith("text/") or path.suffix.lower() in _TEXT_EXTS:
         raw = path.read_bytes()[:VIEW_TEXT_BYTES]
         out["text"] = raw.decode("utf-8", errors="replace")

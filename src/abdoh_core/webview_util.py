@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
+from abdoh_core.ranges import asked
 from abdoh_core.web import SHARED_WEB_DIR
 
 log = logging.getLogger(__name__)
@@ -424,8 +425,18 @@ class LocalAssetServer:
                 except OSError:  # deleted or locked since
                     return self._missing(head_only)
                 with file:
-                    left = os.fstat(file.fileno()).st_size
-                    self.send_response(200)
+                    size = os.fstat(file.fileno()).st_size
+                    try:  # a video's player asks for pieces, to start at once and to jump
+                        piece = asked(self.headers.get("Range"), size)
+                    except ValueError:
+                        return self._missing(head_only)
+                    first, last = piece or (0, size - 1)
+                    left = last - first + 1
+                    file.seek(first)
+                    self.send_response(200 if piece is None else 206)
+                    if piece is not None:
+                        self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+                    self.send_header("Accept-Ranges", "bytes")
                     self.send_header("Content-Type", kind)
                     self.send_header("Content-Length", str(left))
                     self.send_header("Cache-Control", "no-store")

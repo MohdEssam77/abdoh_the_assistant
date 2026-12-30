@@ -493,6 +493,16 @@ IMAGE_TYPES = {
     ".ico": "image/x-icon",
     ".avif": "image/avif",
 }
+# videos the window and the phone play (a .mov from a phone or a Mac is an MP4 in all but name)
+VIDEO_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/mp4",
+    ".webm": "video/webm",
+    ".mkv": "video/webm",
+    ".ogv": "video/ogg",
+}
+NO_VIDEO = "This kind of video can't be played here. Open it in its own app."
 # pictures a page can't draw: they're turned into a PNG or JPEG, at most this wide and high
 OTHER_IMAGES = {".tif", ".tiff", ".tga", ".psd", ".ppm", ".pgm", ".pbm", ".jp2", ".dds", ".icns"}
 REDRAWN_SIDE = 4096
@@ -533,6 +543,7 @@ def read_document(folder: Path, path: str, outside: bool = False) -> dict:
 
 def read_image(folder: Path, path: str, outside: bool = False, offer=None) -> dict:
     """A picture for Preview or in a Markdown file: {ok, url, path, size, external}, by its name.
+    A video too (with `video`), but only as a link.
     `offer(file, type)` gives the link the computer's window loads it from, whatever its size;
     without one it's a data URL, at most 5 MB. With `outside`, a full path elsewhere is fine too."""
     import base64
@@ -552,9 +563,14 @@ def read_image(folder: Path, path: str, outside: bool = False, offer=None) -> di
     if target is None or not target.is_file():
         return {"ok": False, "error": "That picture isn't in this project."}
     ending = target.suffix.lower()
-    kind = IMAGE_TYPES.get(ending)
+    video = ending in VIDEO_TYPES
+    kind = IMAGE_TYPES.get(ending) or VIDEO_TYPES.get(ending)
     if ending in (".heic", ".heif"):
         return {"ok": False, "error": NO_HEIC}
+    if (mimetypes.guess_type(target.name)[0] or "").startswith("video/") and not video:
+        return {"ok": False, "error": NO_VIDEO}
+    if video and offer is None:
+        return {"ok": False, "video": True, "error": "That video can't be played from here."}
     if kind is None and ending not in OTHER_IMAGES:
         return {"ok": False, "error": "That isn't a picture."}
     try:
@@ -571,7 +587,8 @@ def read_image(folder: Path, path: str, outside: bool = False, offer=None) -> di
     except OSError as e:
         return {"ok": False, "error": f"Couldn't read that picture: {e.strerror or e}"}
     where = str(target) if external else target.relative_to(root_resolved).as_posix()
-    return {"ok": True, "url": url, "path": where, "size": size, "external": external}
+    got = {"ok": True, "url": url, "path": where, "size": size, "external": external}
+    return {**got, "video": True} if video else got
 
 
 _SHOWN = re.compile(r"!\[[^\]\n]*\]\((<[^>\n]+>|[^)\s]+)")
@@ -591,12 +608,13 @@ def whole_file(folder: Path, path: str, side: int = 0, outside: bool = False) ->
     """A project file as it is, for the phone to save: {ok, file, name, type, size}. With `side`,
     a picture to look at: a heavy one is made at most that many pixels wide and high ({data}
     instead of {file}), as no more fits the phone's screen. `outside`: a full path to a picture
-    elsewhere is fine too."""
+    or video elsewhere is fine too."""
     root = Path(folder).resolve()
     target = resolve_inside(root, path)
     if target is None and outside:
         target = outside_file(path, root)
-        if target is not None and target.suffix.lower() not in {*IMAGE_TYPES, *OTHER_IMAGES}:
+        if target is not None and target.suffix.lower() not in {
+            *IMAGE_TYPES, *OTHER_IMAGES, *VIDEO_TYPES}:  # fmt: skip
             target = None
     if target is None or not target.is_file():
         return {"ok": False, "error": "That file wasn't found in this project."}
@@ -620,7 +638,8 @@ def whole_file(folder: Path, path: str, side: int = 0, outside: bool = False) ->
                 return {"ok": True, "data": data, "name": target.name, "type": small, "size": size}
     if size > MAX_WHOLE_BYTES:
         return {"ok": False, "error": f"That file is too big for the phone ({size >> 20} MB)."}
-    kind = kind or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    kind = kind or VIDEO_TYPES.get(ending) or mimetypes.guess_type(target.name)[0]
+    kind = kind or "application/octet-stream"
     return {"ok": True, "file": target, "name": target.name, "type": kind, "size": size}
 
 

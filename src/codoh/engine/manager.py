@@ -2605,9 +2605,9 @@ class Codoh:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "attachment": item}
 
-    def attachment_view(self, chat_id: str, att_id: str) -> dict:
+    def attachment_view(self, chat_id: str, att_id: str, offer=None) -> dict:
         """An attached file from outside the project, to look at before (or after) sending it
-        (story 248): a picture, a PDF or text; else its name, to open in its own app."""
+        (story 248): a picture, a video, a PDF or text; else its name, to open in its own app."""
         from codoh.engine import attachments as codoh_attachments
 
         if self._chat(chat_id) is None:
@@ -2616,7 +2616,7 @@ class Codoh:
         if found is None:
             return {"ok": False, "error": "That attachment isn't there any more."}
         try:
-            return codoh_attachments.view(found)
+            return codoh_attachments.view(found, offer=offer)
         except OSError:
             log.debug("Codoh: couldn't read an attachment", exc_info=True)
             return {"ok": False, "error": "Couldn't read that attachment."}

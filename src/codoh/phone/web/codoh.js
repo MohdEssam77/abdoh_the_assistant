@@ -88,6 +88,7 @@ window.PhoneCodoh = (() => {
     copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/>',
     chev: '<path d="M9 6l6 6-6 6"/>',
+    play: '<path d="M7 4.5v15l12-7.5z"/>',
     term: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4.5"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
@@ -373,8 +374,8 @@ window.PhoneCodoh = (() => {
     return view;
   }
 
-  async function loadHome(wait = 0) {
-    const data = await call("GET", `/api/codoh?${q({ wait: wait || "", pulse: wait ? P.pulse : "" })}`, undefined, { timeout: (wait + 8) * 1000 });
+  async function loadHome(wait = 0, abort = undefined) {
+    const data = await call("GET", `/api/codoh?${q({ wait: wait || "", pulse: wait ? P.pulse : "" })}`, undefined, { timeout: (wait + 8) * 1000, abort });
     if (!data || !data.ok || !P.open) return;  // unpaired meanwhile: nothing of it stays here
     for (const live of data.live || []) live.began = Date.now() / 1000 - (live.seconds || 0);
     P.home = data;
@@ -388,11 +389,11 @@ window.PhoneCodoh = (() => {
     let wait = 0;
     while (P.open && gen === P.homeGen) {
       try {
-        await loadHome(wait);
+        await loadHome(wait, waiting("home"));
         wait = WAIT;
         if (DEMO) await sleep(2500);
       } catch (error) {
-        if (error instanceof Unpaired) return;
+        if (error instanceof Unpaired || gen !== P.homeGen) return;
         const list = document.getElementById("pc-home");
         if (list && !P.home) list.replaceChildren(empty(error.shown ? error.message : "Can't reach Codoh right now."));
         await sleep(3000);
@@ -1482,13 +1483,22 @@ window.PhoneCodoh = (() => {
     if (k === "chat") toEnd(false);
   }
 
+  /* One request at a time waits for what's new: a stuck one would keep its connection. */
+  const waits = { chat: null, home: null };
+  function waiting(what) {
+    if (waits[what]) waits[what].abort();
+    waits[what] = new AbortController();
+    return waits[what];
+  }
+
   async function chatLoop() {
     const gen = ++P.chatGen;
+    waiting("chat");
     const id = P.chatId;
     let wait = 0;
     while (P.open && gen === P.chatGen && id === P.chatId) {
       try {
-        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "", lean: 1 })}`, undefined, { timeout: (wait + 8) * 1000 });
+        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "", lean: 1 })}`, undefined, { timeout: (wait + 8) * 1000, abort: waiting("chat") });
         if (gen !== P.chatGen || id !== P.chatId) return;
         if (!data.ok && data.offline) { P.lost = true; drawPlace(null); await sleep(3000); continue; }
         if (P.lost) { P.lost = false; drawPlace(null); }
@@ -1499,6 +1509,7 @@ window.PhoneCodoh = (() => {
         await sleep(DEMO ? 1500 : P.running ? 150 : 0);
       } catch (error) {
         if (error instanceof Unpaired) return;
+        if (gen !== P.chatGen) return;  // another one waits now
         await sleep(2500);
       }
     }
@@ -1696,7 +1707,7 @@ window.PhoneCodoh = (() => {
 
   function userNode(item, sides = []) {
     const node = el("div", { class: `pc-msg user${item.state ? ` ${item.state}` : ""}${sides.length ? " has-side" : ""}${item.react ? " reacted" : ""}`, "data-id": item.id },
-      el("div", { class: "pc-bubble" }, ...saidNodes(item.text),
+      el("div", { class: "pc-bubble" }, ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text)),
         (item.attachments || []).length ? el("div", { class: "pc-msg-atts" }, item.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null,
         item.react ? el("span", { class: "pc-agent-react", role: "img", "aria-label": `The agent reacted with ${item.react}` }, item.react) : null),
       ...sides.map((side) => sideNode(side, true)));
@@ -2049,6 +2060,7 @@ window.PhoneCodoh = (() => {
     const kept = keptPictures.findIndex((x) => x._path === path);
     if (kept >= 0) return keptPictures.splice(kept, 1)[0];
     const name = alt || short(path);
+    if (MN.isVideo(path)) return el("button", { class: "pc-vid-link", type: "button", onclick: () => openFile(path) }, icon("play"), name);
     const pic = el("button", { class: "pc-md-pic", type: "button", "aria-label": `Open ${name}`, onclick: () => openFile(path) });
     const gone = (why) => { pic.classList.add("gone"); pic.disabled = true; pic.replaceChildren(`[${name}: ${why}]`); };
     pic._path = path;
@@ -2110,6 +2122,7 @@ window.PhoneCodoh = (() => {
     if (!find()) drawAbove(true);
     const node = find();
     if (!node) return;
+    window.CodohFold.reveal(node);
     node.scrollIntoView({ block: "center", behavior: "smooth" });
     node.classList.add("pc-flash");
     setTimeout(() => node.classList.remove("pc-flash"), 1600);
@@ -3006,6 +3019,14 @@ window.PhoneCodoh = (() => {
     return img;
   }
 
+  /* It plays from the computer piece by piece: it starts at once, however long it is. */
+  async function videoView(path) {
+    const r = await call("GET", `/api/codoh/video?${q({ folder: P.chat.folder, chat: P.chatId, path })}`, undefined, { timeout: 120000 });
+    const video = el("video", { class: "pc-video", src: r.url, controls: true, playsinline: true, preload: "metadata", "aria-label": short(path) });
+    video.addEventListener("error", () => video.replaceWith(empty("This video can't be played here. Save it to the phone from the ⋯ menu.")));
+    return video;
+  }
+
   const MARKDOWN = /\.(md|markdown|mdx)$/i;
 
   /* The files opened in this chat, newest first (story 304): the phone's "tabs", a list to
@@ -3044,6 +3065,7 @@ window.PhoneCodoh = (() => {
     const folder = P.chat.folder;
     try {
       if (MN.isPicture(path)) return body.replaceChildren(await pictureView(path));
+      if (MN.isVideo(path)) return body.replaceChildren(await videoView(path));
       if (MARKDOWN.test(path)) {
         const r = await call("GET", `/api/codoh/file?${q({ folder, path, as: "doc" })}`);
         if (!r || !r.ok) return body.replaceChildren(empty((r && r.error) || "Couldn't open it."));
@@ -3304,5 +3326,21 @@ window.PhoneCodoh = (() => {
     else homeLoop();
   }
 
-  return { open, close, forget, event, busy, leave, again, layers, isOpen: () => P.open };
+  /* Is what's shown still so? Asked without waiting; fails when the computer doesn't answer in
+     `ms`. News here means the one that waits for it is stuck: it's asked again. */
+  async function look(ms) {
+    if (!P.open) return;
+    const id = P.chatId, gen = P.chatGen, rev = P.rev;
+    if (id) {
+      if (!P.mark) return;  // it's still opening
+      const data = await call("GET", `/api/codoh/chat?${q({ id, since: rev, lean: 1 })}`, undefined, { timeout: ms });
+      if (gen === P.chatGen && id === P.chatId && data.ok && rev === P.rev && data.mark !== P.mark) { apply(data); chatLoop(); }
+    } else {
+      const was = P.pulse;
+      const data = await call("GET", "/api/codoh", undefined, { timeout: ms });
+      if (!P.chatId && data.ok && was === P.pulse && data.pulse !== was) homeLoop();
+    }
+  }
+
+  return { open, close, forget, event, busy, leave, again, look, layers, isOpen: () => P.open };
 })();

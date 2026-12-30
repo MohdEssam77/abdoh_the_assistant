@@ -276,3 +276,26 @@ def test_a_saved_file_is_the_whole_file_whatever_it_is(tmp_path):
     assert ask(str(tmp_path / "shot.png")).status == 404
     assert ask("secret.txt", tmp_path).status == 403  # not a folder Codoh works in
     assert srv.app.handle("GET", "/api/codoh/raw?path=log.txt", {}).status == 401
+
+
+def test_a_video_has_a_secret_link_that_gives_pieces(tmp_path):
+    srv, _, project, auth = _setup(tmp_path)
+    (project / "clip.mov").write_bytes(bytes(range(100)))
+    (project / "old.avi").write_bytes(b"avi")
+
+    def ask(path, folder=project, headers=auth):
+        where = f"/api/codoh/video?folder={quote(str(folder))}&path={quote(path)}"
+        return srv.app.handle("GET", where, headers)
+
+    url = "/" + json.loads(ask("clip.mov").body)["url"]
+    whole = srv.app.handle("GET", url, {})  # a player can't send the phone's key
+    assert (whole.status, whole.type, whole.size) == (200, "video/mp4", 100)
+    piece = srv.app.handle("GET", url, {"range": "bytes=10-19"})
+    assert (piece.status, piece.start, piece.size) == (206, 10, 10)
+    assert piece.headers["Content-Range"] == "bytes 10-19/100"
+    assert srv.app.handle("GET", url, {"range": "bytes=100-"}).status == 416
+    assert srv.app.handle("GET", url[:-1], {}).status == 404
+    assert srv.app.handle("POST", url, {}).status == 404
+    assert ask("old.avi").status == ask("gone.mp4").status == 404
+    assert ask("clip.mov", tmp_path).status == 403  # not a folder Codoh works in
+    assert ask("clip.mov", headers={}).status == 401

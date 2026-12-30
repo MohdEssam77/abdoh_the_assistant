@@ -23,6 +23,7 @@ from pathlib import Path
 from check_arranging import CHECKS as ARRANGING
 from check_arranging import call_it, carry, frame, tool
 from check_easier import CHECKS as EASIER
+from check_keeps_up import check_keeps_up
 from check_lighter import CHECKS as LIGHTER
 from check_phone_copy import check_phone_copy
 from check_steady import CHECKS as KEEPS_STILL
@@ -2931,7 +2932,7 @@ async def check_all(edge: str, at: dict[str, str], names=(), part=0, parts=1) ->
         wanted = [(step.__name__, partial(step, browser, gate, at)) for step in steps]
         wanted += [
             (step.__name__, partial(step, browser, gate))
-            for step in (check_mods, check_chat_sites, check_phone_copy)
+            for step in (check_mods, check_chat_sites, check_phone_copy, check_keeps_up)
         ]
         wanted += [
             ("pages", partial(check, browser, gate, f"{app} ?{q}", f"{page}?{q}"))

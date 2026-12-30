@@ -723,3 +723,15 @@ div.pc-reply-sel { padding: 0; gap: 0; }
 [data-off~="chats.time"] .pc-chat-time, [data-off~="chats.draft"] .pc-chat-draft { display: none; }
 [data-off~="said.picture"] .pc-msg.ai[data-lane] > .pc-avatar { background: none; }
 [data-off~="said.picture"] .pc-msg.ai[data-lane] > .pc-avatar::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2.5px var(--lane); }
+
+/* ----- a long prompt, folded (fold.js) ----- */
+.fold-words { max-height: calc(var(--fold-lines, 10) * 1.5em); overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 3em), transparent); mask-image: linear-gradient(#000 calc(100% - 3em), transparent); }
+.fold.open > .fold-words { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.fold-more { display: block; margin: 4px 0 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.fold-more:hover { text-decoration: underline; }
+.fold-more { min-height: 32px; }
+
+/* ----- videos ----- */
+.pc-video { display: block; width: 100%; max-height: 78vh; margin: auto; border-radius: 12px; background: #000; }
+.pc-vid-link { display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; }
+.pc-vid-link .pc-i { width: 16px; height: 16px; }
