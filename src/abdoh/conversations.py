@@ -40,6 +40,8 @@ DAY_STARTS = 4  # o'clock
 _NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 _DAY_LINE = re.compile(r"^## (\d{4}-\d{2}-\d{2})\b[ :]*(.*)$", re.MULTILINE)
 _TOPICS = "Topics:"
+_DAYS: dict[Path, tuple] = {}  # ... and each day's exchanges, the same way
+MOST_DAYS = 64
 _READ: dict[Path, tuple] = {}  # each diary as it was read last: ((time, size), its days)
 _LOCK = threading.Lock()  # the daemon writes, the window reads and deletes
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -223,13 +225,21 @@ class Conversations:
         path = self._path(day)
         with _LOCK:
             try:
+                stat = path.stat()
+                stamp = (stat.st_mtime_ns, stat.st_size)
+                if _DAYS.get(path, (None,))[0] == stamp:
+                    return list(_DAYS[path][1])
                 lines = read_text(path).split("\n")  # (a line may have U+2028 in it)
             except FileNotFoundError:
                 return []
             except OSError:
                 log.warning("Couldn't read %s", path, exc_info=True)
                 return []
-        return [e for e in (Exchange.read(line) for line in lines if line.strip()) if e]
+        found = [e for e in (Exchange.read(line) for line in lines if line.strip()) if e]
+        if len(_DAYS) > MOST_DAYS:
+            _DAYS.clear()
+        _DAYS[path] = (stamp, found)
+        return list(found)
 
     def days_kept(self) -> list[tuple[date, int]]:
         """Each day kept, newest first, with how many exchanges it has."""

@@ -30,7 +30,7 @@ SETTINGS = (
     "keep_unclear_clips", "voice_interrupts",
     "voice_interrupt_sensitivity", "duck_others", "duck_percent", "wake_media_action",
     "wake_call_action", "memory", "keep_conversations", "conversation_days", "day_summaries",
-    "summary_days", "think_ahead", "learn_from_days", "browser_hand_over",
+    "summary_days", "think_ahead", "reminded_by_itself", "learn_from_days", "browser_hand_over",
     "max_record_seconds", "tts_engine", "piper_voice_en", "piper_voice_de",
     "piper_voice_ar", "tts_rate", "tts_voice", "check_updates", "dates_with_ai", "theme",
     "claude.order", "claude.code_model", "claude.model", "claude.max_tokens",

@@ -98,7 +98,8 @@ RECALL = """The user's conversations with you of the last {days} days are kept o
 computer{summaries}. When they refer to an earlier one that isn't in this conversation \
 ("yesterday we talked about...", "what did I ask you on Monday?", "what was that recipe last \
 month?"), don't guess: {unless}write only the line
-ACTION recall: <what it was about, in a few words> | <when, as the user said it, in English: \
+ACTION recall: <what it was about, in a few words, then other words it may have been called \
+by, also in the language they'd have said it in> | <when, as the user said it, in English: \
 yesterday, on Monday, this morning, two weeks ago, last month, in October; empty: any day>
 with no words before or after it. Abdoh then sends you what was said, and you answer.
 {notes}"""

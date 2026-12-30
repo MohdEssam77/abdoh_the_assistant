@@ -165,6 +165,9 @@ KNOBS: tuple[Knob, ...] = (
     Knob("think_ahead", "Bring up what's ahead", "Memory",
          "Abdoh knows your coming events, reminders and dates, and mentions them when it "
          "matters.", "bool", page="memory"),
+    Knob("reminded_by_itself", "Think of earlier talks", "Memory",
+         "When what you say was talked about before, Abdoh knows it at once.", "bool",
+         page="memory"),
     Knob("learn_from_days", "Learn about me by itself", "Memory",
          "When a day is over, Abdoh keeps what it learned about you.", "bool", page="memory"),
     Knob("browser_hand_over", "Open a site that needs me", "General",

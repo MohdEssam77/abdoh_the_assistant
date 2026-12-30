@@ -109,6 +109,7 @@ LOOKING_MAIL = "Looking in your mail"
 LOOKING_CALENDAR = "Looking at your calendar"
 LOOKING_CONTACTS = "Looking in your contacts"
 GOOGLE_FAILED = "Something went wrong with {what}. It's in my log."
+REMINDED_AGAIN = 1800.0  # the same earlier talk isn't told of again for so long
 LOOKUPS = 3  # mail and calendar look-ups for one request
 # Watching the screen (abdoh/watch.py)
 STOPPED_WATCHING = "Okay, I stopped watching your screen."
@@ -551,6 +552,8 @@ class Router:
         self._quick_rests = 0.0  # it had no answer in time: not asked again until then
         self._unsure = False  # you may be talking to someone else: only the AI decides
         self._last_words = (0.0, 0.0)  # when you talked to it before this (watch, control)
+        self._reminded: set = set()  # what earlier talk the AI was reminded of already
+        self._reminded_at = 0.0
         self._offer: ClaudeTurn | None = None  # Abdoh asked whether to save this as a command
         self._offer_at = 0.0
         self._answering: ClaudeTurn | None = None  # the request being handled answers the offer
@@ -1072,6 +1075,8 @@ class Router:
             prompt = self._with_context(original) + self._clipboard(request)
             prompt += self._lamps_note(request) + self._set_note(request)
             prompt = self._codoh() + prompt
+            if not (self.control_mode or self.watching or self._unsure):
+                prompt = self._reminded_note(request) + prompt
             if self.control_mode and self.cfg.claude.allow_screen and self.cfg.claude.allow_control:
                 # Live Control Mode: screenshot + elements go immediately on Turn 1
                 call = ON_CALL if aside and not self.phone and self.warn_watching() else ""
@@ -1990,6 +1995,27 @@ class Router:
                 self.last_turn = turn
                 if not turn.ignored:
                     self.note_exchange(turn.request, turn.answer)
+
+    def _reminded_note(self, request: str) -> str:
+        """An earlier exchange or day that the request itself reminds of, so the AI knows it at
+        once instead of asking for it first (a few milliseconds here, a whole round there)."""
+        from abdoh.conversations import Conversations, keeping
+        from abdoh.recall import reminded
+
+        if not (self.cfg.reminded_by_itself and keeping(self.cfg)):
+            return ""
+        try:
+            now = time.monotonic()
+            if now - self._reminded_at > REMINDED_AGAIN:
+                self._reminded.clear()  # the AI may have started afresh
+            note = reminded(Conversations.of(self.cfg), request, self._reminded)
+        except Exception:
+            log.exception("Couldn't look at what's kept")
+            return ""
+        if note:
+            self._reminded_at = now
+            log.info("The request reminds of something earlier")
+        return note
 
     def _recall(self, arg: str, request: str, first: bool) -> tuple[str, bool]:
         """Claude asked what was said before (ACTION recall: what | when): the message it's
