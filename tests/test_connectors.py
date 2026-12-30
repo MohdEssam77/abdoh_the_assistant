@@ -229,7 +229,9 @@ def test_addresses_and_the_catalog():
             cn.check_url(bad)
     for kind in cn.CATALOG:
         assert not kind.url or kind.url.startswith("https://"), kind.id
-        assert kind.sign_in in ("token", "oauth", "none") and kind.permission in cn.PERMISSIONS
+        assert (
+            kind.sign_in in ("token", "oauth", "app", "none") and kind.permission in cn.PERMISSIONS
+        )
     assert {"github", "notion"} <= set(cn.KINDS)
     assert cn.permission_word("read-only") == "read only"
     assert cn.permission_word("allow changes") == "allow"

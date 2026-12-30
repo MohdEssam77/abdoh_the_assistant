@@ -367,7 +367,7 @@ FEATURES: list[dict] = [
         "title": "Connectors: GitHub, Notion and more",
         "icon": "plug",
         "line": "Your online services, for any AI: GitHub, Notion, Todoist, Linear, Home "
-        "Assistant, Zapier.",
+        "Assistant, Zapier, LinkedIn.",
         "what": "Connect a service once on the Connectors page (a sign-in in your browser, or a "
         "token you paste) and Abdoh can read it whichever AI answers: Claude, ChatGPT, Gemini or "
         "a key. Each connector says what Abdoh may do there: read only, ask before changes (it "

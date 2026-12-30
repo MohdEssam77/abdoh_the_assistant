@@ -244,6 +244,7 @@
   function connect(kind) {
     if (kind.id === "custom") return customForm();
     if (kind.sign_in === "token") return tokenForm(kind);
+    if (kind.sign_in === "app") return appForm(kind);
     return start(() => call("connector_add", kind.id, {}), kind.name);
   }
 
@@ -327,6 +328,41 @@
     token.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
   }
 
+  /* A service that wants an app of the user's own (LinkedIn): its id and secret, then its
+     sign-in in the browser. */
+  function appForm(kind) {
+    const id = el("input", { class: "input", autocomplete: "off", spellcheck: "false", "aria-label": "Client ID" });
+    const secret = el("input", { class: "input", type: "password", autocomplete: "off", spellcheck: "false", "aria-label": "Client Secret" });
+    const back = el("input", { class: "input", readonly: true, value: kind.copy, "aria-label": "Redirect URL" });
+    back.addEventListener("focus", () => back.select());
+    const copy = el("button", { class: "btn small", onclick: async () => { try { await navigator.clipboard.writeText(kind.copy); toast("Copied."); } catch (e) { back.select(); } } }, "Copy");
+    const error = el("p", { class: "cn-form-error", hidden: true });
+    const go = el("button", { class: "btn primary" }, "Sign in");
+    const box = openModal({
+      title: `Connect ${kind.name}`,
+      body: el("div", { class: "cn-form" },
+        el("p", { class: "muted" }, kind.about),
+        steps(kind),
+        el("button", { class: "btn small", onclick: () => call("open_link", kind.link) }, kind.link_text),
+        el("div", { class: "field" }, el("label", {}, "Redirect URL"), back, copy),
+        el("div", { class: "field" }, el("label", {}, "Client ID"), id),
+        el("div", { class: "field" }, el("label", {}, "Client Secret"), secret,
+          el("small", {}, "Kept on this computer, encrypted.")),
+        error),
+      actions: [el("button", { class: "btn", onclick: () => box.close() }, "Cancel"), go],
+    });
+    go.onclick = async () => {
+      error.hidden = !!(id.value.trim() && secret.value.trim());
+      if (!error.hidden) { error.textContent = "Paste the client ID and the client secret first."; return; }
+      go.disabled = true;
+      const fields = { client_id: id.value, client_secret: secret.value };
+      const started = await start(() => call("connector_add", kind.id, fields), kind.name);
+      go.disabled = false;
+      if (started) box.close();
+    };
+    secret.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+  }
+
   function customForm() {
     const name = el("input", { class: "input", placeholder: "Recipes", maxlength: 40 });
     const url = el("input", { class: "input", type: "url", placeholder: "https://example.com/mcp", spellcheck: "false" });
@@ -389,7 +425,7 @@
 
   function catalogTile(kind) {
     const waiting = !!state.waiting[kind.id];
-    const how = kind.sign_in === "oauth" ? "Sign in" : "Token";
+    const how = { oauth: "Sign in", app: "Your own app" }[kind.sign_in] || "Token";
     return el("div", { class: `cn-add${kind.added ? " added" : ""}` },
       el("div", { class: "cn-add-head" }, tile(kind), el("b", {}, kind.name), el("span", { class: "cn-how" }, how)),
       el("p", {}, kind.about),

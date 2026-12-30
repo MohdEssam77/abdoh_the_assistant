@@ -2291,6 +2291,20 @@ web.telegram.org while the app is linked, Abdoh says so instead of showing a sig
 - **Unlink** signs Abdoh's browser out and deletes its profile; also remove it from your phone's
   linked devices.
 
+**LinkedIn** can be connected in two ways, and Abdoh uses the one that can do more first:
+
+- **In Abdoh's own browser** (Browser page → open linkedin.com, sign in): it reads posts, profiles
+  and messages there and does what you can do, asking before anything is sent. LinkedIn's rules
+  forbid tools that act for you on its site.
+- **Connectors → LinkedIn**, its official API: post, repost, comment, react and delete, within
+  LinkedIn's rules. LinkedIn gives ordinary apps nothing to read. Abdoh uses it when you aren't
+  signed in in its browser, or when that didn't work.
+
+The connector needs a small LinkedIn app of your own; its window says how, step by step (LinkedIn
+wants a LinkedIn Page for it, which you can create there). The sign-in lasts 60 days, then Abdoh
+asks you to sign in again. If LinkedIn doesn't let your app comment or react, Abdoh says so.
+The question before a post shows its text.
+
 ### Email and calendar
 
 Settings → **Email and calendar** has two parts.
