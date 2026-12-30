@@ -298,6 +298,8 @@ async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
             "home.top": await page.evaluate("TOP"),
             "home.cards": await page.evaluate("Object.entries(Cards.CARDS)"),
             "look": [],  # only options, compared in tests/test_looks.py
+            "home.box": await page.evaluate("AT_BOX"),
+            **await page.evaluate("ON_MESSAGES"),
         }
         for place in PLACES:
             if place.id not in there:
@@ -317,9 +319,10 @@ async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
 
         context, page = await fresh(browser, at["codoh"] + CHAT, found, "Codoh")
         there = await page.evaluate("""() => {
-          const { HEAD, PANEL, APP, BOX } = CodohLayout;
+          const { HEAD, PANEL, APP, BOX, MINE, ANSWER, DONE, SAID, CHATS, SCM, TOP } = CodohLayout;
           const settings = CodohSettings.tabs;
-          const places = { head: HEAD, panel: PANEL, app: APP, box: BOX, settings, look: [] };
+          const places = { head: HEAD, panel: PANEL, app: APP, box: BOX, settings, look: [],
+            mine: MINE, answer: ANSWER, done: DONE, said: SAID, chats: CHATS, scm: SCM, top: TOP };
           for (const k in places) places[k] = places[k].map((x) => x.slice(0, 2));
           return places;
         }""")

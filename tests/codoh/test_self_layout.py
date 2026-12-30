@@ -54,6 +54,20 @@ def test_a_plain_wish_needs_no_ai(tmp_path, words, place, name):
     assert not layout.place(place).get("hidden")
 
 
+def test_the_buttons_on_messages(tmp_path):
+    layout = LayoutStore(tmp_path)
+    said = self_layout.wish(layout, "Hide the fork button")
+    assert said == "Fork from here is hidden on your messages, the answers and the end of a reply."  # noqa: E501
+    assert layout.place("mine")["hidden"] == layout.place("answer")["hidden"] == ["fork"]
+    assert layout.place("done")["hidden"] == ["fork"]
+    assert self_layout.wish(layout, "Hide the fork button") == "Fork from here is hidden already."
+    assert self_layout.do(layout, "show | my messages | Fork from here") == (True, "")
+    said = self_layout.wish(layout, "Hide the edit button")
+    assert said == "Edit from here is hidden on your messages."
+    assert layout.place("mine")["hidden"] == ["edit"]
+    assert self_layout.wish(layout, "hide the from button") == ""
+
+
 MORE = ("Hide the Run chip and make Terminal red", "Rename Terminal", "Hide the moon",
         "Show line numbers in the terminal")  # fmt: skip
 

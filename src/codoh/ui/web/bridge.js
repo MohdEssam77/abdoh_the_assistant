@@ -1205,6 +1205,33 @@ function demoRoute(chat, text, route) {
       demoApply(c, it, route, "user");
       return { ok: true };
     },
+    codoh_box_ask: async (id, boxId, text, parent, quote, spot) => {
+      const c = codoh.chats[id];
+      let box = c.items.find((i) => i.id === boxId);
+      if (!box) { box = item("thread", { id: boxId, parent, quote, spot, talk: [] }); c.items.push(box); }
+      const answer = { who: "agent", text: "", state: "thinking" }, words = "It takes the hourly service because only that one has the wind. The daily one is **faster**, but it leaves the wind out.".split(" ");
+      box.talk = [...box.talk, { who: "user", text }, answer];
+      touch(c, box);
+      const more = () => {
+        answer.text = words.slice(0, answer.n = (answer.n || 0) + 4).join(" ");
+        if (answer.n >= words.length) answer.state = "done"; else setTimeout(more, 90);
+        box.talk = [...box.talk]; touch(c, box);
+      };
+      setTimeout(more, 500);
+      return { ok: true };
+    },
+    codoh_box_do: async (id, boxId, op) => {
+      const c = codoh.chats[id], box = c.items.find((i) => i.id === boxId);
+      if (op === "delete" || op === "undelete") { box.gone = op === "delete"; touch(c, box); }
+      if (op === "do") demoSendNow(c, `> ${box.quote}\n\nDo this, as we said on the side:\n${box.talk.map((t) => `${t.who === "user" ? "Me" : "You"}: ${t.text}`).join("\n")}`);
+      return { ok: true };
+    },
+    codoh_react: async (id, itemId, emoji) => {
+      const c = codoh.chats[id], item = c.items.find((i) => i.id === itemId);
+      item.react = emoji || ""; touch(c, item);
+      return { ok: true };
+    },
+    emoji_panel: async () => ({ ok: false }),
     codoh_side_to_agent: async (id, cardId, how) => {
       const c = codoh.chats[id]; const card = c.items.find((i) => i.id === cardId); const q = c.items.find((i) => i.id === card.parent);
       card.sent = how; touch(c, card);

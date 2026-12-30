@@ -327,6 +327,24 @@ export function useTheme() {
       if (row) row.waiting = false;
       return { ok: true };
     }
+    if (p === "/api/codoh/box") {
+      const box = chatOf(body.id).items.find((i) => i.id === body.box) || { id: body.box, kind: "thread", parent: body.parent, quote: body.quote, spot: body.spot, talk: [] };
+      if (body.op) { change(body.id, { id: box.id, gone: body.op === "delete" }); return { ok: true }; }
+      const said = [...box.talk, { who: "user", text: body.text }];
+      change(body.id, { ...box, talk: [...said, { who: "agent", text: "", state: "thinking" }] });
+      setTimeout(() => change(body.id, { id: box.id, talk: [...said, { who: "agent", text: "The theme file has the colours, so a **toggle** only sets one attribute.", state: "done" }] }), 900);
+      return { ok: true };
+    }
+    if (p === "/api/codoh/react") {
+      change(body.id, { id: body.item, react: body.emoji });
+      return { ok: true };
+    }
+    if (p === "/api/codoh/fork") {
+      const from = CHATS.find((c) => c.id === body.id), d = chatOf(body.id), id = `c${CHATS.length + 10}`;
+      CHATS.unshift({ ...from, id, title: `Fork of ${from.title}`, running: false, waiting: false });
+      chats.set(id, { ...d, running: false, queue: [], later: [], items: d.items.slice(0, d.items.findIndex((i) => i.id === body.item) + 1).map((i) => ({ ...i })) });
+      return { ok: true, chat: CHATS[0] };
+    }
     if (p === "/api/codoh/copy") {
       const d = chatOf(body.id), card = d.items.find((i) => i.kind === "copy");
       const ready = { state: "ready", error: "", offer: {}, open: [], branch: "codoh/copy-4f1c9a" };

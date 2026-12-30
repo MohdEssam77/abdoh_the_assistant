@@ -703,12 +703,21 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 /* Fork (story 310) */
 .cx-done-fork { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 6px; border: 0; border-radius: 6px; background: none; color: var(--faint); font: inherit; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .cx-done:hover .cx-done-fork, .cx-done-fork:focus-visible { opacity: 1; }
+[data-all] .cx-done-fork, [data-all] .cx-project-new { opacity: 1; }
 .cx-done-fork:hover { color: var(--text); background: var(--hover); }
-.cx-msg-tools { display: flex; flex-direction: column; gap: 2px; }
 /* Checkpoints (story 309) */
 .cx-msg.user { position: relative; }
-.cx-msg-tools { position: absolute; left: -34px; top: 4px; opacity: 0; transition: opacity .12s; }
-.cx-msg.user:hover .cx-msg-tools, .cx-msg-tools:focus-within { opacity: 1; }
+/* a message's buttons (story 388): beside yours; under an answer, at its edge, and in sight while
+   you read a long one. They lie over the page: nothing moves when they come. */
+.cx-msg-tools { position: absolute; display: flex; gap: 2px; animation: cx-tools-in .12s ease-out; }
+@keyframes cx-tools-in { from { opacity: 0; } }
+.cx-msg-tools.mine { right: 100%; top: 8px; padding-right: 6px; flex-wrap: wrap; justify-content: flex-end; width: max-content; }
+.cx-msg-hold { position: sticky; bottom: calc(12px + var(--cx-under, 0px)); height: 0; z-index: 2; }
+.cx-stage-board .cx-msg-hold { bottom: 6px; }
+.cx-msg-tools.answer { right: 0; top: -10px; padding: 1px; border-radius: 11px; background: var(--panel); box-shadow: 0 0 0 1px var(--border); }
+.cx-msg-tools.answer .cx-icon-btn { height: 24px; }
+.cx-msg:has(.cb:is(:hover, :focus-within)) .cx-msg-tools.answer { display: none; }  /* they'd lie over the box (boxes.js) */
+.cx-msg:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
 .cx-reply-changes { display: flex; margin: 2px 0 6px 40px; }
 .cx-reply-changes-btn { display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border: 0; border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
 .cx-reply-changes-btn:hover { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
@@ -1614,6 +1623,17 @@ textarea.cx-run-task:focus { outline: none; border-color: var(--accent); box-sha
   position: absolute; left: 10px; bottom: -14px; padding: 3px 7px; border-radius: 999px; background: var(--panel);
   border: 1px solid var(--border); font-size: 14px; line-height: 1.2; animation: cx-react-pop 0.28s ease-out;
 }
+/* yours, on an answer: under its first words, over the gap below it */
+.cx-msg.ai:has(.cx-my-react) { position: relative; padding-bottom: 14px; }
+.cx-my-react {
+  position: absolute; left: 40px; bottom: -6px; padding: 2px 7px; border-radius: 999px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); font: inherit; font-size: 14px; line-height: 1.2; cursor: pointer; animation: cx-react-pop 0.28s ease-out;
+}
+.cx-my-react:hover { border-color: var(--danger); }
+.cx-react-menu { display: flex; min-width: 0; width: max-content; gap: 2px; padding: 5px; }
+.cx-react-menu button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 19px; line-height: 1; cursor: pointer; }
+.cx-react-menu button:is(:hover, .on) { background: var(--hover); }
+.cx-react-own { width: 74px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 10px; background: transparent; color: var(--text); font: inherit; }
 @keyframes cx-react-pop { from { opacity: 0; transform: scale(0.4); } 70% { transform: scale(1.15); } to { opacity: 1; transform: none; } }
 .cx-react.deciding .cx-react-emoji { animation: cx-fade 1.1s ease-in-out infinite; }
 .cx-react.not_sent { color: var(--danger); }
@@ -1707,11 +1727,12 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 
 /* ----- Story 247: reply to part of an answer ----- */
 .cx-reply-sel {
-  position: fixed; z-index: 60; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
-  border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent);
-  font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; box-shadow: var(--shadow);
+  position: fixed; z-index: 60; display: inline-flex; align-items: center; height: 30px;
+  border-radius: 999px; background: var(--accent); color: var(--on-accent);
+  font-size: 12.5px; font-weight: 650; box-shadow: var(--shadow);
 }
-.cx-reply-sel:hover { filter: brightness(1.08); }
+.cx-reply-sel button { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+.cx-reply-sel button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
 /* The parts being answered, each with the words on it below, all in the message box */
 .cx-parts { max-height: min(46vh, 440px); overflow-y: auto; }
 .cx-parts-side { display: contents; }
@@ -2001,3 +2022,13 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-arranging { flex: 1; min-height: 0; overflow-y: auto; padding: 0 2px 4px; }
 .cx-list-sort { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px; font-size: 12.5px; color: var(--muted); }
 .cx-list-sort select { width: auto; }
+
+/* What you hid in Customize that only shows or doesn't (arrange.js: parts). A chat that works
+   keeps its logo in the list, and a reply its tick. */
+[data-off~="done.time"] .cx-done-time, [data-off~="done.files"] .cx-reply-changes, [data-off~="done.fork"] .cx-done-fork,
+[data-off~="said.name"] .cx-ai-by, [data-off~="said.picture"] .cx-msg.ai > .cx-avatar > span,
+[data-off~="chats.logo"] .cx-chat > .cx-chat-logo:not(.running), [data-off~="chats.time"] .cx-chat > small[data-at], [data-off~="chats.draft"] .cx-chat-draft, [data-off~="chats.new"] .cx-project-new,
+[data-off~="top.folder"] .cx-chip-folder, [data-off~="top.find"] .cx-find-btn,
+[data-off~="scm.repos"] #cx-changes-repos, [data-off~="scm.fetch"] .cx-scm-fetch, [data-off~="scm.ai"] .cx-commit-ai { display: none; }
+[data-off~="said.picture"] .cx-msg.ai[data-lane] > .cx-avatar { background: none; }
+[data-off~="said.picture"] .cx-msg.ai[data-lane] > .cx-avatar::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2.5px var(--lane); }

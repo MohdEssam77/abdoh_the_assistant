@@ -41,6 +41,7 @@ from codoh.engine import (
     DEFAULT_MODE,
     EFFORTS,
     MODES,
+    boxes,
     cards,
     cloud,
     copies,
@@ -299,10 +300,14 @@ def summary(
             text = item["text"].strip()
             said = f"{text[:1500]}{'…' if len(text) > 1500 else ''}"
             lines.append(f"{who(item.get('by'), plan=False)}: {said}")
+            if item.get("react"):
+                lines.append(f"[the user reacted: {item['react']}]")
         elif kind == "tool":
             verb = VERBS.get(item.get("kind_of", ""), "used")
             state = "" if item.get("ok", True) else " (it failed)"
             lines.append(f"[{verb} {item.get('title', '')}{state}]")
+        elif kind == "thread" and boxes.news([{**item, "told": 0}]):
+            lines.append(f"[Beside the chat: {boxes.line(item)[2:]}]")
     text, total = [], 0
     for line in reversed(lines):
         total += len(line) + 1
@@ -418,6 +423,9 @@ class Chat:
         self.paused = bool(self.queue)
         self.failed = False  # paused by a reply that didn't work, not by Stop
         self.helper = None
+        self.boxes: list[tuple[str, int]] = []  # questions in boxes (boxes.py) still to answer
+        self.boxing = False  # ... one after the other
+        self.box_agent = None  # the copy of its agent that does it
         self.held: dict[str, float] = {}  # queued messages being edited -> since when
         for item in self.items:  # cut by a restart: what was still on its way wasn't sent
             if item.get("kind") == "user" and item.get("state") in LIVE_STATES:
@@ -425,6 +433,8 @@ class Chat:
             elif item.get("kind") == "side" and item.get("state") == "thinking":
                 item["state"] = "failed"
                 item["text"] = item.get("text") or "That answer was cut short."
+            elif item.get("kind") == "thread":
+                boxes.restarted(item)
         self.moving: dict | None = None  # on its way to another computer (codoh/engine/moving.py)
         self.sent: tuple | None = None  # what the agent was told last: (text, its files)
         self.section = ""  # the step running now (its header item): its items go under it
@@ -2409,6 +2419,7 @@ class Codoh:
             used = bool(chat.items or chat.data.get("queue") or chat.data.get("copy"))
             if chat.proc is not None:
                 chat.proc.close()
+            self._no_boxes(chat)
             for worker in list(chat.workers.values()):
                 if worker.get("proc") is not None:
                     worker["proc"].close()
@@ -3590,7 +3601,14 @@ class Codoh:
         tier = "ai"
         if codoh_side.needs_code(answer):
             tier = "helper"
-            answer = self._side_helper(chat, card_id, question, working)
+
+            def show(text: str) -> None:
+                with chat.lock:
+                    if (card := chat.by_id.get(card_id)) is not None:
+                        card.update(text=text, tier="helper")
+                        chat.bump(card)
+
+            answer = self._side_helper(chat, show, question, working)
         with chat.lock:
             card, user = chat.by_id.get(card_id), chat.by_id.get(user_id)
             if card is None or user is None:
@@ -3618,9 +3636,9 @@ class Codoh:
         agent = NAMES.get(by["agent"], by["agent"])
         return f"{agent}, with the model {model}" if model else f"{agent}, with its default model"
 
-    def _side_helper(self, chat: Chat, card_id: str, question: str, working: str = "") -> str:
+    def _side_helper(self, chat: Chat, show, question: str, working: str = "") -> str:
         """The second tier: a read-only helper (Plan only, its own session) reads the project
-        and answers; its words stream into the card. One per chat at a time."""
+        and answers; `show` gets its words as they come. One per chat at a time."""
         with chat.lock:
             if chat.helper is not None:
                 return ""
@@ -3634,12 +3652,7 @@ class Codoh:
             kind = event.get("type")
             if kind == "text":
                 parts.append(str(event.get("delta") or ""))
-                with chat.lock:
-                    card = chat.by_id.get(card_id)
-                    if card is not None:
-                        card["text"] = "".join(parts)
-                        card["tier"] = "helper"
-                        chat.bump(card)
+                show("".join(parts))
             elif kind == "approval" and holder:
                 if codoh_side.may_do(event.get("tool", ""), event.get("input")):
                     holder[0].answer(event.get("id", ""), True, data=event.get("input"))
@@ -3687,6 +3700,129 @@ class Codoh:
             card["sent"] = how
             chat.bump(card)
         return self.send(chat_id, text, route="steer" if how == "tell" else "after")
+
+    # ... boxes below an answer (codoh/engine/boxes.py)
+
+    @_stays
+    def box_ask(self, chat_id: str, box_id: str, text: str, parent: str = "", quote: str = "",
+                spot: int = -1) -> dict:  # fmt: skip
+        """Something written in a box; the first makes it: `parent` the answer it's below,
+        `quote` the part it's about, `spot` that part's paragraph. The answer comes in the box."""
+        chat = self._chat(chat_id)
+        text = str(text or "").strip()
+        if chat is None or not text:
+            return {"ok": False, "error": "Write something first."}
+        self.quiet.wrote(chat_id)
+        with chat.lock:
+            box = chat.by_id.get(box_id)
+            if box is None:
+                answer = chat.by_id.get(parent) or {}
+                if answer.get("kind") != "assistant" or not boxes.ID.fullmatch(box_id):
+                    return {"ok": False, "error": "That answer isn't there any more."}
+                box = chat.add("thread", id=box_id, parent=parent, talk=[], by=answer.get("by"),
+                               quote=str(quote or "")[: boxes.QUOTE_CHARS], spot=int(spot),
+                               section=answer.get("section", ""))  # fmt: skip
+            elif box.get("kind") != "thread" or box.get("gone"):
+                return {"ok": False, "error": "That box is gone."}
+            now = self._now()
+            box["talk"].append({"who": "user", "text": text, "at": now})
+            box["talk"].append({"who": "agent", "text": "", "at": now, "state": "thinking"})
+            chat.boxes.append((box_id, len(box["talk"]) - 2))
+            begin, chat.boxing = not chat.boxing, True
+            chat.bump(box)
+            self._save(chat)
+        if begin:
+            self._background(lambda: self._answer_boxes(chat))
+        return {"ok": True, "rev": chat.rev}
+
+    @_stays
+    def box_do(self, chat_id: str, box_id: str, op: str) -> dict:
+        """A box's buttons: "do" (the agent at work gets it as a message), "moved" (its talk is
+        in your message now, so the agent hears it from you), "delete" and "undelete"."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        with chat.lock:
+            box = chat.by_id.get(box_id)
+            if box is None or box.get("kind") != "thread" or op not in boxes.OPS:
+                return {"ok": False, "error": "That box is gone."}
+            words, running = boxes.task(box), chat.running
+            if op == "delete":
+                box["gone"] = True
+            elif op == "undelete":
+                box.pop("gone", None)
+            else:
+                box["told"] = boxes.answered(box)
+            chat.bump(box)
+            self._save(chat)
+        return self.send(chat_id, words, route="steer" if running else "") if op == "do" else {
+            "ok": True, "rev": chat.rev}  # fmt: skip
+
+    def _answer_boxes(self, chat: Chat) -> None:
+        while True:
+            with chat.lock:
+                if not chat.boxes or chat.gone:
+                    chat.boxing = False
+                    return
+                box_id, at = chat.boxes.pop(0)
+                box = chat.by_id.get(box_id)
+            if box is None or box.get("gone"):
+                continue
+            entry = box["talk"][at + 1]
+
+            def show(text: str, state: str = "thinking", box=box, entry=entry) -> None:
+                with chat.lock:
+                    entry.update(text=text, state=state)
+                    chat.bump(box)
+
+            try:
+                text = self._by_copy(chat, box, at, show) or self._by_side(chat, box, at, show)
+            except Exception:
+                log.exception("Codoh: a box got no answer")
+                text = ""
+            show(text or boxes.FAILED, "done" if text else "failed")
+            with chat.lock:
+                if not chat.gone:
+                    self._save(chat)
+
+    def _by_copy(self, chat: Chat, box: dict, at: int, show) -> str:
+        """The chat's own agent answers: its copy, a new one when that's old or closed."""
+        agent = chat.box_agent
+        if agent and (not agent.alive() or agent.stale() or agent.of != agent.source(chat)):
+            self._no_boxes(chat)
+            agent = None
+        try:
+            if agent is None:
+                with chat.lock:
+                    session = self._session_to_copy(chat)
+                if not session:
+                    return ""
+                from codoh.engine.box_agent import BoxAgent
+
+                agent = chat.box_agent = BoxAgent(self, chat, session)
+            if text := agent.write(box, at, show):
+                return text
+        except (RuntimeError, OSError) as e:
+            log.info("Codoh: the chat's agent can't answer in a box: %s", e)
+        self._no_boxes(chat)
+        return ""
+
+    def _by_side(self, chat: Chat, box: dict, at: int, show) -> str:
+        with chat.lock:
+            question = boxes.quick(box, at)
+            lines = codoh_side.lines(chat.items)
+            status, tools = chat.status, codoh_side.recent(chat.items)
+        working = self._working_as(chat)
+        answer = codoh_side.first_tier(self.ask_ai, lines, status, tools, question, working)
+        if codoh_side.needs_code(answer):
+            answer = self._side_helper(chat, show, question, working)
+        return answer
+
+    @staticmethod
+    def _no_boxes(chat: Chat) -> None:
+        agent, chat.box_agent = chat.box_agent, None
+        if agent is not None:
+            agent.close()
 
     # ... the queue
 
@@ -3993,6 +4129,10 @@ class Codoh:
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
             prompt += codoh_side.next_turn_note(chat.side_lines)
             chat.side_lines = []
+        quiet = chat.section or text.startswith("/")
+        liked = [] if quiet else self._untold(chat)
+        talked = [] if quiet else boxes.news(chat.items)
+        prompt += reactions.from_user(liked) + boxes.note(talked)
         agent_kind = chat.data.get("agent", "")
         taught = chat.data.setdefault("asks_taught", [])
         by_text = agent_kind in codoh_questions.TEXT_ASK_AGENTS and place == where.LOCAL
@@ -4020,6 +4160,10 @@ class Codoh:
                 agent.send(full, images=images)
             else:
                 agent.send(full)
+            if liked:
+                chat.data.pop("reacted", None)
+            for box in talked:
+                box["told"] = boxes.answered(box)
         except RuntimeError as e:
             chat.running = False
             chat.status = ""
@@ -4051,6 +4195,37 @@ class Codoh:
             return ""
         session["reacts"] = on
         return reactions.INSTRUCTION if on else reactions.NO_MORE
+
+    @staticmethod
+    def _untold(chat: Chat) -> list[dict]:
+        """The answers you reacted to since the agent last got a message."""
+        there = [chat.by_id.get(i) or {} for i in chat.data.get("reacted") or []]
+        return [i for i in there if i.get("react")][-6:]
+
+    @_stays
+    def react_to(self, chat_id: str, item_id: str, emoji: str) -> dict:
+        """Your emoji on an answer ("": taken back). The agent hears of it with your next
+        message; by itself it starts nothing."""
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "That chat is gone."}
+        wanted = reactions.picked(emoji)
+        if emoji and not wanted:
+            return {"ok": False, "error": "Pick one emoji."}
+        with chat.lock:
+            item = chat.by_id.get(item_id)
+            if item is None or item.get("kind") != "assistant":
+                return {"ok": False, "error": "That answer isn't there any more."}
+            waiting = [i for i in chat.data.get("reacted") or [] if i != item_id]
+            if wanted:
+                item["react"] = wanted
+                waiting.append(item_id)
+            else:
+                item.pop("react", None)
+            chat.data["reacted"] = waiting
+            chat.bump(item)
+            self._save(chat)
+        return {"ok": True, "rev": chat.rev}
 
     @staticmethod
     def _asked_last(chat: Chat) -> int:
@@ -4093,7 +4268,7 @@ class Codoh:
     def _only_reacted(self, chat: Chat) -> str:
         """The reaction that was the agent's whole reply ("": it wrote or did something)."""
         at = self._asked_last(chat)
-        if at < 0 or any(i.get("kind") not in ("user", "note", "done", "side")
+        if at < 0 or any(i.get("kind") not in ("user", "note", "done", "side", "thread")
                          for i in chat.items[at + 1 :]):  # fmt: skip
             return ""
         return str(chat.items[at].get("react") or "")
@@ -4227,16 +4402,21 @@ class Codoh:
             fresh = self._fresh_from(chat, last + 1)
             fresh -= sum(1 for i in items[:fresh]
                          if i.get("kind") == "user" and i.get("state") == "queued")  # fmt: skip
+            aside = copy.deepcopy(boxes.of(items[end:], kept))  # written later, on what it has
+            for box in aside:
+                boxes.restarted(box)
         now = self._now()
         same = ("folder", "target", "agent", "account", "model", "mode", "effort", "where")
         data = {key: copy.deepcopy(source.get(key)) for key in same}
         data.update({"id": new_id(), "title": f"Fork of {title}"[:120], "title_by": "fork",
-                     "created": now, "updated": now, "sessions": sessions, "items": kept,
+                     "created": now, "updated": now, "sessions": sessions, "items": kept + aside,
                      "fork_of": chat_id})  # fmt: skip
         if handoff:
             data["handoff"] = handoff
         if 0 < fresh <= len(kept):
             data["fresh_at"] = fresh
+        if reacted := [i["id"] for i in kept if i["id"] in (source.get("reacted") or [])]:
+            data["reacted"] = reacted  # its agent hasn't heard of those either
         forked = Chat(data, self._chat_changed)
         forked.add("note", text=FORKED.format(title=title))
         self.store.save(data)
@@ -4473,9 +4653,12 @@ class Codoh:
                     return {"ok": False, "error": f"The files couldn't go back: {e}"}
             self._no_wait(chat)
             user = chat.items[at]
-            cut = chat.items[at:]
+            stay = boxes.of(chat.items[at:], chat.items[:at])  # on answers that stay
+            there = {i["id"] for i in stay}
+            cut = [i for i in chat.items[at:] if i["id"] not in there]
             chat.data["fresh_at"] = self._fresh_from(chat, at)
-            del chat.items[at:]
+            chat.items[at:] = stay
+            undo["kept"] = len(chat.items)
             for item in cut:
                 chat.by_id.pop(item["id"], None)
             undo["items"] = cut
@@ -5692,26 +5875,33 @@ class Codoh:
         if chat is None or not getattr(self.cfg, "call_agent", True):
             return None
         with chat.lock:
-            data = chat.data
-            own = data["sessions"].get(chat.key, {})
-            if (
-                not own.get("session")
-                or own.get("cut")  # a fork, or an edit, the agent hasn't heard of yet
-                or data.get("handoff")  # another agent worked since: this one doesn't know
-                or data["agent"] not in FORKABLE
-                or data["account"] == "openrouter"
-                or chat.workers
-                or data.get("cloud")
-                or (data["account"] == "claude" and self._claude_limit())
-            ):
-                return None
+            session = self._session_to_copy(chat)
+        if not session:
+            return None
         from codoh.engine.call_agent import CallAgent
 
         try:
-            return CallAgent(self, chat, own["session"], talk, in_the_room)
+            return CallAgent(self, chat, session, talk, in_the_room)
         except RuntimeError as e:
             log.info("Codoh: the chat's agent can't answer the call: %s", e)
             return None
+
+    def _session_to_copy(self, chat: Chat) -> str:
+        """The session of the chat's agent, when a copy of it can answer about the chat."""
+        data = chat.data
+        own = data["sessions"].get(chat.key, {})
+        if (
+            not own.get("session")
+            or own.get("cut")  # a fork, or an edit, the agent hasn't heard of yet
+            or data.get("handoff")  # another agent worked since: this one doesn't know
+            or data["agent"] not in FORKABLE
+            or data["account"] == "openrouter"
+            or chat.workers
+            or data.get("cloud")
+            or (data["account"] == "claude" and self._claude_limit())
+        ):
+            return ""
+        return own["session"]
 
     def brief_for_abdoh(self) -> str:
         """Short summary of Codoh's active chat for Abdoh's context prompt ("" if idle/none)."""
@@ -6863,6 +7053,7 @@ class Codoh:
         for chat in chats:
             if chat.proc is not None:
                 chat.proc.close()
+            self._no_boxes(chat)
             for worker in list(chat.workers.values()):
                 if worker.get("proc") is not None:
                     worker["proc"].close()

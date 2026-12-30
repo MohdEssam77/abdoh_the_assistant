@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from codoh.config import CodohConfig
-from codoh.engine import reactions
+from codoh.engine import export, reactions
+from codoh.engine.manager import summary
 from codoh.phone import views
 from tests.codoh._helpers import World, codoh_world, items_of  # noqa: F401
 
@@ -151,3 +152,57 @@ def test_another_agent_and_a_call_know_about_it(on: World):
     assert "reacted: 👍]" in summary(items, "Claude")
     assert "[the agent reacted: 👍]" in call_context._item(items[0], 200)
     assert reactions.without("[[react:👍]] Sure.").strip() == "Sure."
+
+
+def test_yours_reach_the_agent_with_your_next_message(world: World):
+    chat = world.new_chat()
+    codoh = world.codoh
+    codoh.send(chat, "Fix it")
+    answer(world, "**Fixed.** The three forecast tests pass now, and there's a new one.")
+    first = items_of(codoh, chat, "assistant")[0]["id"]
+    sent = len(world.engines[-1].sent)
+    assert codoh.react_to(chat, first, "👍")["ok"]
+    assert len(world.engines[-1].sent) == sent  # by itself it starts nothing
+    assert items_of(codoh, chat, "assistant")[0]["react"] == "👍"
+    fork = codoh.fork(chat)["chat"]["id"]
+    codoh.send(chat, "Now the footer")
+    told = world.engines[-1].sent[-1]
+    line = "(The user put 👍 on the answer that begins “Fixed. The three forecast tests pass now”.)"
+    assert told == f"Now the footer\n\n{line}"
+    answer(world, "Done.")
+    codoh.send(chat, "And the header")
+    assert world.engines[-1].sent[-1] == "And the header"  # once
+    answer(world, "Done too.")
+    codoh.send(fork, "Another way")
+    assert line in world.engines[-1].sent[-1]
+
+
+def test_taken_back_in_time_its_never_told(world: World):
+    chat = world.new_chat()
+    codoh = world.codoh
+    codoh.send(chat, "Fix it")
+    answer(world, "Fixed.")
+    item = items_of(codoh, chat, "assistant")[0]["id"]
+    codoh.react_to(chat, item, "🎉")
+    codoh.react_to(chat, item, "")
+    assert "react" not in items_of(codoh, chat, "assistant")[0]
+    codoh.send(chat, "Next")
+    assert world.engines[-1].sent[-1] == "Next"
+    assert not codoh.react_to(chat, item, "nice")["ok"]
+    user = items_of(codoh, chat, "user")[0]["id"]
+    assert not codoh.react_to(chat, user, "👍")["ok"]
+
+
+def test_yours_are_kept_and_go_everywhere(world: World):
+    chat = world.new_chat()
+    codoh = world.codoh
+    codoh.send(chat, "Fix it")
+    answer(world, "Fixed.")
+    item = items_of(codoh, chat, "assistant")[0]["id"]
+    family = "👨‍👩‍👧‍👦"
+    assert views.post(codoh, "/api/codoh/react", {"id": chat, "item": item, "emoji": family}, False)
+    data = codoh.store.load(chat)
+    assert data["items"][-2]["react"] == family and data["reacted"] == [item]
+    assert views.slim(items_of(codoh, chat, "assistant")[0])["react"] == family
+    assert ("note", f"You reacted: {family}", {}) in list(export.pieces(data["items"], False, str))
+    assert f"[the user reacted: {family}]" in summary(data["items"], "x")

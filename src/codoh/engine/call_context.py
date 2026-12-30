@@ -72,7 +72,8 @@ def _item(item: dict, chars: int) -> str:
     if kind == "assistant":
         from codoh.engine.report import speaker
 
-        return f"{speaker(item)}: {_clip(item.get('text'), chars)}"
+        react = f" [the user reacted: {item['react']}]" if item.get("react") else ""
+        return f"{speaker(item)}: {_clip(item.get('text'), chars)}{react}"
     if kind == "tool":
         state = item.get("status") or ""
         return f"  - step: {_clip(item.get('title'), 160)}{f' ({state})' if state else ''}"
@@ -88,6 +89,9 @@ def _item(item: dict, chars: int) -> str:
         return f"  - step {item.get('n', '')}: {name} ({state}) {what}"
     if kind == "cloud":
         return f"  - cloud task: {item.get('state', '')}, {item.get('stat', '')}"
+    if kind == "thread" and item.get("talk"):  # a box below an answer
+        said = [f"{t.get('who')}: {_clip(t.get('text'), 200)}" for t in item["talk"][-4:]]
+        return f"  (beside the chat, about “{_clip(item.get('quote'), 80)}”: {' / '.join(said)})"
     if kind in ("note", "error", "side"):
         return f"  ({kind}: {_clip(item.get('text'), 300)})"
     if kind == "done" and item.get("seconds"):
@@ -121,11 +125,12 @@ def conversation(items: list[dict], budget: int = BUDGET) -> str:
     return "\n\n".join(reversed(out))
 
 
-def since(chat, rev: int, chars: int) -> str:
-    """What was added or went on in the chat after `rev`, as lines: the newest that fit."""
+def since(chat, rev: int, chars: int, skip: tuple = ()) -> str:
+    """What was added or went on in the chat after `rev`, as lines: the newest that fit.
+    `skip`: kinds of items that aren't told."""
     lines: list[str] = []
     for item in reversed(chat.items):
-        if item.get("rev", 0) <= rev:
+        if item.get("rev", 0) <= rev or item.get("kind") in skip:
             continue
         line = _item(item, 1500)
         chars -= len(line)

@@ -1549,3 +1549,6 @@ body.customizing main { margin-bottom: 78px; box-shadow: 0 0 0 2px var(--side-ac
 .starts-add .input { max-width: 100%; }
 .starts-line { color: var(--muted); }
 .set-control input[type="time"], .starts-add input[type="time"] { width: auto; flex: none; }
+
+/* What you hid at the message box (arrange.js: parts); files still come by dropping or pasting. */
+[data-off~="home.box.attach"] #attach, [data-off~="home.box.hint"] #composer-hint { display: none; }

@@ -174,7 +174,8 @@ window.InPlace = (() => {
       }
     }
     const w = box.right - box.left, h = box.bottom - box.top;
-    const gone = !r.width || !r.height || cut[0] + cut[2] >= h - 4 || cut[1] + cut[3] >= w - 4;
+    const t = S.over, under = t && !S.tray.contains(item.node) && box.left < t.right && box.right > t.left && box.top < t.bottom && box.bottom > t.top;
+    const gone = under || !r.width || !r.height || cut[0] + cut[2] >= h - 4 || cut[1] + cut[3] >= w - 4;
     const now = `${box.left.toFixed(1)} ${box.top.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)} ${gone} ${cut.map(Math.round)}`;
     if (frame.at === now) return;
     frame.at = now;
@@ -191,8 +192,9 @@ window.InPlace = (() => {
   function tick() {
     if (!S) return;
     if (S.dirty && !S.drag) collect();
-    for (const frame of S.frames.values()) place(frame);
     placeTray();
+    S.over = S.tray && !S.tray.hidden ? S.tray.getBoundingClientRect() : null;
+    for (const frame of S.frames.values()) place(frame);
     S.frame = requestAnimationFrame(tick);
   }
 
@@ -492,6 +494,7 @@ window.InPlace = (() => {
 
   /* The layer is over the page: the wheel goes to what's under it. */
   function wheel(e) {
+    S.dirty = true;  // another one may be in sight now
     if (e.ctrlKey) return;
     const under = document.elementsFromPoint(e.clientX, e.clientY).find((n) => !S.root.contains(n));
     for (let n = under; n && n !== document.documentElement; n = n.parentElement) {

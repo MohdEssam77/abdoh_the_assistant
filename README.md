@@ -78,6 +78,9 @@ A coding app for the real agents, on your own Claude, ChatGPT or Gemini plan or 
 - **Every step shown**: files read, edits as diffs, commands and their output. It asks before it
   changes things, unless you let it.
 - **Talk to it while it works**: add to the task, ask on the side, or queue what comes next.
+- **Reply here**: ask about one part of an answer in a small box right below it, while the work
+  goes on; or react to an answer with an emoji.
+- **Yours to arrange**: move, rename or hide the buttons, on the messages too.
 - **Source control, files and a terminal** next to the chat, and **two chats side by side**.
 - **A chat in its own copy** of the project: try something, then bring it in or throw it away.
 - **Find anything**: Ctrl+K, search in all chats, saved prompts, an archive, and messages for later.

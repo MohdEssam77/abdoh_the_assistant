@@ -137,6 +137,9 @@
         return { name, label: Arrange.label("home.top", name, label), node, title: name === "wakeup" ? null : node.querySelector("span"), usual: names[name] };
       }) },
       { place: "home.top", items: [{ name: "title", label: "The greeting", node: title, title, usual: usualOf(title), only: true }] },
+      ...Object.entries(ON_MESSAGES).map(([place, list]) => ({ place, hide: true, pad: 1, items: list.map(([name, label]) =>
+        ({ name, label, node: $(`#chat-inner [data-place="${place}"] [data-tool="${name}"]`) })) })),
+      { place: "home.box", hide: true, pad: 1, items: AT_BOX.map(([name, label]) => ({ name, label, still: true, node: $(name === "hint" ? "#composer-hint" : "#attach") })) },
       { place: "home.cards", items: window.Cards.shown().map((name) => {
         const node = $(`#home-cards [data-card="${name}"]`);
         return { name, label: window.Cards.called(name), node, title: node && node.querySelector("h3"), usual: window.Cards.CARDS[name] };
@@ -198,6 +201,7 @@
       },
     });
     arrangeHome();
+    if (App.current === "home") $("#chat").scrollTop = $("#chat").scrollHeight;  // the last messages show their buttons
     if (Customize[App.current]) pageTools(App.current);
   }
 

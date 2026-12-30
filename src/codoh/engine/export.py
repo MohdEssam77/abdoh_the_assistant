@@ -78,6 +78,10 @@ def _took(seconds) -> str:
 def pieces(items: list[dict], steps: bool, who: Callable[[dict], str]) -> Iterator[tuple]:
     """What the document has, one after another: (what, words, the rest as a dict)."""
     last = ""  # who is speaking
+    asides: dict[str, list[dict]] = {}  # the boxes below an answer (boxes.py)
+    for item in items:
+        if item.get("kind") == "thread" and item.get("talk") and not item.get("gone"):
+            asides.setdefault(item.get("parent", ""), []).append(item)
     for item in items:
         kind, text = item.get("kind"), str(item.get("text") or "")
         if kind == "user":
@@ -94,6 +98,12 @@ def pieces(items: list[dict], steps: bool, who: Callable[[dict], str]) -> Iterat
                 yield "who", speaker, {}
                 last = speaker
             yield "said", text, {}
+            if item.get("react"):
+                yield "note", f"You reacted: {item['react']}", {}
+            for box in asides.get(item.get("id", ""), []):
+                talk = [("You" if t.get("who") == "user" else "Answer", str(t.get("text") or ""))
+                        for t in box["talk"] if t.get("text")]  # fmt: skip
+                yield "aside", str(box.get("quote") or ""), {"talk": talk}
         elif kind == "step":
             yield "note", f"Step {item.get('n')} of {item.get('of')}: {item.get('task') or ''}", {}
             last = ""
@@ -136,6 +146,11 @@ def as_markdown(chat: dict, items: list[dict], steps: bool, who) -> Iterator[str
             yield f"\n### {text}\n"
         elif what == "said":
             yield f"\n{text.strip()}\n"
+        elif what == "aside":  # a box below it, set in
+            about = f"*On “{' '.join(text.split())}”*\n\n" if text else ""
+            talk = "\n\n".join(f"**{who_}:** {words.strip()}" for who_, words in more["talk"])
+            rows = "\n".join(f"> {row}".rstrip() for row in f"{about}{talk}".splitlines())
+            yield f"\n{rows}\n"
         elif what == "error":
             yield f"\n**That didn't work:** {text.strip()}\n"
         elif what == "step":
@@ -175,6 +190,11 @@ def as_page(chat: dict, items: list[dict], steps: bool, who, picture, attached) 
             yield f"<h2>{escape(text)}</h2>\n"
         elif what == "said":
             yield f"{markdown.html(text, picture)}\n"
+        elif what == "aside":
+            about = f"<small>On “{escape(' '.join(text.split()))}”</small>" if text else ""
+            talk = "".join(f"<p><b>{who_}</b></p>{markdown.html(words, picture)}"
+                           for who_, words in more["talk"])  # fmt: skip
+            yield f"<blockquote>{about}{talk}</blockquote>\n"
         elif what == "error":
             yield f'<p class="error">{escape(text)}</p>\n'
         elif what == "step":

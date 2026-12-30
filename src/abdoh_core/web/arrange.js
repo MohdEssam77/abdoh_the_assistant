@@ -37,7 +37,7 @@ const Arrange = (() => {
 .arr-btn:disabled { opacity: .45; cursor: default; }
 .arr-btn.main { background: var(--accent); color: var(--on-accent, #fff); }
 .arr-btn.main:hover { background: var(--accent); filter: brightness(1.07); }
-.arr-heading { margin: 8px 4px 0; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+.arr .arr-heading { margin: 8px 4px 0; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 .arr-list { position: relative; display: flex; flex-direction: column; gap: 6px; }
 .arr-zone { padding: 6px 4px 0; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 .arr-zone small { font-weight: 400; margin-left: 6px; color: var(--faint, var(--muted)); }
@@ -153,12 +153,26 @@ const Arrange = (() => {
     return arranged(value(place).order, [...by.keys()], newLast).filter((n) => !away.has(n)).map((n) => by.get(n));
   }
 
+  /* Places whose things only show or don't (the time in a list): what you hid is on the page's
+     root, `data-off="done.time"`, and the css leaves it out. Nothing is drawn again for it.
+     `all`: hidden things show too, while you customize. */
+  let simple = [], every = false;
+  function parts(names = simple, all = every) {
+    simple = names; every = all;
+    if (!names.length) return;  // a page without such places
+    const off = all ? "" : names.flatMap((place) => [...hidden(place)].map((name) => `${place}.${name}`)).join(" ");
+    const root = document.documentElement;
+    if ((root.dataset.off || "") !== off) root.dataset.off = off;
+    if (root.hasAttribute("data-all") !== all) root.toggleAttribute("data-all", all);
+  }
+
   /* ----- saving ----- */
 
   function setup({ view, save }) {
     places = (view && view.places) || {};
     turn = (view && view.turn) || 0;
     if (save) keep = save;
+    parts();
   }
 
   /* The layout as the app has it: changed here, by voice or in another window. False: this page
@@ -168,6 +182,7 @@ const Arrange = (() => {
     turn = view.turn || 0;
     if (same(view.places, places)) return false;
     places = view.places;
+    parts();
     if (now) now.draw();
     return true;
   }
@@ -176,6 +191,7 @@ const Arrange = (() => {
     if (next) next = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined));
     if (next && Object.keys(next).length) places = { ...places, [place]: next };
     else { const { [place]: _, ...rest } = places; places = rest; }
+    parts();
     saving += 1;
     Promise.resolve(keep(place, next || null)).catch((e) => console.error("layout", e))
       .then((view) => { saving -= 1; changed(view); });
@@ -212,7 +228,7 @@ const Arrange = (() => {
 
   /* Turn arranging on.
      host: what's arranged, hidden meanwhile, with the rows in its place (or `into`: a box for them).
-     lists: [{place, heading, items: [{name, label, note, icon, fixed}], hide, least, newLast,
+     lists: [{place, heading, items: [{name, label, note, icon, fixed}], hide, least, newLast, still (nothing moves),
               zones: [{id, label, note, names, menu, loose}]}]; items in their usual order; fixed: can't be hidden;
               least: so many stay shown; zones: parts to move between, `names` being the usual ones,
               `menu` the one that hiding moves to, `loose`: saved only once you moved something in it.
@@ -330,7 +346,7 @@ const Arrange = (() => {
       if (!at) return;
       const row = [...at[0].children].find((n) => n.dataset.name === at[1]);
       const again = row && row.querySelector(`[data-arr="${at[2]}"]:not(:disabled)`);
-      if (again || row) (again || row.querySelector(".arr-grip")).focus({ preventScroll: true });
+      if (again || row) (again || row.querySelector(".arr-grip") || row).focus({ preventScroll: true });
       if (row && at[2] !== "eye") row.scrollIntoView({ block: "nearest" });
     }
 
@@ -345,14 +361,14 @@ const Arrange = (() => {
         const canHide = l.zones ? l.zones.some((z) => z.menu) : l.hide;
         const locked = !away && (item.fixed || (l.least && shown <= l.least));
         const row = make("div", { class: away ? "arr-row away" : "arr-row", role: "listitem", "data-name": r.name },
-          make("button", { class: "arr-do arr-grip", type: "button", "data-arr": "grip", title: "Drag to move",
+          l.still ? null : make("button", { class: "arr-do arr-grip", type: "button", "data-arr": "grip", title: "Drag to move",
             "aria-label": `Move ${label}`, "aria-roledescription": "Press Space, then the arrow keys", html: svg("grip"),
             onkeydown: (e) => keys(e, l, r.name) }),
           make("div", { class: "arr-name" }, item.icon ? make("span", { html: item.icon, style: "display:contents" }) : null,
             make("span", {}, label, item.note ? make("small", {}, item.note) : null)),
-          make("button", { class: "arr-do", type: "button", "data-arr": "up", title: "Move up", "aria-label": `Move ${label} up`, html: svg("up"),
+          l.still ? null : make("button", { class: "arr-do", type: "button", "data-arr": "up", title: "Move up", "aria-label": `Move ${label} up`, html: svg("up"),
             disabled: i === (l.zones ? 1 : 0), onclick: () => moveTo(l, i, i - 1) }),
-          make("button", { class: "arr-do", type: "button", "data-arr": "down", title: "Move down", "aria-label": `Move ${label} down`, html: svg("down"),
+          l.still ? null : make("button", { class: "arr-do", type: "button", "data-arr": "down", title: "Move down", "aria-label": `Move ${label} down`, html: svg("down"),
             disabled: i === rows.length - 1, onclick: () => moveTo(l, i, i + 1) }),
           !canHide ? null : item.fixed ? make("span", { class: "arr-gap", title: "Always there" })
             : make("button", { class: "arr-do", type: "button", "data-arr": "eye", disabled: locked, "aria-pressed": away ? "false" : "true",
@@ -360,6 +376,7 @@ const Arrange = (() => {
               "aria-label": `${away ? "Show" : "Hide"} ${label}`, html: svg(away ? "off" : "eye"), onclick: () => toggle(l, r) }));
         if (picked && picked.list === l && picked.name === r.name) row.classList.add("picked");
         const grip = row.querySelector(".arr-grip");
+        if (!grip) return row;
         for (const kind of ["touchstart", "touchmove"]) grip.addEventListener(kind, (e) => e.stopPropagation(), { passive: true });
         row.addEventListener("pointerdown", (e) => {
           const onGrip = e.target.closest(".arr-grip");
@@ -518,7 +535,7 @@ const Arrange = (() => {
     end();
   }
 
-  return { setup, changed, value, any, hidden, label, title, rename, put, option, zones, list, arranged, inZones, set, setOption, start, stop, button, active: () => !!now, icon: svg };
+  return { setup, changed, value, any, hidden, label, title, rename, put, option, zones, list, parts, arranged, inZones, set, setOption, start, stop, button, active: () => !!now, icon: svg };
 })();
 
 if (typeof module !== "undefined") module.exports = Arrange;

@@ -1293,7 +1293,7 @@ async def check_reply(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
                 await page.locator(answers).nth(n).scroll_into_view_if_needed()
                 await page.wait_for_timeout(150)  # its scroll event, which hides the button
                 said += [await page.evaluate(SELECT, [answers, n, chars]), words]
-                await page.locator(f"#{cls}-reply-sel").click(timeout=3000)
+                await page.locator(f"#{cls}-reply-sel button").first.click(timeout=3000)
                 await page.keyboard.type(words)
             above = page.locator(f".{cls}-part-quote-text, .{cls}-part-words")
             rows, box = await above.all_inner_texts(), page.locator(input_)
@@ -1355,6 +1355,7 @@ async def check_file_part(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
             await page.goto(f"{at['codoh']}?{view}", wait_until="networkidle")
             code = "#cx-pane-preview .cx-prev-row > :last-child"
             await page.locator(code).nth(8).wait_for()
+            await page.wait_for_timeout(300)  # it has scrolled there, which hides the button
             await page.evaluate(SELECT_LINES, [code, 5, 7])
             await page.locator("#cx-reply-sel", has_text="Add to message").click()
             await page.keyboard.type("Why?")
@@ -1364,6 +1365,7 @@ async def check_file_part(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
             await page.evaluate("window.Codoh.preview('README.md', 1)")
             words = "#cx-pane-preview .cx-prev-body p"
             await page.locator(words).first.wait_for()
+            await page.wait_for_timeout(300)
             await page.evaluate(SELECT, [words, 0, 30])
             await page.locator("#cx-reply-sel", has_text="Add to message").click()
             await page.keyboard.type("Longer.")

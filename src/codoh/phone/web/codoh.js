@@ -81,6 +81,7 @@ window.PhoneCodoh = (() => {
     folder: '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
     file: '<path d="M7 3.5h7l4.5 4.5V20a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4.5"/>',
     branch: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-11 6"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.2 4.2 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
     bookmark: '<path d="M6.5 4h11v16.5L12 16l-5.5 4.5z"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     down: '<path d="M6 9l6 6 6-6"/>',
@@ -496,9 +497,9 @@ window.PhoneCodoh = (() => {
         onclick: () => (c.offline ? toast(`${c.on} can't be reached. Is it on, with Codoh open?`) : openChat(c.id)) },
         logo({ agent: c.agent, account: c.account, model: c.model }, state === "running"),
         el("span", { class: "pc-chat-main" }, el("b", { class: c.title_by === "ai" ? "pc-ai-named" : null }, c.pinned ? icon("pin", "pc-pinned") : null, c.muted ? icon("mute", "pc-pinned") : null, c.title),
-          el("small", { class: goesOnAt(c) || (c.later_at && !state) ? "pc-goes-on" : null }, line)),
+          el("small", { class: goesOnAt(c) || (c.later_at && !state) ? "pc-goes-on" : c.moved || c.offline || (live && live.status) ? null : "pc-chat-ai" }, line)),
         el("span", { class: "pc-chat-side" }, state ? el("i", { class: `pc-live ${state}` }) : null,
-          el("small", { class: state === "done" ? "pc-chat-done" : unsent ? "pc-chat-draft" : null }, state === "done" ? "Done" : unsent ? "Draft" : ago(c.updated)))));
+          el("small", { class: state === "done" ? "pc-chat-done" : unsent ? "pc-chat-draft" : "pc-chat-time" }, state === "done" ? "Done" : unsent ? "Draft" : ago(c.updated)))));
     swipeRow(row);
     return row;
   }
@@ -1188,6 +1189,7 @@ window.PhoneCodoh = (() => {
       jumpButtons();
       if (P.from && thread.scrollTop < 1.5 * thread.clientHeight) drawAbove();
     }, { passive: true });
+    pressMessages(thread);
     setTimeout(() => drawChatHead(), 0);
     return { node, gone: () => { leaveEdit(); keepDraft(); keepSeen(); if (P.mic) P.mic.leave(P.chatId); P.chatGen++; P.chatId = ""; clearInterval(P.term.timer); if (P.home) drawHome(); } };
   }
@@ -1520,7 +1522,7 @@ window.PhoneCodoh = (() => {
       P.order = (data.items || []).map((item) => item.id);
     }
     for (const item of data.items || []) {
-      if (!P.items.has(item.id)) { P.order.push(item.id); if (!first && item.kind !== "user") added++; }
+      if (!P.items.has(item.id)) { P.order.push(item.id); if (!first && item.kind !== "user" && item.kind !== "thread") added++; }
       P.items.set(item.id, item);
     }
     if (!cached) P.rev = data.rev || P.rev;
@@ -1535,7 +1537,7 @@ window.PhoneCodoh = (() => {
       P.focus = card ? card.id : "";
     }
     if (P.focus && P.items.has(P.focus)) { const f = P.focus; P.focus = ""; setTimeout(() => scrollToItem(f), 80); return; }
-    if (first || P.atEnd) toEnd(false);
+    if (first || (P.atEnd && !document.activeElement.closest(".cb"))) toEnd(false);  // the box you're in stays in view (placeBoxes)
     else if (added) { P.fresh += added; jumpButtons(); }
   }
 
@@ -1554,7 +1556,7 @@ window.PhoneCodoh = (() => {
     const out = [];
     for (const id of P.order) {
       const item = P.items.get(id);
-      if (!item || (item.kind === "user" && (item.state === "queued" || item.answer_to))) continue;
+      if (!item || item.kind === "thread" || (item.kind === "user" && (item.state === "queued" || item.answer_to))) continue;  // a box is in the answer it's about
       const last = out[out.length - 1];
       const asked = item.kind === "side" && out.find((b) => b.kind === "user" && b.key === item.parent);
       if (asked) asked.items.push(item);
@@ -1593,6 +1595,7 @@ window.PhoneCodoh = (() => {
   function drawThread() {
     const thread = document.getElementById("pc-thread");
     if (!thread) return;
+    if (boxesReady === true) ChatBoxes.hold();
     const nodes = [], all = blocks();
     let from = P.from === "" ? 0 : all.findIndex((b) => b.key === P.from);
     if (from < 0) from = partBefore(all, all.length, PART);
@@ -1622,6 +1625,7 @@ window.PhoneCodoh = (() => {
       if (node === at) at = at.nextSibling;
       else thread.insertBefore(node, at);
     }
+    placeBoxes();
     drawLanes(nodes);
     jumpButtons();
   }
@@ -1662,8 +1666,9 @@ window.PhoneCodoh = (() => {
     switch (b.kind) {
       case "tools": return toolGroup(b.items);
       case "user": return userNode(item, b.items.slice(1));
-      case "assistant": return el("div", { class: "pc-msg ai" }, logo(item.by && item.by.agent ? item.by : P.chat),
-        el("div", { class: "pc-ai" }, markdown(item.text || "")));
+      case "assistant": return el("div", { class: "pc-msg ai", "data-id": item.id }, logo(item.by && item.by.agent ? item.by : P.chat),
+        el("div", { class: "pc-ai" }, markdown(item.text || "")),
+        item.react ? el("button", { class: "pc-my-react", type: "button", "aria-label": `You reacted with ${item.react}`, onclick: () => reactSheet(item) }, item.react) : null);
       case "side": return sideNode(item);
       case "approval": return el("div", { class: `pc-card ask ${item.state}`, "data-id": item.id }, askBody(P.chatId, item, false));
       case "note": return el("div", { class: `pc-note${item.queue_paused ? " paused" : ""}` }, item.text);
@@ -1672,7 +1677,7 @@ window.PhoneCodoh = (() => {
       case "wait": return limitCard(item);
       case "cloud": return cloudCard(item);
       case "copy": return copyCard(item);
-      case "done": return item.reacted ? el("div", { hidden: true }) : el("div", { class: "pc-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`);
+      case "done": return item.reacted ? el("div", { hidden: true }) : el("div", { class: "pc-done" }, icon("check"), el("span", { class: "pc-done-time" }, `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${clock(item.seconds)}`));
       case "steps": return stepsCard(item.run || {});
       case "step": return stepNode(item);
       case "plan": return el("div", { class: "pc-card plan" }, el("b", {}, item.agreed ? "The plan they agreed on" : "The plan, and what's still open"), markdown(item.text || ""));
@@ -1703,6 +1708,124 @@ window.PhoneCodoh = (() => {
       node.append(react);
     }
     return node;
+  }
+
+  /* ---------- a long press on a message (ABDOH_EPIC_28.md, story 388) ----------
+     Yours: what you can do with it. In an answer it selects words, as everywhere on a phone; the
+     bar that comes then has the rest behind its ⋯ (a press on the answer's logo has it too). */
+  const ON_IT = {
+    mine: [["fork", "Fork from here", "branch", "A new chat with the conversation up to its reply", (item) => forkFrom(item)],
+      ["prompt", "Save as a prompt", "bookmark", "It's in the / menu from then on", (item) => promptForm({ text: item.text })],
+      ["copy", "Copy", "copy", "", (item) => copyText(item.text)]],
+    answer: [["reply", "Reply", "quote", "Its beginning goes into your message", (item) => { if (P.reply) P.reply.add(beginning(item)); }],
+      ["here", "Reply here", "bubble", "Ask about it in a small box below it; the work goes on", (item) => replyHere(item)],
+      ["react", "React", "smile", "The agent hears of it with your next message", (item) => reactSheet(item)],
+      ["fork", "Fork from here", "branch", "A new chat with the conversation up to here", (item) => forkFrom(item)],
+      ["copy", "Copy", "copy", "", (item) => copyText(item.text)]],
+  };
+  const NOT_YET = ["queued", "pending", "deciding", "on_card"];  // the agent doesn't have it yet
+
+  /* An answer's first words, which say which one is meant: the agent has the rest of it. */
+  function beginning(item) {
+    const node = document.querySelector(`#pc-thread [data-id="${item.id}"] .pc-ai`);
+    const text = (node ? node.innerText : item.text).trim();
+    return text.length > 200 ? `${text.slice(0, 200).replace(/\s+\S*$/, "")} …` : text;
+  }
+
+  /* Reply here (story 390): boxes below a part of an answer (boxes.js, the computer's too). */
+  let boxesReady = null;
+  function withBoxes(run) {
+    if (boxesReady === true) { run(); return; }
+    boxesReady = boxesReady || loadScript("boxes.js");
+    boxesReady.then(() => {
+      if (typeof ChatBoxes === "undefined") { boxesReady = null; toast("Couldn't open the box. Try again."); return; }
+      if (boxesReady !== true) {
+        boxesReady = true;
+        ChatBoxes.ready({ el, icon, markdown, copy: copyText, undo: (said, run2) => backBar(said, true, () => {}, run2), quote: (text) => { if (P.reply) P.reply.add(text); },
+          items: (parent) => [...P.items.values()].filter((i) => i.kind === "thread" && i.parent === parent),
+          ask: (box, text) => tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, text, parent: box.parent, quote: box.quote, spot: box.spot }),
+          act: (box, op) => tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, op }) });
+      }
+      run();
+    });
+  }
+  const answerBody = (id) => document.querySelector(`#pc-thread .pc-msg.ai[data-id="${id}"] .pc-ai`);
+
+  /* The boxes of the answers that are on the page. */
+  function placeBoxes() {
+    const parents = new Set();
+    for (const id of P.order) { const item = P.items.get(id); if (item && item.kind === "thread") parents.add(item.parent); }
+    if (!parents.size && boxesReady !== true) return;
+    withBoxes(() => {
+      let inOne = false;
+      for (const node of document.querySelectorAll("#pc-thread .pc-msg.ai[data-id]")) {
+        const id = node.dataset.id;
+        if (parents.has(id) || ChatBoxes.waiting(id)) inOne = ChatBoxes.place(id, node.querySelector(".pc-ai")) || inOne;
+      }
+      if (P.atEnd && !inOne) toEnd(false);
+    });
+  }
+
+  function replyHere(item, quote = "", ends = null) {
+    withBoxes(() => { const body = answerBody(item.id); if (body) ChatBoxes.start(item.id, body, quote, ends ? ChatBoxes.spotOf(body, ends) : -1); });
+  }
+
+  /* Your emoji on an answer (story 389); the phone's own keyboard has all the others. */
+  function reactSheet(item) {
+    const pick = async (emoji) => { s.shut(); await tryCall("POST", "/api/codoh/react", { id: P.chatId, item: item.id, emoji: emoji === item.react ? "" : emoji }); };
+    const other = el("input", { class: "pc-input", placeholder: "Another emoji", "aria-label": "Another emoji", oninput: () => { const emoji = other.value.trim(); if (emoji) pick(emoji); } });
+    const s = sheet(item.react ? "Your reaction: tap it again to take it back" : "React", el("div", { class: "pc-reacts" },
+      [...new Set(["👍", "❤️", "😄", "🎉", "🤔", "👎", ...(item.react ? [item.react] : [])])].map((emoji) => el("button", { type: "button", class: emoji === item.react ? "on" : "", "aria-label": `React with ${emoji}`, onclick: () => pick(emoji) }, emoji)), other));
+  }
+
+  async function forkFrom(item) {
+    const r = await tryCall("POST", "/api/codoh/fork", { id: P.chatId, item: item.id });
+    if (!r || !r.ok) return;
+    P.pulse = "";
+    openChat(r.chat.id);
+    toast("Forked: what you say here stays in this chat.");
+  }
+
+  function messageMenu(id) {
+    const item = P.items.get(id);
+    if (!item || (item.kind !== "assistant" && (item.kind !== "user" || NOT_YET.includes(item.state)))) return;
+    const place = item.kind === "assistant" ? "answer" : "mine", known = ON_IT[place];
+    choose(place === "mine" ? "Your message" : "This answer", [
+      ...Arrange.list(place, known.map(([n]) => n)).map((name) => {
+        const [, label, ic, line, run] = known.find(([n]) => n === name);
+        return { label, icon: ic, line, run: () => run(item) };
+      }),
+      { label: "Customize these", icon: "dots", line: "Their order, and what you don't need hidden", run: customizeMessages },
+    ]);
+  }
+
+  /* What only shows or doesn't (Arrange.parts and codoh.css: data-off), on this phone. */
+  const PARTS = {
+    said: ["An answer", [["picture", "Picture", "sparkle"]]],
+    done: ["The end of a reply", [["time", "How long it took", "clock"]]],
+    chats: ["A chat in the list", [["logo", "Logo", "sparkle"], ["line", "Its AI and model", "sparkle"], ["time", "Time", "clock"], ["draft", "Draft", "note"]]],
+  };
+
+  function customizeMessages() {
+    const box = el("div", {});
+    const s = sheet("", box, { tall: true, gone: () => Arrange.stop() });
+    const list = (place, heading, items = ON_IT[place]) => ({ place, heading, hide: true, still: place in PARTS, items: items.map(([name, label, ic]) => ({ name, label, icon: icon(ic).innerHTML })) });
+    Arrange.start({ title: "Messages and chats", into: box, done: () => { if (s.box.parentElement.shut) s.shut(); },
+      lists: [list("mine", "A long press on your message"), list("answer", "A long press on an answer's logo"),
+        ...Object.entries(PARTS).map(([place, [title, items]]) => list(place, title, items))] });
+  }
+
+  /* One for the whole chat, however long it is. */
+  function pressMessages(thread) {
+    const on = (e) => {
+      const node = e.target.closest(".pc-msg[data-id]");
+      return node && e.target.closest(node.classList.contains("ai") ? ".pc-avatar" : ".pc-bubble") ? node.dataset.id : "";
+    };
+    let timer = null, at = 0;
+    const open = (id) => { if (Date.now() - at > 900) { at = Date.now(); messageMenu(id); } };  // Android says it twice: held, and its own menu
+    thread.addEventListener("touchstart", (e) => { const id = on(e); clearTimeout(timer); if (id) timer = setTimeout(() => { if (navigator.vibrate) navigator.vibrate(12); open(id); }, 550); }, { passive: true });
+    for (const kind of ["touchend", "touchmove", "touchcancel"]) thread.addEventListener(kind, () => clearTimeout(timer), { passive: true });
+    thread.addEventListener("contextmenu", (e) => { const id = on(e); if (id) { e.preventDefault(); clearTimeout(timer); open(id); } });
   }
 
   function sideNode(item, attached = false) {
@@ -1977,6 +2100,12 @@ window.PhoneCodoh = (() => {
   }
 
   function scrollToItem(id) {
+    const box = P.items.get(id);
+    if (box && box.kind === "thread") {  // in the answer it's about
+      if (!answerBody(box.parent)) drawAbove(true);
+      withBoxes(() => { const node = ChatBoxes.open(id); if (node) node.scrollIntoView({ block: "center" }); });
+      return;
+    }
     const find = () => document.querySelector(`#pc-thread [data-id="${CSS.escape(id)}"]`);
     if (!find()) drawAbove(true);
     const node = find();
@@ -2027,7 +2156,10 @@ window.PhoneCodoh = (() => {
       if (list) list.hidden = true;
     } });
     const footer = el("footer", { class: "pc-composer" },
-      el("button", { class: "pc-reply-sel", id: "pc-reply-sel", type: "button", hidden: true, onpointerdown: (e) => e.preventDefault(), onclick: replyToSelected }, icon("quote"), "Reply"),
+      el("div", { class: "pc-reply-sel", id: "pc-reply-sel", hidden: true, onpointerdown: (e) => e.preventDefault() },
+        el("button", { type: "button", onclick: replyToSelected }, icon("quote"), "Reply"),
+        el("button", { type: "button", "data-here": "", onclick: () => { const item = P.items.get(selectedIn), text = selectedText, ends = selectedEnds; dropSelected(); if (item) replyHere(item, text, ends); } }, icon("bubble"), "Reply here"),
+        el("button", { type: "button", "data-more": "", "aria-label": "More with this answer", onclick: () => { const id = selectedIn; dropSelected(); messageMenu(id); } }, icon("dots"))),
       el("div", { class: "pc-place", id: "pc-place", role: "status", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-later", hidden: true }),
       el("div", { class: "pc-queue", id: "pc-copy", hidden: true }),
@@ -2067,6 +2199,7 @@ window.PhoneCodoh = (() => {
       places = { ...places, [place]: value || undefined };
       store.set("layout", places);
     } });
+    Arrange.parts(Object.keys(PARTS));
   }
 
   function arrangeRow(footer = document.querySelector(".pc-composer")) {
@@ -2105,7 +2238,7 @@ window.PhoneCodoh = (() => {
      what's there, with the cursor under them (as on the computer). The phone's own menu
      (Copy, ...) sits at the words, and a tap can let the selection go before it's a click: so
      the button stays a moment, with the words. */
-  let selectedText = "", selectedTimer = null;
+  let selectedText = "", selectedIn = "", selectedEnds = null, selectedTimer = null;
   document.addEventListener("selectionchange", () => {
     clearTimeout(selectedTimer);
     selectedTimer = setTimeout(() => {
@@ -2117,8 +2250,10 @@ window.PhoneCodoh = (() => {
       const mine = host && host.closest("#pc-thread .pc-ai, #pc-thread .pc-side, #pc-thread .pc-card.plan");
       const file = host && host.closest(".pc-viewer");
       selectedText = mine ? text : file && file._file ? filePart(file, range, text) : "";
+      const said = mine && mine.closest(".pc-msg.ai[data-id]"), inBox = mine && host.closest(".cb");
+      if (mine) { selectedIn = said ? said.dataset.id : ""; selectedEnds = { endContainer: range.endContainer, endOffset: range.endOffset }; }
       const [answer, inFile] = [document.getElementById("pc-reply-sel"), document.querySelector(".pc-view:last-child .pc-file-sel")];
-      if (answer) answer.hidden = !mine;
+      if (answer) { answer.hidden = !mine; answer.querySelector("[data-more]").hidden = !said; answer.querySelector("[data-here]").hidden = !said || Boolean(inBox) || Arrange.hidden("answer").has("here"); }
       if (inFile) inFile.hidden = !selectedText || !file;
     }, 350);
   });
@@ -2133,11 +2268,15 @@ window.PhoneCodoh = (() => {
 
   const openPart = (part) => openFile(part.path, part.from || 1);
 
-  function replyToSelected() {
-    const text = selectedText;
+  function dropSelected() {
     document.querySelectorAll(".pc-reply-sel").forEach((button) => { button.hidden = true; });
     selectedText = "";
     window.getSelection().removeAllRanges();
+  }
+
+  function replyToSelected() {
+    const text = selectedText;
+    dropSelected();
     if (!text || !P.reply) return;
     const mic = document.querySelector(".pc-box .pc-btn.rec");
     if (mic) mic.click();  // what was said so far is for the part above

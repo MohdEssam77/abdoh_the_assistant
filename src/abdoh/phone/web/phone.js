@@ -2424,28 +2424,46 @@ function bindMessages() {
     e.preventDefault();
     if ($("#message").hidden) openMessage(node);
   });
-  $("#message-close").addEventListener("click", () => { $("#message").hidden = true; });
-  $("#message").addEventListener("click", (e) => { if (e.target.id === "message") e.target.hidden = true; });
+  $("#message-close").addEventListener("click", shutMessage);
+  $("#message").addEventListener("click", (e) => { if (e.target.id === "message") shutMessage(); });
+}
+function shutMessage() {
+  $("#message").hidden = true;
+  if ($("#message .arr")) Arrange.stop();
 }
 
 function openMessage(node) {
   const text = (node.querySelector(".text") || {}).textContent || "";
   if (!text.trim()) return;
-  const choice = (label, run) => el("button", { class: "sheet-button", type: "button", onclick: () => { $("#message").hidden = true; run(); } }, label);
+  const choice = (label, run, name) => el("button", { class: "sheet-button", type: "button", "data-tool": name, onclick: () => { $("#message").hidden = true; run(); } }, label);
   const copy = choice("Copy", async () => {
     try { await navigator.clipboard.writeText(text); toast("Copied"); } catch (error) { toast("It couldn't be copied."); }
-  });
+  }, "copy");
   const mine = node.classList.contains("you");
   $("#message-words").textContent = text;
-  $("#message-choices").replaceChildren(...(mine ? [copy,
-    node.querySelector(".sent-file") ? "" : choice("Ask again", () => send(text, { withFile: false })),
+  const place = mine ? "msg.you" : "msg.abdoh";
+  const all = (mine ? [copy,
+    node.querySelector(".sent-file") ? null : choice("Ask again", () => send(text, { withFile: false }), "again"),
     choice("Edit", () => {
       const box = $("#text");
       box.value = box.value.trim() ? `${box.value}\n${text}` : text;
       box.dispatchEvent(new Event("input", { bubbles: true }));
       box.focus();
-    })] : [copy, choice("Say it again", () => sayAgain(text))]));
+    }, "edit")] : [copy, choice("Say it again", () => sayAgain(text), "say")]).filter(Boolean);
+  $("#message-choices").replaceChildren(...Arrange.list(place, all, (button) => button.dataset.tool),
+    el("button", { class: "message-customize", type: "button", onclick: customizeMessages }, "Customize these"));
   $("#message").hidden = false;
+}
+
+/* Which of these, and their order; on this phone only, as with the controls. */
+const ON_MESSAGES = { "msg.you": ["Your messages", [["copy", "Copy"], ["again", "Ask again"], ["edit", "Edit"]]], "msg.abdoh": ["Abdoh's answers", [["copy", "Copy"], ["say", "Say it again"]]] };
+function customizeMessages() {
+  $("#message-words").textContent = "";
+  $("#message-choices").replaceChildren();
+  Arrange.start({
+    title: "A long press on a message", into: $("#message-choices"), done: () => { $("#message").hidden = true; },
+    lists: Object.entries(ON_MESSAGES).map(([place, [heading, items]]) => ({ place, heading, hide: true, items: items.map(([name, label]) => ({ name, label })) })),
+  });
 }
 
 async function sayAgain(text) {
@@ -3747,7 +3765,7 @@ function enableSwipeClose(panel, handle, scrollEl, onClose) {
 function setupSwipeDismiss() {
   enableSwipeClose($("#menu .sheet"), $("#menu .sheet-head"), $("#menu .sheet"), () => { $("#menu").hidden = true; });
   enableSwipeClose($("#controls .sheet"), $("#controls .sheet-head"), $("#controls .sheet"), () => { $("#controls").hidden = true; });
-  enableSwipeClose($("#message .sheet"), $("#message .sheet-head"), $("#message .sheet"), () => { $("#message").hidden = true; });
+  enableSwipeClose($("#message .sheet"), $("#message .sheet-head"), $("#message .sheet"), shutMessage);
   enableSwipeClose($("#clip .sheet"), $("#clip .sheet-head"), $("#clip .sheet"), () => { $("#clip").hidden = true; });
   enableSwipeClose($("#settings-view"), $("#settings-head"), $("#settings-body"), closeSettings);
   document.addEventListener("keydown", (e) => {

@@ -25,6 +25,23 @@ PLACES = (
                  "right": ("context", "call", "mic"),
                  "menu": ("usage", "spending", "compact", "skills", "commands", "afresh")},
           menu="menu", words=("bar", "message bar", "this bar")),
+    Place("mine", "your messages' buttons", (("edit", "Edit from here"),
+          ("fork", "Fork from here"), ("prompt", "Save as a prompt"), ("copy", "Copy")),
+          words=("your messages", "my messages", "my message", "messages")),
+    Place("answer", "the answers' buttons", (("reply", "Reply"),
+          ("here", "Reply here"), ("react", "React"), ("fork", "Fork from here"),
+          ("copy", "Copy")), words=("answers", "an answer", "the agent's messages")),
+    Place("done", "the end of a reply", (("time", "How long it took"),
+          ("files", "Changed files"), ("fork", "Fork from here")),
+          words=("reply end", "end of a reply")),
+    Place("said", "an answer's top", (("picture", "Picture"), ("name", "Name")),
+          words=("answer", "agent's name", "agent's picture")),
+    Place("chats", "the chat list", (("logo", "Logo"), ("time", "Time"), ("draft", "Draft"),
+          ("new", "New chat in a project")),
+          words=("list", "a chat in the list")),
+    Place("top", "the chat's top bar", (("folder", "Folder"), ("find", "Find in this chat"))),
+    Place("scm", "the Changes tab", (("repos", "Repositories"), ("fetch", "Fetch"),
+          ("ai", "Write the message with AI")), words=("changes tab", "git")),
     Place("app", "the Codoh menu", (("phone", "Phone app"), ("abdoh", "Abdoh"),
           ("alerts", "Spoken alerts"), ("spending", "Spending"), ("themes", "Themes"),
           ("customize", "Customize the window"), ("settings", "Settings")),
@@ -46,8 +63,9 @@ WISH = re.compile(
     r"(?P<what>[\w &]+?)(?: (?P<kind>chip|button|tab|pill|icon))?(?: again)?(?: please)?[.!?]?",
     re.I,
 )
-KINDS = {"chip": ("head",), "tab": ("panel",), "pill": ("box",), "button": ("head", "box"),
-         "icon": ("head", "box")}  # fmt: skip
+KINDS = {"chip": ("head", "top"), "tab": ("panel",), "pill": ("box",),
+         "button": ("head", "box", "top"), "icon": ("head", "box")}  # fmt: skip
+ON_MESSAGES = ("mine", "answer", "done")  # "the fork button" is the one on all of them
 
 
 def words(layout: LayoutStore) -> LayoutWords:
@@ -92,4 +110,20 @@ def wish(layout: LayoutStore, text: str) -> str:
             return said
         what = place.label(name)
         return f"{what} is {'hidden' if how == 'hide' else 'back'} in {place.title}."
-    return ""
+    return _on_messages(layout, how, named) if "head" in kinds else ""
+
+
+def _on_messages(layout: LayoutStore, how: str, named: str) -> str:
+    """`wish` for a button on the messages, which may be called by its first word."""
+    there = [(p, n, label) for p in PLACES if p.id in ON_MESSAGES for n, label in p.items
+             if named == label.casefold() or named == n
+             or label.casefold().startswith(f"{named} ")]  # fmt: skip
+    if len({name for _, name, _ in there}) != 1:
+        return ""
+    tried = [(do(layout, f"{how} | {p.id} | {name}"), p) for p, name, _ in there]
+    where = [p.title.removesuffix("' buttons") for (done, _), p in tried if done]
+    if not where:
+        return tried[0][0][1]
+    what = there[0][2]
+    where = " and ".join(", ".join(where).rsplit(", ", 1))
+    return f"{what} is {'hidden' if how == 'hide' else 'back'} on {where}."

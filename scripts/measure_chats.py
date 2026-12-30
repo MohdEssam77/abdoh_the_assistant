@@ -35,7 +35,7 @@ GIVE = """(items) => {
   App.api.codoh_chat = async (id, since, wait, seen, ...more) => {
     if (id !== 'demo-3') return real(id, since, 0, seen, ...more);
     const found = { ...await real(id, 0, 0, ''), rev: 9, mark: 'x', running: false };
-    if (since) { await new Promise((r) => setTimeout(r, 300)); return { ...found, items: [] }; }
+    if (since) { if (wait) await new Promise((r) => setTimeout(r, 300)); return { ...found, items: [], count: items.length }; }
     return window.handOver ? window.handOver(found, items, more) : { ...found, items: structuredClone(items) };
   };
 }"""  # noqa: E501

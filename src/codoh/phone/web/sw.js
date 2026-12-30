@@ -28,6 +28,7 @@ const PAGE = [
   "kept_page.js",
   "back.js",
   "arrange.js",
+  "boxes.js",
   "manifest.webmanifest",
   "icon-180.png",
   "icon-192.png",

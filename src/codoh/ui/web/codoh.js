@@ -98,6 +98,7 @@
     external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
     quote: '<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>',
     steps: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.2 4.2 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
     bookmark: '<path d="M6 4h12v17l-6-4.5L6 21z"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>',
     call: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
@@ -139,7 +140,7 @@
   const CL = window.CodohLayout;
   const C = {
     state: null, models: null, modelsKey: "", chatId: PANE || store("abdoh.codoh.chat") || "", chat: null, pv: null, pvChat: "", pvData: new Map(), pvLoading: new Set(),
-    rev: 0, nodes: new Map(), items: new Map(), order: [], at: new Map(), above: 0, sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
+    rev: 0, nodes: new Map(), items: new Map(), order: [], at: new Map(), above: 0, boxes: new Map(), sending: [], running: false, status: "", began: 0, mark: "", asked: 0,
     timer: null, visible: false, git: {}, gitStamps: {}, gitLooked: {}, gitForce: false, changesOpen: false, inspectorTab: "files", sideOpen: false, filter: "",
     renderAt: new Map(), menu: null, openSteps: new Set(), closedSteps: new Set(), scrollPos: new Map(),
     openGroups: new Set(), closedGroups: new Set(), unsent: new Set(), reply: null, tidies: new Set(),
@@ -380,6 +381,7 @@
   /* More of an answer came: it's written again, with the same nodes for its pictures (new ones would blink). */
   let keptPictures = [];
   function rewrite(body, text) {
+    if (boxesReady) ChatBoxes.hold();
     keptPictures = [...body.querySelectorAll(".cx-md-pic")];
     body.replaceChildren(markdown(text));
     keptPictures = [];
@@ -934,7 +936,7 @@
       case "user":
         if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
         if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
-        return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}` },
+        return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}`, ...HELD, "aria-label": "Your message" },
           el("div", { class: "cx-bubble" },
             ...saidNodes(item.text, item.mentions),
             (item.attachments || []).length
@@ -944,24 +946,18 @@
               : null,
             item.react ? agentReact(item) : null),
           ...sideCards(item.id),
-          item.state ? reactionNode(item) : null,
-          ["queued", "pending", "deciding", "on_card"].includes(item.state) ? null
-            : el("div", { class: "cx-msg-tools" }, el("button", { class: "cx-icon-btn", type: "button", title: "Edit from here: change this message and go on from it",
-              "aria-label": "Edit from here", onclick: () => editFromHere(item) }, icon("pencil", "small")),
-              el("button", { class: "cx-icon-btn", type: "button", title: "Fork from here: a new chat with the conversation up to this message's reply",
-                "aria-label": "Fork from here", onclick: () => forkChat(item.id) }, icon("branch", "small")),
-              String(item.text || "").trim() ? el("button", { class: "cx-icon-btn", type: "button", title: "Save as a prompt: it's in the / menu from then on",
-                "aria-label": "Save as a prompt", onclick: () => promptForm({ text: item.text }) }, icon("bookmark", "small")) : null));
+          item.state ? reactionNode(item) : null);
       case "side":  // drawn under its question (sideCards), or here when that's gone
         return attachedTo(item) ? el("div", { class: "cx-msg-hidden", hidden: true }) : sideNode(item);
       case "assistant": {
         const by = item.by || {};
         const named = speakerChanged(item) && by.agent;
-        return el("div", { class: `cx-msg ai${named ? " named" : ""}` }, avatar(by),
+        return el("div", { class: `cx-msg ai${named ? " named" : ""}`, ...HELD, "aria-label": "Answer" }, avatar(by),
           el("div", { class: "cx-ai-main" },
             named ? el("div", { class: "cx-ai-by" }, el("b", {}, by.model ? modelName(by) : agentName(by.agent)),
               el("small", {}, paidBy(by, !by.model))) : null,
-            el("div", { class: "cx-ai-body" }, markdown(item.text))));
+            el("div", { class: "cx-ai-body" }, markdown(item.text)),
+            myReact(item)));
       }
       case "copy": {  // what's new in the chat's own copy (copy.js)
         if (item.state === "old") return el("div", { class: "cx-msg-hidden", hidden: true });
@@ -991,7 +987,7 @@
         return cloudNode(item);
       case "done":
         if (item.reacted) return el("div", { class: "cx-msg-hidden", hidden: true });  // the reaction was the whole reply
-        return el("div", { class: "cx-done" }, icon("check"), `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${elapsed(item.seconds)}`,
+        return el("div", { class: "cx-done" }, icon("check"), el("span", { class: "cx-done-time" }, `${item.steps ? `All ${item.steps} steps done` : "Done"} in ${elapsed(item.seconds)}`),
           el("button", { class: "cx-done-fork", type: "button", title: "A new chat with the conversation up to here; this one stays as it is",
             onclick: () => forkChat(item.id) }, icon("branch", "small"), "Fork from here"));
       case "steps":
@@ -1006,6 +1002,91 @@
         return stepNode(item);
       default:
         return el("div");
+    }
+  }
+
+  /* ---------- the buttons on a message (ABDOH_EPIC_28.md, story 388) ----------
+     Which ones and in what order is your choice (customize.js: MINE, ANSWER). They're made for the
+     message the mouse is on, or the one the keyboard is at, and go with it: a long chat has
+     thousands of messages. */
+  const HELD = { tabindex: "0", role: "article" };  // Tab gets to a message, and then to its buttons
+  const ON_IT = {
+    mine: {
+      edit: { title: "Edit from here: change this message and go on from it", run: (item) => editFromHere(item) },
+      fork: { title: "Fork from here: a new chat with the conversation up to this message's reply", run: (item) => forkChat(item.id) },
+      prompt: { title: "Save as a prompt: it's in the / menu from then on", run: (item) => promptForm({ text: item.text }) },
+      copy: { title: "Copy your message", run: (item) => copy(item.text) },
+    },
+    answer: {
+      reply: { title: "Reply to this answer: its beginning goes into your message", run: (item, node) => replyTo(beginning(node)) },
+      here: { title: "Reply here: ask about this answer in a small box below it. The work goes on", run: (item) => replyHere(item) },
+      react: { title: "React: an emoji on this answer, which the agent hears of with your next message", run: (item, node, button) => reactMenu(item, button) },
+      fork: { title: "Fork from here: a new chat with the conversation up to here", run: (item) => forkChat(item.id) },
+      copy: { title: "Copy this answer", run: (item) => copy(item.text) },
+    },
+  };
+  /* What only shows or doesn't, and where it is (Arrange.parts and codoh.css: data-off). */
+  const PARTS = {
+    done: { time: ".cx-done-time", files: ".cx-reply-changes-btn", fork: ".cx-done-fork" },
+    said: { picture: ".cx-msg.ai > .cx-avatar > span", name: ".cx-ai-by" },
+    chats: { logo: ".cx-chat > .cx-chat-logo", time: ".cx-chat > small[data-at]", draft: ".cx-chat-draft", new: ".cx-project-new" },
+    top: { folder: ".cx-chip-folder", find: ".cx-find-btn" },
+    scm: { repos: "#cx-changes-repos", fetch: ".cx-scm-fetch", ai: ".cx-commit-ai" },
+  };
+  Arrange.parts(Object.keys(PARTS));
+  const NOT_YET = ["queued", "pending", "deciding", "on_card"];  // the agent doesn't have it yet
+
+  /* An answer's first words, which say which one is meant: the agent has the rest of it. */
+  function beginning(node) {
+    const text = node.querySelector(".cx-ai-body").innerText.trim();
+    return text.length > 200 ? `${text.slice(0, 200).replace(/\s+\S*$/, "")} …` : text;
+  }
+
+  const messageOf = (target) => {
+    const node = target.closest && target.closest(".cx-msg");
+    return node && shows.has(node) ? node : null;
+  };
+
+  function toolsOn(node, all = false) {
+    const item = C.items.get(shows.get(node)) || {}, answer = item.kind === "assistant";
+    if (!String(item.text || "").trim() || (!answer && NOT_YET.includes(item.state))) return;
+    const place = answer ? "answer" : "mine", known = answer ? CL.ANSWER : CL.MINE, away = Arrange.hidden(place);
+    const names = Arrange.arranged(Arrange.value(place).order, known.map(([n]) => n)).filter((n) => all || !away.has(n));
+    if (!names.length) return;
+    const box = el("div", { class: `cx-msg-tools ${place}`, "data-place": place }, names.map((name) => {
+      const [, label, ic] = known.find(([n]) => n === name), { title, run } = ON_IT[place][name];
+      return el("button", { class: "cx-icon-btn", type: "button", "data-tool": name, "data-away": all && away.has(name) ? "" : null, title, "aria-label": label,
+        onclick: (e) => run(item, node, e.currentTarget) }, icon(ic, "small"));
+    }));
+    if (answer) node.lastElementChild.append(el("div", { class: "cx-msg-hold" }, box));
+    else {
+      box.style.maxWidth = `${Math.max(34, node.getBoundingClientRect().left - node.parentNode.getBoundingClientRect().left)}px`;
+      node.append(box);
+    }
+  }
+
+  function toolsOff(but = null) {
+    for (const box of document.querySelectorAll("#cx-thread .cx-msg-tools")) if (messageOf(box) !== but) (box.closest(".cx-msg-hold") || box).remove();
+  }
+
+  function toolsFor(e) {
+    if (CL.active()) return;
+    const node = messageOf(e.target);
+    if (node && node.querySelector(".cx-msg-tools")) return;
+    toolsOff();
+    if (node) toolsOn(node);
+  }
+
+  /* While you customize: the last message of each kind that's in sight shows all of its buttons. */
+  function arrangeTools() {
+    toolsOff();
+    const s = $("#cx-scroll"), bar = $(".cx-composer");
+    if (!CL.active() || !s || !bar) return;
+    const top = s.getBoundingClientRect().top, bottom = bar.getBoundingClientRect().top - 200;  // what's in the bar's ⋯ menu lies over the rest
+    for (const kind of ["user", "ai"]) {
+      const all = [...s.querySelectorAll(`.cx-msg.${kind}`)].filter((n) => shows.has(n)).reverse();
+      const node = all.find((n) => { const at = n.getBoundingClientRect(), y = kind === "ai" ? at.bottom : at.top; return y > top + 20 && y < bottom; }) || all[0];
+      if (node) toolsOn(node, true);
     }
   }
 
@@ -1030,6 +1111,86 @@
   function agentReact(item) {
     const by = item.react_by || {}, name = by.model ? modelName(by) : agentName(by.agent || C.chat.agent);
     return el("span", { class: "cx-agent-react", role: "img", title: `${name} reacted`, "aria-label": `${name} reacted with ${item.react}` }, item.react);
+  }
+
+  /* ---------- Reply here (story 390): boxes below a part of an answer (boxes.js) ---------- */
+
+  let boxesReady = false;
+  function withBoxes(run) {
+    if (boxesReady) { run(); return; }
+    need("boxes.js").then(() => {
+      if (!boxesReady) {
+        boxesReady = true;
+        ChatBoxes.ready({ el, icon: (name) => icon(name, "small"), markdown, copy: (text) => copy(text), undo: undoToast, quote: (text) => replyTo(text),
+          items: (parent) => (C.boxes.get(parent) || []).map((id) => C.items.get(id)),
+          ask: (box, text) => boxCall("codoh_box_ask", box.id, text, box.parent, box.quote, box.spot),
+          act: (box, op) => boxCall("codoh_box_do", box.id, op) });
+      }
+      run();
+    }, () => toast("Couldn't open the box. Try again.", true));
+  }
+
+  async function boxCall(name, ...args) {
+    const r = await call(name, C.chatId, ...args);
+    if (!r || !r.ok) toast((r && r.error) || "That didn't work.", true);
+    poll(true);
+    return r;
+  }
+
+  /* The boxes of an answer that's on the page, where they belong. */
+  function placeBoxes(parent) {
+    const body = () => { const node = C.nodes.get(parent); return node && node.querySelector(".cx-ai-body"); };
+    if (!body() || !(C.boxes.has(parent) || (boxesReady && ChatBoxes.waiting(parent)))) return;
+    withBoxes(() => {
+      const now = body(), end = nearBottom(), s = $("#cx-scroll");
+      if (!now) return;
+      if (!ChatBoxes.place(parent, now) && end && s) s.scrollTop = s.scrollHeight;
+    });
+  }
+
+  /* `range`: the words that are selected in it; else it's about the whole answer. */
+  function replyHere(item, quote = "", range = null) {
+    const body = () => C.nodes.get(item.id).querySelector(".cx-ai-body");
+    const ends = range && { endContainer: range.endContainer, endOffset: range.endOffset };
+    withBoxes(() => ChatBoxes.start(item.id, body(), quote, ends ? ChatBoxes.spotOf(body(), ends) : -1));
+  }
+
+  /* Yours on an answer (story 389): the agent hears of it with your next message. */
+  const EMOJIS = ["👍", "❤️", "😄", "🎉", "🤔", "👎"];
+
+  function myReact(item) {
+    return item.react ? el("button", { class: "cx-my-react", type: "button", title: "You reacted: click to take it back", "aria-label": `You reacted with ${item.react}. Take it back`,
+      onclick: () => reactTo(item, "") }, item.react) : null;
+  }
+
+  function drawMyReact(item) {
+    const node = C.nodes.get(item.id), body = node && node.querySelector(".cx-ai-body"), old = node && node.querySelector(".cx-my-react");
+    if (!body || (old ? old.textContent : "") === (item.react || "")) return;
+    if (old) old.remove();
+    const mine = myReact(item);
+    if (mine) body.after(mine);
+  }
+
+  async function reactTo(item, emoji) {
+    const was = item.react;
+    const show = (react) => { const now = C.items.get(item.id) || item; now.react = react; drawMyReact(now); };
+    show(emoji);  // at once; the engine's word follows
+    const r = await call("codoh_react", C.chatId, item.id, emoji);
+    if (!r || !r.ok) { show(was); toast((r && r.error) || "Couldn't react.", true); }
+  }
+
+  function reactMenu(item, button) {
+    const pick = (emoji) => { closeMenu(); reactTo(item, emoji === item.react ? "" : emoji); };
+    const own = el("input", { class: "cx-react-own", "aria-label": "Any other emoji", placeholder: "Win + .", oninput: () => { const emoji = own.value.trim(); if (emoji) pick(emoji); } });
+    const more = el("button", { type: "button", title: "Any other emoji", "aria-label": "Any other emoji", onclick: async () => {
+      more.replaceWith(own);
+      own.focus();
+      await call("emoji_panel");  // Windows' own
+    } }, icon("plus", "small"));
+    const menu = el("div", { class: "cx-menu cx-react-menu", role: "group", "aria-label": "React", "data-menu": "react" }, ...EMOJIS.map((emoji) => el("button", { type: "button", class: emoji === item.react ? "on" : "", "aria-label": `React with ${emoji}`, onclick: () => pick(emoji) }, emoji)), more);
+    closeMenu();
+    place(menu, button);
+    menu.firstElementChild.focus({ preventScroll: true });
   }
 
   function reactionNode(item) {
@@ -1201,10 +1362,16 @@
     const rect = part.range.getBoundingClientRect();
     const more = C.reply && C.reply.any();
     const title = part.file ? "Add this part of the file to your message, with its name and lines" : more ? "Reply to these words too: they go below what you wrote" : "Reply to the selected words";
-    const button = el("button", { id: "cx-reply-sel", class: "cx-reply-sel", type: "button", title: `${title} (Ctrl+L)`,
-      onmousedown: (e) => e.preventDefault(),  // the selection stays
-      onclick: addSelected },
-    icon(part.file ? "plus" : "quote", "small"), part.file ? "Add to message" : "Reply");
+    const answer = !part.file && !Arrange.hidden("answer").has("here") && messageOf(part.range.commonAncestorContainer.nodeType === 1 ? part.range.commonAncestorContainer : part.range.commonAncestorContainer.parentElement);
+    const inBox = part.range.commonAncestorContainer.parentElement.closest(".cb");
+    const button = el("div", { id: "cx-reply-sel", class: "cx-reply-sel", onmousedown: (e) => e.preventDefault() },  // the selection stays
+      el("button", { type: "button", title: `${title} (Ctrl+L)`, onclick: addSelected }, icon(part.file ? "plus" : "quote", "small"), part.file ? "Add to message" : "Reply"),
+      answer && !inBox ? el("button", { type: "button", "data-here": "", title: "Ask about these words in a small box right here. The work goes on", onclick: () => {
+        const item = C.items.get(shows.get(answer)), quote = part.quote();
+        replyHere(item, quote, part.range);
+        window.getSelection().removeAllRanges();
+        hideReplyButton();
+      } }, icon("bubble", "small"), "Reply here") : null);
     document.body.append(button);
     const within = part.file ? part.file.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
     const wide = button.offsetWidth;
@@ -1971,7 +2138,7 @@
     showItem(item);
     C.lastFind = words;
     openFind("chat", true);
-    const node = C.nodes.get(item);
+    const node = C.nodes.get(item) || C.nodes.get((C.items.get(item) || {}).parent);
     if (C.find && node) C.find.within(node);
   }
 
@@ -2262,7 +2429,7 @@
           icon("down", "cx-caret"), icon(pins("projects").includes(folder.path) ? "pin" : "folder"), el("span", { class: "cx-project-name" }, folder.name),
           closed ? foldedMark(chats) : null, closed ? el("small", { class: "cx-project-count", title: plural(chats.length, "chat") }, String(chats.length)) : null),
         there ? el("small", { class: "cx-on", title: there[1] ? `On ${there[0]}` : `${there[0]} can't be reached now` }, icon("monitor", "small"), el("span", {}, there[0])) : null,
-        el("button", { class: "cx-icon-btn", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
+        el("button", { class: "cx-icon-btn cx-project-new", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
         el("button", { class: "cx-icon-btn cx-project-more", title: "More", type: "button", onclick: menu }, icon("dots"))),
       closed ? null : chats.map((chat) => {
         const more = el("button", { class: "cx-icon-btn cx-chat-more", type: "button", title: "More", "aria-label": `More for ${chat.title}`,
@@ -2595,7 +2762,7 @@
           icon("palette"), "Themes")
         : away() ? el("button", { class: "cx-chip cx-chip-on", type: "button", title: `On ${CM.nameOf(away())}: ${chatFolder()}`, "aria-haspopup": "menu", onclick: whereMenu },
           icon("monitor"), el("span", { class: "cx-chip-name" }, `${chatFolder().split(/[\\/]/).pop()} · ${CM.nameOf(away())}`))
-        : el("button", { class: "cx-chip", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
+        : el("button", { class: "cx-chip cx-chip-folder", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
           icon("folder"), el("span", { class: "cx-chip-name" }, chat.folder.split(/[\\/]/).pop())),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", "data-part": "files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
         icon("file"), "Files"),
@@ -2607,12 +2774,12 @@
       el("span", { class: "spacer" }),
       needButton("in-head"),
       title,
-      el("button", { class: "cx-icon-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
+      el("button", { class: "cx-icon-btn cx-find-btn", type: "button", title: "Find in this chat (Ctrl+F)", "aria-label": "Find in this chat", onclick: () => openFind("chat") }, icon("search")),
       el("button", { class: "cx-icon-btn", id: "cx-chat-more", type: "button", title: "Chat menu", "aria-label": "Chat menu", "aria-haspopup": "menu", onclick: (e) => chatMenu(e.currentTarget, C.chat) }, icon("dots")),
       UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-swap", type: "button", title: "Swap the two chats", "aria-label": "Swap the two chats", onclick: () => UP.CodohBeside.swap() }, icon("swap")) : null,
       UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-close", type: "button", title: `Close it here (${Keys.words(Keys.of("beside")[0]) || "the chat goes on"})`, "aria-label": "Close it here", onclick: () => UP.CodohBeside.close() }, icon("x")) : null);
     arrangeHead(head);
-    const thread = el("div", { class: "cx-thread", id: "cx-thread" });
+    const thread = el("div", { class: "cx-thread", id: "cx-thread", onpointerover: toolsFor, onfocusin: toolsFor, onpointerleave: () => { if (!CL.active()) toolsOff(messageOf(document.activeElement)); } });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
     scroll.addEventListener("scroll", () => {
       saveScroll();
@@ -4336,8 +4503,9 @@
 
   /* An item's card in the chat: its folded steps opened, the card opened, scrolled to, flashed. */
   function showItem(id) {
-    drawUntil(id);
-    const node = C.nodes.get(id);
+    const box = C.items.get(id) || {}, inBox = box.kind === "thread";
+    drawUntil(inBox ? box.parent : id);
+    const node = (inBox && boxesReady && ChatBoxes.open(id)) || C.nodes.get(inBox ? box.parent : id);
     if (!node || !node.isConnected) return;
     const group = node.closest(".cx-steps");
     const body = group && group.querySelector(":scope > .cx-steps-body");
@@ -6111,7 +6279,7 @@
     if (!st || !box || !list) return;
     const canPush = st.ahead > 0 || (!st.upstream && st.has_commits && st.remotes.length && !st.detached);
     const sync = (label, ic, title, op, primary = false, badge = "") => el("button", {
-      class: `cx-scm-btn${primary ? " primary" : ""}`, type: "button", title, onclick: (e) => syncOp(op, e.currentTarget),
+      class: `cx-scm-btn cx-scm-${op}${primary ? " primary" : ""}`, type: "button", title, onclick: (e) => syncOp(op, e.currentTarget),
     }, icon(ic, "small"), label, badge ? el("span", { class: "cx-ab" }, badge) : null);
     const head = el("div", { class: "cx-scm-head" },
       el("button", { class: "cx-scm-branch", type: "button", title: "Switch or create a branch", onclick: (e) => branchMenu(e.currentTarget) },
@@ -7243,6 +7411,7 @@
   function drawn(id, node) {
     C.nodes.set(id, node);
     shows.set(node, id);
+    if (C.boxes.has(id)) placeBoxes(id);
   }
 
   /* Where the part ends that begins before `end`: at least `much`, and with the item at `reach`. */
@@ -7280,7 +7449,7 @@
     const thread = $("#cx-thread"), s = $("#cx-scroll");
     if (!C.above || !thread) return;
     const from = partBefore(C.above, much, reach), box = el("div"), boards = new Set();
-    for (const id of C.order.slice(from, C.above)) put(C.items.get(id), box, boards, new Set());
+    for (const id of C.order.slice(from, C.above)) if (C.items.get(id).kind !== "thread") put(C.items.get(id), box, boards, new Set());
     C.above = from;
     group(box);
     for (const board of boards) refreshStageBoard(board);
@@ -7414,6 +7583,7 @@
     const opening = C.opening = { id };
     for (const chat of (C.state || {}).chats || []) if (chat.id === id) chat.unread = false;  // read now
     C.items = new Map();
+    C.boxes = new Map();  // an answer's id → its boxes' (story 390)
     C.nodes = new Map();
     C.order = [];
     C.at = new Map();
@@ -7658,8 +7828,13 @@
       C.items.set(item.id, item);
     }
     if (first) C.above = partBefore(C.order.length, PART);
-    const sideParents = new Set();
+    const sideParents = new Set(), boxesAt = new Set();
     for (const item of result.items) {
+      if (item.kind === "thread") {  // it's in the answer it's about, not in the row
+        if (!before.get(item.id)) C.boxes.set(item.parent, [...(C.boxes.get(item.parent) || []), item.id]);
+        boxesAt.add(item.parent);
+        continue;
+      }
       if (C.at.get(item.id) < C.above) continue;  // further up than what's drawn
       const known = before.get(item.id);
       if (item.kind === "side" && attachedTo(item) && !result.items.some((i) => i.id === item.parent)) sideParents.add(item.parent);
@@ -7667,7 +7842,8 @@
         const node = C.nodes.get(item.id);
         const body = node && node.querySelector(".cx-ai-body");
         if (body) {
-          rewrite(body, item.text);
+          if (known.text !== item.text) { rewrite(body, item.text); boxesAt.add(item.id); }
+          drawMyReact(item);
           const pane = node.closest(".cx-stage-board .cx-step");
           if (pane) touchedPanes.add(pane);
           continue;
@@ -7708,6 +7884,7 @@
       if (board) touchedBoards.add(board);
       drawn(item.id, node);
     }
+    boxesAt.forEach(placeBoxes);
     for (const id of sideParents) {
       const old = C.nodes.get(id);
       if (!old) continue;
@@ -7753,7 +7930,7 @@
     // a new chat has no end to follow, and with nothing new the page stays where you scrolled it
     for (const s = $("#cx-scroll"); first && C.above && s.scrollHeight < 2.5 * s.clientHeight;) drawAbove();
     if (stick && !$("#cx-start") && (first || result.items.length || wasRunning !== C.running)) { const s = $("#cx-scroll"); if (s) s.scrollTop = s.scrollHeight; }
-    drawJump(result.items.length > 0 && !first);
+    drawJump(result.items.some((i) => i.kind !== "thread") && !first);
     if (result.items.length) findAgain("chat");
     drawAgents();
     drawPlace();
@@ -8429,13 +8606,25 @@
       arrangeTabs();
       arrangeBar();
       fillPills();
+      arrangeTools();
+      Arrange.parts(Object.keys(PARTS), CL.active());
       drawList();
     },
     /* What Customize needs of the window (customize.js). */
     arranging: {
+      parts: PARTS,
       chat: () => Boolean(C.chat),
       projects: projectsInPlace,
       pill: (name) => barNode(name),
+      tool: (place, name) => $(`#cx-thread [data-place="${place}"] [data-tool="${name}"]`),
+      /* One of the simple parts (PARTS): the last that's in sight. */
+      part: (place, name) => {
+        const all = [...document.querySelectorAll(PARTS[place][name])].filter((n) => n.offsetWidth).reverse();
+        const s = place === "done" || place === "said" ? $("#cx-scroll") : null, bar = s && $(".cx-composer");
+        if (!s || !bar) return all.pop() || null;  // the first in the list
+        const top = s.getBoundingClientRect().top + 20, bottom = bar.getBoundingClientRect().top - 200;
+        return all.find((n) => { const y = n.getBoundingClientRect().top; return y > top && y < bottom; }) || all[0] || null;
+      },
       panel: () => Boolean(C.changesOpen && C.chat),
       openPanel: openInspector,
       togglePanel: () => { if (C.changesOpen) closeInspector(); else openInspector(panelTab()); },
