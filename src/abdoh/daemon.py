@@ -1925,14 +1925,13 @@ class Daemon:
             return str(e)
         if needs_yes(knob, value, load_config(self.cfg.app_dir)):
             log.info("Asking before a change that lets Abdoh do more: %s", knob.key)
-            phone = self._phone_turn
 
             def change() -> str:
-                return self._setting_said(knob.key, value, show=not phone, yes=True) or "Done."
+                return self._setting_said(knob.key, value, yes=True) or "Done."
 
             self.router.ask_first(change)
             return f"That changes what I'm allowed to do, so I ask first: {shown(knob, value)}?"
-        return self._setting_said(knob.key, value, show=not self._phone_turn)
+        return self._setting_said(knob.key, value)
 
     def _claude_layout(self, arg: str) -> tuple[bool, str]:
         """Claude: ACTION layout: the window's pages, cards and lists in another order, or
@@ -1964,9 +1963,9 @@ class Daemon:
         lamps = self._lamps()
         return lamps.all() if lamps is not None else []
 
-    def _setting_said(self, key: str, value, show: bool, yes: bool = False) -> str:
+    def _setting_said(self, key: str, value, yes: bool = False) -> str:
         """Change it; "" when that's all, else what to say (why not, or the restart offer)."""
-        result = self.change_setting(key, value, show=show, yes=yes)
+        result = self.change_setting(key, value, yes=yes)
         if not result["ok"]:
             return result["error"]
         self._setting_text = result["text"]  # the phone's step says what it is now
@@ -1987,11 +1986,11 @@ class Daemon:
         self.stop()
         self.bus.emit("restart")
 
-    def change_setting(self, key: str, value, show: bool = False, yes: bool = False) -> dict:
-        """Change one of Abdoh's settings (abdoh/self_settings.py), use it at once, and show it:
-        on the laptop's Settings page (`show`: the window comes up there, on that setting), or
-        just refreshed. One that lets Abdoh do more needs `yes` (you said yes to Abdoh's
-        question). {"ok", "text", "restart"} or {"ok": False, "error"}."""
+    def change_setting(self, key: str, value, yes: bool = False) -> dict:
+        """Change one of Abdoh's settings (abdoh/self_settings.py), and use it at once. An open
+        Settings page follows; the window never comes up for it. One that lets Abdoh do more
+        needs `yes` (you said yes to Abdoh's question). {"ok", "text", "restart"} or
+        {"ok": False, "error"}."""
         from abdoh.config import load_config
         from abdoh.self_settings import SettingError, changes, find, needs_yes, shown, value_of
         from abdoh.settings import SettingsError, save_settings
@@ -2016,8 +2015,6 @@ class Daemon:
             self.shortcuts.tell()
         text = shown(knob, value)
         log.info("Changed a setting: %s", text)
-        if show:
-            self.bus.emit("show")
         self.bus.emit(
             "setting_changed",
             {
@@ -2027,7 +2024,6 @@ class Daemon:
                 "page": knob.page,
                 "text": text,
                 "value": value,
-                "show": bool(show),
             },
         )
         return {"ok": True, "text": text, "restart": knob.restart}

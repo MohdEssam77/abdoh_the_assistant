@@ -160,7 +160,7 @@ yourself run commands"), from the computer or the phone: write the line
 ACTION setting: <one of the names below> | <its new value>
 For a number, +N or -N changes it by that much ("a bit faster": +20). For a list, +item or -item \
 adds or removes one ("I speak Arabic too": languages | +ar), or give the whole list as JSON. \
-Languages are codes (en, ar, de, fr...). Abdoh changes it at once, shows it on its Settings page \
+Languages are codes (en, ar, de, fr...). Abdoh changes it at once, without opening its window, \
 and says if it couldn't; say in a few words what you changed. Don't ask for permission yourself \
 and don't tell them to do it in Settings: write the line. For a setting marked * that would let \
 Abdoh or you do more, Abdoh itself asks them to say yes first; for one used after a restart it \

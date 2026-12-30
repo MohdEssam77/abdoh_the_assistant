@@ -1168,8 +1168,8 @@ function notForMe(text) {
 }
 
 /* Abdoh changed one of its own settings (you asked it, here or on the phone, or the phone's
-   Settings): the page shows the new value, and when you asked here, goes to it and lights it. */
-async function settingChanged(info) {
+   Settings): an open page shows the new value, where it is. */
+async function settingChanged() {
   const result = await call("settings");
   if (result) {
     App.settings = result.settings;
@@ -1183,10 +1183,6 @@ async function settingChanged(info) {
     }
     for (const page of Object.values(App.pages)) if (page.settingsChanged) page.settingsChanged(true);
   }
-  if (!info || !info.show) return;
-  showPage(info.page || "settings");
-  setTimeout(() => showSetting(info.section, info.label), 250);
-  toast(info.text);
 }
 
 /* To a setting on the page that's open, by its card's title and its own name, and lit. */

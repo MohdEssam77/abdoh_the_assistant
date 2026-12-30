@@ -138,13 +138,14 @@ def daemon_with(tmp_path):
 
 def test_a_change_is_saved_used_and_shown(tmp_path):
     daemon, seen = daemon_with(tmp_path)
-    result = daemon.change_setting("tts_rate", 200, show=True)
+    result = daemon.change_setting("tts_rate", 200)
     assert result == {"ok": True, "text": "Speed: 200 words a minute", "restart": False}
     assert load_config(tmp_path).tts_rate == 200 and daemon.cfg.tts_rate == 200  # saved, used
-    assert ("show", None) in seen
+    assert "show" not in [kind for kind, _ in seen]  # the window stays where it is
     shown_event = [v for k, v in seen if k == "setting_changed"][0]
     assert shown_event["section"] == "Voice" and shown_event["label"] == "Speed"
-    assert shown_event["show"] is True
+    assert daemon._claude_setting("claude.model | opus") == ""
+    assert "show" not in [kind for kind, _ in seen]
     assert daemon.change_setting("allow_run", True)["ok"] is False  # not without your yes
     assert load_config(tmp_path).allow_run is False
 

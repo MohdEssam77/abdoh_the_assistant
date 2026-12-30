@@ -2024,8 +2024,7 @@ command Good evening.") and the page shows it at once.
 Ask, on the computer or the phone: "talk a bit faster", "just play a sound when you do
 something", "give me longer answers", "I speak Arabic too", "use Munsit for Arabic", "change
 your hotkey to ctrl+alt+a", "stop remembering things". Abdoh changes it at once and says what it changed ("Changed Speed: 195
-words a minute"). Asked on the computer, its window comes up on the Settings page, on that
-setting, lit for a moment; asked on the phone, the window only shows the new value.
+words a minute"). Its window doesn't come up for this; an open Settings page shows the new value.
 
 - Every setting in `config.yaml`: the voice, how it answers and listens, languages, speech
   recognition (Munsit or Whisper for Arabic, the model, the graphics card), wake words, the
