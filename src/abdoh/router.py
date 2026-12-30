@@ -12,7 +12,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -2832,6 +2832,11 @@ class Router:
         if turn and turn.answer and window > 0 and time.monotonic() - turn.finished_at <= window:
             return FOLLOW_UP.format(request=turn.request, answer=turn.answer, text=text)
         return text
+
+    def lately_asked(self, minutes: float) -> list[str]:
+        """The user's own words of the last minutes, oldest first."""
+        since = self._today() - timedelta(minutes=minutes)
+        return [asked for at, asked, _ in (self._day or []) if at >= since][-3:]
 
     def today_note(self) -> str:
         """Today's conversation so far, for an AI that doesn't know it ("" without one)."""

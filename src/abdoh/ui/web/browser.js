@@ -176,7 +176,7 @@
 
   /* ---------- routines that do the work (story 331) ---------- */
 
-  const MAY = [["mail", "Send emails"], ["chat", "Send chat messages"], ["connectors", "Change things in connected services"], ["calendar", "Change your calendar"]];
+  const MAY = [["mail", "Send emails"], ["chat", "Send chat messages"], ["connectors", "Change things in connected services"], ["calendar", "Change your calendar"], ["websites", "Post and change things on your sites"]];
 
   function mayWords(may) {
     const names = MAY.filter(([k]) => (may || []).includes(k)).map(([, label]) => label.toLowerCase());
@@ -594,6 +594,10 @@
       .then((ok) => { if (!ok) handOver.checked = !value; }), "Open a site that needs me");
     root.querySelector("#br-hand-over").append(row("Open a site that needs me",
       "For a CAPTCHA or a sign-in in the middle of a task. || Abdoh opens its window right there and says so. Solve it or sign in, and Abdoh goes on by itself.", handOver));
+    const noAsking = toggle(App.settings.browser_without_asking !== false, (value) => saveSettings({ browser_without_asking: value })
+      .then((ok) => { if (!ok) noAsking.checked = !value; }), "Don't ask when I say so");
+    root.querySelector("#br-hand-over").append(row("Don't ask when I say so",
+      "“Post it, no need to ask me”: done without your OK. || Only what you asked for, and only on a site set to “Ask first”. Before each step Abdoh compares it with your own words, and asks you when they don't plainly cover it. A task that repeats has its own boxes for this.", noAsking));
     on("#br-open-main", () => openBrowser(""));
     on("#br-install", async () => { installLine = "Starting the download…"; await call("browser_install"); refresh(); });
     const url = root.querySelector("#br-url");

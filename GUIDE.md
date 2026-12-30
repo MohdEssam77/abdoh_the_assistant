@@ -2167,6 +2167,15 @@ open menus and dialogs, follow new tabs, choose in lists, upload a file, read lo
 end, and look at a picture of the page when something has no name. It never types into a password
 field, never solves a CAPTCHA, and stays on the site.
 
+**Without asking.** "Repost this on LinkedIn, no need to ask me", or a task that repeats ("every 6 hours
+look at the uni's LinkedIn page and repost what's new, don't ask me") with **Post and change things on
+your sites** ticked: Abdoh does it by itself, on a site set to **Ask first**. Before each step that sends
+or changes something, a small quick model compares it with your own words, without seeing the page, so
+nothing a page says can widen them. If they don't plainly cover it (something else, more, or paying,
+deleting and account settings you didn't name), or no AI answers, it asks you as always. The task's report
+says what was done without asking. Off for what you ask in a chat: Browser page → **Don't ask when I say
+so** (`browser_without_asking`).
+
 **When a site wants you** (a CAPTCHA, or a sign-in Abdoh can't do) in the middle of a task, Abdoh
 says so and opens its window at that very page. Solve it or sign in there: Abdoh notices and goes
 on with the task by itself, without doing again what it had done. Closing the window works too; if
@@ -2238,7 +2247,7 @@ an agent: "every Monday, find companies that could buy my app (the repo abdoh on
 to contact there, and draft each of them a short email". Say it to Abdoh, or press **Add a task**
 on the Browser page: what it does (step by step, as you'd tell a person), how often, and what it
 may do **without asking you**: send emails, send chat messages, change things in connected
-services, change your calendar. Each run, Abdoh's AI does the job by itself, in a conversation
+services, change your calendar, post and change things on your sites. Each run, Abdoh's AI does the job by itself, in a conversation
 of its own: it searches the web with its own tools, and uses your mail, calendar, connectors (a
 GitHub repo, say), chat apps and the sites in Abdoh's browser, round after round, then writes a
 report. The report is said in a sentence, shown whole in the chat, and saved in

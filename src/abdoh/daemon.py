@@ -21,6 +21,7 @@ from abdoh.audio.listener import ANSWER_WAIT_SECONDS, listen_for_request, speech
 from abdoh.audio.mic import BYTES_PER_SECOND, MicrophoneError
 from abdoh.audio.recorder import LONG_PAUSE_SECONDS, record_until_silence
 from abdoh.audio.wakeword import NoWakeWord, WakeWordEngine
+from abdoh.browser.leave import leave
 from abdoh.config import ClaudeConfig, Config, save_api_key
 from abdoh.events import Bus
 from abdoh.router import CLEAR_WAKE, OVER_REPLY, Router
@@ -1397,7 +1398,8 @@ class Daemon:
         """ACTION browser: open [| <site or address>] / approve / cancel / rename | <site> |
         <name> / trust | <site> | <read only, ask first, blocked> / sign out | <site> / remove |
         <site>, or ACTION browser:
-        <what to do> (done in the background; Abdoh says the answer when it has it)."""
+        [without asking |] <what to do> (in the background; Abdoh says the answer
+        when it has it)."""
         raw = " ".join(str(arg or "").split())
         head, _, rest = raw.partition("|")
         head, rest = head.strip(), rest.strip()
@@ -1455,8 +1457,21 @@ class Daemon:
             site = sites[0]
         if site.trust == "blocked":
             return f"{site.name} is blocked in Abdoh's browser."
-        self._browse(site, raw)
+        allows = None
+        if head.lower() == "without asking" and rest:  # the user said so: their words decide
+            raw = rest
+            if self.cfg.browser_without_asking:
+                allows = leave(self._asked_in_words(), self.ask_quick)
+        self._browse(site, raw, allows=allows)
         return ""
+
+    def _asked_in_words(self) -> str:
+        """What the user said themselves just now, and right before it (never what the AI wrote
+        or a page says)."""
+        lately = self.router.lately_asked(self.OWN_WORDS_MINUTES)
+        return "\n".join([*lately, self._request]) if self._request else ""
+
+    OWN_WORDS_MINUTES = 10
 
     def _linked_chat_app(self, target: str) -> str:
         """The name of the linked chat app `target` (its web address, or its name) is, or "".
@@ -1474,13 +1489,15 @@ class Daemon:
         app_id = hosts.get(host) or ChatApps.app_id(target)
         return APPS[app_id] if app_id in hub.linked() else ""
 
-    def _browse(self, site, task: str, granted: dict | None = None) -> None:
+    def _browse(self, site, task: str, granted: dict | None = None, allows=None) -> None:
         """Do `task` on one of the user's sites, in the background; Abdoh says how it went.
-        `granted`: the step of it the user said yes to already (BrowserAgent.run)."""
+        `granted`: the step of it the user said yes to already (BrowserAgent.run). `allows`:
+        they said that it needn't ask (browser/leave.py)."""
         from abdoh.browser.agent import BrowserAgent
 
-        agent = BrowserAgent(self.browser_manager(), self.router.brain)
+        agent = BrowserAgent(self.browser_manager(), self.router.brain, allows)
         job = self.jobs.add(task, self.phone_now(), [agent.stop])  # it names the site
+        job.allows = allows  # for going on after a CAPTCHA
         job.named = True
         job.answer_only = True  # its title is the AI's own instruction: the answer says it all
 
@@ -1603,7 +1620,8 @@ class Daemon:
                      "steps so far, never do again what's done: "
                      + "; ".join(did) + ")")  # fmt: skip
         site = self.browser_manager().vault.get(site.id) or site
-        agent = BrowserAgent(self.browser_manager(), self.router.brain)
+        allows = getattr(job, "allows", None)
+        agent = BrowserAgent(self.browser_manager(), self.router.brain, allows)
         job.stops.append(agent.stop)
         self.jobs.step(job, f"Going on with {site.name}")
         after = agent.run(site, task)
@@ -4354,14 +4372,14 @@ class Daemon:
             names = [s.name for s in self.browser_manager().vault.list_sites()]
             sites = ", ".join(names[:12])
             if sites:
-                handlers["browser"] = lambda arg, ask_first: self._task_browser(brain, arg)
+                handlers["browser"] = lambda arg, ask_first: self._task_browser(brain, arg, routine)
         work = router._can_work(brain)
         if work:
             handlers["work"] = lambda arg, ask_first: self._task_work(brain, arg, routine.what)
         actions = guide("mail" in handlers, "calendar" in handlers, section, chats, sites, work)
         return handlers, actions, lambda arg: connector_actions.is_lookup(connectors, arg)
 
-    def _task_browser(self, brain, task: str):
+    def _task_browser(self, brain, task: str, routine):
         """A routine's task on one of the user's sites, in Abdoh's browser (its own rules:
         the site's trust setting). What came back, or what it holds for the user's OK."""
         from abdoh.browser.agent import BrowserAgent
@@ -4370,7 +4388,13 @@ class Daemon:
         site = mgr.vault.find(task)
         if site is None:
             return "Name one of their sites in Abdoh's browser."
-        result = BrowserAgent(mgr, brain).run(site, task, use_interactive=False)
+        allows = None
+        if "websites" in routine.may:
+            words = "\n".join(w for w in (routine.what, routine.notes) if w)
+            allows = leave(words, self.ask_quick, standing=True)
+        agent = BrowserAgent(mgr, brain, allows)
+        result = agent.run(site, task, use_interactive=False)
+        did = "".join(f"\nDone without asking: {d}." for d in agent.did)
         if result.get("needs_login"):
             return f"{site.name} needs the user to sign in again."
         paused = result.get("paused")
@@ -4378,8 +4402,8 @@ class Daemon:
             paused.cancel()  # no page stays open for hours: a yes does the task again up to there
             return self._held_browsing(site, task, paused)
         if not result.get("ok"):
-            return result.get("error") or f"It didn't work on {site.name}."
-        return f"[{site.name}]\n{result.get('summary') or 'Done.'}"
+            return (result.get("error") or f"It didn't work on {site.name}.") + did
+        return f"[{site.name}]\n{result.get('summary') or 'Done.'}{did}"
 
     def _held_browsing(self, site, task: str, paused):
         """The step of a routine's browser task that waits for the user's OK."""

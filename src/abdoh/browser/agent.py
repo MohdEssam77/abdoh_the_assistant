@@ -23,6 +23,7 @@ import logging
 import re
 import threading
 from collections import Counter
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -90,6 +91,10 @@ RULE_ASK_FIRST = (
     "Before anything that submits, sends, posts, shares, buys or deletes, Abdoh asks the user by "
     "itself: choose that action normally when the task needs it, never ask in words. Add "
     '"changes": true to any other action that others would see or that can\'t be undone.'
+)
+RULE_LEAVE = (
+    " The user lets you do what the task says without asking them: do exactly that, once, and "
+    "nothing beyond it. Abdoh still asks them about anything else."
 )
 STEP = """Step {n} of {most}. {note}
 Numbered elements{more}:
@@ -183,8 +188,10 @@ def exactly(command: dict, element: dict | None) -> dict:
     return action
 
 
-def in_words(command: dict, element: dict | None, site: Site, snap: PageSnapshot) -> str:
-    """What the user is asked about: “click “Post” on LinkedIn, with: “...””."""
+def in_words(command: dict, element: dict | None, site: Site, snap: PageSnapshot,
+             most: int | None = 300) -> str:  # fmt: skip
+    """What the user is asked about: “click “Post” on LinkedIn, with: “...””. `most`: letters
+    of the text in it (None: all)."""
     element = element or {}
     kind = str(command.get("action") or "").lower()
     label = element.get("label") or str(command.get("what") or "")[:80]
@@ -201,7 +208,8 @@ def in_words(command: dict, element: dict | None, site: Site, snap: PageSnapshot
         said += f" (at “{element['near'][:80]}”)"
     said += f" on {site.name}"
     text = str(command.get("text") or "") if kind in ("type", "fill") else snap.writing
-    return said + (f", with: “{text[:300]}{'…' * (len(text) > 300)}”" if text else "")
+    shown = text[:most] + "…" * (len(text) > len(text[:most]))
+    return said + (f", with: “{shown}”" if text else "")
 
 
 def _after_yes(what: str, snap: PageSnapshot) -> str:
@@ -241,7 +249,12 @@ HISTORY = 12  # steps a task is told it did already, when it goes on after a han
 class BrowserAgent:
     """Runs one task on one site. `stop()` ends it at the next step (a job's Stop)."""
 
-    def __init__(self, manager: BrowserManager, brain: Any):
+    def __init__(self, manager: BrowserManager, brain: Any,
+                 allows: Callable[[str, str], bool] | None = None):  # fmt: skip
+        """`allows(site, what)`: whether a step that sends or changes something may be done
+        without asking, as the user said so (leave.py). None: they're always asked."""
+        self.allows = allows
+        self.did: list[str] = []  # what was done without asking
         self.manager = manager
         self.brain = brain
         self._stopped = threading.Event()
@@ -294,6 +307,8 @@ class BrowserAgent:
             rule = RULE_READ_ONLY if session.read_only else RULE_ASK_FIRST
             if session.read_only and not read_only:  # not a check: the site's own setting
                 rule += RULE_SWITCH
+            elif self.allows is not None and not session.read_only:
+                rule += RULE_LEAVE
             steps = MAX_STEPS if read_only else TASK_STEPS
             intro = self._intro_for(site, task, rule)
             with self._apart():
@@ -482,6 +497,17 @@ class BrowserAgent:
                     note = _after_yes(f"{kind} “{label}”", snap)
                     history.append(f"Step {n}: {kind} “{label}”, approved by the user")
                     continue
+                if self.allows is not None:
+                    did = in_words(command, element, site, snap, most=None)
+                    if self.allows(site.name, did):
+                        snap = session.act({**exactly(command, element), "approved": True})
+                        note = f"Done, without asking: {did[:300]}."
+                        if snap.error:
+                            note = "The user lets you do that without asking."
+                        else:
+                            self.did.append(did)
+                        history.append(f"Step {n}: {kind} “{label}”, allowed by the user")
+                        continue
                 shot = session.snapshot(screenshot=True)
                 if command.get("id") is not None:  # taking the picture numbered them anew
                     element = same_element(shot.elements, element) or element
