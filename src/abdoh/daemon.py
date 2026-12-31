@@ -1530,9 +1530,10 @@ class Daemon:
             return
         if paused is not None:
             text = self._browser_asks(job, paused)
-            self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
-                                           "note": False})  # fmt: skip
-            self.say_later(text, sound="notice")
+            if self._should_notify_phone(job.phone):
+                self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
+                                               "note": False})  # fmt: skip
+            self.say_later(text, lambda p=paused: self._browser_paused is p, sound="notice")
             return
         ok = bool(res.get("ok"))
         if res.get("needs_login") and self._hand_over(job, site, res):
@@ -1641,19 +1642,46 @@ class Daemon:
         def withdraw() -> None:  # the job was stopped: nothing to say yes to any more
             if self._browser_paused is paused:
                 self._browser_paused = self._browser_job = None
+                self._clear_browser_asked(question)
                 self.bus.emit("browser_approval", None)
                 paused.cancel()
 
+        question = (
+            f"Before I {paused.summary}, I need your OK. Say yes or no, or answer on the "
+            "Browser page."
+        )
         job.stops.append(withdraw)
         self.jobs.step(job, "Waiting for your OK")
         self.bus.emit("browser_approval", paused.view())
-        return (f"Before I {paused.summary}, I need your OK. Say yes or no, or answer on the "
-                "Browser page.")  # fmt: skip
+        ask_first = getattr(self.router, "ask_first", None)
+        if callable(ask_first):
+
+            def _say_yes(p=paused) -> str:
+                if self._browser_paused is not p:
+                    return "Nothing in Abdoh's browser is waiting for your OK."
+                self.approve_browser_action(True)
+                return "Approved."
+
+            def _say_no(p=paused) -> str:
+                if self._browser_paused is not p:
+                    return "Nothing in Abdoh's browser is waiting for your OK."
+                self.approve_browser_action(False)
+                return "Cancelled."
+
+            ask_first(_say_yes, question, on_no=_say_no)
+        return question
+
+    def _clear_browser_asked(self, question: str = "") -> None:
+        asked = getattr(self.router, "_yes_asked", None)
+        if asked is not None and (not question or asked.question == question):
+            if "Browser page" in (asked.question or ""):
+                self.router._yes_asked = None
 
     def approve_browser_action(self, approve: bool) -> dict:
         """The user's yes (or no) to what a browser task waits for: it goes on."""
         paused, self._browser_paused = self._browser_paused, None
         job, self._browser_job = self._browser_job, None
+        self._clear_browser_asked()
         self.bus.emit("browser_approval", None)
         if paused is None:
             return {"ok": False, "error": "Nothing in Abdoh's browser is waiting for your OK."}
@@ -2286,9 +2314,19 @@ class Daemon:
                     self.stop_event.wait(self.NOTICE_SECONDS)
                 if not self.paused:
                     self._speak(text)
-                    self._unduck_unless_listening()
+                    needs_answer = (
+                        not self._interrupted.is_set()
+                        and self.mic is not None
+                        and not self.keeps_listening()
+                        and (self._waiting_for_ok() or self._asked_question(text))
+                    )
+                    if needs_answer:
+                        self._listen_now.set()
+                    else:
+                        self._unduck_unless_listening()
                 self._hear_from = time.monotonic() + self.HEAR_AFTER_SPEAKING_SECONDS  # a lesson
-                self._status_idle()
+                if not self._listen_now.is_set():
+                    self._status_idle()
             except Exception:
                 log.exception("Couldn't say %r", text)
             finally:
@@ -2884,9 +2922,37 @@ class Daemon:
         if done is not None:
             done(job.title, answer, board)  # the next question knows what came of it
         self._keep_exchange(f"(in the background) {job.title}", answer, typed=True)
-        self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
-                                       "note": False})  # fmt: skip
+        if self._should_notify_phone(job.phone):
+            self.bus.emit("phone_notify", {"title": "Abdoh", "text": text, "for": job.phone,
+                                           "note": False})  # fmt: skip
         self.say_later(text, sound="notice")
+
+    def _should_notify_phone(self, phone: str = "") -> bool:
+        """Notify the phone only when the task came from a phone, or when the user isn't
+        actively at the laptop with Abdoh open (away / idle / locked)."""
+        if phone:
+            return True
+        if self._window_open or self._is_window_focused():
+            return False
+        try:
+            return bool(self._presence_now().away)
+        except Exception:
+            return False
+
+    def _waiting_for_ok(self) -> bool:
+        """Whether Abdoh is actively waiting for a yes/no confirmation from the user."""
+        if self._browser_paused is not None:
+            return True
+        from abdoh.system_skills import CONFIRM_SECONDS
+
+        now = time.monotonic()
+        asked = getattr(self.router, "_yes_asked", None)
+        if asked is not None and now - asked.at <= CONFIRM_SECONDS:
+            return True
+        pause_at = getattr(self.router, "_pause_asked", None)
+        if pause_at is not None and now - pause_at <= CONFIRM_SECONDS:
+            return True
+        return False
 
     def stop_jobs(self, words: str = "") -> str:
         """Stop background work ("stop the analysis"): what to say."""
@@ -4961,6 +5027,13 @@ class Daemon:
             log.info("Heard %r over the wake-up call", text)
             return self._takes_over(text)
         kind = interruption_kind(text)
+        if kind in ("backchannel", "fragment", "stop") and self._waiting_for_ok():
+            from abdoh.local_skills import normalize
+            from abdoh.system_skills import _LOOSE_YES, is_no
+
+            norm = normalize(text)
+            if _LOOSE_YES.fullmatch(norm) or is_no(norm):
+                kind = "request"
         if (
             kind == "fragment"
             and not self._answered

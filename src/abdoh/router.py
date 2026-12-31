@@ -829,13 +829,19 @@ class Router:
         both = f"{stopped} {reply}".strip()
         return Question(both) if isinstance(reply, Question) else both
 
-    def ask_first(self, on_yes: Callable[[], str], question: str = "",
-                  choices: tuple = ()) -> None:  # fmt: skip
+    def ask_first(
+        self,
+        on_yes: Callable[[], str],
+        question: str = "",
+        choices: tuple = (),
+        on_no: Callable[[], str] | None = None,
+    ) -> None:
         """Abdoh's reply asks a yes-or-no question; your yes (said, not written by Claude)
         runs `on_yes`, whose words are the reply. `question`: what was asked (an action's
         question is filled in from its words when it's said). `choices`: (does(answer),
-        run) for a question with more answers than yes ("Only your contacts, or everyone?")."""
-        self._yes_asked = _Asked(time.monotonic(), on_yes, question, tuple(choices))
+        run) for a question with more answers than yes ("Only your contacts, or everyone?").
+        `on_no`: optional callback when the user says no."""
+        self._yes_asked = _Asked(time.monotonic(), on_yes, question, tuple(choices), on_no)
 
     def _answer_to_asked(self, request: str) -> str | None:
         """Yes or no to Abdoh's own question (None: it wasn't an answer, and it's dropped;
@@ -852,7 +858,7 @@ class Router:
         if meant == "yes":
             return asked.on_yes()
         if meant == "no":
-            return "Okay, I left it as it was."
+            return asked.on_no() if asked.on_no is not None else "Okay, I left it as it was."
         log.info("Not a plain yes or no to Abdoh's question: the AI hears what was asked")
         self._unanswered = asked
         return None
@@ -3366,6 +3372,7 @@ class _Asked:
     on_yes: Callable[[], str]
     question: str = ""
     choices: tuple = ()  # (does(answer), run): answers other than yes
+    on_no: Callable[[], str] | None = None
 
 
 ASKS_SAID = 3  # more asks than this in one question: the rest are counted, and listed on the board
