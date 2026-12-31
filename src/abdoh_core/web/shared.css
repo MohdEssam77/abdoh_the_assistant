@@ -127,7 +127,8 @@ input[type="time"] { cursor: pointer; }
 .ip-frame.away.on-frame { background: color-mix(in srgb, var(--frame) 52%, transparent); }
 .ip-frame.gone:not(.dragged) { opacity: 0; pointer-events: none; }
 .ip-frame.within { z-index: 2; }  /* on top of the frame it lies in */
-.ip-frame.dragged { z-index: 3; border-style: solid; border-color: var(--ip); background: none; box-shadow: 0 22px 46px -14px rgba(0, 0, 0, 0.5); cursor: grabbing; }
+.ip-frame.within:hover, .ip-frame.within:focus-visible, .ip-frame.within:focus-within { z-index: 3; }
+.ip-frame.dragged { z-index: 4; border-style: solid; border-color: var(--ip); background: none; box-shadow: 0 22px 46px -14px rgba(0, 0, 0, 0.5); cursor: grabbing; }
 .ip.dragging, .ip.dragging .ip-frame { cursor: grabbing; }
 .ip.dragging .ip-frame:not(.dragged) { background: none; opacity: 0.45; }
 .ip.dragging .ip-tools { visibility: hidden; }
@@ -145,7 +146,7 @@ input[type="time"] { cursor: pointer; }
 .ip-frame.small.away:not(:hover, :focus-within) > .ip-tools [data-do="rename"] { display: none; }
 .ip-frame.low > .ip-tools { top: auto; bottom: -13px; }
 .ip-frame.on-frame > .ip-tools { top: 50%; bottom: auto; right: 5px; margin-top: -14px; }
-.ip-frame.inside > .ip-tools { top: 5px; bottom: auto; right: 6px; }
+.ip-frame.inside > .ip-tools { top: 6px; bottom: auto; right: 6px; }
 .ip-frame.inside.small > .ip-tools { top: 50%; bottom: auto; right: 6px; transform: translateY(-50%); }
 .ip-mark { position: absolute; z-index: 4; border-radius: 4px; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); pointer-events: none; }
 .ip-mark[hidden], .ip-tray[hidden] { display: none; }
