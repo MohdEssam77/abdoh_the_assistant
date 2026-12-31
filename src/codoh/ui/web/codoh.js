@@ -1128,8 +1128,32 @@
         boxesReady = true;
         ChatBoxes.ready({ el, icon: (name) => icon(name, "small"), markdown, copy: (text) => copy(text), undo: undoToast, quote: (text) => replyTo(text),
           items: (parent) => (C.boxes.get(parent) || []).map((id) => C.items.get(id)),
-          ask: (box, text) => boxCall("codoh_box_ask", box.id, text, box.parent, box.quote, box.spot),
-          act: (box, op) => boxCall("codoh_box_do", box.id, op) });
+          ask: (box, text) => boxCall("codoh_box_ask", box.id, text, box.parent, box.quote, box.spot, box.opts || null),
+          act: (box, op) => boxCall("codoh_box_do", box.id, op),
+          actions: (all) => ({ list: Arrange.list("reply_box", all, undefined, { all: CL.active() }), hidden: Arrange.hidden("reply_box") }),
+          pickModel: async (box, anchor, onPick) => {
+            const fresh = await askModels();
+            if (fresh) C.models = fresh;
+            if (!anchor.isConnected) return;
+            const cur = box.opts || {};
+            const sections = [{
+              title: "Side reply model",
+              options: [{ label: `Chat's model (${modelName(C.chat)})`, dot: C.chat.agent, selected: !cur.account && !cur.model, run: () => onPick(null) }],
+            }, ...groups().filter((g) => g.ready && (g.models || []).length).map((g) => ({
+              fold: g.account, name: g.name, plan: planWords(g),
+              options: (g.models || []).map((m) => ({
+                label: m.name, id: m.id, dot: m.agent || g.agent,
+                selected: cur.account === g.account && (cur.model === m.id || (m.ids || []).includes(cur.model)),
+                run: () => onPick({ account: g.account, model: m.id === "default" && g.account === "claude" ? "" : m.id, name: m.name }),
+              })),
+            }))];
+            popover(anchor, sections, sideOf(anchor));
+          },
+          pickEffort: (box, anchor, onPick) => {
+            const cur = box.opts || {};
+            const by = cur.account || cur.model ? { account: cur.account || C.chat.account, model: cur.model || "" } : C.chat;
+            popover(anchor, [effortSection(by, cur.effort || "", onPick, "How hard this side reply thinks")], sideOf(anchor));
+          } });
       }
       run();
     }, () => toast("Couldn't open the box. Try again.", true));
@@ -1414,9 +1438,10 @@
       el("button", { type: "button", title: `${title} (Ctrl+L)`, onclick: addSelected }, icon(part.file ? "plus" : "quote", "small"), part.file ? "Add to message" : "Reply"),
       answer && !inBox ? el("button", { type: "button", "data-here": "", title: "Ask about these words in a small box right here. The work goes on", onclick: () => {
         const item = C.items.get(shows.get(answer)), quote = part.quote();
-        replyHere(item, quote, part.range);
+        const ends = { endContainer: part.range.endContainer, endOffset: part.range.endOffset };
         window.getSelection().removeAllRanges();
         hideReplyButton();
+        replyHere(item, quote, ends);
       } }, icon("bubble", "small"), "Reply here") : null);
     document.body.append(button);
     const within = part.file ? part.file.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
@@ -8737,6 +8762,7 @@
       arrangeBar();
       fillPills();
       arrangeTools();
+      if (boxesReady) ChatBoxes.refresh();
       Arrange.parts(Object.keys(PARTS), CL.active());
       drawAgents();
       updateSend();

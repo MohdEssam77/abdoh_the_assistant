@@ -149,6 +149,7 @@ class ClaudeChat:
         self.resume_at = ""
         self.fork = False  # Fork (story 310): go on in a copy of the session, not the session
         self.aside = False  # a copy that only talks (a voice call): see ASIDE
+        self.extra_dirs: list[str] = []  # read-only extra dirs (e.g. handoff transcripts)
         self._last_uuid = ""
         self._forms: dict[str, dict] = {}  # what connectors ask, until you answer
 
@@ -185,6 +186,8 @@ class ClaudeChat:
                 args += ["--resume-session-at", self.resume_at]
             if self.resume_at or self.fork:
                 args.append("--fork-session")
+        for d in self.extra_dirs:
+            args += ["--add-dir", str(d)]
         if self.aside:
             args += ["--no-session-persistence", "--settings", json.dumps(ASIDE)]
         return args

@@ -34,8 +34,17 @@ class BoxAgent(CallAgent):
     no_changes = NO_CHANGES
     ask_back = ASK_HERE
 
-    def __init__(self, manager, chat, session: str):
-        super().__init__(manager, chat, session)
+    def __init__(
+        self,
+        manager,
+        chat,
+        session: str,
+        *,
+        account: str = "",
+        model: str = "",
+        effort: str = "",
+    ):
+        super().__init__(manager, chat, session, account=account, model=model, effort=effort)
         self._knows: dict[str, int] = {}  # box -> how much of its talk it heard
         self._last = ""
         self._show: Callable[[str], None] = lambda text: None
@@ -57,6 +66,8 @@ class BoxAgent(CallAgent):
         return reactions.without(self._text).strip() if self._ok else ""
 
     def _words(self, box: dict, at: int) -> str:
+        from codoh.engine.manager import summary, who
+
         with self.chat.lock:
             told, self._told = self._told, self.chat.rev
             news = call_context.since(self.chat, told, 6_000, skip=("thread",))
@@ -65,7 +76,13 @@ class BoxAgent(CallAgent):
             before = said_in(box["talk"][:at]) if knows is None else []
             question = box["talk"][at].get("text", "")
             self._knows[box["id"]] = at
+            context = ""
+            if not self._asked and not self._copied:
+                fresh = int(self.chat.data.get("fresh_at", 0) or 0)
+                context = summary(self.chat.items[fresh:], who(self.chat.by), chars=8_000)
         parts = [] if self._asked else [INTRO]
+        if context:
+            parts.append(context.strip())
         if news:
             parts.append(f"(What the original did since:\n{news})")
         parts.append(f"({now})")

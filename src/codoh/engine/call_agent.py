@@ -142,7 +142,20 @@ class CallAgent:
     no_changes = NO_CHANGES
     ask_back = ASK_ALOUD
 
-    def __init__(self, manager, chat, session: str, talk: str = "", in_the_room: bool = False):
+    def __init__(
+        self,
+        manager,
+        chat,
+        session: str,
+        talk: str = "",
+        in_the_room: bool = False,
+        *,
+        account: str = "",
+        model: str = "",
+        effort: str = "",
+    ):
+        from abdoh_core.ai.agents import agent_for
+
         self.manager = manager
         self.chat = chat
         self.of = self.source(chat)
@@ -156,17 +169,24 @@ class CallAgent:
         self._answer: Answer | None = None
         self._idle: threading.Timer | None = None
         data = chat.data
+        use_account = account or data["account"]
+        use_model = model if (account or model) else data.get("model", "")
+        use_agent = agent_for(use_account, use_model) if (account or model) else data["agent"]
+        use_effort = effort or self.effort
+        same_runner = use_account == data["account"] and use_agent == data["agent"]
+        self._copied = bool(session and same_runner)
+        self.choice = (use_account, use_model, use_effort)
         self.proc = manager._start_via_runner(
-            agent=data["agent"],
-            account=data["account"],
-            model=data.get("model", ""),
+            agent=use_agent,
+            account=use_account,
+            model=use_model,
             target=chat.execution_target(),
-            mode="ask" if data["agent"] == "claude" else "plan",
-            effort=self.effort,
-            session_id=session,
+            mode="ask" if use_agent == "claude" else "plan",
+            effort=use_effort,
+            session_id=session if self._copied else "",
             on_event=self._on_event,
         )
-        self.proc.fork = True
+        self.proc.fork = self._copied
         self.proc.aside = True
 
     @staticmethod

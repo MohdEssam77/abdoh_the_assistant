@@ -1206,10 +1206,11 @@ function demoRoute(chat, text, route) {
       demoApply(c, it, route, "user");
       return { ok: true };
     },
-    codoh_box_ask: async (id, boxId, text, parent, quote, spot) => {
+    codoh_box_ask: async (id, boxId, text, parent, quote, spot, opts) => {
       const c = codoh.chats[id];
       let box = c.items.find((i) => i.id === boxId);
       if (!box) { box = item("thread", { id: boxId, parent, quote, spot, talk: [] }); c.items.push(box); }
+      if (opts && Object.keys(opts).length) box.opts = opts; else delete box.opts;
       const answer = { who: "agent", text: "", state: "thinking" }, words = "It takes the hourly service because only that one has the wind. The daily one is **faster**, but it leaves the wind out.".split(" ");
       box.talk = [...box.talk, { who: "user", text }, answer];
       touch(c, box);
@@ -1399,7 +1400,15 @@ function demoRoute(chat, text, route) {
     async abdoh_link_state() { return { enabled: settings.abdoh_bridge, connected: false, running: false, version: "", listening: false, installed: true }; },
     async launch_abdoh() { return { ok: true, launched: true }; },
     async check_update() {  // ?update: a newer Codoh is out (story 318's bar)
-      return params.has("update") ? { available: true, current: settings.version, version: "9.9.9", url: "https://github.com" } : { available: false, current: settings.version };
+      return params.has("update") ? {
+        available: true,
+        current: settings.version,
+        version: "9.9.9",
+        title: "Codoh v9.9.9",
+        published_at: "2026-12-31T15:00:00Z",
+        notes: "### What's new\n- **Phone Git subfolder repos**: switch between nested repositories in Changes and History.\n- **Cloud run on Phone**: start new chats in the cloud or Auto directly from your phone.\n- **Reply here**: instant focus, close button, and model/effort picker inside side boxes.\n- **Model handoff**: new agents can inspect the full chat transcript when needed.",
+        url: "https://github.com/MohdEssam77/abdoh_the_assistant/releases/latest",
+      } : { available: false, current: settings.version };
     },
     async install_update() {  // a download that goes up, then "installing"
       if (!params.has("update")) return { state: "failed", error: "Demo mode" };

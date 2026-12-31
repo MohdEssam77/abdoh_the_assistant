@@ -1962,6 +1962,65 @@ function bindHome() {
 
 /* ---------- updates ---------- */
 
+/* Safe Markdown-lite renderer for release notes in Abdoh's update modal and settings card. */
+function renderUpdateNotes(notes, cls = "update-notes-body") {
+  const box = el("div", { class: cls });
+  if (window.AbdohMarkdown && typeof window.AbdohMarkdown.parse === "function" && typeof window.AbdohMarkdown.render === "function") {
+    box.append(window.AbdohMarkdown.render(window.AbdohMarkdown.parse(String(notes || ""))));
+    return box;
+  }
+  const inline = (line) => {
+    const out = [];
+    for (const part of String(line).split(/(`[^`]+`|\*\*[^*]+\*\*)/g)) {
+      if (!part) continue;
+      if (part.startsWith("`") && part.endsWith("`")) out.push(el("code", {}, part.slice(1, -1)));
+      else if (part.startsWith("**") && part.endsWith("**")) out.push(el("strong", {}, part.slice(2, -2)));
+      else out.push(part);
+    }
+    return out;
+  };
+  let list = null;
+  for (const raw of String(notes || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) { list = null; continue; }
+    if (/^#{1,4}\s+/.test(line)) {
+      list = null;
+      box.append(el("h4", {}, ...inline(line.replace(/^#{1,4}\s+/, ""))));
+    } else if (/^[-*•]\s+/.test(line)) {
+      if (!list) { list = el("ul", {}); box.append(list); }
+      list.append(el("li", {}, ...inline(line.replace(/^[-*•]\s+/, ""))));
+    } else {
+      list = null;
+      box.append(el("p", {}, ...inline(line)));
+    }
+  }
+  return box;
+}
+
+function openUpdateNotes(update) {
+  if (!update) return;
+  const when = update.published_at ? new Date(update.published_at) : null;
+  const dateLine = when && !Number.isNaN(when.getTime()) ? `Released ${when.toLocaleDateString()}` : "";
+  const meta = [update.title && update.title !== `v${update.version}` ? update.title : "", `You have v${update.current || App.version || ""}`, dateLine].filter(Boolean).join(" · ");
+  const body = el("div", {},
+    meta ? el("p", { class: "update-notes-meta" }, meta) : null,
+    update.notes ? renderUpdateNotes(update.notes)
+      : el("p", { class: "update-notes-meta" }, "No release notes were included with this version."));
+  const actions = [];
+  if (update.url) {
+    actions.push(el("button", { class: "btn", onclick: () => call("open_link", update.url) }, "Open on GitHub"));
+  }
+  actions.push(
+    el("button", { class: "btn", onclick: () => dialog.close() }, "Close"),
+    el("button", { class: "btn primary", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      dialog.close();
+      await installUpdate();
+    } }, `Install v${update.version}`),
+  );
+  const dialog = openModal({ title: `What's new in Abdoh v${update.version}`, body, actions, wide: true });
+}
+
 /* A newer Abdoh: "Install now" downloads it here, then Abdoh closes, installs it quietly and
    opens again. No browser, nothing to click. */
 function showUpdate(update) {
@@ -1969,7 +2028,8 @@ function showUpdate(update) {
   const going = update.installing && update.installing.state;
   if (going && going !== "idle") return setUpdate(update.installing);
   showBanner("info", `Abdoh ${update.version} is out (you have ${update.current}).`, "update",
-    { label: "Install now", run: installUpdate });
+    update.notes ? { label: "What's new", run: () => openUpdateNotes(update) }
+      : { label: "Install now", run: installUpdate });
 }
 
 async function installUpdate() {

@@ -122,7 +122,7 @@ def fetch_json(url: str, timeout: float = 10) -> dict:
 
 
 def latest_release(fetch=fetch_json, repo: str = REPO, asset: str = ASSET) -> dict | None:
-    """The latest published release: {"version", "url", "download"}, or None if unknown."""
+    """The latest published release: {"version", "url", "download", ...}, or None if unknown."""
     try:
         data = fetch(LATEST.format(repo=repo))
     except Exception as e:  # offline, rate-limited, or no public release yet
@@ -136,6 +136,15 @@ def latest_release(fetch=fetch_json, repo: str = REPO, asset: str = ASSET) -> di
     matched = next((a for a in assets if a.get("name") == asset), {})
     dl = matched.get("browser_download_url") or ""
     found = {"version": tag.lstrip("v"), "url": page, "download": dl or page}
+    title = str(data.get("name") or "").strip()
+    if title:
+        found["title"] = title[:200]
+    notes = str(data.get("body") or "").strip()
+    if notes:
+        found["notes"] = notes[:16000]
+    published = str(data.get("published_at") or "").strip()
+    if published:
+        found["published_at"] = published
     if dl:  # what the downloaded installer must be
         found["size"] = int(matched.get("size") or 0)
         digest = str(matched.get("digest") or "")

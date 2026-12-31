@@ -320,7 +320,7 @@ class CodohPhoneApp(PhoneHTTPBase):
             if route == "/api/codoh/new":
                 pick = {
                     k: str(data.get(k) or "")
-                    for k in ("folder", "text", "account", "model", "mode")
+                    for k in ("folder", "text", "account", "model", "mode", "where")
                 }
                 made = desk.new_chat(
                     self.desk,
@@ -331,6 +331,7 @@ class CodohPhoneApp(PhoneHTTPBase):
                     pick["mode"],
                     data.get("copy") is True,
                     None if data.get("effort") is None else str(data["effort"]),
+                    where=pick["where"],
                 )
                 if made.get("chat"):
                     self.hub.codoh_sent(str(made["chat"]), phone["id"])

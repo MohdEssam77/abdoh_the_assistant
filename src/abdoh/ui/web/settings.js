@@ -991,6 +991,7 @@
 
   function updateRow(settings) {
     const text = el("small", {});
+    const notesSlot = el("div", {});
     const controls = el("div", { class: "btn-row update-controls", id: "update-controls" });
     const check = el("button", { class: "btn small", onclick: async (e) => {
       const button = e.currentTarget; // gone from the event once we've awaited
@@ -1004,6 +1005,7 @@
     controls.refresh = () => {
       const update = App.update;
       const going = App.updating && App.updating.state;
+      notesSlot.replaceChildren();
       if (going === "downloading") {
         const percent = App.updating.percent || 0;
         text.textContent = `Downloading Abdoh ${App.updating.version}: ${percent}%. Abdoh works as usual meanwhile.`;
@@ -1016,13 +1018,21 @@
         text.textContent = going === "failed"
           ? `${App.updating.error} You have ${App.version}.`
           : `Abdoh ${update.version} is out. You have ${App.version}. Installing downloads it here; Abdoh then closes and opens again, updated.`;
-        controls.replaceChildren(
+        if (update.notes && typeof renderUpdateNotes === "function") {
+          notesSlot.append(renderUpdateNotes(update.notes, "update-notes-box"));
+        }
+        const btns = [
           el("button", { class: "btn small primary", onclick: async (e) => {
             e.currentTarget.disabled = true;
             await installUpdate();
             controls.refresh();
           } }, going === "failed" ? "Try again" : "Install now"),
-          onOff);
+        ];
+        if ((update.notes || update.url) && typeof openUpdateNotes === "function") {
+          btns.push(el("button", { class: "btn small", onclick: () => openUpdateNotes(update) }, "What's new"));
+        }
+        btns.push(onOff);
+        controls.replaceChildren(...btns);
       } else {
         text.textContent = `Look for a new version of Abdoh once a day. You have ${App.version}.`;
         controls.replaceChildren(check, onOff);
@@ -1030,7 +1040,7 @@
     };
     controls.refresh();
     const line = row("Updates", null, controls);
-    line.querySelector(".label").append(text);
+    line.querySelector(".label").append(text, notesSlot);
     return line;
   }
 

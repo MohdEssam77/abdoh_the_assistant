@@ -444,7 +444,7 @@ td > .pc-md-pic img { max-height: 108px; }
 .pc-box { border-radius: 26px; border: 1.5px solid transparent; background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(transparent, transparent) border-box; box-shadow: var(--shadow); padding: 5px 6px 6px 16px; }
 .pc-box:focus-within { background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(100deg, var(--accent), var(--accent-2, #3fb6ff)) border-box; }
 .pc-box textarea { width: 100%; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; resize: none; padding: 8px 4px 4px 0; outline: none; max-height: 160px; }
-.pc-box .pc-row { gap: 0; min-width: 0; margin-left: -10px; }
+.pc-box .pc-row { gap: 0; row-gap: 4px; flex-wrap: wrap; min-width: 0; margin-left: -10px; }
 /* The parts of an answer being replied to, each with the words on it below */
 .pc-parts { max-height: 42vh; overflow-y: auto; overscroll-behavior: contain; }
 .pc-parts-side { display: contents; }
@@ -748,3 +748,10 @@ div.pc-reply-sel { padding: 0; gap: 0; }
 .pc-video { display: block; width: 100%; max-height: 78vh; margin: auto; border-radius: 12px; background: #000; }
 .pc-vid-link { display: inline-flex; align-items: center; gap: 7px; padding: 8px 13px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; }
 .pc-vid-link .pc-i { width: 16px; height: 16px; }
+
+/* ----- disabled choice & repo picker ----- */
+.pc-choice:disabled { opacity: 0.48; cursor: default; }
+.pc-repo-bar { display: flex; align-items: center; gap: 8px; padding: 0 0 8px; }
+.pc-repo-bar .pc-chip { max-width: 100%; }
+.pc-repo-bar .pc-chip > span:not(.pc-i):not(.pc-tag) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-pane-hist-bar { padding: 8px 12px 0; }

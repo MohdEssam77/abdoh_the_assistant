@@ -189,6 +189,11 @@ window.InPlace = (() => {
     Object.assign(frame.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${w}px`, height: `${h}px`,
       // (only a side that's really cut: the buttons stand out a little)
       clipPath: cut.some((c) => c > 0) ? `inset(${cut.map((c) => `${c > 0 ? c : -60}px`).join(" ")})` : "" });
+    if (frame.classList.contains("inside") && !small && cut[0] > 0) {
+      frame.tools.style.top = `${Math.min(cut[0] + 6, Math.max(5, h - 34))}px`;
+    } else if (frame.tools.style.top) {
+      frame.tools.style.top = "";
+    }
     if (!frame.round) frame.round = parseFloat(getComputedStyle(item.node).borderTopLeftRadius) || 8;
     frame.style.borderRadius = `${Math.min(frame.round + pad, 26)}px`;
   }
