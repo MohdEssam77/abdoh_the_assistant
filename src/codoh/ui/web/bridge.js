@@ -1225,7 +1225,7 @@ function demoRoute(chat, text, route) {
     codoh_box_do: async (id, boxId, op) => {
       const c = codoh.chats[id], box = c.items.find((i) => i.id === boxId);
       if (op === "delete" || op === "undelete") { box.gone = op === "delete"; touch(c, box); }
-      if (op === "do") demoSendNow(c, `> ${box.quote}\n\nDo this, as we said on the side:\n${box.talk.map((t) => `${t.who === "user" ? "Me" : "You"}: ${t.text}`).join("\n")}`);
+      if (op === "do") demoSendNow(c, `${box.quote ? `> ${box.quote}\n\n` : ""}Do this, as we said on the side:\n${box.talk.map((t) => `${t.who === "user" ? "Me" : "You"}: ${t.text}`).join("\n")}`);
       return { ok: true };
     },
     codoh_react: async (id, itemId, emoji) => {

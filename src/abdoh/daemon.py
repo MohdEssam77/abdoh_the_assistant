@@ -1433,7 +1433,21 @@ class Daemon:
                 words = " ".join(value.lower().replace("-", " ").replace("_", " ").split())
                 tier = self.TRUST_WORDS.get(words)
                 if tier is None:
-                    return f"Should {site.name} be read only, ask first or blocked?"
+                    return f"Should {site.name} be read only, ask first, full access or blocked?"
+                if tier == "full_access" and site.trust != "full_access":
+                    def _grant_full(sid=site.id, name=site.name) -> str:
+                        mgr.vault.set_trust(sid, "full_access")
+                        self.bus.emit("browser_sites", None)
+                        log.info("Abdoh's browser: trust %s full_access (confirmed)", name)
+                        return f"{name} is now set to full access."
+
+                    warn = (
+                        f"Warning: with full access on {site.name}, Abdoh will click, post, "
+                        f"submit, and delete without asking you first. Should I set {site.name} "
+                        "to full access?"
+                    )
+                    self.router.ask_first(_grant_full, warn)
+                    return warn
                 mgr.vault.set_trust(site.id, tier)
             elif verb == "sign out":
                 mgr.clear_session(site.id)
@@ -1507,8 +1521,10 @@ class Daemon:
         threading.Thread(target=work, daemon=True, name="abdoh-browser-task").start()
 
     TRUST_WORDS = {"read only": "read_only", "readonly": "read_only", "read": "read_only",
-                   "ask first": "ask_first", "ask": "ask_first", "blocked": "blocked",
-                   "block": "blocked"}  # fmt: skip
+                   "ask first": "ask_first", "ask": "ask_first",
+                   "full access": "full_access", "full": "full_access",
+                   "without asking": "full_access", "always allow": "full_access",
+                   "blocked": "blocked", "block": "blocked"}  # fmt: skip
 
     def remove_site(self, site_id: str) -> bool:
         """Forget a site; its routines pause (they can't read it any more)."""
@@ -5027,12 +5043,19 @@ class Daemon:
             log.info("Heard %r over the wake-up call", text)
             return self._takes_over(text)
         kind = interruption_kind(text)
+        explicit_answer = False
         if kind in ("backchannel", "fragment", "stop") and self._waiting_for_ok():
             from abdoh.local_skills import normalize
             from abdoh.system_skills import _LOOSE_YES, is_no
 
             norm = normalize(text)
             if _LOOSE_YES.fullmatch(norm) or is_no(norm):
+                kind = "request"
+                explicit_answer = True
+            elif norm and not self._own_words(text):
+                # Any non-echo spoken reply while Abdoh waits for confirmation goes to the router
+                # so the AI judge can understand implied confirmations ("proceed", "I already told
+                # you to", "fire away", etc.) rather than dropping them as fragments.
                 kind = "request"
         if (
             kind == "fragment"
@@ -5042,7 +5065,11 @@ class Daemon:
             kind = "request"  # the end of what you were asking ("... in Berlin")
         if kind != "stop_listening" and (self._you_stopped or self.paused):
             kind = "stop"  # you stopped it (or paused it) meanwhile: nothing more to do
-        elif kind not in ("nothing", "backchannel") and self._own_words(text):
+        elif (
+            not explicit_answer
+            and kind not in ("nothing", "backchannel")
+            and self._own_words(text)
+        ):
             kind = "echo"  # Abdoh's own words came back through the microphone: go on
         if kind in ("echo", "nothing"):
             false_alarm = getattr(watch, "false_alarm", None)

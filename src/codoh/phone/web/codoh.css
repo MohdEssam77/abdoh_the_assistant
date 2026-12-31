@@ -755,3 +755,21 @@ div.pc-reply-sel { padding: 0; gap: 0; }
 .pc-repo-bar .pc-chip { max-width: 100%; }
 .pc-repo-bar .pc-chip > span:not(.pc-i):not(.pc-tag) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-pane-hist-bar { padding: 8px 12px 0; }
+
+/* /side (/btw) side conversation sheet */
+.pc-side-sheet { display: flex; flex-direction: column; gap: 10px; max-height: 68vh; }
+.pc-side-picks { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pc-side-pill { font-size: 12px; padding: 4px 10px; }
+.pc-side-talk { flex: 1; min-height: 120px; max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+.pc-side-empty { text-align: center; padding: 18px 8px; margin: 0; font-size: 13px; }
+.pc-side-msg { display: flex; flex-direction: column; }
+.pc-side-msg.user { align-items: flex-end; }
+.pc-side-msg.agent { align-items: flex-start; }
+.pc-side-bubble { max-width: 90%; padding: 8px 12px; border-radius: 14px; font-size: 13.5px; line-height: 1.45; word-break: break-word; }
+.pc-side-msg.user .pc-side-bubble { background: var(--accent-soft, color-mix(in srgb, var(--accent) 18%, transparent)); white-space: pre-wrap; }
+.pc-side-msg.agent .pc-side-bubble { background: var(--field, var(--card)); }
+.pc-side-bubble.failed { color: var(--danger, #e05252); }
+.pc-side-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pc-side-actions[hidden] { display: none; }
+.pc-side-compose { display: flex; gap: 8px; align-items: flex-end; }
+.pc-side-input { flex: 1; resize: none; }

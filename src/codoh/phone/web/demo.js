@@ -342,10 +342,14 @@ export function useTheme() {
       return { ok: true };
     }
     if (p === "/api/codoh/box") {
-      const box = chatOf(body.id).items.find((i) => i.id === body.box) || { id: body.box, kind: "thread", parent: body.parent, quote: body.quote, spot: body.spot, talk: [] };
-      if (body.op) { change(body.id, { id: box.id, gone: body.op === "delete" }); return { ok: true }; }
+      const box = chatOf(body.id).items.find((i) => i.id === body.box) || { id: body.box, kind: "thread", parent: body.parent || "", quote: body.quote || "", spot: body.spot ?? -1, talk: [] };
+      if (body.op) {
+        if (body.op === "delete" || body.op === "undelete") change(body.id, { id: box.id, gone: body.op === "delete" });
+        return { ok: true };
+      }
       const said = [...box.talk, { who: "user", text: body.text }];
-      change(body.id, { ...box, talk: [...said, { who: "agent", text: "", state: "thinking" }] });
+      const opts = (body.effort || body.account || body.model) ? { effort: body.effort || "", account: body.account || "", model: body.model || "" } : box.opts;
+      change(body.id, { ...box, opts, talk: [...said, { who: "agent", text: "", state: "thinking" }] });
       setTimeout(() => change(body.id, { id: box.id, talk: [...said, { who: "agent", text: "The theme file has the colours, so a **toggle** only sets one attribute.", state: "done" }] }), 900);
       return { ok: true };
     }

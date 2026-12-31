@@ -867,6 +867,8 @@ def _browser(cfg: Config) -> str:
                 notes = [urlparse(site.url).hostname or ""]
                 if site.trust == "read_only":
                     notes.append("set to read only")
+                elif site.trust == "full_access":
+                    notes.append("set to full access")
                 if site.login_status == "needs_login":
                     notes.append("signed out")
                 said.append(f"{site.name} ({', '.join(n for n in notes if n)})")

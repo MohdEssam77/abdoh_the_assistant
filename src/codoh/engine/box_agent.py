@@ -14,12 +14,12 @@ from codoh.engine.call_agent import CallAgent
 
 FIRST_SECONDS = 60.0  # until its first words (it may read a file first)
 MOST_SECONDS = 170.0
-INTRO = """(The user writes to you beside the chat, in a small box right below a part of one of \
-your answers. This is a copy of your session, only for these boxes: the original goes on with the \
-work and doesn't hear this. Answer briefly, in the user's language; Markdown is fine. You may read \
-what you need, but change and run nothing. When they want something done, say in a sentence what \
-the original should do: the button “Do this” below your answer hands it over. A step that looks \
-interrupted here isn't: the original goes on with it.)"""
+INTRO = """(The user writes to you beside the chat — either in a small box right below a part of \
+one of your answers, or in the Side panel (/side, /btw). This is a copy of your session, only for \
+side questions: the original goes on with the work and doesn't hear this. Answer briefly, in the \
+user's language; Markdown is fine. You may read what you need, but change and run nothing. When \
+they want something done, say in a sentence what the original should do: the button “Do this” \
+hands it over. A step that looks interrupted here isn't: the original goes on with it.)"""
 NO_CHANGES = (
     "You only talk here: don't change or run anything. Say what the agent at work should do; "
     "the user hands it over with a button."

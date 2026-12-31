@@ -1411,6 +1411,7 @@ window.PhoneCodoh = (() => {
     const mode = MODES.find((m) => m[0] === c.mode) || MODES[0];
     const effort = EFFORTS.find((e) => e[0] === (c.effort || "")) || EFFORTS[0];
     choose(c.title || "Chat", [
+      { label: "Side chat (/side)", line: "Ask on the side without cluttering the thread", icon: "bubble", run: () => openSideSheet("") },
       { label: `Model: ${modelName(c)}`, icon: "sparkle", run: async () => modelSheet(await loadModels(P.chatId), c, (m) => m.model && setChat({ account: m.account, model: m.model })) },
       { label: `Mode: ${mode[1]}`, icon: "check", run: modeSheet },
       { label: `Effort: ${effort[1]}`, icon: "clock", run: effortSheet },
@@ -1880,8 +1881,9 @@ window.PhoneCodoh = (() => {
 
   /* The boxes of the answers that are on the page. */
   function placeBoxes() {
+    if (P.sideSheet && P.sideSheet.draw) P.sideSheet.draw();
     const parents = new Set();
-    for (const id of P.order) { const item = P.items.get(id); if (item && item.kind === "thread") parents.add(item.parent); }
+    for (const id of P.order) { const item = P.items.get(id); if (item && item.kind === "thread" && item.parent) parents.add(item.parent); }
     if (!parents.size && boxesReady !== true) return;
     withBoxes(() => {
       let inOne = false;
@@ -1891,6 +1893,126 @@ window.PhoneCodoh = (() => {
       }
       if (P.atEnd && !inOne) toEnd(false);
     });
+  }
+
+  /* /side (/btw): persistent side conversation in a slide-over sheet (shares context). */
+  const phoneSideState = new Map();  // chatId -> { id, opts }
+  const newPhoneSideId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`);
+
+  function activePhoneSide() {
+    for (let i = P.order.length - 1; i >= 0; i--) {
+      const item = P.items.get(P.order[i]);
+      if (item && item.kind === "thread" && !item.parent && !item.gone) return item;
+    }
+    return null;
+  }
+
+  function openSideSheet(initialText = "") {
+    if (!P.chatId) return;
+    const cid = P.chatId;
+    let st = phoneSideState.get(cid);
+    if (!st) { st = { id: newPhoneSideId(), opts: {} }; phoneSideState.set(cid, st); }
+    const talkEl = el("div", { class: "pc-side-talk" });
+    const actionsEl = el("div", { class: "pc-side-actions", hidden: true });
+    const modelBtn = el("button", { class: "pc-chip pc-side-pill", type: "button" });
+    const effortBtn = el("button", { class: "pc-chip pc-side-pill", type: "button" });
+    const clearBtn = el("button", { class: "pc-chip pc-side-pill", type: "button", hidden: true }, icon("trash"), "Clear");
+    const input = el("textarea", { class: "pc-input pc-side-input", rows: 2, placeholder: "Ask on the side… (/side or /btw)", "aria-label": "Side chat message" });
+    const sendSide = async (raw) => {
+      const text = String(raw || "").trim();
+      if (!text) return;
+      const cur = activePhoneSide();
+      if (cur) st.id = cur.id;
+      input.value = "";
+      const opts = st.opts || {};
+      const existing = P.items.get(st.id) || { id: st.id, kind: "thread", parent: "", quote: "", spot: -1, talk: [] };
+      const talk = [...(existing.talk || []), { who: "user", text }, { who: "agent", text: "", state: "thinking" }];
+      if (!P.items.has(st.id)) P.order.push(st.id);
+      P.items.set(st.id, { ...existing, talk, gone: false });
+      draw(true);
+      await tryCall("POST", "/api/codoh/box", {
+        id: cid, box: st.id, text, parent: "", quote: "", spot: -1,
+        effort: opts.effort || "", account: opts.account || "", model: opts.model || "",
+      });
+      draw(true);
+    };
+    const sendBtn = el("button", { class: "pc-b primary", type: "button", onclick: () => sendSide(input.value) }, "Send");
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendSide(input.value); }
+    });
+    const draw = (scrollEnd = false) => {
+      if (!talkEl.isConnected) { P.sideSheet = null; return; }
+      const thread = activePhoneSide();
+      if (thread) st.id = thread.id;
+      const entries = (thread && thread.talk) || [];
+      clearBtn.hidden = !entries.length;
+      modelBtn.textContent = (st.opts && st.opts.name) || (st.opts && st.opts.model) || "Chat model";
+      const ef = EFFORTS.find((e) => e[0] === ((st.opts && st.opts.effort) || ""));
+      effortBtn.textContent = ef && ef[0] ? ef[1] : "Effort";
+      if (!entries.length) {
+        talkEl.replaceChildren(el("p", { class: "pc-muted pc-side-empty" }, "Ask a quick side question without cluttering the main thread. Shares this chat's context and stays read-only."));
+      } else {
+        talkEl.replaceChildren(...entries.map((entry) => {
+          if (entry.who === "user") return el("div", { class: "pc-side-msg user" }, el("div", { class: "pc-side-bubble" }, entry.text || ""));
+          const state = entry.state || "done";
+          const b = el("div", { class: `pc-side-bubble${state === "failed" ? " failed" : ""}` });
+          if (entry.text) b.append(markdown(entry.text));
+          else if (state === "thinking") b.append(el("span", { class: "pc-muted" }, "Thinking…"));
+          return el("div", { class: "pc-side-msg agent" }, b);
+        }));
+      }
+      const done = entries.filter((t) => t.who === "agent" && (t.state || "done") === "done" && t.text);
+      actionsEl.hidden = !done.length || !thread;
+      if (!actionsEl.hidden) {
+        actionsEl.replaceChildren(
+          el("button", { class: "pc-b primary", type: "button", onclick: async () => { await tryCall("POST", "/api/codoh/box", { id: cid, box: thread.id, op: "do" }); s.shut(); } }, "Do this"),
+          el("button", { class: "pc-b", type: "button", onclick: async () => {
+            const lines = entries.filter((t) => t.text && (t.state || "done") === "done").map((t) => `${t.who === "user" ? "Me" : "You"}: ${t.text}`);
+            if (P.reply) P.reply.add(lines.join("\n"));
+            await tryCall("POST", "/api/codoh/box", { id: cid, box: thread.id, op: "moved" });
+            s.shut();
+          } }, "Move to chat"));
+      }
+      if (scrollEnd) talkEl.scrollTop = talkEl.scrollHeight;
+    };
+    clearBtn.onclick = async () => {
+      const cur = activePhoneSide();
+      if (!cur) return;
+      const id = cur.id;
+      const r = await tryCall("POST", "/api/codoh/box", { id: cid, box: id, op: "delete" });
+      if (r && r.ok) {
+        st.id = newPhoneSideId();
+        draw();
+        backBar("Side chat cleared", true, () => {}, () => tryCall("POST", "/api/codoh/box", { id: cid, box: id, op: "undelete" }));
+      }
+    };
+    modelBtn.onclick = async () => {
+      const groups = await loadModels(cid);
+      const ms = modelSheet(groups, st.opts || {}, (m) => {
+        if (m) st.opts = { ...st.opts, account: m.account || "", model: m.model || "", name: m.name || "" };
+        draw();
+      });
+      if (st.opts && (st.opts.account || st.opts.model)) {
+        const reset = el("button", { class: "pc-choice", type: "button", onclick: () => { ms.shut(); delete st.opts.account; delete st.opts.model; delete st.opts.name; draw(); } },
+          icon("sparkle"), el("span", {}, el("b", {}, `Chat's model (${modelName(P.chat)})`)));
+        const list = ms.box.querySelector(".pc-choices");
+        if (list) list.prepend(reset);
+      }
+    };
+    effortBtn.onclick = () => {
+      const cur = (st.opts && st.opts.effort) || "";
+      choose("Side chat effort", EFFORTS.map((e) => ({ label: e[1], on: e[0] === cur, run: () => { st.opts.effort = e[0]; draw(); } })));
+    };
+    const body = el("div", { class: "pc-side-sheet" },
+      el("div", { class: "pc-side-picks" }, modelBtn, effortBtn, clearBtn),
+      talkEl,
+      actionsEl,
+      el("div", { class: "pc-side-compose" }, input, sendBtn));
+    const s = sheet("Side chat", body);
+    P.sideSheet = { draw, shut: () => s.shut() };
+    draw(true);
+    if (initialText && initialText.trim()) sendSide(initialText.trim());
+    else setTimeout(() => input.focus(), 200);
   }
 
   function replyHere(item, quote = "", ends = null) {
@@ -2521,10 +2643,12 @@ window.PhoneCodoh = (() => {
     if (P.editing) { saveEdit(); return; }  // a queued message, back to its place
     if (!P.reply || (!typedWords() && !P.attachments.length)) return;
     const text = P.reply.message().trim();
-    const own = /^\/(\w+)$/.exec(text) && PHONE_COMMANDS.find((c) => c.name === text.slice(1).toLowerCase());
-    if (own && !own.sendAsTyped && !P.attachments.length) {
+    const cmd = /^\/(\w+)(?:\s+([\s\S]*))?$/.exec(text);
+    const own = cmd && PHONE_COMMANDS.find((c) => c.name === cmd[1].toLowerCase());
+    const cmdArg = (cmd && cmd[2] ? cmd[2].trim() : "");
+    if (own && !own.sendAsTyped && !P.attachments.length && (!cmdArg || own.takeArg)) {
       P.reply.clear();
-      own.run();
+      own.run(cmdArg);
       return;
     }
     send(text, P.route, true);
@@ -2790,6 +2914,8 @@ window.PhoneCodoh = (() => {
   /* ---------- the / menu (story 306): Codoh's commands, then the agent's ---------- */
 
   const PHONE_COMMANDS = [
+    { name: "side", about: "Side chat (shares context, doesn't clutter the thread)", takeArg: true, run: (arg) => openSideSheet(arg) },
+    { name: "btw", about: "Alias for /side — quick side question", takeArg: true, run: (arg) => openSideSheet(arg) },
     { name: "compact", about: "Sum up the chat so far, to free the context", sendAsTyped: true, run: () => send("/compact", P.running ? "after" : P.route) },
     { name: "spending", about: "What the tokens of each plan are worth", run: () => openSpending() },
     { name: "usage", about: "How much of your plans is used", run: () => { if (window.openPhoneMenu) window.openPhoneMenu(); } },

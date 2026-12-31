@@ -7,7 +7,7 @@
 window.CodohLayout = (() => {
   // [name, label, icon (codoh.js's), always there]
   const HEAD = [["files", "Files", "file"], ["terminal", "Terminal", "command"], ["run", "Run", "play"], ["branch", "Branch", "branch"], ["changes", "Changed files", "diff"]];
-  const PANEL = [["files", "Files", "file"], ["preview", "Preview", "code"], ["changes", "Changes", "diff"], ["history", "History", "clock"]];
+  const PANEL = [["files", "Files", "file"], ["preview", "Preview", "code"], ["changes", "Changes", "diff"], ["history", "History", "clock"], ["side", "Side", "bubble"]];
   const APP = [["phone", "Phone app", "phone"], ["abdoh", "Abdoh", "link"], ["alerts", "Spoken alerts", "volume"], ["spending", "Spending", "coins"], ["themes", "Themes", "palette"], ["customize", "Customize the window", "arrange", true], ["settings", "Settings", "sliders", true]];
   const BOX = [["model", "Model", "sparkle"], ["access", "Access", "shield"], ["where", "Where it runs", "monitor"], ["effort", "Effort", "gauge"], ["attach", "Attach files", "clip"],
     ["route", "Where a message goes while it works", "sparkle"], ["agents", "Agent map", "agents"], ["context", "Context", "list"], ["improve", "Improve the prompt", "wand"], ["call", "Voice call", "call"], ["mic", "Voice input", "mic"],

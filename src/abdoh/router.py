@@ -1759,7 +1759,9 @@ class Router:
                 if unanswered is not None:
                     log.info("Asking the question again: the answer wasn't a plain yes or no")
                     again = unanswered.question or "Should I go ahead?"
-                    self._yes_asked = _Asked(time.monotonic(), unanswered.on_yes, again)
+                    self._yes_asked = _Asked(
+                        time.monotonic(), unanswered.on_yes, again, on_no=unanswered.on_no
+                    )
                     problems.append(again)
                 return
             if kind == ANSWER:

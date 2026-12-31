@@ -3861,12 +3861,19 @@ class Codoh:
         with chat.lock:
             box = chat.by_id.get(box_id)
             if box is None:
-                answer = chat.by_id.get(parent) or {}
-                if answer.get("kind") != "assistant" or not boxes.ID.fullmatch(box_id):
-                    return {"ok": False, "error": "That answer isn't there any more."}
-                box = chat.add("thread", id=box_id, parent=parent, talk=[], by=answer.get("by"),
-                               quote=str(quote or "")[: boxes.QUOTE_CHARS], spot=int(spot),
-                               section=answer.get("section", ""))  # fmt: skip
+                if not boxes.ID.fullmatch(box_id):
+                    return {"ok": False, "error": "That box isn't valid."}
+                parent = str(parent or "").strip()
+                if parent:
+                    answer = chat.by_id.get(parent) or {}
+                    if answer.get("kind") != "assistant":
+                        return {"ok": False, "error": "That answer isn't there any more."}
+                    box = chat.add("thread", id=box_id, parent=parent, talk=[], by=answer.get("by"),
+                                   quote=str(quote or "")[: boxes.QUOTE_CHARS], spot=int(spot),
+                                   section=answer.get("section", ""))  # fmt: skip
+                else:
+                    box = chat.add("thread", id=box_id, parent="", talk=[], by=chat.by,
+                                   quote="", spot=-1, section="")  # fmt: skip
             elif box.get("kind") != "thread" or box.get("gone"):
                 return {"ok": False, "error": "That box is gone."}
             if effort or account or model:
