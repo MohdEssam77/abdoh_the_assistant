@@ -54,6 +54,7 @@ class CodohIpcServer:
                 ("POST", "/ipc/act"): self._handle_act,
                 ("POST", "/ipc/open"): self._handle_open,
                 ("POST", "/mcp"): self._handle_mcp,
+                ("POST", "/hooks/trigger"): self._handle_hook_trigger,
             },
             directory=self.directory,
         )
@@ -139,6 +140,13 @@ class CodohIpcServer:
 
     def _handle_mcp(self, payload: dict) -> dict:
         return self._mcp.handle(payload)
+
+    def _handle_hook_trigger(self, payload: dict) -> dict:
+        from codoh.engine import bots
+
+        sig = str((payload or {}).get("_signature") or "")
+        body = {k: v for k, v in (payload or {}).items() if k != "_signature"}
+        return bots.handle_webhook_trigger(self.cfg.app_dir, self.manager, body, signature=sig)
 
     def __enter__(self) -> CodohIpcServer:
         self.start()

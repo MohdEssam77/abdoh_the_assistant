@@ -1848,3 +1848,39 @@ class CodohApi:
 
     def codoh_tunnel_stop(self) -> dict:
         return self._manager.tunnel().stop()
+
+    # ----- Low-priority Team API (Bots/Webhooks, Git Attribution & Enterprise Policy) -----
+
+    def codoh_bots_get(self) -> dict:
+        from codoh.engine import bots
+
+        return bots.public_config(self._cfg.app_dir)
+
+    def codoh_bots_save(self, patch: dict) -> dict:
+        from codoh.engine import bots
+
+        return bots.save_config(self._cfg.app_dir, patch)
+
+    def codoh_bots_test(self, channel: str = "all") -> dict:
+        from codoh.engine import bots
+
+        return bots.notify(
+            self._cfg.app_dir,
+            "Codoh Test Notification",
+            "Team bot notifications are connected and ready.",
+            channel=channel,
+        )
+
+    def codoh_policy_status(self) -> dict:
+        from codoh.engine import policy
+
+        return {
+            "ok": True,
+            "policy": policy.load_policy(self._cfg.app_dir),
+            "conventions": policy.load_git_conventions(self._cfg.app_dir),
+        }
+
+    def codoh_git_conventions_save(self, patch: dict) -> dict:
+        from codoh.engine import policy
+
+        return policy.save_git_conventions(self._cfg.app_dir, patch)

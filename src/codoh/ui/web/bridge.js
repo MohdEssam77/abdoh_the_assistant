@@ -1664,6 +1664,49 @@ function demoRoute(chat, text, route) {
     },
     async codoh_tunnel_start() { return { ok: true, url: "https://codoh-demo.trycloudflare.com" }; },
     async codoh_tunnel_stop() { return { ok: true }; },
+    // Low-priority Team demo stubs (Bots/Webhooks, Git Attribution & Managed Policy)
+    async codoh_bots_get() {
+      codoh.bots = codoh.bots || {
+        ok: true,
+        slack_configured: true,
+        slack_masked: "https://hooks.sl…a91b",
+        discord_configured: true,
+        discord_masked: "https://discord.…77c2",
+        telegram_configured: false,
+        telegram_chat_id: "",
+        webhook_enabled: true,
+        webhook_secret_set: true,
+        notify_done: true,
+        notify_waiting: true,
+      };
+      return codoh.bots;
+    },
+    async codoh_bots_save(patch) {
+      codoh.bots = { ...(await api.codoh_bots_get()), ...patch, slack_configured: true, ok: true };
+      return codoh.bots;
+    },
+    async codoh_bots_test() { return { ok: true, results: { slack: { ok: true }, discord: { ok: true } } }; },
+    async codoh_policy_status() {
+      return {
+        ok: true,
+        policy: {
+          ok: true,
+          managed: true,
+          organization: "Acme Engineering",
+          disallow_full_access: false,
+          disallow_cloud: true,
+          disallow_phone_terminal: false,
+          disallow_mods: false,
+          force_strip_co_author: true,
+          commit_convention: "conventional",
+          locked: ["disallow_cloud", "force_strip_co_author", "commit_convention"],
+        },
+        conventions: { strip_co_author: true, commit_convention: "conventional" },
+      };
+    },
+    async codoh_git_conventions_save(patch) {
+      return { ok: true, conventions: patch, locked: [] };
+    },
   };
 
   window.pywebview = { api };
