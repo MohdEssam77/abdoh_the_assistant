@@ -351,7 +351,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-avatar svg { width: 22px; height: 22px; }
 .cx-ai-main { min-width: 0; }
 .cx-at { color: var(--accent-text); font-weight: 600; }
-.cx-ai-body { min-width: 0; padding-top: 3px; line-height: 1.6; }
+.cx-ai-body { min-width: 0; padding-top: 3px; line-height: 1.6; overflow-wrap: anywhere; }
 /* who answers, when it's someone else than the answer before */
 .cx-ai-by { display: flex; align-items: baseline; gap: 8px; padding-top: 4px; margin-bottom: 2px; min-width: 0; }
 .cx-ai-by b { font-size: 13px; font-weight: 700; }
@@ -387,7 +387,7 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .cx-math { margin: 0 0 10px; overflow-x: auto; }
 .cx-md blockquote { margin: 0 0 10px; padding: 4px 12px; border-left: 3px solid var(--border-strong); color: var(--muted); }
 .cx-md hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
-.cx-md a { color: var(--accent-text); }
+.cx-md a { color: var(--accent-text); overflow-wrap: anywhere; word-break: break-word; }
 .cx-inline {
   font-family: var(--mono); font-size: 0.89em; padding: 2px 6px; border-radius: 7px;
   background: var(--panel-2);

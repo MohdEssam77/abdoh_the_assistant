@@ -257,3 +257,16 @@ def test_try_again_sends_the_message_that_failed(page):
     )
     done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
     assert done.stdout.strip() == "Fix the login a.png", done.stderr
+
+
+def test_markdown_links_wrap_without_horizontal_overflow():
+    from codoh.phone.server import WEB_DIR as PHONE_WEB_DIR
+
+    desktop_css = (WEB_DIR / "codoh.css").read_text(encoding="utf-8")
+    phone_css = (PHONE_WEB_DIR / "codoh.css").read_text(encoding="utf-8")
+    assert ".cx-md a { color: var(--accent-text); overflow-wrap: anywhere;" in desktop_css
+    assert ".pc-md a { color: var(--accent-text); overflow-wrap: anywhere;" in phone_css
+    assert (
+        ".pc-ai { min-width: 0; font-size: 15.5px; line-height: 1.55; overflow-wrap: anywhere;"
+        in phone_css
+    )
