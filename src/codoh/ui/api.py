@@ -1591,8 +1591,11 @@ class CodohApi:
     def codoh_preview_proxy(self, url: str) -> dict:
         return self._manager.preview_proxy_url(url)
 
-    def codoh_write_file(self, folder: str, path: str, content: str) -> dict:
-        return workspace.write_file(folder, path, content)
+    def codoh_read_to_edit(self, folder: str, path: str) -> dict:
+        return workspace.read_to_edit(folder, path)
+
+    def codoh_write_file(self, folder: str, path: str, content: str, stamp: str = "") -> dict:
+        return workspace.write_file(folder, path, content, str(stamp or ""))
 
     def codoh_review_list(self, chat_id: str) -> dict:
         items = self._manager.reviews.list(chat_id)
@@ -1615,13 +1618,14 @@ class CodohApi:
         return self._manager.reviews.delete(chat_id, comment_id)
 
     def codoh_review_submit(self, chat_id: str, send: bool = True) -> dict:
-        compiled = self._manager.reviews.compile_prompt(chat_id, clear=bool(send))
-        if not compiled.get("ok"):
+        compiled = self._manager.reviews.compile_prompt(chat_id, clear=False)
+        if not compiled.get("ok") or not send:
             return compiled
-        if send:
-            sent = self._manager.send(chat_id, compiled["text"])
-            return {**compiled, "sent": sent}
-        return compiled
+        sent = self._manager.send(chat_id, compiled["text"])
+        if not sent.get("ok"):  # they stay, to send again
+            return {"ok": False, "error": sent.get("error") or "Couldn't send them."}
+        self._manager.reviews.sent(chat_id, compiled["ids"])
+        return {**compiled, "sent": sent}
 
     def codoh_pty_new(self, chat_id: str, name: str = "", cols: int = 100, rows: int = 28) -> dict:
         return self._manager.pty_new(chat_id, name=name, cols=cols, rows=rows)
@@ -1644,210 +1648,204 @@ class CodohApi:
     def codoh_mcp_list(self, folder: str = "") -> dict:
         from codoh.engine import mcp
 
-        return mcp.list_servers(folder)
+        return mcp.list_servers(folder, kept=self._cfg.app_dir)
 
     def codoh_mcp_save(self, folder: str, server: dict) -> dict:
         from codoh.engine import mcp
 
-        return mcp.save_server(folder, server)
+        return mcp.save_server(folder, server, kept=self._cfg.app_dir)
 
     def codoh_mcp_toggle(
         self, folder: str, name: str, enabled: bool, scope: str = "project"
     ) -> dict:
         from codoh.engine import mcp
 
-        return mcp.toggle_server(folder, name, enabled, scope)
+        return mcp.toggle_server(folder, name, enabled, scope, kept=self._cfg.app_dir)
 
     def codoh_mcp_delete(self, folder: str, name: str, scope: str = "project") -> dict:
         from codoh.engine import mcp
 
-        return mcp.delete_server(folder, name, scope)
+        return mcp.delete_server(folder, name, scope, kept=self._cfg.app_dir)
 
     def codoh_mcp_endpoint(self) -> dict:
-        from abdoh_core.ipc import read_bridge_record
+        """How another agent or editor starts Codoh's own MCP server."""
+        from codoh.engine import mcp
 
-        rec = read_bridge_record("codoh")
-        port = int(rec.get("port") or 0) if isinstance(rec, dict) else 0
+        command, *args = mcp.command()
         return {
             "ok": True,
-            "http_url": f"http://127.0.0.1:{port}/mcp" if port else "",
-            "stdio_command": "python -m codoh mcp-stdio",
-            "tools": [
-                "codoh_list_projects",
-                "codoh_list_chats",
-                "codoh_read_chat",
-                "codoh_new_chat",
-                "codoh_send_message",
-            ],
+            "command": command,
+            "args": args,
+            "typed": subprocess.list2cmdline([command, *args]),
+            "tools": [{"name": t["name"], "about": t["description"]} for t in mcp.TOOLS],
         }
 
     def codoh_issues_list(self, folder: str, provider: str = "github", query: str = "") -> dict:
+        return self._manager.issues(str(folder or ""), str(provider or ""), str(query or ""))
+
+    def codoh_issue_keys(self, keys: dict) -> dict:
+        """Linear's or Jira's keys, kept in Codoh's .env like the other keys."""
         from codoh.engine import issues
 
-        res = issues.list_issues(folder, provider=provider, query=query)
-        res["providers"] = issues.providers_status(folder)
-        return res
+        try:
+            for name, value in (keys or {}).items():
+                if name in issues.KEYS:
+                    save_api_key(self._cfg.env_path, "".join(str(value or "").split()), name)
+        except OSError as e:
+            return {"ok": False, "error": f"Couldn't keep it: {e.strerror or e}"}
+        return {"ok": True}
 
     def codoh_issue_start(self, folder: str, issue: dict, use_copy: bool = True) -> dict:
         return self._manager.start_issue(folder, issue, use_copy=bool(use_copy))
 
     def codoh_project_config(self, folder: str) -> dict:
-        from codoh.engine import project_config
+        from codoh.engine import parcel, project_config
 
-        return project_config.load(folder)
+        cfg = project_config.load(folder)
+        root = parcel.top(Path(folder)) if folder and Path(folder).is_dir() else None
+        allowed = self._manager.trusted.allows(root or folder, cfg["setup"])
+        return {**cfg, "allowed": allowed}
+
+    def codoh_project_config_allow(self, folder: str, on: bool, shown: list) -> dict:
+        """The setup commands you saw (`shown`) may run by themselves in this project's copies."""
+        from codoh.engine import parcel, project_config
+
+        setup = project_config.load(folder)["setup"]
+        if on and setup != [str(c) for c in shown or []]:
+            return {"ok": False, "error": "The commands changed meanwhile. Look at them again."}
+        self._manager.trusted.set(parcel.top(Path(folder)) or folder, setup, bool(on))
+        return {"ok": True}
 
     def codoh_project_config_init(self, folder: str) -> dict:
         from codoh.engine import project_config
 
-        return project_config.init_template(folder)
+        made = project_config.init_template(folder)
+        return {**made, "config": self.codoh_project_config(folder)} if made.get("ok") else made
 
-    # ----- Medium-priority API (Race, Goals, Custom Agents, Multi-Repo, SSH, Secrets, Tunnel) -----
+    # ----- one task for several chats, goals, your own agents, secrets, other computers -----
 
-    def codoh_race_start(self, folder: str, prompt: str, candidates: list) -> dict:
-        return self._manager.race_start(folder, prompt, candidates)
+    def together_list(self) -> dict:
+        return {"ok": True, "groups": self._manager.together.list()}
 
-    def codoh_race_list(self) -> dict:
-        return {"ok": True, "races": self._manager.fanout.list()}
+    def race_start(self, folder: str, prompt: str, models: list) -> dict:
+        return self._manager.together.race(folder, prompt, models)
 
-    def codoh_race_pick(self, race_id: str, candidate_id: str) -> dict:
-        return self._manager.fanout.pick_winner(race_id, candidate_id)
+    def together_take(self, group_id: str, chat_id: str) -> dict:
+        return self._manager.together.take(group_id, chat_id)
 
-    def codoh_race_discard(self, race_id: str) -> dict:
-        return self._manager.fanout.discard(race_id)
+    def together_forget(self, group_id: str) -> dict:
+        return self._manager.together.forget(group_id)
 
-    def codoh_goal_start(
-        self, chat_id: str, objective: str, max_turns: int = 5, verify: str = ""
-    ) -> dict:
-        res = self._manager.goals.start(chat_id, objective, max_turns=max_turns, verify=verify)
-        if res.get("ok") and res.get("prompt"):
-            sent = self._manager.send(chat_id, res["prompt"])
-            res["sent"] = sent
-        return res
-
-    def codoh_goal_status(self, chat_id: str) -> dict:
-        return {
-            "ok": True,
-            "goal": self._manager.goals.get(chat_id),
-            "delegations": self._manager.delegations.tree(chat_id),
-        }
-
-    def codoh_goal_stop(self, chat_id: str) -> dict:
-        return self._manager.goals.stop(chat_id)
-
-    def codoh_delegate_add(
-        self,
-        parent_chat: str,
-        target_model: str,
-        task: str,
-        depends_on=None,
-        use_worktree: bool = True,
-    ) -> dict:
-        return self._manager.delegations.add(
-            parent_chat,
-            target_model,
-            task,
-            depends_on=depends_on,
-            use_worktree=bool(use_worktree),
-        )
-
-    def codoh_custom_agents_list(self) -> dict:
-        from abdoh_core.ai.agents import custom
-
-        return custom.list_registry(self._cfg.app_dir)
-
-    def codoh_custom_agent_save(self, spec: dict) -> dict:
-        from abdoh_core.ai.agents import custom
-
-        return custom.save_agent(self._cfg.app_dir, spec)
-
-    def codoh_custom_agent_preset(self, preset_id: str) -> dict:
-        from abdoh_core.ai.agents import custom
-
-        return custom.enable_preset(self._cfg.app_dir, preset_id)
-
-    def codoh_custom_agent_delete(self, agent_id: str) -> dict:
-        from abdoh_core.ai.agents import custom
-
-        return custom.delete_agent(self._cfg.app_dir, agent_id)
-
-    def codoh_workspaces_list(self) -> dict:
+    def workspaces_list(self) -> dict:
         from codoh.engine import workspaces
 
         return {"ok": True, "workspaces": workspaces.list_workspaces(self._cfg.app_dir)}
 
-    def codoh_workspace_save(self, name: str, repos: list, ws_id: str = "") -> dict:
+    def workspace_save(self, name: str, folders: list, ws_id: str = "") -> dict:
         from codoh.engine import workspaces
 
-        return workspaces.save_workspace(self._cfg.app_dir, name, repos, ws_id=ws_id)
+        return workspaces.save_workspace(self._cfg.app_dir, name, folders, ws_id=ws_id)
 
-    def codoh_workspace_delete(self, ws_id: str) -> dict:
+    def workspace_delete(self, ws_id: str) -> dict:
         from codoh.engine import workspaces
 
         return workspaces.delete_workspace(self._cfg.app_dir, ws_id)
 
-    def codoh_workspace_status(self, ws_id: str) -> dict:
+    def workspace_status(self, ws_id: str) -> dict:
         from codoh.engine import workspaces
 
         return workspaces.workspace_status(self._cfg.app_dir, ws_id)
 
-    def codoh_ssh_list(self) -> dict:
+    def workspace_task(self, ws_id: str, prompt: str) -> dict:
+        return self._manager.workspace_task(ws_id, prompt)
+
+    def goal_stop(self, chat_id: str) -> dict:
+        return self._manager.goal_stop(chat_id)
+
+    def goal_go_on(self, chat_id: str) -> dict:
+        return self._manager.goal_go_on(chat_id)
+
+    def own_agents(self) -> dict:
+        return self._manager.own_agents.listed()
+
+    def own_agent_add(self, preset_id: str) -> dict:
+        return self._manager.own_agents.add_preset(preset_id)
+
+    def own_agent_save(self, spec: dict) -> dict:
+        return self._manager.own_agents.save(spec)
+
+    def own_agent_delete(self, agent_id: str) -> dict:
+        return self._manager.own_agents.delete(agent_id)
+
+    def secrets_list(self) -> dict:
+        try:
+            return {"ok": True, "secrets": self._manager.secrets.list_names()}
+        except OSError as e:
+            return {"ok": False, "error": str(e), "secrets": []}
+
+    def secret_save(self, name: str, value: str, env_var: str = "") -> dict:
+        return self._manager.secret_set(name, value, env_var)
+
+    def secret_delete(self, name: str) -> dict:
+        return self._manager.secrets.delete_secret(name)
+
+    def ssh_list(self) -> dict:
         from codoh.engine import ssh_remote
 
         return {"ok": True, "hosts": ssh_remote.list_hosts(self._cfg.app_dir)}
 
-    def codoh_ssh_save(self, host: dict) -> dict:
+    def ssh_save(self, host: dict) -> dict:
         from codoh.engine import ssh_remote
 
-        return ssh_remote.save_host(
-            self._cfg.app_dir,
-            name=str((host or {}).get("name") or ""),
-            target=str((host or {}).get("target") or ""),
-            port=int((host or {}).get("port") or 22),
-            identity_file=str((host or {}).get("identity_file") or ""),
-            root_dir=str((host or {}).get("root_dir") or "~"),
-            host_id=str((host or {}).get("id") or ""),
-        )
+        host = host if isinstance(host, dict) else {}
+        known = ("name", "target", "port", "identity_file", "root_dir", "host_id")
+        given = {k: host[k] for k in known if host.get(k)}
+        return ssh_remote.save_host(self._cfg.app_dir, **{"target": "", **given})
 
-    def codoh_ssh_delete(self, host_id: str) -> dict:
+    def ssh_delete(self, host_id: str) -> dict:
         from codoh.engine import ssh_remote
 
         return ssh_remote.delete_host(self._cfg.app_dir, host_id)
 
-    def codoh_ssh_worktree_create(
-        self, host_id: str, repo_path: str, branch: str, worktree_path: str = ""
-    ) -> dict:
+    def _on_host(self, host_id: str, work) -> dict:
         from codoh.engine import ssh_remote
 
-        host = next(
-            (h for h in ssh_remote.list_hosts(self._cfg.app_dir) if h.get("id") == host_id), None
-        )
+        host = ssh_remote.find(self._cfg.app_dir, host_id)
         if host is None:
-            return {"ok": False, "error": "SSH host not found."}
-        return ssh_remote.create_remote_worktree(host, repo_path, branch, worktree_path)
+            return {"ok": False, "error": "That computer isn't in your list any more."}
+        return work(ssh_remote, host)
 
-    def codoh_secrets_list(self) -> dict:
-        return {"ok": True, "secrets": self._manager.secrets.list_names()}
+    def ssh_test(self, host_id: str) -> dict:
+        return self._on_host(host_id, lambda ssh, host: ssh.test_connection(host))
 
-    def codoh_secret_save(self, name: str, value: str, env_var: str = "") -> dict:
-        return self._manager.secrets.set_secret(name, value, env_var=env_var)
+    def ssh_worktree(self, host_id: str, repo: str, branch: str) -> dict:
+        return self._on_host(
+            host_id, lambda ssh, host: ssh.create_remote_worktree(host, repo, branch)
+        )
 
-    def codoh_secret_delete(self, name: str) -> dict:
-        return self._manager.secrets.delete_secret(name)
+    def ssh_worktrees(self, host_id: str, repo: str) -> dict:
+        return self._on_host(host_id, lambda ssh, host: ssh.list_remote_worktrees(host, repo))
 
-    def codoh_tunnel_status(self) -> dict:
-        from codoh.phone.tunnel import active_previews
+    def ssh_terminal(self, host_id: str, folder: str = "", cols: int = 100, rows: int = 28) -> dict:
+        return self._manager.ssh_terminal(host_id, folder, int(cols), int(rows))
 
-        return {
-            "ok": True,
-            "tunnel": self._manager.tunnel().status(),
-            "previews": active_previews(self._manager),
-        }
+    def tunnel_state(self) -> dict:
+        return {"ok": True, **self._manager.tunnel.status()}
 
-    def codoh_tunnel_start(self) -> dict:
-        return self._manager.tunnel().start(self._cfg.phone_port)
+    def tunnel_start(self) -> dict:
+        """The phone page at a public address, and the code that pairs a phone with it there."""
+        if self._phone is None:
+            return {"ok": False, "error": "The phone app isn't available right now."}
+        if not self._phone.running:
+            self.phone_toggle(True)
+            if not self._phone.running:
+                why = self._phone.error or "The phone app couldn't start."
+                return {"ok": False, "error": why}
+        found = self._manager.tunnel.start(self._phone.port)
+        return {**found, "pair": self._phone.pair_code(found["url"])} if found["ok"] else found
 
-    def codoh_tunnel_stop(self) -> dict:
-        return self._manager.tunnel().stop()
+    def tunnel_stop(self) -> dict:
+        return self._manager.tunnel.stop()
 
     # ----- Low-priority Team API (Bots/Webhooks, Git Attribution & Enterprise Policy) -----
 

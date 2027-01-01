@@ -1,8 +1,8 @@
 """Codoh's coding agents: the programs a chat runs (ABDOH_EPIC_13.md, story 169).
 
 A chat says three things: `agent`, the program that works (claude: Claude Code; codex: Codex;
-antigravity: Antigravity's CLI; opencode: OpenCode), `account`, whose plan or key pays (claude,
-chatgpt, gemini, openrouter), and `model`.
+antigravity: Antigravity's CLI; opencode: OpenCode; custom: one the user added), `account`, whose
+plan or key pays (claude, chatgpt, gemini, openrouter, custom), and `model` (custom: which agent).
 Every agent has the same methods, and tells the manager what happens with the same events
 (agents/claude.py lists them).
 """
@@ -15,6 +15,7 @@ AGENTS = {
     "codex": {"name": "Codex", "account": "chatgpt"},
     "antigravity": {"name": "Antigravity", "account": "gemini"},
     "opencode": {"name": "OpenCode", "account": "openrouter"},
+    "custom": {"name": "Your own agent", "account": "custom"},  # agents/custom.py
 }
 # Every agent's name, also of ones Codoh had before (an older chat's answers say who wrote them).
 NAMES = {**{agent: info["name"] for agent, info in AGENTS.items()}, "chatgpt": "ChatGPT"}
@@ -24,8 +25,10 @@ ACCOUNTS = {
     "chatgpt": "ChatGPT",
     "gemini": "Gemini",
     "openrouter": "OpenRouter",
+    "custom": "Your own agents",
 }
-# ... and its name in abdoh_core.ai.health (the rests Abdoh's Automatic keeps too)
+# ... and its name in abdoh_core.ai.health (the rests Abdoh's Automatic keeps too). Your own
+# agents have none: no other chat ever moves to one by itself.
 HEALTH = {"claude": "code", "chatgpt": "chatgpt", "gemini": "gemini", "openrouter": "openrouter"}
 
 

@@ -10,6 +10,15 @@
   if (!params.has("demo") || (params.has("pane") && window.parent !== window)) return;
   const empty = params.get("demo") === "empty";
   const demoPay = { claude: 20 };
+  const demoTools = {  // workbench_mid.js
+    groups: null, tunnel: false, secrets: [{ name: "STRIPE_TEST_KEY", env_var: "STRIPE_TEST_KEY" }, { name: "open_meteo", env_var: "OPEN_METEO" }],
+    workspaces: [{ id: "ws-1", name: "Weather", repos: [{ name: "weather-app", path: "C:\\Users\\you\\Documents\\weather-app" }, { name: "weather-api", path: "C:\\Users\\you\\Documents\\weather-api" }] }],
+    hosts: [{ id: "ssh-1", name: "Build server", target: "dev@build.example", port: 22 }],
+    agents: [{ id: "copilot", name: "GitHub Copilot", command: "copilot", args: ["--acp"], logo: "copilot", installed: true }],
+    presets: [["cursor", "Cursor", "cursor-agent", ["acp"], "cursor", true], ["gemini-cli", "Gemini CLI", "gemini", ["--acp"], "gemini", false], ["grok", "Grok Build", "grok", ["agent", "stdio"], "grok", false],
+      ["kimi", "Kimi Code", "kimi", ["acp"], "kimi", false], ["vibe", "Mistral Vibe", "vibe-acp", [], "mistral", false], ["pi", "pi", "pi-acp", [], "pi", false]]
+      .map(([id, name, command, args, logo, installed]) => ({ id, name, command, args, logo, installed, page: "https://agentclientprotocol.com" })),
+  };
   // your layout (abdoh_core/layout.py): ?layout={"place": {...}} starts with one
   const demoKeys = { own: {}, everywhere: [] };
   const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
@@ -169,6 +178,7 @@
     codoh.chats[`demo-old${days}`] = { ...third, id: `demo-old${days}`, title: days === 40 ? "Compress the pictures" : "Set up the blog", folder: WEATHER, updated: now - 86400 * days, running: false, status: "", started: 0 };
   }
   for (const chat of [first, second, third]) codoh.chats[chat.id] = { ...chat, running: false, status: "", started: 0 };
+  if (params.get("wb") === "goal") codoh.chats["demo-1"].goal = { objective: "Fix the empty days in the forecast until every test passes", verify: "npm test", turn: 2, max_turns: 6, state: params.get("goal") || "active", check: "failed" };  // ?wb=goal&goal=used_up
   if (new URLSearchParams(location.search).has("late")) codoh.chats["demo-1"].later = [{ id: "late", at: now - 6 * 3600, text: "Then run the long tests", files: 0, missed: true }];  // ?late
   // Story 240: a chat that works while the user writes to it (?chat=demo-busy): what each
   // message did (added, answered on the side, noted, queued), and a note on an approval.
@@ -388,7 +398,7 @@
     return out;
   };
   const projectOf = (c) => c.project || c.folder;
-  const summaryOf = (c) => ({ muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, project: c.project || null, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
+  const summaryOf = (c) => ({ goal: c.goal || null, agent_name: c.agent_name || null, muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, project: c.project || null, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -667,6 +677,7 @@ function demoRoute(chat, text, route) {
           { id: "z-ai/glm-5", name: "Z.ai: GLM 5", line: "$0.60 / $2.20 per million tokens", agent: "opencode" },
           { id: "moonshotai/kimi-k3", name: "MoonshotAI: Kimi K3", line: "$0.60 / $2.50 per million tokens", agent: "opencode" },
           { id: "deepseek/deepseek-v4", name: "DeepSeek: DeepSeek V4", line: "$0.27 / $1.10 per million tokens", agent: "opencode" }] : [] },
+      ...(params.get("wb") === "agents" ? [{ account: "custom", agent: "custom", name: "Your own agents", plan: "", ready: true, why: "", error: "", models: demoTools.agents.map((a) => ({ id: a.id, name: a.name, line: [a.command, ...a.args].join(" ") })) }] : []),
     ] }),
     codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
     codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: demoGit.changed } : null }),
@@ -1436,6 +1447,7 @@ function demoRoute(chat, text, route) {
         branch: "feat/hourly-chart",
         base: "main",
         gh_available: true,
+        remote: { provider: "github", url: "https://github.com/example/weather-app" },
         pr: {
           number: 42,
           title: "Add hourly temperature chart and empty-array guard",
@@ -1468,11 +1480,15 @@ function demoRoute(chat, text, route) {
     async codoh_pr_create(folder, repo, title) {
       return { ok: true, url: "https://github.com/example/weather-app/pull/43", title };
     },
+    async codoh_read_to_edit(folder, path) {
+      const read = await api.codoh_read_file(folder, path, 1, 5000);
+      return read && read.lines ? { ok: true, path, text: read.lines.join("\n"), stamp: "demo" } : { ok: false, error: "Couldn't open it." };
+    },
     async codoh_preview_proxy(url) {
       return { ok: true, url: url || "http://127.0.0.1:5173/", origin: "http://127.0.0.1:5173" };
     },
     async codoh_write_file(folder, path, content) {
-      return { ok: true, path, bytes: String(content || "").length, lines: String(content || "").split("\n").length };
+      return { ok: true, path, stamp: "demo", bytes: String(content || "").length, lines: String(content || "").split("\n").length };
     },
     async codoh_review_list(chatId) {
       const items = (codoh.reviews && codoh.reviews[chatId]) || [];
@@ -1500,8 +1516,8 @@ function demoRoute(chat, text, route) {
       return {
         ok: true, id: "pty1", name: name || "Interactive PTY", pty: true, backend: "conpty", running: true, last: 2,
         chunks: [
-          { n: 1, ansi: "\x1b[32mcodoh@weather-app\x1b[0m \x1b[36m~/weather-app\x1b[0m (feat/hourly-chart)\n", text: "codoh@weather-app ~/weather-app\n" },
-          { n: 2, ansi: "$ \x1b[1mpytest -q\x1b[0m\n\x1b[32m18 passed in 0.42s\x1b[0m\n$ ", text: "$ pytest -q\n18 passed in 0.42s\n$ " },
+          { n: 1, ansi: "\x1b[32mcodoh@weather-app\x1b[0m \x1b[36m~/weather-app\x1b[0m (feat/hourly-chart)\r\n", text: "codoh@weather-app ~/weather-app\r\n" },
+          { n: 2, ansi: "$ \x1b[1mpytest -q\x1b[0m\r\n\x1b[32m18 passed in 0.42s\x1b[0m\r\n$ ", text: "$ pytest -q\r\n18 passed in 0.42s\r\n$ " },
         ],
       };
     },
@@ -1510,8 +1526,8 @@ function demoRoute(chat, text, route) {
         ok: true, id: "pty-cli", name: "Claude Code CLI", pty: true, backend: "conpty", running: true, last: 2,
         cli: { agent: "claude", label: "Claude Code CLI", command: "claude --resume ses-demo-1", resumed: true },
         chunks: [
-          { n: 1, ansi: "\x1b[1m\x1b[35mClaude Code\x1b[0m — resumed session \x1b[36mses-demo-1\x1b[0m\n", text: "Claude Code — resumed session ses-demo-1\n" },
-          { n: 2, ansi: "\x1b[32m✓\x1b[0m Context loaded (weather-app · feat/hourly-chart)\n> ", text: "✓ Context loaded\n> " },
+          { n: 1, ansi: "\x1b[1m\x1b[35mClaude Code\x1b[0m — resumed session \x1b[36mses-demo-1\x1b[0m\r\n", text: "Claude Code — resumed session ses-demo-1\r\n" },
+          { n: 2, ansi: "\x1b[32m✓\x1b[0m Context loaded (weather-app · feat/hourly-chart)\r\n> ", text: "✓ Context loaded\r\n> " },
         ],
       };
     },
@@ -1520,28 +1536,30 @@ function demoRoute(chat, text, route) {
     async codoh_pty_poll(chatId, termId, since) { return { ok: true, id: termId, running: true, last: since || 2, chunks: [] }; },
     async codoh_pty_close() { return { ok: true, closed: true }; },
     async codoh_mcp_list() {
+      codoh.mcpScopes = [["project", "This project"], ["claude", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"], ["antigravity", "Antigravity"]].map(([scope, label]) => ({ scope, label, error: "" }));
       codoh.mcpServers = codoh.mcpServers || [
-        { name: "github", scope: "project", agent: "shared", transport: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], enabled: true },
-        { name: "postgres", scope: "claude", agent: "claude", transport: "stdio", command: "uvx", args: ["mcp-server-postgres"], enabled: true },
-        { name: "linear", scope: "codex", agent: "codex", transport: "http", url: "https://mcp.linear.app/sse", enabled: false },
+        { name: "github", scope: "project", agent: "shared", source: "This project", transport: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], enabled: true },
+        { name: "postgres", scope: "claude", agent: "claude", source: "Claude Code", transport: "stdio", command: "uvx", args: ["mcp-server-postgres"], enabled: true },
+        { name: "linear", scope: "codex", agent: "codex", source: "Codex", transport: "http", url: "https://mcp.linear.app/sse", enabled: false },
       ];
-      return { ok: true, servers: codoh.mcpServers, scopes: [] };
+      return { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes };
     },
     async codoh_mcp_save(folder, server) {
       codoh.mcpServers = codoh.mcpServers || [];
-      codoh.mcpServers = [...codoh.mcpServers.filter((s) => !(s.name === server.name && s.scope === server.scope)), { ...server, transport: server.url && !server.command ? "http" : "stdio", args: typeof server.args === "string" ? server.args.split(/\s+/).filter(Boolean) : (server.args || []) }];
-      return { ok: true, server: server.name, servers: { ok: true, servers: codoh.mcpServers } };
+      codoh.mcpServers = [...codoh.mcpServers.filter((s) => !(s.name === server.name && s.scope === server.scope)), { ...server, enabled: true, source: codoh.mcpScopes.find((s) => s.scope === server.scope).label, transport: server.url && !server.command ? "http" : "stdio", args: typeof server.args === "string" ? server.args.split(/\s+/).filter(Boolean) : (server.args || []) }];
+      return { ok: true, server: server.name, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
     },
     async codoh_mcp_toggle(folder, name, enabled, scope) {
       codoh.mcpServers = (codoh.mcpServers || []).map((s) => (s.name === name && s.scope === scope ? { ...s, enabled: Boolean(enabled) } : s));
-      return { ok: true, servers: { ok: true, servers: codoh.mcpServers } };
+      return { ok: true, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
     },
     async codoh_mcp_delete(folder, name, scope) {
       codoh.mcpServers = (codoh.mcpServers || []).filter((s) => !(s.name === name && s.scope === scope));
-      return { ok: true, servers: { ok: true, servers: codoh.mcpServers } };
+      return { ok: true, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
     },
     async codoh_mcp_endpoint() {
-      return { ok: true, http_url: "http://127.0.0.1:47890/mcp", stdio_command: "python -m codoh mcp-stdio", tools: ["codoh_list_projects", "codoh_list_chats", "codoh_read_chat", "codoh_new_chat", "codoh_send_message"] };
+      const args = ["mcp-stdio"], command = "C:\\Program Files\\Codoh\\Codoh.exe";
+      return { ok: true, command, args, typed: `"${command}" mcp-stdio`, tools: [] };
     },
     async codoh_issues_list(folder, provider) {
       const sample = {
@@ -1558,112 +1576,83 @@ function demoRoute(chat, text, route) {
           { provider: "jira", id: "WTH-88", title: "Support metric/imperial unit toggle in header", body: "Sync preference with localStorage.", labels: ["ux"] },
         ],
       };
+      if (provider === "jira" && !codoh.jira) return { ok: false, provider, needs: ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"], issues: [] };
       return { ok: true, provider, issues: sample[provider] || sample.github };
     },
+    async codoh_issue_keys() { codoh.jira = true; return { ok: true }; },
     async codoh_issue_start(folder, issue) {
       return { ok: true, chat_id: "demo-1", issue };
     },
     async codoh_project_config() {
       return {
-        ok: true, found: true, source: "codoh.json",
+        ok: true, found: true, source: "codoh.json", allowed: Boolean(codoh.setupAllowed),
         setup: ["pnpm install --frozen-lockfile", "cp .env.example .env.local"],
         runs: [{ name: "dev", command: "pnpm run dev", url: "http://localhost:5173" }, { name: "test", command: "pnpm test" }],
         copy_files: [".env.local"],
         conventions: { commit_style: "conventional", strip_co_author: false, default_base: "main" },
       };
     },
+    async codoh_project_config_allow(folder, on) { codoh.setupAllowed = Boolean(on); return { ok: true }; },
     async codoh_project_config_init() { return api.codoh_project_config(); },
-    // Medium-priority workbench demo stubs (Race, Goals/Delegation, Custom Agents, Workspaces, SSH, Secrets, Tunnel)
-    async codoh_race_list() {
-      codoh.races = codoh.races || [
-        {
-          id: "race-a1",
-          folder: WEATHER,
-          prompt: "Implement responsive hourly forecast sparkline with dark-mode contrast",
-          state: "ready",
-          winner: "",
-          candidates: [
-            { id: "c1", label: "Claude Opus", branch: "codoh/copy-a11f", status: "done", files_changed: 3, added: 118, removed: 14, summary: "Clean SVG chart with keyboard focus & ARIA labels." },
-            { id: "c2", label: "Codex GPT-6.2", branch: "codoh/copy-b29c", status: "done", files_changed: 2, added: 94, removed: 8, summary: "Canvas-free responsive curve with memoized scale." },
-          ],
-        },
-      ];
-      return { ok: true, races: codoh.races };
+    // one task for several chats, your own agents, secrets, other computers (workbench_mid.js)
+    async together_list() {
+      demoTools.groups = demoTools.groups || [{ id: "demo-r", kind: "race", where: WEATHER, prompt: "Show the next 24 hours as a small line chart, readable in dark mode too", taken: "", chats: [
+        { chat: "demo-1", label: "Opus 5.5", state: "done", by: { agent: "claude", account: "claude", model: "opus" }, files: 3, added: 118, removed: 14, copy: true },
+        { chat: "demo-2", label: "GPT-6.2", state: "working", doing: "Editing src/components/Hourly.tsx", by: { agent: "codex", account: "chatgpt", model: "gpt-6.2" }, files: 0, added: 0, removed: 0, copy: true }] }];
+      return { ok: true, groups: demoTools.groups };
     },
-    async codoh_race_start(folder, prompt, candidates) {
-      const race = {
-        id: `race-${Date.now()}`, folder, prompt, state: "running", winner: "",
-        candidates: (candidates || []).map((c, i) => ({ id: `c${i + 1}`, label: c.label || c.model, branch: `codoh/copy-r${i + 1}`, status: "running", files_changed: 0, added: 0, removed: 0, summary: "Working in isolated worktree…" })),
-      };
-      codoh.races = [race, ...(codoh.races || [])];
-      return { ok: true, race };
+    async race_start(folder, prompt, models) {
+      if (!String(prompt).trim()) return { ok: false, error: "Say what should be done." };
+      if (models.length < 2) return { ok: false, error: "Pick 2 to 4 models." };
+      await api.together_list();
+      demoTools.groups.unshift({ id: `demo-r${demoTools.groups.length}`, kind: "race", where: folder, prompt, taken: "", chats: models.map((m, i) => ({ chat: `demo-${i + 1}`, label: m.name, state: "making", by: { agent: "", account: m.account, model: m.model }, files: 0, copy: true })) });
+      return { ok: true, groups: demoTools.groups };
     },
-    async codoh_race_pick(raceId, candId) {
-      codoh.races = (codoh.races || []).map((r) => (r.id === raceId ? { ...r, state: "merged", winner: candId, candidates: r.candidates.map((c) => ({ ...c, status: c.id === candId ? "winner" : "discarded" })) } : r));
-      return { ok: true, winner: candId };
+    async together_take(id, chat) { const g = demoTools.groups.find((x) => x.id === id); g.taken = chat; return { ok: true, left: [], groups: demoTools.groups }; },
+    async together_forget(id) { demoTools.groups = demoTools.groups.filter((g) => g.id !== id); return { ok: true, groups: demoTools.groups }; },
+    async workspaces_list() { return { ok: true, workspaces: demoTools.workspaces }; },
+    async workspace_save(name, folders) {
+      if (!name.trim()) return { ok: false, error: "Give the workspace a name." };
+      if (folders.length < 2) return { ok: false, error: "Pick 2 to 6 projects." };
+      demoTools.workspaces = [{ id: name, name, repos: folders.map((path) => ({ path, name: path.split("\\").pop() })) }, ...demoTools.workspaces];
+      return { ok: true, workspaces: demoTools.workspaces };
     },
-    async codoh_race_discard(raceId) { codoh.races = (codoh.races || []).filter((r) => r.id !== raceId); return { ok: true }; },
-    async codoh_goal_status() {
-      codoh.goal = codoh.goal || { id: "goal-1", objective: "Fix all hourly forecast edge cases until pytest passes", verify: "pytest -q tests/forecast", turn: 2, max_turns: 6, state: "active" };
-      codoh.delegations = codoh.delegations || [
-        { id: "del-1", target_model: "Codex GPT-6.2", task: "Write regression tests for empty forecast arrays", state: "done", depends_on: [] },
-        { id: "del-2", target_model: "Gemini Neon", task: "Verify dark-mode SVG contrast ratio >= 4.5", state: "running", depends_on: ["del-1"] },
-      ];
-      return { ok: true, goal: codoh.goal, delegations: codoh.delegations };
+    async workspace_delete(id) { demoTools.workspaces = demoTools.workspaces.filter((w) => w.id !== id); return { ok: true, workspaces: demoTools.workspaces }; },
+    async workspace_status(id) { const ws = demoTools.workspaces.find((w) => w.id === id); return { ok: true, workspace: ws, repos: ws.repos.map((r, i) => ({ ...r, exists: true, is_repo: true, branch: i ? "main" : "fix/forecast-nan", changed: i ? 0 : 2 })) }; },
+    async workspace_task(id, prompt) {
+      const ws = demoTools.workspaces.find((w) => w.id === id);
+      if (!String(prompt).trim()) return { ok: false, error: "Say what should be done." };
+      await api.together_list();
+      demoTools.groups.unshift({ id: `demo-w${demoTools.groups.length}`, kind: "workspace", where: ws.name, prompt, taken: "", chats: ws.repos.map((r, i) => ({ chat: `demo-${i + 1}`, label: r.name, state: "working", doing: "Reading the project", by: { agent: "claude", account: "claude", model: "opus" }, files: 0, copy: true })) });
+      return { ok: true, groups: demoTools.groups };
     },
-    async codoh_goal_start(cid, objective, maxTurns, verify) {
-      codoh.goal = { id: "goal-2", objective, verify: verify || "", turn: 1, max_turns: maxTurns || 5, state: "active" };
-      return { ok: true, goal: codoh.goal };
+    async goal_stop() { return { ok: true }; },
+    async goal_go_on() { return { ok: true }; },
+    async own_agents() { return { ok: true, agents: demoTools.agents, presets: demoTools.presets.filter((p) => !demoTools.agents.some((a) => a.id === p.id)) }; },
+    async own_agent_add(id) { demoTools.agents.push(demoTools.presets.find((p) => p.id === id)); return api.own_agents(); },
+    async own_agent_save(spec) {
+      if (!spec.name || !spec.command) return { ok: false, error: "Enter a name and the command that starts it." };
+      demoTools.agents.push({ id: spec.name, name: spec.name, command: spec.command, args: spec.args.split(" "), logo: "", installed: false });
+      return api.own_agents();
     },
-    async codoh_goal_stop() { if (codoh.goal) codoh.goal.state = "stopped"; return { ok: true }; },
-    async codoh_custom_agents_list() {
-      codoh.customPresets = codoh.customPresets || [
-        { id: "copilot", name: "GitHub Copilot CLI", protocol: "cli", command: "copilot", args: ["-p", "{prompt}"], installed: true, enabled: true },
-        { id: "cursor", name: "Cursor Agent", protocol: "cli", command: "cursor-agent", args: ["--print", "{prompt}"], installed: true, enabled: false },
-        { id: "gemini-cli", name: "Gemini CLI", protocol: "acp", command: "gemini", args: ["--experimental-acp"], installed: true, enabled: true },
-        { id: "grok-build", name: "Grok Build", protocol: "cli", command: "grok", args: ["-p", "{prompt}"], installed: false, enabled: false },
-        { id: "pi", name: "Pi Coding Agent", protocol: "acp", command: "pi", args: ["--acp"], installed: false, enabled: false },
-      ];
-      return { ok: true, agents: codoh.customPresets.filter((p) => p.enabled), presets: codoh.customPresets };
+    async own_agent_delete(id) { demoTools.agents = demoTools.agents.filter((a) => a.id !== id); return api.own_agents(); },
+    async secrets_list() { return { ok: true, secrets: demoTools.secrets }; },
+    async secret_save(name, value) {
+      if (!/^[A-Za-z]\w*$/.test(name)) return { ok: false, error: "A name has letters, digits and _, like STRIPE_KEY." };
+      if (!value) return { ok: false, error: "Enter the secret itself (8,192 characters at most)." };
+      demoTools.secrets = [...demoTools.secrets.filter((s) => s.name !== name), { name, env_var: name.toUpperCase() }];
+      return api.secrets_list();
     },
-    async codoh_custom_agent_preset(id) {
-      codoh.customPresets = (codoh.customPresets || []).map((p) => (p.id === id ? { ...p, enabled: true } : p));
-      return { ok: true, registry: await api.codoh_custom_agents_list() };
-    },
-    async codoh_custom_agent_save(spec) {
-      codoh.customPresets = [...(codoh.customPresets || []), { ...spec, installed: true, enabled: true }];
-      return { ok: true, registry: await api.codoh_custom_agents_list() };
-    },
-    async codoh_custom_agent_delete(id) {
-      codoh.customPresets = (codoh.customPresets || []).map((p) => (p.id === id ? { ...p, enabled: false } : p));
-      return { ok: true, registry: await api.codoh_custom_agents_list() };
-    },
-    async codoh_secrets_list() {
-      codoh.secrets = codoh.secrets || [
-        { name: "STRIPE_TEST_KEY", env_var: "CODOH_SECRET_STRIPE_TEST_KEY", length: 24 },
-        { name: "OPEN_METEO_TOKEN", env_var: "OPEN_METEO_TOKEN", length: 18 },
-      ];
-      return { ok: true, secrets: codoh.secrets };
-    },
-    async codoh_secret_save(name, value, envVar) {
-      codoh.secrets = [...(codoh.secrets || []).filter((s) => s.name !== name), { name, env_var: envVar || `CODOH_SECRET_${name.toUpperCase()}`, length: String(value || "").length }];
-      return { ok: true, name, secrets: codoh.secrets };
-    },
-    async codoh_secret_delete(name) {
-      codoh.secrets = (codoh.secrets || []).filter((s) => s.name !== name);
-      return { ok: true, secrets: codoh.secrets };
-    },
-    async codoh_workspaces_list() {
-      return { ok: true, workspaces: [{ id: "ws-1", name: "Weather Platform", repos: [{ name: "weather-app", path: WEATHER }, { name: "weather-api", path: "C:\\Projects\\weather-api" }] }] };
-    },
-    async codoh_ssh_list() {
-      return { ok: true, hosts: [{ id: "ssh-1", name: "Hetzner Build Box", target: "dev@build.internal", port: 22 }] };
-    },
-    async codoh_tunnel_status() {
-      return { ok: true, tunnel: { installed: true, running: false, url: "" }, previews: [{ chat_id: "demo-1", name: "dev", url: "http://localhost:5173/", running: true }] };
-    },
-    async codoh_tunnel_start() { return { ok: true, url: "https://codoh-demo.trycloudflare.com" }; },
-    async codoh_tunnel_stop() { return { ok: true }; },
+    async secret_delete(name) { demoTools.secrets = demoTools.secrets.filter((s) => s.name !== name); return api.secrets_list(); },
+    async ssh_list() { return { ok: true, hosts: demoTools.hosts }; },
+    async ssh_save(h) { if (!h.target) return { ok: false, error: "Enter it like you@host, or its name in your ssh config." }; demoTools.hosts = [...demoTools.hosts, { ...h, id: h.target, name: h.name || h.target, port: Number(h.port) || 22 }]; return api.ssh_list(); },
+    async ssh_delete(id) { demoTools.hosts = demoTools.hosts.filter((h) => h.id !== id); return api.ssh_list(); },
+    async ssh_test() { return { ok: true, os: "Linux", hostname: "build-01" }; },
+    async ssh_worktree(id, repo, branch) { return repo && branch ? { ok: true, branch, path: `${repo}-${branch.replace(/\//g, "-")}` } : { ok: false, error: "Enter the repository's folder there, like ~/app." }; },
+    async ssh_terminal(id) { return { ...(await api.codoh_pty_new("demo-1")), chat_id: `ssh:${id}` }; },
+    async tunnel_state() { return { ok: true, installed: true, running: demoTools.tunnel, url: demoTools.tunnel ? "https://swift-otter-42.trycloudflare.com" : "", page: "https://developers.cloudflare.com/tunnel/downloads/" }; },
+    async tunnel_start() { demoTools.tunnel = true; return { ...(await api.tunnel_state()), pair: await api.phone_pair_code() }; },
+    async tunnel_stop() { demoTools.tunnel = false; return api.tunnel_state(); },
     // Low-priority Team demo stubs (Bots/Webhooks, Git Attribution & Managed Policy)
     async codoh_bots_get() {
       codoh.bots = codoh.bots || {

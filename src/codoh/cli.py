@@ -78,9 +78,11 @@ def run_codoh(
     keep_agents_new: bool = True,
     broken: list | None = None,
     folder: str = "",
+    started: Callable | None = None,
 ) -> int:
     """Start standalone Codoh: single-instance lock, first-run migration, manager, voice,
-    optional phone/IPC servers, tray, and desktop window. `folder`: a project to open."""
+    optional phone/IPC servers, tray, and desktop window. `folder`: a project to open.
+    `started(phone server)`: without a window, called once it all runs."""
     del show  # default UI mode is visible unless minimized or headless
     lock_dir = Path(state_dir) if state_dir is not None else LOCK_DIR
     lock = InstanceLock(lock_dir, name="codoh")
@@ -181,6 +183,8 @@ def run_codoh(
             if headless:
                 lock.serve(lambda: bus.emit("show"))
                 log.info("Codoh %s running in headless mode (app_dir=%s)", __version__, cfg.app_dir)
+                if started is not None:
+                    started(phone_server)
                 try:
                     while True:
                         req = bus.next_request(timeout=0.1)
@@ -294,43 +298,52 @@ def cmd_phone_check(cfg: CodohConfig, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_mcp_stdio(cfg: CodohConfig, _args: argparse.Namespace) -> int:
-    """Serve Codoh's JSON-RPC 2.0 MCP tools over stdin/stdout (one JSON message per line)."""
-    import json
+def cmd_mcp_stdio(_cfg: CodohConfig, _args: argparse.Namespace) -> int:
+    """Serve Codoh's JSON-RPC 2.0 MCP tools over stdin/stdout (one JSON message per line). The
+    open Codoh does the work: a second one on the same chats would get in its way."""
+    from abdoh_core.ipc import LocalBridgeClient
+    from codoh.engine.mcp import relay
 
-    from codoh.engine.manager import CodohManager
-    from codoh.engine.mcp import CodohMcpServer
-
-    manager = CodohManager(cfg)
-    server = CodohMcpServer(manager)
-    try:
-        for raw in sys.stdin:
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                req = json.loads(line)
-            except ValueError:
-                resp = {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32700, "message": "Parse error"},
-                }
-            else:
-                resp = server.handle(req)
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
-    finally:
-        manager.close_all()
+    # Codoh.exe has no console, so Python gives it no stdin and stdout: the pipes are there
+    with (
+        open(0, encoding="utf-8", errors="replace", closefd=False) as asked,
+        open(1, "w", encoding="utf-8", newline="\n", closefd=False) as answers,
+    ):
+        relay(asked, answers, LocalBridgeClient("codoh"))
     return 0
 
 
 def cmd_serve(cfg: CodohConfig, args: argparse.Namespace) -> int:
-    """Run Codoh in zero-GUI headless server mode (Phone/Web + /mcp)."""
-    from codoh.headless import HeadlessServer
+    """Codoh without a window, used from its phone page (in any browser), and by other programs
+    over MCP. It's the same Codoh, so the window and this can't be open at the same time."""
+    ran: list[bool] = []
 
-    server = HeadlessServer(cfg, host=args.host, port=args.port)
-    return server.serve_forever()
+    def make_phone(cfg: CodohConfig, manager: CodohManager, voice: CodohVoiceService):
+        from codoh.phone.server import CodohPhoneServer
+
+        cfg.phone = True
+        cfg.phone_port = args.port or cfg.phone_port
+        return CodohPhoneServer(cfg, manager, voice=voice, host=args.host)
+
+    def started(phone) -> None:
+        ran.append(bool(phone.running))
+        if not phone.running:
+            print(phone.error or "The page couldn't start.")
+            return
+        pair = phone.pair_code()
+        print(f"Codoh runs at http://{args.host}:{phone.port}")
+        print(f"Pair a browser (this link works once, for 30 minutes): {pair['url']}")
+        if args.host not in ("127.0.0.1", "localhost", "::1"):
+            print("Anyone in this network can reach that page, and it isn't encrypted: Tailscale "
+                  "(Settings, Phone App) or an SSH tunnel is safer.")  # fmt: skip
+        print("Ctrl+C ends it.", flush=True)
+
+    code = run_codoh(cfg, headless=True, app_dir_arg=args.app_dir, broken=args.broken,
+                     phone_factory=make_phone, started=started)  # fmt: skip
+    if not ran:
+        print("Codoh is open already: close it first, or use its phone page.")
+        return 1
+    return code
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -369,9 +382,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_mcp = sub.add_parser("mcp-stdio", help="Run Codoh as a stdio JSON-RPC 2.0 MCP server.")
     p_mcp.set_defaults(func=cmd_mcp_stdio)
 
-    p_serve = sub.add_parser("serve", help="Run Codoh headless (no GUI) for remote/VPS hosting.")
-    p_serve.add_argument("--host", default="127.0.0.1", help="Bind host (default 127.0.0.1).")
-    p_serve.add_argument("--port", type=int, default=None, help="HTTP server port.")
+    p_serve = sub.add_parser("serve", help="Run Codoh without a window: use it in a browser.")
+    p_serve.add_argument(
+        "--host", default="127.0.0.1", help="Where it listens (this computer only)."
+    )
+    p_serve.add_argument("--port", type=int, default=0, help="Its port (47821).")
     p_serve.set_defaults(func=cmd_serve)
 
     return parser

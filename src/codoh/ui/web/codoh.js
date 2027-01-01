@@ -6,7 +6,7 @@
 
 (() => {
   // The programs that work (an item's `by.agent`), and whose plan pays (`by.account`).
-  const AGENT = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", chatgpt: "ChatGPT" };  // chatgpt: older chats' answers
+  const AGENT = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", custom: "Your own agent", chatgpt: "ChatGPT" };  // chatgpt: older chats' answers
   // A plan's agent while it's being set up (accounts.chatgpt.setup, accounts.gemini.setup)
   const SETUP_BUSY = ["checking", "downloading", "installing", "signing_in"];
   // Setting up the agent of a plan that isn't Claude's: its API calls, and what the start page offers
@@ -20,8 +20,9 @@
       signed_out: ["Sign in", "Sign Antigravity in with your Google account."],
       failed: ["Try again", "Setting Antigravity up didn't work."] } },
   };
-  const ACCOUNT = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini", openrouter: "OpenRouter" };
-  const agentName = (agent) => AGENT[agent] || "Codoh";
+  const ACCOUNT = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini", openrouter: "OpenRouter", custom: "Your own agents" };
+  /* A chat, an item's `by` or a model; an agent you added yourself has its own name. */
+  const agentName = (who) => ((who || {}).agent === "custom" && (who.agent_name || who.name)) || AGENT[(who || {}).agent] || "Codoh";
   const MODES = [
     ["ask", "Ask first", "Reads freely; asks before every change and command.", "shield"],
     ["auto_edit", "Auto-edit", "Changes files without asking; still asks before commands.", "pencil"],
@@ -50,6 +51,7 @@
     palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.4.3-2.6 1.8-2.6H18a3 3 0 0 0 3-3C21 7.5 17 3 12 3z"/><path d="M7.5 12h.01M9.5 8h.01M14 7.2h.01M17.2 10h.01" stroke-width="2.6"/>',
     wand: '<path d="M4 20 15 9M13.5 7.5l3 3"/><path d="M18 3v4M16 5h4M20 12v3M18.5 13.5h3M9 3v3M7.5 4.5h3"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
+    wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.2 5.2L3.6 17.4a2.1 2.1 0 0 0 3 3l5.9-5.9a4 4 0 0 0 5.2-5.2l-2.5 2.5-2.9-.6-.6-2.9z"/>',
     minus: '<path d="M5 12h14"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
@@ -228,6 +230,7 @@
     const list = groupOf(by.account).models || [];
     const found = list.find((m) => m.id === by.model || (m.ids || []).includes(by.model));
     if (found) return found.name;
+    if (by.agent === "custom") return agentName(by);
     if (!by.model) return by.account === "claude" ? "Default" : (list[0] ? list[0].name : "Automatic");
     return by.model;
   }
@@ -449,7 +452,7 @@
   function chatLogo(chat, running = false) {
     const key = window.Logos.of(chat);
     const node = el("span", { class: `cx-chat-logo logo-${key}${window.Logos.mono(key) ? " mono" : ""}${running ? " running" : ""}`,
-      title: agentName(chat.agent), html: window.Logos.svg(key) });
+      title: agentName(chat), html: window.Logos.svg(key) });
     return running ? works.wear(node) : node;
   }
 
@@ -700,7 +703,7 @@
     const waiting = item.state === "waiting";
     const picked = new Map(questions.map((q) => [q.question, new Set()]));
     const own = new Map();
-    const who = agentName((item.by || C.chat || {}).agent);
+    const who = agentName(item.by || C.chat);
     const node = el("div", { class: `cx-ask cx-q-card ${item.state}` },
       el("div", { class: "cx-ask-head" }, icon("ask", "kind"),
         el("b", {}, waiting ? `${who} has a question for you` : `${who} asked you`),
@@ -889,7 +892,7 @@
     if (item.state !== "waiting") return answeredAskNode(item);
     const kind = item.kind_of || "command";
     const fileAsk = (kind === "write" || kind === "edit") && (item.path || item.title);
-    const whoText = `${agentName((item.by || C.chat || {}).agent)} wants to `;
+    const whoText = `${agentName(item.by || C.chat)} wants to `;
     const headTitle = fileAsk
       ? el("b", {}, whoText, kind === "write" ? "create " : "change ", fileLink(item.path || item.title, item.line || 0))
       : el("b", {}, `${whoText}${kind === "command" ? "run a command" : `use ${item.tool}`}`);
@@ -931,7 +934,7 @@
   function avatar(by) {
     const who = typeof by === "string" ? { agent: by } : by || {};
     const key = window.Logos.of(who);
-    return el("span", { class: `cx-avatar logo-${key}${window.Logos.mono(key) ? " mono" : ""}`, title: AGENT[who.agent] || "" },
+    return el("span", { class: `cx-avatar logo-${key}${window.Logos.mono(key) ? " mono" : ""}`, title: who.agent ? agentName(who) : "" },
       el("span", { html: window.Logos.svg(key) }));
   }
 
@@ -940,6 +943,7 @@
       case "user":
         if (item.state === "queued") return el("div", { class: "cx-msg-hidden", hidden: true });  // in the queue below
         if (item.answer_to) return el("div", { class: "cx-msg-hidden", hidden: true });  // its question card shows it (story 260)
+        if (item.goal_turn) return el("details", { class: "cx-goal-turn" }, el("summary", {}, `Codoh goes on with the goal: reply ${item.goal_turn}`), el("pre", {}, item.text));
         return el("div", { class: `cx-msg user${item.state ? ` routed ${item.state}` : ""}${item.react ? " reacted" : ""}`, ...HELD, "aria-label": "Your message" },
           el("div", { class: "cx-bubble" },
             ...window.CodohFold.wrap(item.id, item.text, saidNodes(item.text, item.mentions, item.id)),
@@ -958,7 +962,7 @@
         const named = speakerChanged(item) && by.agent;
         return el("div", { class: `cx-msg ai${named ? " named" : ""}`, ...HELD, "aria-label": "Answer" }, avatar(by),
           el("div", { class: "cx-ai-main" },
-            named ? el("div", { class: "cx-ai-by" }, el("b", {}, by.model ? modelName(by) : agentName(by.agent)),
+            named ? el("div", { class: "cx-ai-by" }, el("b", {}, by.model ? modelName(by) : agentName(by)),
               el("small", {}, paidBy(by, !by.model))) : null,
             el("div", { class: "cx-ai-body" }, markdown(item.text)),
             myReact(item)));
@@ -1114,7 +1118,7 @@
 
   /* The agent's own reaction (reactions.py), on the corner of your message. */
   function agentReact(item) {
-    const by = item.react_by || {}, name = by.model ? modelName(by) : agentName(by.agent || C.chat.agent);
+    const by = item.react_by || {}, name = by.model ? modelName(by) : agentName(by.agent ? by : C.chat);
     return el("span", { class: "cx-agent-react", role: "img", title: `${name} reacted`, "aria-label": `${name} reacted with ${item.react}` }, item.react);
   }
 
@@ -1496,8 +1500,9 @@
 
   /* "Claude Code · your Claude plan"; just "your ChatGPT plan" when they're called the same. */
   function paidBy(by, agentShown = false) {
+    if (by.agent === "custom") return agentShown ? "its own sign-in" : "your own agent";
     const plan = `your ${ACCOUNT[by.account] || by.account} plan`;
-    return agentShown || agentName(by.agent) === (ACCOUNT[by.account] || by.account) ? plan : `${agentName(by.agent)} · ${plan}`;
+    return agentShown || agentName(by) === (ACCOUNT[by.account] || by.account) ? plan : `${agentName(by)} · ${plan}`;
   }
 
   /* ---------- replying to parts of an answer (story 247) ----------
@@ -1806,10 +1811,10 @@
       const [kindLabel, kindLine, kindIcon] = KINDS[step.kind] || KINDS.change;
       const talkers = step.with || [];
       const picker = talkers.length ? el("span", { class: "cx-run-talkers" }, talkers.flatMap((m, i) => [i ? el("span", { class: "cx-run-amp" }, "&") : null,
-        el("button", { class: "cx-pill", type: "button", disabled: !editable(step), title: `${m.name} (${agentName(m.agent)})`, onclick: (e) => stepModelMenu(e.currentTarget, n, step, i) },
+        el("button", { class: "cx-pill", type: "button", disabled: !editable(step), title: `${m.name} (${agentName(m)})`, onclick: (e) => stepModelMenu(e.currentTarget, n, step, i) },
           el("span", { class: `cx-dot ${m.agent}` }), m.name, perUse(m), editable(step) ? icon("down", "small") : null)]))
         : el("button", { class: `cx-pill${model ? "" : " warn"}`, type: "button", disabled: !editable(step),
-        title: model ? `${model.name} (${agentName(model.agent)})` : "Pick a model",
+        title: model ? `${model.name} (${agentName(model)})` : "Pick a model",
         onclick: (e) => stepModelMenu(e.currentTarget, n, step) },
       model ? el("span", { class: `cx-dot ${model.agent}` }) : icon("alert"), model ? model.name : step.asked ? `${step.asked}?` : "Pick a model", perUse(model),
       editable(step) ? icon("down", "small") : null);
@@ -2129,7 +2134,7 @@
     C.nextMenu = "box"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
     const anchor = e.currentTarget;
     const ctx = C.context;
-    const who = agentName(C.chat && C.chat.agent);
+    const who = agentName(C.chat);
     const agents = subagents();
     const working = agents.filter(busyAgent).length;
     const line = {
@@ -2363,13 +2368,14 @@
 
   function appMenu(e) {
     C.nextMenu = "app"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
-    const link = App.abdohLink || {};
+    const button = e.currentTarget, link = App.abdohLink || {};
     const settings = (tab) => () => window.openCodohSettings(tab);
     const lines = {
       phone: { label: "Phone app", icon: "phone", run: settings("phone"), line: SAYS.phone(), says: "phone" },
       abdoh: link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"), line: SAYS.abdoh(), says: "abdoh" } : null,
       alerts: { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
         line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
+      tools: { label: "Tools", icon: "wrench", line: "Issues, MCP servers, races, secrets and more", run: () => popover(button, [{ options: window.CodohWorkbench.tools }], "down", "tools") },
       spending: { label: "Spending", icon: "coins", line: "What your AIs' tokens are worth", run: openSpending },
       themes: { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
       customize: { label: "Customize the window", icon: "arrange", line: "Move, name and hide what's in it", run: () => CL.open() },
@@ -2539,7 +2545,7 @@
     const since = waits.get(chat.id) || performance.now();
     for (const id of waits.keys()) if (!C.state.chats.some((c) => c.id === id && c.waiting)) waits.delete(id);
     waits.set(chat.id, since);
-    return el("span", { class: `cx-wait-dot${performance.now() - since < 300 ? " begins" : ""}`, title: `${agentName(chat.agent)} waits for you` });
+    return el("span", { class: `cx-wait-dot${performance.now() - since < 300 ? " begins" : ""}`, title: `${agentName(chat)} waits for you` });
   }
 
   /* What a folded project still says: one of its chats needs you, works, or is done. */
@@ -2881,6 +2887,7 @@
       ...(chat.moved || (chat.offline && CM.idOf(chat.id)) ? [] : moveItems(chat)),
       CM.idOf(chat.id) ? null : { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
       CM.idOf(chat.id) ? null : { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
+      ...(isThemeChat(chat) ? [] : window.CodohWorkbench.chatItems(chat)),
       muteItem(chat),
       isThemeChat(chat) || (CM.idOf(chat.id) && !knows(chat.id, "export")) ? null
         : { label: "Save as a document…", icon: "file", run: () => need("save.js").then(() => SaveChat.open(chat)) },
@@ -3183,7 +3190,7 @@
     const chat = C.chat;
     return el("div", { class: "cx-start", id: "cx-start" },
       inBraces(el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}${away() ? ` on ${CM.nameOf(away())}` : ""}`)),
-      el("p", {}, `${agentName(chat.agent)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Type @ to point at a file or folder.`),
+      el("p", {}, `${agentName(chat)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Type @ to point at a file or folder.`),
       el("div", { class: "cx-suggest" }, SUGGESTIONS.map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
   }
 
@@ -3544,7 +3551,7 @@
 
   function composer() {
     const chat = C.chat;
-    const box = el("textarea", { id: "cx-input", rows: 1, "data-chat": chat.id, placeholder: `Ask ${agentName(chat.agent)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
+    const box = el("textarea", { id: "cx-input", rows: 1, "data-chat": chat.id, placeholder: `Ask ${agentName(chat)} to build, fix or explain something… (@ for files, / for commands)`, "aria-label": "Message Codoh", "aria-autocomplete": "list" });
     const resize = () => { RP.fitBox(box, 240); };
     box.addEventListener("input", () => { if (C.pending && !C.dictating) dropTidy(); resize(); typedChanged(box); mentionList(box); });
     box.addEventListener("click", () => mentionList(box));
@@ -3585,6 +3592,7 @@
     const above = el("div", { class: "cx-parts-side" }), below = el("div", { class: "cx-parts-side" });
     const wrap = el("div", { class: "cx-box" },
       el("div", { class: "cx-mentions", id: "cx-mentions", role: "listbox", hidden: true }),
+      el("div", { class: "cx-cloud-hint cx-goal", id: "cx-goal", hidden: true }),
       el("div", { class: "cx-cloud-hint", id: "cx-cloud-hint", hidden: true }),
       el("div", { class: "cx-ctx-hint", id: "cx-ctx-hint", hidden: true }),
       el("div", { class: "cx-tidied", id: "cx-tidied", hidden: true }),
@@ -3638,7 +3646,7 @@
       C.barWatch = new ResizeObserver(() => requestAnimationFrame(fitBar));
       C.barWatch.observe(wrap);
     }
-    requestAnimationFrame(() => { renderAttachments(); updateDictateButton(); typedChanged(box); markBoxMore(); fitBar(); });
+    requestAnimationFrame(() => { drawGoal(); renderAttachments(); updateDictateButton(); typedChanged(box); markBoxMore(); fitBar(); });
     return footer;
   }
 
@@ -3647,7 +3655,7 @@
   function refreshComposer(refocus = true) {
     const box = $("#cx-input");
     if (!box || !C.chat) return;
-    box.placeholder = `Ask ${agentName(C.chat.agent)} to build, fix or explain something… (@ for files, / for commands)`;
+    box.placeholder = `Ask ${agentName(C.chat)} to build, fix or explain something… (@ for files, / for commands)`;
     fillPills();
     const here = document.activeElement;
     const inBar = here && here.closest && here.closest(".cx-composer");
@@ -3748,7 +3756,7 @@
     if (model) {
       const name = target ? `Next → ${target.name}` : modelName(chat);
       model.classList.toggle("queue-target", Boolean(target));
-      model.title = target ? `Next queued message goes to ${target.name}` : `Model: ${modelName(chat)} (${agentName(chat.agent)}, your ${ACCOUNT[chat.account] || chat.account} plan)`;
+      model.title = target ? `Next queued message goes to ${target.name}` : `Model: ${modelName(chat)} (${paidBy(chat)})`;
       model.setAttribute("aria-label", model.title);
       model.replaceChildren(el("span", { class: `cx-dot ${target ? target.agent : chat.agent}` }), el("span", { class: "cx-pill-name" }, name), icon("down", "small"));
     }
@@ -3758,7 +3766,7 @@
     const whereWord = on || WHERE_SHORT[where[0]] || "Here";
     const effort = effortInfo(chat);
     const cloudTakes = chat.where === "cloud" && Array.isArray(chat.cloud_takes) ? chat.cloud_takes : null;
-    const cloudName = `${agentName(chat.agent)}'s cloud`;
+    const cloudName = `${agentName(chat)}'s cloud`;
     const decides = (what) => Boolean(cloudTakes && !cloudTakes.includes(what));
     const modePill = q("cx-mode-pill");
     if (modePill) {
@@ -3850,7 +3858,7 @@
     button.classList.toggle("stop", stopping && !there);
     button.classList.toggle("stop-there", Boolean(there));
     button.title = C.sendWhenTidy ? "Sends when your words are in"
-      : there ? `Codoh can't stop ${agentName(there.agent)}'s cloud task: stop it on ${there.site || "its page"}`
+      : there ? `Codoh can't stop ${agentName(there)}'s cloud task: stop it on ${there.site || "its page"}`
       : stopping ? "Stop (Esc)"
       : C.editing ? "Save it in the queue (Enter) · Esc to cancel"
       : C.running ? `${C.queueTarget ? `Queue for ${C.queueTarget.name}` : route.label} (Enter)${stuckInCloud() ? "" : " · Esc to stop"}`
@@ -3868,7 +3876,7 @@
     box.placeholder = C.reply && C.reply.current().quote ? "Write about this part… or select another one to add it below"
       : C.editing ? "The queued message…"
       : C.running ? "Codoh is working… add to the task, ask, or queue what's next"
-      : `Ask ${agentName((C.chat || {}).agent)} to build, fix or explain something… (@ for files, / for commands)`;
+      : `Ask ${agentName(C.chat)} to build, fix or explain something… (@ for files, / for commands)`;
     refit();
   }
 
@@ -4088,9 +4096,12 @@
   /* Codoh's own commands, for every agent: they run here, never sent. Later stories add theirs
      (context, compact, fork, skills). `anchor` is where a menu they open goes. */
   const pillOr = (id) => { const p = $(`#${id}`); return p && p.offsetParent ? p : $("#cx-box-more") || $("#cx-input"); };  // hidden: at the ⋯
+  const goalHint = () => { window.Codoh.draft("/goal "); toast('Say what should be reached. A check can go with it: --verify "pytest -q"'); };
   const CODOH_COMMANDS = [
     { name: "side", about: "Side chat in the right panel (shares context, doesn't clutter the thread)", hint: "[question]", takeArg: true, run: (arg) => openSideChat(arg) },
     { name: "btw", about: "Alias for /side — quick side question in the right panel", hint: "[question]", takeArg: true, run: (arg) => openSideChat(arg) },
+    { name: "goal", about: "It goes on by itself until that's reached", hint: '[what] --verify "pytest -q"', takeArg: true, sendAsTyped: true, run: () => goalHint() },
+    { name: "secret", about: "A key or password the agent may use, kept out of the chat", run: () => window.CodohWorkbench.secrets() },
     { name: "context", about: "How full the context is", run: () => openContext(pillOr("cx-ctx")) },
     { name: "compact", about: "Sum up the chat so far, to free the context", hint: "[what to keep]", sendAsTyped: true, run: () => compactNow() },
     { name: "skills", about: "The agent's skills and commands; add one", run: () => openSkills() },
@@ -4173,7 +4184,7 @@
   function webView(url) {
     const frame = el("iframe", { class: "cx-pv-web", src: url, title: url });
     const bar = el("div", { class: "cx-prev-bar" },
-      icon("web", "small"), el("span", { class: "cx-pv-url mono", title: url }, url),
+      icon("web", "small"), el("span", { class: "cx-pv-url mono", title: url }, url), window.CodohWorkbench.picker(frame, url),
       el("button", { class: "cx-icon-btn", type: "button", title: "Load it again", "aria-label": "Load it again", onclick: () => { frame.src = url; } }, icon("refresh", "small")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in your browser", "aria-label": "Open in your browser", onclick: () => call("open_link", url) }, icon("external", "small")));
     return [bar, frame];
@@ -4290,7 +4301,7 @@
   async function clearChat() {
     const res = await call("codoh_clear", C.chatId);
     if (!res || !res.ok) { toast((res && res.error) || "Couldn't start afresh.", true); return; }
-    toast(`${agentName(C.chat && C.chat.agent)} starts afresh: it doesn't see the messages above.`);
+    toast(`${agentName(C.chat)} starts afresh: it doesn't see the messages above.`);
     poll(true);
   }
 
@@ -4433,7 +4444,7 @@
     if (!list) return false;
     const data = agentCommands();
     if (!C.slash) myPrompts().then(() => { if (C.slash && $("#cx-input") === box) slashList(box); });
-    const who = agentName(C.chat.agent);
+    const who = agentName(C.chat);
     const found = [
       ...slashMatches(promptsHere().map((p) => ({ name: p.name, about: p.text.split("\n")[0], prompt: p })), tok.query).map((c) => ({ ...c, group: "Yours" })),
       ...slashMatches(CODOH_COMMANDS, tok.query).map((c) => ({ ...c, codoh: true, group: "Codoh" })),
@@ -4530,7 +4541,7 @@
     const data = C.cmds && C.cmds.chatId === C.chatId ? C.cmds.data : null;
     if (own || !data || !data.known || data.loading) return false;
     if ((data.items || []).some((c) => (c.insert || "").trim() === `/${m[1]}`)) return false;
-    toast(`${agentName(C.chat && C.chat.agent)} doesn't have /${m[1]}.`, true);
+    toast(`${agentName(C.chat)} doesn't have /${m[1]}.`, true);
     return true;
   }
 
@@ -4633,7 +4644,7 @@
 
   async function openSkills() {
     const chatId = C.chatId;
-    const who = agentName(C.chat && C.chat.agent);
+    const who = agentName(C.chat);
     const body = el("div", { class: "cx-skills" }, el("p", { class: "cx-use-note" }, "Looking…"));
     const dialog = openModal({ title: `Skills · ${who}`, body, wide: true });
     const draw = async () => {
@@ -4749,7 +4760,7 @@
     closeMenu();
     const draw = () => {
       const ctx = C.context;
-      const who = agentName(C.chat && C.chat.agent);
+      const who = agentName(C.chat);
       if (!ctx) {
         steadyDraw(panel, anchor, where, [el("div", { class: "cx-menu-title" }, "Context"),
           el("p", { class: "cx-use-note" }, `${who} says how full it is after its first reply.`)]);
@@ -4991,7 +5002,7 @@
     C.menu = null;
   }
 
-  const planWords = (g) => (g.account === "openrouter" ? "Your key, paid from your credit" : g.plan || "Your plan");
+  const planWords = (g) => (g.account === "openrouter" ? "Your key, paid from your credit" : g.account === "custom" ? "Each with its own sign-in" : g.plan || "Your plan");
 
   /* Every account's models, each account a section that opens, in the user's AI order. */
   async function modelMenu(e) {
@@ -5334,6 +5345,7 @@
         el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
       el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
       el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
+        el("div", { id: "cx-pr" }), el("div", { id: "cx-notes" }),
         el("div", { class: "cx-repo-tree", id: "cx-changes-repos", hidden: true }),
         el("div", { class: "cx-scm", id: "cx-scm" }),
         el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
@@ -5421,7 +5433,7 @@
       const tab = C.inspectorTab;
       if (tab === "files") await (C.treeFilter.trim() ? loadTreeSearch() : reloadTree());
       else if (tab === "preview") await reloadPreview();
-      else if (tab === "changes") await loadChanges();
+      else if (tab === "changes") { await loadChanges(); if (C.chat) window.CodohWorkbench.changes(C.chat.folder, C.activeRepo || "", true); }
       else if (tab === "history") await reloadHistory();
       else if (tab === "side") { await poll(true); drawSideTalk(); }
     } catch (e) {
@@ -6252,6 +6264,8 @@
       rendered ? el("button", { class: "cx-icon-btn", type: "button", title: "Outline", onclick: (e) => docOutline(e, rendered.blocks) }, icon("list", "small")) : null,
       el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
+      p.external || picture || p.binary || p.truncated || away() ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Edit this file", "aria-label": "Edit this file",
+        onclick: () => window.CodohWorkbench.edit(C.chat.folder, p.path, () => pvRead(p.path).then(() => { if (C.pv && pvShown(p.path)) drawPreview(); })) }, icon("pencil", "small")),
       p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
         onclick: () => attachProjectFile(p.path) }, icon("plus", "small")),
       p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
@@ -6538,6 +6552,7 @@
     if (Array.isArray(result.repos)) C.repos = result.repos;
     if (typeof result.active_repo === "string") C.activeRepo = result.active_repo;
     drawRepoTree();
+    window.CodohWorkbench.changes(result.ok ? folder : "", C.activeRepo || "");
     if (!result.ok) {
       $("#cx-scm").replaceChildren();
       list.replaceChildren(el("p", { class: "cx-side-empty" }, result.error));
@@ -7164,6 +7179,7 @@
       staged ? el("button", { class: "btn small", type: "button", onclick: () => scmOp("unstage", { paths: [f.path] }) }, "Unstage file")
         : el("button", { class: "btn small", type: "button", onclick: () => scmOp("stage", { paths: [f.path] }) }, f.state === "conflict" ? "Mark resolved" : "Stage file"));
     const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
+    const put = (...nodes) => { box.replaceChildren(...nodes); window.CodohWorkbench.diffLines(box, full); };
     const pair = await pictureChange(f.path, { staged, orig: f.orig || "" }, C.activeRepo || "");
     const shown = (text) => {  // already there: it stays as it is, with your place and what you selected
       if (C.scmSel !== picked) return true;  // another file was clicked meanwhile
@@ -7174,7 +7190,7 @@
     if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
       const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
       const text = (result && result.diff) || "";
-      if (!shown(text)) box.replaceChildren(headRow, ...changeNodes(pair, text, full));
+      if (!shown(text)) put(headRow, ...changeNodes(pair, text, full));
       return;
     }
     const r = await gitDo("diff", { path: f.path, staged }, true);
@@ -7187,7 +7203,7 @@
       else if (hunks.length) hunks[hunks.length - 1].push(line);
     }
     if (!hunks.length) {
-      box.replaceChildren(headRow, ...changeNodes(pair, lines.join("\n"), full));
+      put(headRow, ...changeNodes(pair, lines.join("\n"), full));
       return;
     }
     const parts = hunks.map((h, i) => {
@@ -7204,7 +7220,7 @@
           staged ? btn("Unstage", "hunk_unstage") : [btn("Discard", "hunk_discard", true), btn("Stage", "hunk_stage")]),
         diffView(h.join("\n"), 800, full));
     });
-    box.replaceChildren(headRow, ...(pair ? [pair] : []), ...parts);
+    put(headRow, ...(pair ? [pair] : []), ...parts);
   }
 
   /* ---------- integrated project terminals (multi-tab) ---------- */
@@ -7372,6 +7388,7 @@
         el("span", { class: "cx-spin", id: "cx-term-spin", hidden: !C.termRunning }),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Interactive terminal, for programs that ask things", "aria-label": "Interactive terminal", onclick: () => window.CodohWorkbench.terminal(C.chatId) }, icon("external", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Find in the terminal (Ctrl+F)", "aria-label": "Find in the terminal", onclick: () => openFind("term") }, icon("search", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
@@ -8176,6 +8193,7 @@
       const effortChanged = C.chat && (result.chat.effort || "") !== (C.chat.effort || "");
       const modelChanged = C.chat && ["model", "agent", "account"].some((k) => k in result.chat && result.chat[k] !== C.chat[k]);
       C.chat = { ...C.chat, ...result.chat };
+      drawGoal();
       if (renamed) { showName(C.chat.title); refreshState(); }
       if (modeChanged || effortChanged || (modelChanged && !C.queueTarget)) fillPills();  // by voice or the phone
     }
@@ -8313,6 +8331,8 @@
     drawPlace();
     noteModels(result.models_key, away());
   }
+
+  const drawGoal = () => window.CodohWorkbench.goal($("#cx-goal"), C.chat);
 
   const askModels = () => call("codoh_models", false, C.chat ? C.chat.id : "");
 
@@ -8782,7 +8802,7 @@
     const there = stuckInCloud();
     if (there) {
       if (!byKey && there.url) call("open_link", there.url);
-      toast(`Codoh can't stop ${agentName(there.agent)}'s cloud task. Stop it on ${there.site || "its page"}${byKey ? ": the button opens it" : ""}.`);
+      toast(`Codoh can't stop ${agentName(there)}'s cloud task. Stop it on ${there.site || "its page"}${byKey ? ": the button opens it" : ""}.`);
       return;
     }
     const r = await call("codoh_stop", C.chatId);
@@ -8972,6 +8992,7 @@
       const chat = ((C.state || {}).chats || []).find((c) => c.id === what);
       if (chat) openBeside(chat);
     },
+    refreshModels: () => { C.modelsKey = ""; askModels().then((fresh) => { if (fresh) { C.models = fresh; fillPills(); } }); },
     known: () => ({ state: C.state, models: C.models, modelsKey: C.modelsKey, chat: C.chatId }),
     /* For the two chats side by side (beside.js): what each page can do for the other. */
     show: openChat,
@@ -8986,6 +9007,7 @@
     endDictation: () => finishDictation(false),
     parts: { openInspector, openPart, openFilePreview, openWebPreview, showRun, showInTree },
     icon,
+    actionToast,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
     settingsChanged() { works.again(); },  // the ones the page goes by (PAGE)
     layoutChanged() {

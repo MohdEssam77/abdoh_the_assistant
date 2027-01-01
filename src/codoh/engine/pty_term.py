@@ -5,12 +5,13 @@ Uses zero external packages:
   gracefully to an interactive piped shell when ConPTY is unavailable (e.g. restricted sandbox).
 - On POSIX (Linux/macOS): stdlib ``pty.openpty()`` + ``termios``/``fcntl`` resize.
 
-Preserves ANSI escape sequences for color rendering in the UI while also exposing clean plain text
-for dev-server URL auto-detection.
+What comes out is handed on as it is, and xterm.js draws it: the agents' own programs paint whole
+screens. Its plain text is only looked through for a dev server's address.
 """
 
 from __future__ import annotations
 
+import codecs
 import logging
 import os
 import re
@@ -20,13 +21,12 @@ import sys
 import threading
 from pathlib import Path
 
-from abdoh_core.proc import NO_WINDOW
+from abdoh_core.proc import NO_WINDOW, child_env
 from codoh.engine.project_runs import address_in
 
 log = logging.getLogger(__name__)
 
 MAX_CHUNKS = 1500
-MAX_CHUNK_CHARS = 8192
 _ANSI_STRIP = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
 
 
@@ -37,28 +37,32 @@ def _default_shell() -> list[str]:
     return [os.environ.get("SHELL") or "/bin/sh", "-i"]
 
 
-def agent_cli_command(agent: str, session_id: str = "", folder: str | Path = "") -> dict:
-    """Return the raw interactive CLI command to resume or open a chat's agent in a PTY."""
+def agent_cli_command(
+    agent: str, session_id: str = "", folder: str | Path = "", exe: str | Path | None = None
+) -> dict:
+    """Return the raw interactive CLI command to resume or open a chat's agent in a PTY. `exe`:
+    the one Codoh itself runs."""
+    given = str(exe or "")
     kind = str(agent or "claude").strip().lower()
     sid = str(session_id or "").strip()
     if kind in ("claude", "code", "api"):
-        exe = shutil.which("claude") or "claude"
+        exe = given or shutil.which("claude") or "claude"
         args = [exe, "--resume", sid] if sid else [exe]
         label = "Claude Code CLI"
     elif kind in ("codex", "chatgpt"):
-        exe = shutil.which("codex") or "codex"
+        exe = given or shutil.which("codex") or "codex"
         args = [exe, "resume", sid] if sid else [exe]
         label = "Codex CLI"
     elif kind in ("antigravity", "gemini", "agy"):
-        exe = shutil.which("agy") or "agy"
+        exe = given or shutil.which("agy") or "agy"
         args = [exe, "--resume", sid] if sid else [exe]
         label = "Antigravity CLI"
     elif kind in ("opencode", "openrouter"):
-        exe = shutil.which("opencode") or "opencode"
+        exe = given or shutil.which("opencode") or "opencode"
         args = [exe, "-s", sid] if sid else [exe]
         label = "OpenCode CLI"
     else:
-        exe = shutil.which(kind) or kind
+        exe = given or shutil.which(kind) or kind
         args = [exe]
         label = f"{kind} CLI"
     return {
@@ -66,13 +70,18 @@ def agent_cli_command(agent: str, session_id: str = "", folder: str | Path = "")
         "agent": kind,
         "label": label,
         "argv": args,
-        "command": " ".join(args),
+        "command": subprocess.list2cmdline([Path(args[0]).stem, *args[1:]]),
         "resumed": bool(sid),
         "cwd": str(folder or ""),
     }
 
 
-def _try_start_win_conpty(argv: list[str], cwd: Path, cols: int, rows: int):
+def _env_block(env: dict[str, str]) -> str:
+    """An environment as Windows wants it: NAME=value, each ended by a zero, sorted."""
+    return "".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda x: x[0].upper())) + "\0"
+
+
+def _try_start_win_conpty(argv: list[str], cwd: Path, cols: int, rows: int, env: dict):
     """Best-effort Win32 ConPTY via ctypes; returns backend dict or None on fallback."""
     if sys.platform != "win32":
         return None
@@ -127,7 +136,9 @@ def _try_start_win_conpty(argv: list[str], cwd: Path, cols: int, rows: int):
                 ("dwThreadId", wintypes.DWORD),
             ]
 
-        sa = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), None, True)
+        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        # only the console gets its ends of the pipes, no program started meanwhile
+        sa = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), None, False)
         in_read, in_write = wintypes.HANDLE(), wintypes.HANDLE()
         out_read, out_write = wintypes.HANDLE(), wintypes.HANDLE()
         if not k32.CreatePipe(ctypes.byref(in_read), ctypes.byref(in_write), ctypes.byref(sa), 0):
@@ -172,6 +183,7 @@ def _try_start_win_conpty(argv: list[str], cwd: Path, cols: int, rows: int):
 
         si = STARTUPINFOEX()
         si.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEX)
+        si.StartupInfo.dwFlags = 0x100  # STARTF_USESTDHANDLES, with none: the console's own
         si.lpAttributeList = ctypes.cast(attr_buf, wintypes.LPVOID)
         pi = PROCESS_INFORMATION()
         cmdline = subprocess.list2cmdline(argv)
@@ -182,8 +194,8 @@ def _try_start_win_conpty(argv: list[str], cwd: Path, cols: int, rows: int):
             None,
             None,
             False,
-            EXTENDED_STARTUPINFO_PRESENT | NO_WINDOW,
-            None,
+            EXTENDED_STARTUPINFO_PRESENT | 0x400,  # CREATE_UNICODE_ENVIRONMENT
+            ctypes.create_unicode_buffer(_env_block(env)),
             str(cwd),
             ctypes.byref(si.StartupInfo),
             ctypes.byref(pi),
@@ -204,29 +216,47 @@ def _try_start_win_conpty(argv: list[str], cwd: Path, cols: int, rows: int):
                 return b""
             return buf.raw[: read_n.value]
 
+        # The console stays when its program ends, and then reading would wait forever: whoever
+        # is first, the program's end or Close, closes it, and the reader lets go of the rest.
+        lock = threading.Lock()
+        open_ = {"console": True}
+
+        def _hang_up() -> None:
+            with lock:
+                if not open_["console"]:
+                    return
+                open_["console"] = False
+            k32.ClosePseudoConsole(hpc)
+            k32.CloseHandle(in_write)
+
+        def _wait() -> None:
+            k32.WaitForSingleObject(pi.hProcess, 0xFFFFFFFF)
+            _hang_up()
+
+        threading.Thread(target=_wait, name="codoh-pty-end", daemon=True).start()
+
         def _write(data: bytes) -> None:
             written = wintypes.DWORD(0)
-            k32.WriteFile(in_write, data, len(data), ctypes.byref(written), None)
+            with lock:
+                if open_["console"]:
+                    k32.WriteFile(in_write, data, len(data), ctypes.byref(written), None)
 
         def _resize(c: int, r: int) -> None:
-            k32.ResizePseudoConsole(hpc, COORD(max(20, int(c)), max(6, int(r))))
+            with lock:
+                if open_["console"]:
+                    k32.ResizePseudoConsole(hpc, COORD(max(20, int(c)), max(6, int(r))))
 
         def _close() -> None:
-            try:
-                k32.TerminateProcess(pi.hProcess, 0)
-            except Exception:
-                pass
-            for fn, handle in (
-                (k32.ClosePseudoConsole, hpc),
-                (k32.CloseHandle, in_write),
-                (k32.CloseHandle, out_read),
-                (k32.CloseHandle, pi.hThread),
-                (k32.CloseHandle, pi.hProcess),
-            ):
-                try:
-                    fn(handle)
-                except Exception:
-                    pass
+            from abdoh_core.proc_tree import kill_tree
+
+            if open_["console"]:
+                kill_tree(int(pi.dwProcessId))
+            _hang_up()
+
+        def _ended() -> None:  # read to the end: nobody uses these any more
+            k32.WaitForSingleObject(pi.hProcess, 5000)
+            for handle in (out_read, pi.hThread, pi.hProcess):
+                k32.CloseHandle(handle)
 
         return {
             "kind": "conpty",
@@ -234,13 +264,14 @@ def _try_start_win_conpty(argv: list[str], cwd: Path, cols: int, rows: int):
             "write": _write,
             "resize": _resize,
             "close": _close,
+            "ended": _ended,
         }
     except Exception:
         log.debug("Win32 ConPTY unavailable; falling back to piped shell", exc_info=True)
         return None
 
 
-def _try_start_posix_pty(argv: list[str], cwd: Path, cols: int, rows: int):
+def _try_start_posix_pty(argv: list[str], cwd: Path, cols: int, rows: int, env: dict):
     if sys.platform == "win32":
         return None
     try:
@@ -259,6 +290,8 @@ def _try_start_posix_pty(argv: list[str], cwd: Path, cols: int, rows: int):
             stdout=slave_fd,
             stderr=slave_fd,
             close_fds=True,
+            start_new_session=True,  # Ctrl+C goes to it
+            env=env,
         )
         os.close(slave_fd)
 
@@ -300,7 +333,7 @@ def _try_start_posix_pty(argv: list[str], cwd: Path, cols: int, rows: int):
         return None
 
 
-def _start_piped_fallback(argv: list[str], cwd: Path):
+def _start_piped_fallback(argv: list[str], cwd: Path, env: dict):
     proc = subprocess.Popen(
         argv,
         cwd=str(cwd),
@@ -308,16 +341,17 @@ def _start_piped_fallback(argv: list[str], cwd: Path):
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         creationflags=NO_WINDOW,
+        env=env,
     )
 
     def _read_chunk() -> bytes:
         if proc.stdout is None:
             return b""
-        return proc.stdout.read(1024)
+        return proc.stdout.read1(4096)  # what's there, not only when there's enough
 
     def _write(data: bytes) -> None:
         if proc.stdin is not None:
-            proc.stdin.write(data)
+            proc.stdin.write(data.replace(b"\r", b"\r\n"))
             proc.stdin.flush()
 
     def _close() -> None:
@@ -348,6 +382,7 @@ class PtyTerminalSession:
         cols: int = 100,
         rows: int = 28,
         backend_factory=None,
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         self.id = str(term_id or "pty1")
         self.name = str(name or "Interactive")
@@ -365,6 +400,7 @@ class PtyTerminalSession:
         self._backend = None
         self._closed = False
         self._factory = backend_factory
+        self._env = {**child_env(), "TERM": "xterm-256color", **(extra_env or {})}
 
     def start(self) -> dict:
         with self._lock:
@@ -374,9 +410,9 @@ class PtyTerminalSession:
                 backend = self._factory(self.argv, self.root, self.cols, self.rows)
             else:
                 backend = (
-                    _try_start_win_conpty(self.argv, self.root, self.cols, self.rows)
-                    or _try_start_posix_pty(self.argv, self.root, self.cols, self.rows)
-                    or _start_piped_fallback(self.argv, self.root)
+                    _try_start_win_conpty(self.argv, self.root, self.cols, self.rows, self._env)
+                    or _try_start_posix_pty(self.argv, self.root, self.cols, self.rows, self._env)
+                    or _start_piped_fallback(self.argv, self.root, self._env)
                 )
             self._backend = backend
             self.backend_kind = str(backend.get("kind") or "pty")
@@ -386,15 +422,17 @@ class PtyTerminalSession:
         return self.snapshot()
 
     def _reader_loop(self) -> None:
-        read_fn = self._backend["read"]
+        backend = self._backend
+        read_fn = backend["read"]
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")  # a letter cut in two is whole
         try:
-            while not self._closed:
+            while True:  # to the end, also after Close: then Windows lets go of the console
                 raw = read_fn()
                 if not raw:
                     break
-                text = raw.decode("utf-8", errors="replace")
-                if len(text) > MAX_CHUNK_CHARS:
-                    text = text[:MAX_CHUNK_CHARS]
+                text = decoder.decode(raw)
+                if not text or self._closed:
+                    continue
                 plain = _ANSI_STRIP.sub("", text)
                 with self._lock:
                     self._seq += 1
@@ -407,6 +445,8 @@ class PtyTerminalSession:
         except Exception:
             log.debug("PTY reader ended for %s", self.id, exc_info=True)
         finally:
+            if "ended" in backend:
+                backend["ended"]()
             with self._lock:
                 self.running = False
                 self.rev += 1

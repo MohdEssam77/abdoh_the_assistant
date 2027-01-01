@@ -2,8 +2,9 @@
 or ``t3.json`` for drop-in compatibility).
 
 Allows teams to commit repository-level defaults:
-- ``setup``: shell commands executed automatically after a new worktree copy is created
-  (e.g. ``["pnpm install --frozen-lockfile"]``).
+- ``setup``: shell commands for a new worktree copy (e.g. ``["pnpm install --frozen-lockfile"]``).
+  Anybody can write this file, so they're offered with a button, and run by themselves only once
+  you allowed these very commands for this project (``Trusted``).
 - ``runs``: shared Run menu buttons (``[{"name", "command", "url", "about"}]``).
 - ``copy_files``: extra gitignored relative paths to copy into worktrees (e.g. ``[".env.local"]``).
 - ``conventions``: commit/PR defaults (``commit_style``, ``pr_template``, ``strip_co_author``,
@@ -12,6 +13,7 @@ Allows teams to commit repository-level defaults:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -20,7 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from abdoh_core.files import read_text, write_atomic
+from abdoh_core.files import read_saved, read_text, write_atomic
 from abdoh_core.proc import NO_WINDOW
 
 log = logging.getLogger(__name__)
@@ -111,7 +113,8 @@ def load(folder: str | Path) -> dict:
     if not isinstance(raw, dict):
         return {**empty, "ok": False, "error": f"{path.name} must be a JSON object."}
 
-    setup_raw = raw.get("setup") or raw.get("worktreeSetup") or raw.get("hooks", {}).get("setup")
+    hooks = raw.get("hooks") if isinstance(raw.get("hooks"), dict) else {}
+    setup_raw = raw.get("setup") or raw.get("worktreeSetup") or hooks.get("setup")
     runs_raw = raw.get("runs") or raw.get("scripts") or raw.get("tasks")
     copy_raw = raw.get("copy_files") or raw.get("copyFiles") or []
     conv_raw = raw.get("conventions") if isinstance(raw.get("conventions"), dict) else {}
@@ -195,6 +198,59 @@ def copy_declared_files(root: Path, worktree: Path, rel_paths: list[str]) -> lis
     return copied
 
 
+class Trusted:
+    """Which setup commands you allowed to run by themselves, per project: a change to them asks
+    again."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    @staticmethod
+    def _mark(commands: list[str]) -> str:
+        return hashlib.sha256(json.dumps(commands).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _key(folder: str | Path) -> str:
+        return os.path.normcase(str(Path(str(folder)).resolve()))
+
+    def _all(self) -> dict:
+        found = read_saved(self.path, {})
+        return found if isinstance(found, dict) else {}
+
+    def allows(self, folder: str | Path, commands: list[str]) -> bool:
+        return bool(commands) and self._all().get(self._key(folder)) == self._mark(commands)
+
+    def set(self, folder: str | Path, commands: list[str], on: bool) -> None:
+        found = self._all()
+        found.pop(self._key(folder), None)
+        if on and commands:
+            found[self._key(folder)] = self._mark(commands)
+        write_atomic(self.path, json.dumps(found, indent=1) + "\n")
+
+
+def as_one(commands: list[str]) -> str:
+    """The setup commands as one line for a terminal: each only when the one before worked."""
+    if sys.platform != "win32":
+        return " && ".join(commands)
+    steps = [f"{c}; if (-not $?) {{ throw 'The setup stopped here.' }}" for c in commands[:-1]]
+    return "; ".join([*steps, *commands[-1:]])
+
+
+def _run_whole(args: list[str], *, timeout: float, **how) -> subprocess.CompletedProcess:
+    """Like subprocess.run, but what the command started ends with it when it takes too long."""
+    from abdoh_core.proc_tree import kill_tree
+
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, **how) as proc:  # fmt: skip
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc.pid)
+            proc.kill()
+            raise
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+
+
 def _shell_args(command: str) -> list[str]:
     if sys.platform == "win32":
         return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]
@@ -206,7 +262,7 @@ def run_setup_hooks(
     commands: list[str],
     *,
     timeout: int = HOOK_TIMEOUT,
-    runner=subprocess.run,
+    runner=_run_whole,
 ) -> list[dict]:
     """Run worktree bootstrap commands sequentially inside ``worktree``.
 
@@ -222,8 +278,8 @@ def run_setup_hooks(
             done = runner(
                 _shell_args(cmd),
                 cwd=str(cwd),
-                capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
                 env=env,
                 creationflags=NO_WINDOW,
