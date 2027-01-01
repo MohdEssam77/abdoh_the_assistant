@@ -139,13 +139,17 @@ def tool_of(call: dict, folder: Path | None) -> tuple[str, dict]:
              if isinstance(loc, dict) and loc.get("path")]  # fmt: skip
     path = paths[0] if paths else _first(raw, *PATHS)
     diffs = diffs_of(call, folder)
+    # every file it touches: an approval is only within your folders when all of them are
+    touched = list(dict.fromkeys([p for p, _, _ in diffs if p] + paths))
+    more = {"paths": touched} if len(touched) > 1 else {}
     if diffs:
         tool = diffs[0][1] if len(diffs) == 1 else "Edit"
-        return tool, {"file_path": diffs[0][0], "diff": "\n".join(d for _, _, d in diffs if d)}
+        shown = "\n".join(d for _, _, d in diffs if d)
+        return tool, {"file_path": diffs[0][0], "diff": shown, **more}
     if kind in ("edit", "delete", "move"):
-        return "Edit", {"file_path": path or title, "diff": ""}
+        return "Edit", {"file_path": path or title, "diff": "", **more}
     if kind == "read":
-        return "Read", {"file_path": path or title}
+        return "Read", {"file_path": path or title, **more}
     if kind == "search":
         if _is_web_search(raw, path):  # Gemini's search_web has the same kind as a file search
             return "WebSearch", {"query": raw["query"]}
