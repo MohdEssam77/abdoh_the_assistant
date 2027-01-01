@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 
+from codoh.engine import attachments as codoh_attachments
 from codoh.engine import side
 
 OPS = ("do", "moved", "delete", "undelete")
@@ -52,7 +53,9 @@ def quick(box: dict, at: int) -> str:
     if before := said_in(box["talk"][:at]):
         lines.append("Said about it before: " + " ".join(
             f"{'The user' if w == 'user' else 'You'}: «{t}»" for w, t in before))  # fmt: skip
-    return "\n".join([*lines, box["talk"][at].get("text", "")])
+    entry = box["talk"][at]
+    question, _ = codoh_attachments.prepare_prompt(entry.get("text", ""), entry.get("attachments"))
+    return "\n".join([*lines, question])
 
 
 # ----- what the agent at work gets to know -----
@@ -95,6 +98,23 @@ def note(found: list[dict]) -> str:
         "\n\n(Meanwhile the user talked with a copy of you in boxes below your answers; just so "
         f"you know:\n{lines})"
     )
+
+
+def attachments_of(box: dict) -> list[dict]:
+    """All unique attachments from the user's turns in `box`, in order (for 'Do this')."""
+    seen: set[str] = set()
+    found: list[dict] = []
+    for entry in box.get("talk") or []:
+        if entry.get("who") != "user":
+            continue
+        for att in entry.get("attachments") or []:
+            if not isinstance(att, dict):
+                continue
+            key = str(att.get("id") or att.get("path") or att.get("name") or "")
+            if key and key not in seen:
+                seen.add(key)
+                found.append(dict(att))
+    return found
 
 
 def task(box: dict) -> str:

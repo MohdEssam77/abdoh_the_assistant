@@ -8,6 +8,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 
+from codoh.engine import attachments as codoh_attachments
 from codoh.engine import call_context, reactions
 from codoh.engine.boxes import about, said_in
 from codoh.engine.call_agent import CallAgent
@@ -56,8 +57,11 @@ class BoxAgent(CallAgent):
         self._show, self._text, self._ok = show, "", True
         self._began.clear()
         self._over.clear()
-        words = self._words(box, at)
-        self.proc.send(words)
+        words, images = self._words(box, at)
+        if images:
+            self.proc.send(words, images=images)
+        else:
+            self.proc.send(words)
         self._started = self._asked = True
         self._rest()
         if not (self._began.wait(FIRST_SECONDS) and self._over.wait(MOST_SECONDS)):
@@ -65,7 +69,7 @@ class BoxAgent(CallAgent):
         self._rest()
         return reactions.without(self._text).strip() if self._ok else ""
 
-    def _words(self, box: dict, at: int) -> str:
+    def _words(self, box: dict, at: int) -> tuple[str, list[dict]]:
         from codoh.engine.manager import summary, who
 
         with self.chat.lock:
@@ -74,12 +78,15 @@ class BoxAgent(CallAgent):
             now = call_context.now(self.chat, self.manager.seconds_of(self.chat))
             knows = self._knows.get(box["id"])
             before = said_in(box["talk"][:at]) if knows is None else []
-            question = box["talk"][at].get("text", "")
+            entry = box["talk"][at]
+            question = entry.get("text", "")
+            attached = list(entry.get("attachments") or [])
             self._knows[box["id"]] = at
             context = ""
             if not self._asked and not self._copied:
                 fresh = int(self.chat.data.get("fresh_at", 0) or 0)
                 context = summary(self.chat.items[fresh:], who(self.chat.by), chars=8_000)
+        question_text, images = codoh_attachments.prepare_prompt(question, attached)
         parts = [] if self._asked else [INTRO]
         if context:
             parts.append(context.strip())
@@ -94,8 +101,8 @@ class BoxAgent(CallAgent):
         if before:
             lines = "\n".join(f"{'They' if w == 'user' else 'You'}: {t}" for w, t in before)
             parts.append(f"Said there before:\n{lines}")
-        parts.append(f"The user writes: {question}")
-        return "\n\n".join(parts)
+        parts.append(f"The user writes: {question_text}")
+        return "\n\n".join(parts), images
 
     def _on_event(self, event: dict) -> None:
         kind = event.get("type")

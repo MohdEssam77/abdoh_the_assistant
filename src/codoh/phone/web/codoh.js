@@ -80,6 +80,7 @@ window.PhoneCodoh = (() => {
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
     folder: '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
     file: '<path d="M7 3.5h7l4.5 4.5V20a.5.5 0 0 1-.5.5H7a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z"/><path d="M14 3.5V8h4.5"/>',
+    image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m20.5 16-5-5-8.5 8.5"/>',
     branch: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 4-6 3-11 6"/>',
     smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4.2 4.2 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
     bookmark: '<path d="M6.5 4h11v16.5L12 16l-5.5 4.5z"/>',
@@ -1862,11 +1863,40 @@ window.PhoneCodoh = (() => {
         boxesReady = true;
         ChatBoxes.ready({ el, icon, markdown, copy: copyText, undo: (said, run2) => backBar(said, true, () => {}, run2), quote: (text) => { if (P.reply) P.reply.add(text); },
           items: (parent) => [...P.items.values()].filter((i) => i.kind === "thread" && i.parent === parent),
-          ask: (box, text) => {
+          ask: (box, text, files) => {
             const opts = box.opts || {};
-            return tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, text, parent: box.parent, quote: box.quote, spot: box.spot, effort: opts.effort || "", account: opts.account || "", model: opts.model || "" });
+            return tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, text, parent: box.parent, quote: box.quote, spot: box.spot, effort: opts.effort || "", account: opts.account || "", model: opts.model || "", attachments: files && files.length ? files : undefined });
           },
           act: (box, op) => tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, op }),
+          pickFiles: () => new Promise((resolve) => {
+            const chatId = P.chatId;
+            if (!chatId) { resolve([]); return; }
+            pickFiles(async (got) => {
+              const out = [];
+              for (const f of (got || []).slice(0, RP.FILES)) {
+                const r = await tryCall("POST", "/api/codoh/attach", { id: chatId, ...f });
+                if (r && r.ok && r.attachment) out.push(r.attachment);
+              }
+              resolve(out);
+            });
+          }),
+          uploadFiles: async (fileList) => {
+            const chatId = P.chatId;
+            if (!chatId || !fileList || !fileList.length) return [];
+            const out = [];
+            for (const file of [...fileList].slice(0, RP.FILES)) {
+              const data = await new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || ""));
+                reader.onerror = () => resolve("");
+                reader.readAsDataURL(file);
+              });
+              if (!data) continue;
+              const r = await tryCall("POST", "/api/codoh/attach", { id: chatId, name: file.name || "pasted", data, mime: file.type || "" });
+              if (r && r.ok && r.attachment) out.push(r.attachment);
+            }
+            return out;
+          },
           actions: (all) => ({ list: Arrange.list("reply_box", all), hidden: Arrange.hidden("reply_box") }),
           pickModel: async (box, _anchor, onPick) => {
             const cur = box.opts || {};

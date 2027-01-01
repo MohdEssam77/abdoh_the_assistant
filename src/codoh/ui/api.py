@@ -559,10 +559,12 @@ class CodohApi:
         quote: str = "",
         spot: int = -1,
         opts: dict | None = None,
+        attachments: list | None = None,
     ) -> dict:
         """Something written in a box below an answer ("Reply here")."""
         about = str(parent or ""), str(quote or ""), int(spot)
         o = opts if isinstance(opts, dict) else {}
+        files = [a for a in (attachments or []) if isinstance(a, dict)] or None
         return self._desk.box_ask(
             str(chat_id or ""),
             str(box_id or ""),
@@ -571,6 +573,7 @@ class CodohApi:
             effort=str(o.get("effort") or ""),
             account=str(o.get("account") or ""),
             model=str(o.get("model") or ""),
+            attachments=files,
         )
 
     def codoh_box_do(self, chat_id: str, box_id: str, op: str) -> dict:

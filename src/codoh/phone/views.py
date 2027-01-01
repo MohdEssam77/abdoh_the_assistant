@@ -607,6 +607,7 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         if d("op"):
             return codoh.box_do(chat_id, box, str(d("op")))
         about = str(d("parent") or ""), str(d("quote") or ""), _int(d("spot"), -1)
+        files = [a for a in d("attachments") or [] if isinstance(a, dict)] or None
         return codoh.box_ask(
             chat_id,
             box,
@@ -615,6 +616,7 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
             effort=str(d("effort") or ""),
             account=str(d("account") or ""),
             model=str(d("model") or ""),
+            attachments=files,
         )
     if route == "/api/codoh/react":  # your emoji on an answer ("": taken back)
         return codoh.react_to(chat_id, str(d("item") or ""), str(d("emoji") or ""))

@@ -238,3 +238,84 @@ def test_two_questions_at_once_are_answered_one_after_the_other(busy):
     threads[0].start()
     threads[0].join(10)
     assert all(box_of(busy, b)["talk"][-1]["state"] == "done" for b in (ONE, TWO))
+
+
+def test_reply_here_allows_attachments_and_hands_them_to_agent_and_do_this(busy, tmp_path):
+    from codoh.engine import attachments as codoh_attachments
+
+    img = codoh_attachments.save_bytes(
+        busy.codoh.store.root,
+        busy.cid,
+        "mockup.png",
+        b"\x89PNG\r\n\x1a\nfake-png",
+        mime="image/png",
+    )
+    doc = codoh_attachments.save_bytes(
+        busy.codoh.store.root,
+        busy.cid,
+        "notes.txt",
+        b"wind speed spec",
+        mime="text/plain",
+    )
+
+    seen_images = []
+    orig_start = busy.codoh.runner.start
+
+    def capture_start(**settings):
+        eng = orig_start(**settings)
+        orig_send = eng.send
+
+        def cap(text, images=None):
+            if eng.aside and images:
+                seen_images.extend(images)
+            orig_send(text, images)
+
+        eng.send = cap
+        return eng
+
+    busy.codoh.runner.start = capture_start
+
+    # Attachment-only send works (empty text defaults cleanly)
+    res = busy.codoh.box_ask(busy.cid, ONE, "", busy.answer, QUOTE, 0, attachments=[img, doc])
+    assert res["ok"]
+    box = box_of(busy)
+    user_turn = box["talk"][0]
+    assert user_turn["text"] == "Please inspect the attached file(s)."
+    assert [a["name"] for a in user_turn["attachments"]] == ["mockup.png", "notes.txt"]
+
+    copy = busy.engines[-1]
+    sent_text = copy.sent[0][0] if isinstance(copy.sent[0], tuple) else copy.sent[0]
+    assert "Attached by the user:" in sent_text
+    assert "mockup.png" in sent_text and "notes.txt" in sent_text
+    assert len(seen_images) == 1 and seen_images[0]["name"] == "mockup.png"
+
+    # Phone API endpoint also forwards attachments
+    phone_res = views.post(
+        busy.codoh,
+        "/api/codoh/box",
+        {"id": busy.cid, "box": ONE, "text": "And what about this file?", "attachments": [doc]},
+        False,
+    )
+    assert phone_res["ok"]
+    assert box_of(busy)["talk"][2]["attachments"][0]["name"] == "notes.txt"
+
+    # "Do this" carries the box's attachments over to the main agent
+    busy.agent.on_event({"type": "done", "ok": True})
+    assert busy.codoh.box_do(busy.cid, ONE, "do")["ok"]
+    last_main = busy.agent.sent[-1]
+    main_text = last_main[0] if isinstance(last_main, tuple) else last_main
+    assert "mockup.png" in main_text and "notes.txt" in main_text
+
+    # Untrusted paths outside the chat's attachment folder / project folder are rejected
+    outside = tmp_path / "secret.txt"
+    outside.write_text("nope", encoding="utf-8")
+    bad = busy.codoh.box_ask(
+        busy.cid,
+        TWO,
+        "",
+        busy.answer,
+        QUOTE,
+        0,
+        attachments=[{"id": "evil", "name": "secret.txt", "path": str(outside)}],
+    )
+    assert not bad["ok"]

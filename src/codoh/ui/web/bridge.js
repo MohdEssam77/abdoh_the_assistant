@@ -1206,13 +1206,15 @@ function demoRoute(chat, text, route) {
       demoApply(c, it, route, "user");
       return { ok: true };
     },
-    codoh_box_ask: async (id, boxId, text, parent, quote, spot, opts) => {
+    codoh_box_ask: async (id, boxId, text, parent, quote, spot, opts, attachments) => {
       const c = codoh.chats[id];
       let box = c.items.find((i) => i.id === boxId);
       if (!box) { box = item("thread", { id: boxId, parent, quote, spot, talk: [] }); c.items.push(box); }
       if (opts && Object.keys(opts).length) box.opts = opts; else delete box.opts;
+      const shown = String(text || "").trim() || (attachments && attachments.length ? "Please inspect the attached file(s)." : "");
+      const asked = attachments && attachments.length ? { who: "user", text: shown, attachments } : { who: "user", text: shown };
       const answer = { who: "agent", text: "", state: "thinking" }, words = "It takes the hourly service because only that one has the wind. The daily one is **faster**, but it leaves the wind out.".split(" ");
-      box.talk = [...box.talk, { who: "user", text }, answer];
+      box.talk = [...box.talk, asked, answer];
       touch(c, box);
       const more = () => {
         answer.text = words.slice(0, answer.n = (answer.n || 0) + 4).join(" ");

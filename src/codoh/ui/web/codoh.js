@@ -1128,8 +1128,35 @@
         boxesReady = true;
         ChatBoxes.ready({ el, icon: (name) => icon(name, "small"), markdown, copy: (text) => copy(text), undo: undoToast, quote: (text) => replyTo(text),
           items: (parent) => (C.boxes.get(parent) || []).map((id) => C.items.get(id)),
-          ask: (box, text) => boxCall("codoh_box_ask", box.id, text, box.parent, box.quote, box.spot, box.opts || null),
+          ask: (box, text, files) => boxCall("codoh_box_ask", box.id, text, box.parent, box.quote, box.spot, box.opts || null, files && files.length ? files : null),
           act: (box, op) => boxCall("codoh_box_do", box.id, op),
+          pickFiles: async () => {
+            const chatId = C.chatId;
+            if (!chatId) return [];
+            const res = await call("codoh_pick_files", chatId);
+            if (!res || res.cancelled) return [];
+            if (!res.ok) { toast(res.error || "Couldn't attach files.", true); return []; }
+            return res.attachments || [];
+          },
+          uploadFiles: async (fileList) => {
+            const chatId = C.chatId;
+            if (!chatId || !fileList || !fileList.length) return [];
+            const out = [];
+            for (const file of [...fileList].slice(0, RP.FILES)) {
+              const dataUrl = await new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || ""));
+                reader.onerror = () => resolve("");
+                reader.readAsDataURL(file);
+              });
+              if (!dataUrl) continue;
+              const res = await call("codoh_attach_data", chatId, file.name || "pasted", dataUrl, file.type || "");
+              if (res && res.ok && res.attachment) out.push(res.attachment);
+              else if (res && res.error) toast(res.error, true);
+            }
+            return out;
+          },
+          openAttachment: (att) => openAttachment(att),
           actions: (all) => ({ list: Arrange.list("reply_box", all, undefined, { all: CL.active() }), hidden: Arrange.hidden("reply_box") }),
           pickModel: async (box, anchor, onPick) => {
             const fresh = await askModels();
@@ -1195,7 +1222,8 @@
   function sideState() {
     const cid = C.chatId || "";
     let st = sideDrafts.get(cid);
-    if (!st) { st = { id: newSideId(), opts: {}, draft: "" }; sideDrafts.set(cid, st); }
+    if (!st) { st = { id: newSideId(), opts: {}, draft: "", files: [] }; sideDrafts.set(cid, st); }
+    if (!Array.isArray(st.files)) st.files = [];
     const thread = activeSideThread();
     if (thread) {
       st.id = thread.id;
@@ -1220,14 +1248,31 @@
 
   async function sendSideMessage(rawText) {
     const text = String(rawText || "").trim();
-    if (!text || !C.chatId) return;
+    if (!C.chatId) return;
     const { st } = sideState();
+    const files = (st.files || []).slice();
+    if (!text && !files.length) return;
     const opts = st.opts && Object.keys(st.opts).length ? st.opts : null;
     st.draft = "";
+    st.files = [];
     const input = $("#cx-side-input");
     if (input) { input.value = ""; input.style.height = ""; }
-    await boxCall("codoh_box_ask", st.id, text, "", "", -1, opts);
+    drawSideAtts();
+    await boxCall("codoh_box_ask", st.id, text, "", "", -1, opts, files.length ? files : null);
     drawSideTalk(true);
+  }
+
+  function drawSideAtts() {
+    const host = $("#cx-side-atts");
+    if (!host) return;
+    const { st } = sideState();
+    const files = st.files || [];
+    host.hidden = !files.length;
+    host.replaceChildren(...files.map((a, idx) => el("span", { class: "cx-att" },
+      icon(a.kind === "image" ? "image" : "file", "small"),
+      el("span", {}, a.name || "file"),
+      el("button", { type: "button", title: `Remove ${a.name || "attachment"}`, "aria-label": `Remove ${a.name || "attachment"}`,
+        onclick: () => { st.files.splice(idx, 1); drawSideAtts(); } }, icon("x", "small")))));
   }
 
   function openSideChat(initialText = "") {
@@ -1258,7 +1303,12 @@
     } else {
       talkEl.replaceChildren(...entries.map((entry) => {
         if (entry.who === "user") {
-          return el("div", { class: "cx-side-msg user" }, el("div", { class: "cx-side-bubble" }, entry.text || ""));
+          const atts = (entry.attachments || []).length
+            ? el("div", { class: "cx-msg-atts" }, entry.attachments.map((a) =>
+              el("button", { class: "cx-att", type: "button", onclick: () => openAttachment(a) },
+                icon(a.kind === "image" ? "image" : "file", "small"), el("span", {}, a.name || "file"))))
+            : null;
+          return el("div", { class: "cx-side-msg user" }, el("div", { class: "cx-side-bubble" }, atts, entry.text || ""));
         }
         const state = entry.state || "done";
         const body = el("div", { class: `cx-side-bubble md${state === "thinking" && !entry.text ? " thinking" : ""}${state === "failed" ? " failed" : ""}` });
@@ -1368,6 +1418,32 @@
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendSideMessage(input.value); }
       });
+      input.addEventListener("paste", async (e) => {
+        const items = [...((e.clipboardData && e.clipboardData.files) || [])];
+        if (!items.length || !C.chatId) return;
+        e.preventDefault();
+        const chatId = C.chatId;
+        for (const file of items.slice(0, RP.FILES)) {
+          const dataUrl = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.onerror = () => resolve("");
+            reader.readAsDataURL(file);
+          });
+          if (!dataUrl) continue;
+          const res = await call("codoh_attach_data", chatId, file.name || "pasted", dataUrl, file.type || "");
+          if (res && res.ok && res.attachment) { sideState().st.files = [...sideState().st.files, res.attachment].slice(0, RP.FILES); drawSideAtts(); }
+        }
+      });
+      const attachSideBtn = el("button", { class: "cx-icon-btn", type: "button", title: "Attach files or images", "aria-label": "Attach files or images",
+        onclick: async () => {
+          if (!C.chatId) return;
+          const res = await call("codoh_pick_files", C.chatId);
+          if (!res || res.cancelled || !res.ok) return;
+          sideState().st.files = [...sideState().st.files, ...(res.attachments || [])].slice(0, RP.FILES);
+          drawSideAtts();
+          input.focus();
+        } }, icon("clip", "small"));
       const sendBtn = el("button", { class: "cx-side-send", type: "button", title: "Send side question (Enter)", "aria-label": "Send side question",
         onclick: () => sendSideMessage(input.value) }, icon("send", "small"));
       pane.replaceChildren(
@@ -1378,7 +1454,9 @@
         el("div", { class: "cx-side-actions", hidden: true }),
         el("div", { class: "cx-side-compose" },
           el("div", { class: "cx-side-picks" }, modelBtn, effortBtn),
-          el("div", { class: "cx-side-row" }, input, sendBtn)));
+          el("div", { id: "cx-side-atts", class: "cx-atts", hidden: true }),
+          el("div", { class: "cx-side-row" }, attachSideBtn, input, sendBtn)));
+      drawSideAtts();
     }
     drawSideTalk(focus);
     if (focus) {
