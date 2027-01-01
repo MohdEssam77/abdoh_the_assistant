@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 
-TEXT_ASK_AGENTS = frozenset({"opencode", "antigravity"})
+TEXT_ASK_AGENTS = frozenset({"opencode", "antigravity", "custom"})
 MOST_QUESTIONS = 4
 MOST_OPTIONS = 6
 

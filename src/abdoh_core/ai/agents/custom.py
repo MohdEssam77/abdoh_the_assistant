@@ -1,257 +1,182 @@
-"""Custom ACP & CLI coding agent registry and built-in community harness presets.
+"""Your own agents in Codoh: any coding agent that speaks the Agent Client Protocol (ACP), with
+its own sign-in and its own model. GitHub Copilot, Cursor, Gemini CLI, Grok Build, Kimi Code,
+Mistral Vibe and pi are known already: adding one is a click once it's installed.
 
-Extends Codoh's built-in 4 providers (Claude Code, Codex, Antigravity, OpenCode) with:
-- Ready-to-enable presets for GitHub Copilot CLI, Cursor Agent, Gemini CLI, Grok Build, Pi,
-  Kimi Code, and Mistral Vibe (auto-detecting installed binaries via ``shutil.which``).
-- User-registered custom ACP or CLI agents stored in ``<app_dir>/custom_agents.json``.
-- Lightweight ``CliProcessAgent`` runner for streaming any custom CLI harness with zero extra deps.
+They're kept in `custom_agents.json`. A chat's account is "custom" and its model the agent's id.
 """
 
 from __future__ import annotations
 
 import json
-import logging
-import os
 import re
 import shutil
 import subprocess
 import threading
-from collections.abc import Callable
 from pathlib import Path
 
-from abdoh_core.files import read_text, write_atomic
-from abdoh_core.proc import NO_WINDOW
+from abdoh_core.ai.agents.acp import modes_of, needs_sign_in
+from abdoh_core.ai.agents.antigravity import AntigravityChat
+from abdoh_core.files import read_saved, write_atomic
+from abdoh_core.proc import child_env
 
-log = logging.getLogger(__name__)
+ACCOUNT = AGENT = "custom"
+FILE = "custom_agents.json"
+GONE = "That agent isn't in your list any more. Add it again under Tools, Your own agents."
+NOT_THERE = "{name} isn't installed: Windows can't find “{command}”."
+NOT_SIGNED_IN = "{name} isn't signed in. Open it once in a terminal (“{command}”) and sign in."
 
-_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-
-PRESETS: tuple[dict, ...] = (
-    {
-        "id": "copilot",
-        "name": "GitHub Copilot CLI",
-        "protocol": "cli",
-        "command": "copilot",
-        "args": ["-p", "{prompt}"],
-        "description": "Official GitHub Copilot coding CLI harness.",
-    },
-    {
-        "id": "cursor",
-        "name": "Cursor Agent",
-        "protocol": "cli",
-        "command": "cursor-agent",
-        "args": ["--print", "{prompt}"],
-        "description": "Cursor's headless CLI coding agent.",
-    },
-    {
-        "id": "gemini-cli",
-        "name": "Gemini CLI",
-        "protocol": "acp",
-        "command": "gemini",
-        "args": ["--experimental-acp"],
-        "description": "Google's open-source Gemini CLI via ACP.",
-    },
-    {
-        "id": "grok-build",
-        "name": "Grok Build",
-        "protocol": "cli",
-        "command": "grok",
-        "args": ["-p", "{prompt}"],
-        "description": "xAI Grok Build terminal coding agent.",
-    },
-    {
-        "id": "pi",
-        "name": "Pi Coding Agent",
-        "protocol": "acp",
-        "command": "pi",
-        "args": ["--acp"],
-        "description": "Minimalist open-source coding agent via ACP.",
-    },
-    {
-        "id": "kimi-code",
-        "name": "Kimi Code",
-        "protocol": "cli",
-        "command": "kimi",
-        "args": ["-p", "{prompt}"],
-        "description": "Moonshot Kimi Code CLI agent.",
-    },
-    {
-        "id": "mistral-vibe",
-        "name": "Mistral Vibe",
-        "protocol": "cli",
-        "command": "vibe",
-        "args": ["-p", "{prompt}"],
-        "description": "Mistral's terminal coding agent.",
-    },
-)
+# How each starts as an ACP server, as the public ACP registry has it; `page`: how to get it
+PRESETS = (
+    {"id": "copilot", "name": "GitHub Copilot", "command": "copilot", "args": ["--acp"],
+     "logo": "copilot", "page": "https://docs.github.com/copilot/how-tos/copilot-cli"},
+    {"id": "cursor", "name": "Cursor", "command": "cursor-agent", "args": ["acp"],
+     "logo": "cursor", "page": "https://cursor.com/docs/cli/installation"},
+    {"id": "gemini-cli", "name": "Gemini CLI", "command": "gemini", "args": ["--acp"],
+     "logo": "gemini", "page": "https://github.com/google-gemini/gemini-cli"},
+    {"id": "grok", "name": "Grok Build", "command": "grok", "args": ["agent", "stdio"],
+     "logo": "grok", "page": "https://docs.x.ai/build/overview"},
+    {"id": "kimi", "name": "Kimi Code", "command": "kimi", "args": ["acp"],
+     "logo": "kimi", "page": "https://github.com/MoonshotAI/kimi-cli"},
+    {"id": "vibe", "name": "Mistral Vibe", "command": "vibe-acp", "args": [],
+     "logo": "mistral", "page": "https://github.com/mistralai/mistral-vibe"},
+    {"id": "pi", "name": "pi", "command": "pi-acp", "args": [],
+     "logo": "pi", "page": "https://github.com/svkozak/pi-acp"},
+)  # fmt: skip
 
 
-def _store_path(app_dir: str | Path) -> Path:
-    return Path(app_dir) / "custom_agents.json"
+def find(command: str, which=shutil.which) -> Path | None:
+    """The program behind a command, or None. VS Code's `copilot` is only a stand-in that
+    offers to install the real one."""
+    found = which(command) if command else None
+    return Path(found) if found and "copilot-shim" not in str(found) else None
 
 
-def _read_custom(app_dir: str | Path) -> list[dict]:
-    path = _store_path(app_dir)
-    if not path.is_file():
-        return []
-    try:
-        data = json.loads(read_text(path))
-        return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
-    except (OSError, ValueError):
-        return []
+class CustomAgents:
+    """The agents the user added: {id, name, command, args, logo}."""
 
+    def __init__(self, app_dir: str | Path, which=shutil.which) -> None:
+        self.path = Path(app_dir) / FILE
+        self._which = which
+        self._lock = threading.RLock()
 
-def _write_custom(app_dir: str | Path, rows: list[dict]) -> None:
-    path = _store_path(app_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(path, json.dumps(rows, indent=2) + "\n")
+    def all(self) -> list[dict]:
+        rows = read_saved(self.path, [])
+        return [r for r in rows if isinstance(r, dict) and r.get("id") and r.get("command")
+                ] if isinstance(rows, list) else []  # fmt: skip
 
+    def get(self, agent_id: str) -> dict | None:
+        return next((r for r in self.all() if r["id"] == agent_id), None)
 
-def list_registry(app_dir: str | Path, *, which=shutil.which) -> dict:
-    """Return all user-configured custom agents + built-in presets with live install status."""
-    saved = _read_custom(app_dir)
-    saved_ids = {str(s.get("id") or "") for s in saved}
-    agents = []
-    for item in saved:
-        cmd = str(item.get("command") or "")
-        exe = which(cmd) if cmd else None
-        agents.append({**item, "installed": bool(exe), "resolved": str(exe or "")})
-    presets = []
-    for preset in PRESETS:
-        exe = which(preset["command"])
-        presets.append(
-            {
-                **preset,
-                "installed": bool(exe),
-                "resolved": str(exe or ""),
-                "enabled": preset["id"] in saved_ids,
-            }
-        )
-    return {"ok": True, "agents": agents, "presets": presets}
+    def exe(self, spec: dict) -> Path | None:
+        return find(spec["command"], self._which)
 
+    def why_not(self, agent_id: str) -> str:
+        """Why it can't work now, or ""."""
+        spec = self.get(agent_id)
+        if spec is None:
+            return GONE
+        return "" if self.exe(spec) else NOT_THERE.format(**spec)
 
-def save_agent(app_dir: str | Path, spec: dict, *, which=shutil.which) -> dict:
-    """Register or update a custom ACP or CLI agent."""
-    if not isinstance(spec, dict):
-        return {"ok": False, "error": "Invalid agent definition."}
-    aid = str(spec.get("id") or "").strip().lower()
-    if not _ID_RE.match(aid):
-        return {"ok": False, "error": "Agent id must be lowercase letters, digits, - or _."}
-    name = str(spec.get("name") or aid).strip()[:60]
-    command = str(spec.get("command") or "").strip()
-    if not command:
-        return {"ok": False, "error": "Command executable is required."}
-    protocol = "acp" if str(spec.get("protocol") or "").lower() == "acp" else "cli"
-    args_raw = spec.get("args") or []
-    if isinstance(args_raw, str):
-        args = [a for a in args_raw.split() if a]
-    else:
-        args = [str(a) for a in args_raw if str(a).strip()]
-    env = (
-        {str(k): str(v) for k, v in spec.get("env", {}).items()}
-        if isinstance(spec.get("env"), dict)
-        else {}
-    )
-    entry = {
-        "id": aid,
-        "name": name,
-        "protocol": protocol,
-        "command": command,
-        "args": args,
-        "env": env,
-        "enabled": bool(spec.get("enabled", True)),
-        "description": str(spec.get("description") or "").strip()[:160],
-    }
-    rows = [r for r in _read_custom(app_dir) if r.get("id") != aid]
-    rows.append(entry)
-    _write_custom(app_dir, rows)
-    return {"ok": True, "agent": entry, "registry": list_registry(app_dir, which=which)}
+    def models(self) -> list[dict]:
+        """As entries of the model list."""
+        return [{"id": r["id"], "name": r["name"], "line": " ".join([r["command"], *r["args"]]),
+                 "logo": r.get("logo", "")} for r in self.all()]  # fmt: skip
 
+    def listed(self) -> dict:
+        mine = self.all()
+        there = {r["id"] for r in mine}
+        return {
+            "ok": True,
+            "agents": [{**r, "installed": self.exe(r) is not None} for r in mine],
+            "presets": [{**p, "installed": self.exe(p) is not None}
+                        for p in PRESETS if p["id"] not in there],
+        }  # fmt: skip
 
-def enable_preset(app_dir: str | Path, preset_id: str, *, which=shutil.which) -> dict:
-    """Enable one of the built-in community agent presets."""
-    preset = next((p for p in PRESETS if p["id"] == str(preset_id or "").strip()), None)
-    if preset is None:
-        return {"ok": False, "error": f"Unknown preset: {preset_id}"}
-    return save_agent(app_dir, dict(preset), which=which)
-
-
-def delete_agent(app_dir: str | Path, agent_id: str, *, which=shutil.which) -> dict:
-    rows = _read_custom(app_dir)
-    kept = [r for r in rows if r.get("id") != str(agent_id or "").strip()]
-    _write_custom(app_dir, kept)
-    return {
-        "ok": True,
-        "removed": len(kept) != len(rows),
-        "registry": list_registry(app_dir, which=which),
-    }
-
-
-class CliProcessAgent:
-    """Lightweight streaming subprocess adapter for any custom CLI coding harness."""
-
-    def __init__(self, spec: dict, folder: str | Path, *, env_extra: dict | None = None) -> None:
-        self.spec = dict(spec)
-        self.folder = Path(folder)
-        self.env_extra = dict(env_extra or {})
-        self._proc: subprocess.Popen | None = None
-        self._lock = threading.Lock()
-
-    def build_argv(self, prompt: str) -> list[str]:
-        cmd = str(self.spec.get("command") or "")
-        args = [str(a).replace("{prompt}", prompt) for a in (self.spec.get("args") or [])]
-        if "{prompt}" not in " ".join(self.spec.get("args") or []):
-            args.append(prompt)
-        return [cmd, *args]
-
-    def run_turn(
-        self,
-        prompt: str,
-        on_chunk: Callable[[str], None] | None = None,
-        *,
-        timeout: int = 300,
-    ) -> dict:
-        argv = self.build_argv(prompt)
-        env = dict(os.environ)
-        env.update(self.spec.get("env") or {})
-        env.update(self.env_extra)
-        try:
-            proc = subprocess.Popen(
-                argv,
-                cwd=str(self.folder),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                creationflags=NO_WINDOW,
-            )
-        except OSError as exc:
-            return {"ok": False, "error": f"Couldn't launch {argv[0]}: {exc}", "output": ""}
+    def save(self, spec: dict) -> dict:
+        """Add one, or change it (`id`). `args`: a list, or as typed in a terminal."""
+        spec = spec if isinstance(spec, dict) else {}
+        name = " ".join(str(spec.get("name") or "").split())[:40]
+        command, args = str(spec.get("command") or "").strip().strip('"'), spec.get("args") or []
+        if isinstance(args, str):
+            args = [a.strip('"') for a in re.findall(r'"[^"]*"|\S+', args)]
+        if not name or not command:
+            return {"ok": False, "error": "Enter a name and the command that starts it."}
+        made = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:32] or "agent"
+        row = {"id": str(spec.get("id") or "") or made, "name": name, "command": command,
+               "args": [str(a) for a in args], "logo": str(spec.get("logo") or "")}  # fmt: skip
         with self._lock:
-            self._proc = proc
-        lines: list[str] = []
-        try:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                lines.append(line)
-                if on_chunk is not None:
-                    on_chunk(line)
-            rc = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-            return {"ok": False, "error": "Custom CLI agent timed out.", "output": "".join(lines)}
-        finally:
-            with self._lock:
-                self._proc = None
-        return {"ok": rc == 0, "exit_code": rc, "output": "".join(lines).strip()}
+            rows = self.all()
+            if not spec.get("id") and any(r["id"] == row["id"] for r in rows):
+                return {"ok": False, "error": f"You have an agent called {name} already."}
+            at = next((n for n, r in enumerate(rows) if r["id"] == row["id"]), len(rows))
+            rows[at : at + 1] = [row]
+            self._write(rows)
+        return {**self.listed(), "agent": row}
 
-    def stop(self) -> None:
+    def add_preset(self, preset_id: str) -> dict:
+        preset = next((p for p in PRESETS if p["id"] == preset_id), None)
+        if preset is None:
+            return {"ok": False, "error": "Codoh doesn't know that agent."}
+        if self.exe(preset) is None:
+            return {"ok": False, "error": NOT_THERE.format(**preset)}
+        return self.save(preset)
+
+    def delete(self, agent_id: str) -> dict:
         with self._lock:
-            proc = self._proc
-        if proc is not None:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+            self._write([r for r in self.all() if r["id"] != agent_id])
+        return self.listed()
+
+    def _write(self, rows: list[dict]) -> None:
+        write_atomic(self.path, json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
+
+
+def tail(mode: str) -> str:
+    """ "plan" of "https://agentclientprotocol.com/protocol/session-modes#plan" (Copilot's)."""
+    return mode.rsplit("#", 1)[-1].lower()
+
+
+class CustomChat(AntigravityChat):
+    """A chat with one of them. It picks its own model; what it asks before it changes or runs
+    something goes by the chat's mode, like with every other agent."""
+
+    agent = AGENT
+    REFUSED = "The agent wouldn't go on with that."
+
+    def __init__(self, exe, folder, on_event, spec: dict, popen=subprocess.Popen, **kw):
+        kw.pop("model", None)
+        super().__init__(exe, folder, on_event, popen=popen, **kw)
+        self.spec, self.which, self.who = spec, spec["id"], spec["name"]
+        self.START_FAILED = f"Codoh couldn't start {self.who}."
+        self.DIED = f"{self.who} stopped unexpectedly."
+        self.FRESH = (f"{self.who} couldn't find its earlier session for this chat, so it "
+                      "started a new one.")  # fmt: skip
+
+    def command(self) -> list[str]:
+        return [str(self.exe), *self.spec["args"]]
+
+    def env(self) -> dict:
+        return child_env()
+
+    def set_model(self, model: str) -> None:
+        """Its model is its own affair."""
+
+    def wanted_mode(self, session: dict) -> str:
+        """Plan is its plan mode. Any other is the one it starts in: it asks there, and Codoh
+        answers by the chat's mode. (An "ask" of its own may mean questions only: Cursor's.)"""
+        offered = modes_of(session)
+        plan = next((m for m in offered if tail(m) == "plan"), "")
+        if self.mode == "plan":
+            return plan
+        first = str((session.get("modes") or {}).get("currentModeId") or "")
+        if first and first != plan:
+            return first
+        usual = (m for name in ("agent", "default", "code", "build") for m in offered
+                 if tail(m) == name)  # fmt: skip
+        return next(usual, "") or next((m for m in offered if m != plan), "")
+
+    def problem(self, error: Exception) -> tuple[str, bool]:
+        if needs_sign_in(error):
+            return NOT_SIGNED_IN.format(**self.spec), False
+        if getattr(error, "gone", False):
+            return self.DIED, False
+        return str(error)[:600] or self.DIED, False

@@ -12,6 +12,8 @@ from abdoh_core.ai.agents import opencode as opencode_module
 from abdoh_core.ai.agents.antigravity import AntigravityChat
 from abdoh_core.ai.agents.claude import ClaudeChat
 from abdoh_core.ai.agents.codex import CodexChat
+from abdoh_core.ai.agents.custom import GONE as CUSTOM_GONE
+from abdoh_core.ai.agents.custom import CustomChat
 from abdoh_core.proc import find_claude_code
 
 LOCAL = "local"
@@ -103,6 +105,8 @@ class LocalSessionRunner:
         make_codex=None,
         make_agy=None,
         make_opencode=None,
+        custom_agents=None,
+        make_custom=None,
     ):
         self.app_dir = app_dir
         self._claude_exe = claude_exe
@@ -114,6 +118,8 @@ class LocalSessionRunner:
         self._make_codex = make_codex or CodexChat
         self._make_agy = make_agy or AntigravityChat
         self._make_opencode = make_opencode or opencode_module.OpenCodeChat
+        self._custom_agents = custom_agents  # agents/custom.py: the ones the user added
+        self._make_custom = make_custom or CustomChat
 
     def supports(self, agent: str, target: ExecutionTarget) -> bool:
         return target.kind == LOCAL and agent in AGENTS
@@ -180,6 +186,14 @@ class LocalSessionRunner:
             "session_id": session_id,
         }
 
+        if agent == "custom":  # `model` says which
+            spec = self._custom_agents.get(model) if self._custom_agents else None
+            exe = self._custom_agents.exe(spec) if spec else None
+            if exe is None:
+                raise RunnerError(self._custom_agents.why_not(model) if spec else CUSTOM_GONE)
+            more = {"extra_env": dict(extra_env)} if extra_env else {}
+            return self._make_custom(exe, folder, callback, spec=spec, **settings, **more)
+
         if account == "openrouter":
             key = self._resolve_key()
             if not key and not extra_env:
@@ -214,6 +228,7 @@ class LocalSessionRunner:
                 key=key,
                 app_dir=self.app_dir,
                 **settings,
+                **({"extra_env": dict(extra_env)} if extra_env else {}),
             )
 
         exe = self._resolve_exe(agent)
@@ -231,7 +246,8 @@ class LocalSessionRunner:
                 kwargs["extra_env"] = dict(extra_env)
             return self._make_codex(exe, folder, callback, **kwargs)
         if agent == "antigravity":
-            return self._make_agy(exe, folder, callback, **settings)
+            more = {"extra_env": dict(extra_env)} if extra_env else {}
+            return self._make_agy(exe, folder, callback, **settings, **more)
         return self._make_opencode(
             exe,
             folder,
@@ -239,4 +255,5 @@ class LocalSessionRunner:
             key=self._resolve_key(),
             app_dir=self.app_dir,
             **settings,
+            **({"extra_env": dict(extra_env)} if extra_env else {}),
         )
