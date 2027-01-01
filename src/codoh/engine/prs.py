@@ -1,31 +1,36 @@
-"""Pull Request / Merge Request creation and CI checks tracking for Codoh.
-
-Supports GitHub (via ``gh`` CLI), with remote provider detection for GitLab/Bitbucket and
-automatic reading of ``.github/pull_request_template.md`` plus repo conventions from
-``codoh.json`` (including optional stripping of ``Co-Authored-By`` trailers).
+"""Pull requests and their checks, in the Changes panel: GitHub's through `gh`. On GitLab and
+Bitbucket, or without `gh`, the site's own form opens, filled in. The project's template and its
+conventions (`codoh.json`, like leaving out `Co-Authored-By`) are followed.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from abdoh_core.files import read_text
 from abdoh_core.proc import NO_WINDOW
 from codoh.engine import git as codoh_git
-from codoh.engine import gitops, project_config
+from codoh.engine import project_config
 
 log = logging.getLogger(__name__)
 
 PR_TIMEOUT = 30
 _CO_AUTHOR_RE = re.compile(r"(?im)^\s*Co-Authored-By:.*(?:\r?\n)?")
+# https://host/owner/repo, ssh://git@host:22/owner/repo and git@host:owner/repo; GitLab's owner
+# may be groups in groups. Who signs in ("token@") is left out.
 _REMOTE_RE = re.compile(
-    r"(?:git@|https?://)(?P<host>[^/:]+)[:/](?P<owner>[^/]+)/(?P<repo>[^/\s]+?)(?:\.git)?$"
+    r"^(?:(?:https?|ssh)://)?(?:[^@/\s]+@)?(?P<host>[^/:@\s]+)(?::\d+(?=/))?[:/]/?"
+    r"(?P<owner>[^\s]+)/(?P<repo>[^/\s]+?)(?:\.git)?/?$"
 )
+_SIGNED_IN = re.compile(r"^(https?://)[^@/\s]+@")
+_BRANCH_RE = re.compile(r"^(?![-/.])(?!.*(?:\.\.|@\{|//))[^\s~^:?*\[\\\x00-\x1f]+$")
 _TEMPLATE_PATHS = (
     ".github/pull_request_template.md",
     ".github/PULL_REQUEST_TEMPLATE.md",
@@ -34,9 +39,15 @@ _TEMPLATE_PATHS = (
 )
 
 
+def branch_ok(name: str) -> bool:
+    """A branch's name git takes, and that can't be read as one of git's options: a project's
+    codoh.json may come from anybody."""
+    return bool(_BRANCH_RE.match(str(name or "")))
+
+
 def parse_remote(url: str) -> dict:
     """Identify host, provider (github|gitlab|bitbucket|other), owner and repo from a git URL."""
-    text = str(url or "").strip()
+    text = _SIGNED_IN.sub(r"\1", str(url or "").strip())
     m = _REMOTE_RE.search(text)
     if not m:
         return {"url": text, "host": "", "provider": "", "owner": "", "repo": ""}
@@ -71,10 +82,8 @@ def read_template(folder: str | Path) -> str:
     custom = (cfg.get("conventions") or {}).get("pr_template") or ""
     paths = [custom, *_TEMPLATE_PATHS] if custom else list(_TEMPLATE_PATHS)
     for rel in paths:
-        if not rel or ".." in Path(rel).parts:
-            continue
-        candidate = root / rel
-        if candidate.is_file():
+        candidate = codoh_git.inside(root, rel) if rel else None
+        if candidate is not None and candidate.is_file():
             try:
                 return read_text(candidate)[:6000]
             except OSError:
@@ -85,11 +94,11 @@ def read_template(folder: str | Path) -> str:
 def _repo_root(folder: str | Path, repo: str = "") -> Path | None:
     base = Path(str(folder or ""))
     if repo:
-        try:
-            base = codoh_git.inside(base, repo)
-        except ValueError:
+        found = codoh_git.inside(base, repo)
+        if found is None:
             return None
-    return codoh_git.top(base)
+        base = found
+    return codoh_git.top(base) if base.is_dir() else None
 
 
 def _run_cmd(
@@ -105,6 +114,10 @@ def _run_cmd(
             cwd=str(cwd),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"},
             timeout=timeout,
             creationflags=NO_WINDOW,
         )
@@ -128,7 +141,7 @@ def _current_branch(root: Path, runner=subprocess.run) -> str:
 def _default_base(root: Path, runner=subprocess.run) -> str:
     cfg = project_config.load(root)
     configured = (cfg.get("conventions") or {}).get("default_base") or ""
-    if configured:
+    if branch_ok(configured):
         return configured
     rc, out, _ = _run_cmd(
         root, ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], runner=runner
@@ -136,6 +149,31 @@ def _default_base(root: Path, runner=subprocess.run) -> str:
     if rc == 0 and out.strip():
         return out.strip().split("/", 1)[-1]
     return "main"
+
+
+def _compared_with(root: Path, base: str, runner=subprocess.run) -> str:
+    """The branch to compare with: origin's, as your own copy of it may be old or not there."""
+    there = f"refs/remotes/origin/{base}"
+    rc, out, _ = _run_cmd(root, ["git", "rev-parse", "--verify", "--quiet", there], runner=runner)
+    return f"origin/{base}" if rc == 0 and out.strip() else base
+
+
+def form_url(remote: dict, branch: str, base: str, title: str = "", body: str = "") -> str:
+    """The site's own form for a new pull request, filled in ("": it isn't a site Codoh knows)."""
+    if not remote.get("host") or not remote.get("repo"):
+        return ""
+    site = f"https://{remote['host']}/{quote(remote['owner'])}/{quote(remote['repo'])}"
+    if remote["provider"] == "github":
+        words = urlencode({"expand": 1, "title": title, "body": body[:5000]})
+        return f"{site}/compare/{quote(base, safe='')}...{quote(branch, safe='')}?{words}"
+    if remote["provider"] == "gitlab":
+        words = {"source_branch": branch, "target_branch": base, "title": title,
+                 "description": body[:5000]}  # fmt: skip
+        asked = urlencode({f"merge_request[{k}]": v for k, v in words.items()})
+        return f"{site}/-/merge_requests/new?{asked}"
+    if remote["provider"] == "bitbucket":
+        return f"{site}/pull-requests/new?{urlencode({'source': branch, 'dest': base})}"
+    return ""
 
 
 def _normalize_checks(raw_checks) -> list[dict]:
@@ -150,10 +188,9 @@ def _normalize_checks(raw_checks) -> list[dict]:
         status = str(item.get("status") or "").upper()
         if conclusion in ("SUCCESS", "NEUTRAL", "SKIPPED"):
             bucket = "pass"
-        elif conclusion in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"):
+        elif conclusion in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED",
+                            "STARTUP_FAILURE", "STALE"):  # fmt: skip
             bucket = "fail"
-        elif status in ("IN_PROGRESS", "QUEUED", "PENDING", "WAITING") or conclusion == "PENDING":
-            bucket = "pending"
         else:
             bucket = "pending"
         checks.append(
@@ -205,7 +242,7 @@ def status(
     )
     rc, raw, err = _run_cmd(root, [gh, "pr", "view", "--json", fields], runner=runner)
     if rc != 0:
-        if "no pull requests found" in err.lower() or "not found" in err.lower():
+        if "no pull requests found" in err.lower():
             return out
         out["hint"] = err.strip()[:240]
         return out
@@ -251,9 +288,12 @@ def draft_pr(
     strip = strip_co_author or bool((cfg.get("conventions") or {}).get("strip_co_author"))
     branch = _current_branch(root, runner=runner)
     target = base or _default_base(root, runner=runner)
+    if not branch_ok(target):
+        return {"ok": False, "error": "That isn't a branch's name."}
+    compared = _compared_with(root, target, runner=runner)
 
     rc, log_out, _ = _run_cmd(
-        root, ["git", "log", f"{target}..HEAD", "--pretty=format:%s"], runner=runner
+        root, ["git", "log", f"{compared}..HEAD", "--pretty=format:%s"], runner=runner
     )
     commits = [line.strip() for line in log_out.splitlines() if line.strip()] if rc == 0 else []
     if not commits:
@@ -261,10 +301,10 @@ def draft_pr(
         if rc2 == 0 and last.strip():
             commits = [last.strip()]
 
-    _, stat_out, _ = _run_cmd(root, ["git", "diff", "--stat", f"{target}...HEAD"], runner=runner)
-    title = commits[0] if len(commits) == 1 else branch.replace("-", " ").replace("_", " ").strip()
-    if title.startswith(("feat/", "fix/", "chore/", "codoh/")):
-        title = title.split("/", 1)[1].capitalize()
+    _, stat_out, _ = _run_cmd(root, ["git", "diff", "--stat", f"{compared}...HEAD"], runner=runner)
+    title = commits[0] if len(commits) == 1 else ""
+    if not title:
+        title = branch.rsplit("/", 1)[-1].replace("-", " ").replace("_", " ").strip().capitalize()
     lines = ["## Summary", ""]
     if commits:
         lines.extend(f"- {c}" for c in commits[:15])
@@ -300,12 +340,9 @@ def create(
     if root is None:
         return {"ok": False, "error": "Not a Git repository."}
     gh = which("gh")
-    if not gh:
-        return {
-            "ok": False,
-            "error": "GitHub CLI (gh) isn't installed.",
-            "hint": "Install gh (https://cli.github.com/) and run `gh auth login`.",
-        }
+    remote = _remote_info(root, runner=runner)
+    if not remote["url"]:
+        return {"ok": False, "error": "This project isn't on GitHub or another site yet."}
     cfg = project_config.load(root)
     strip = strip_co_author or bool((cfg.get("conventions") or {}).get("strip_co_author"))
     clean_title = (strip_co_authors(title) if strip else str(title or "")).strip()
@@ -313,7 +350,11 @@ def create(
     if not clean_title:
         return {"ok": False, "error": "Enter a pull request title first."}
     branch = _current_branch(root, runner=runner)
-    target = base or _default_base(root, runner=runner)
+    target = str(base or "").strip() or _default_base(root, runner=runner)
+    if not branch or branch == "HEAD":
+        return {"ok": False, "error": "You're not on a branch. Make one first."}
+    if not branch_ok(target):
+        return {"ok": False, "error": "That isn't a branch's name."}
     if branch == target:
         return {
             "ok": False,
@@ -327,6 +368,14 @@ def create(
         if rc != 0:
             return {"ok": False, "error": err.strip() or "Couldn't push branch to origin."}
 
+    if remote["provider"] != "github" or not gh:  # its own page makes it
+        url = form_url(remote, branch, target, clean_title, clean_body)
+        if not url:
+            site = remote["host"] or "this site"
+            why = f"The branch is pushed. Codoh doesn't know {site}'s page for a pull request, so "
+            return {"ok": False, "error": why + "open it there."}
+        return {"ok": True, "url": url, "form": True, "branch": branch, "base": target}
+
     args = [gh, "pr", "create", "--title", clean_title, "--body", clean_body, "--base", target]
     if draft:
         args.append("--draft")
@@ -338,7 +387,8 @@ def create(
 
 
 def ensure_clean_commit_message(folder: str | Path, message: str, *, strip: bool = False) -> str:
-    """Apply repo convention stripping of ``Co-Authored-By`` when configured."""
+    """Apply repo convention stripping of ``Co-Authored-By`` when configured (each commit Codoh
+    makes for you goes through it: Codoh.git_op)."""
     cfg = project_config.load(folder)
     if strip or (cfg.get("conventions") or {}).get("strip_co_author"):
         return strip_co_authors(message)
@@ -349,7 +399,7 @@ __all__ = [
     "create",
     "draft_pr",
     "ensure_clean_commit_message",
-    "gitops",
+    "form_url",
     "parse_remote",
     "read_template",
     "status",

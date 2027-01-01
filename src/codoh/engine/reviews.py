@@ -70,6 +70,16 @@ class ReviewStore:
         with self._lock:
             self._by_chat.pop(str(chat_id or "").strip(), None)
 
+    def sent(self, chat_id: str, ids: list[str]) -> None:
+        """These are in the chat now; one written meanwhile stays."""
+        cid = str(chat_id or "").strip()
+        with self._lock:
+            kept = [c for c in self._by_chat.get(cid, ()) if c["id"] not in ids]
+            if kept:
+                self._by_chat[cid] = kept
+            else:
+                self._by_chat.pop(cid, None)
+
     def compile_prompt(self, chat_id: str, *, clear: bool = True) -> dict:
         """Format all pending comments for ``chat_id`` into a clean agent review message."""
         cid = str(chat_id or "").strip()
@@ -96,4 +106,5 @@ class ReviewStore:
                 code = f" (`{c['code']}`)" if c["code"] else ""
                 lines.append(f"- **{tag}**{code}: {c['comment']}")
             lines.append("")
-        return {"ok": True, "text": "\n".join(lines).strip(), "count": len(comments)}
+        return {"ok": True, "text": "\n".join(lines).strip(), "count": len(comments),
+                "ids": [c["id"] for c in comments]}  # fmt: skip

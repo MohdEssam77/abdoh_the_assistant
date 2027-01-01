@@ -7,6 +7,7 @@ a link or tree request can never read files outside the workspace.
 from __future__ import annotations
 
 import codecs
+import hashlib
 import mimetypes
 import os
 import re
@@ -721,34 +722,88 @@ def _redrawn(picture: Path | bytes, side: int = REDRAWN_SIDE) -> tuple[bytes, st
 MAX_WRITE_BYTES = 2 * 1024 * 1024
 
 
-def write_file(folder: str | Path, rel_path: str, content: str) -> dict:
-    """Safely save edited text back into a file strictly inside ``folder``."""
-    from abdoh_core.files import write_atomic
-
+def _editable(folder: str | Path, rel_path: str) -> tuple[Path | None, str]:
+    """The file to edit, and why not. Git's own folder isn't a place for it: a hook there runs."""
     root = Path(str(folder or ""))
     if not root.is_dir():
-        return {"ok": False, "error": "Project folder doesn't exist."}
+        return None, "Project folder doesn't exist."
     clean = str(rel_path or "").strip()
-    if not clean:
-        return {"ok": False, "error": "Missing file path."}
-    try:
-        target = codoh_git.inside(root, clean)
-    except ValueError:
-        target = None
+    target = codoh_git.inside(root, clean) if clean else None
+    if target is None or target == root.resolve():
+        return None, "That path is outside the project folder." if clean else "Missing file path."
+    if ".git" in (part.lower() for part in target.relative_to(root.resolve()).parts):
+        return None, "Git's own files aren't edited here."
+    return target, ""
+
+
+def _written_in(raw: bytes) -> tuple[str, bytes]:
+    """How a file is written: its code and what stands before it, to save it the same way."""
+    for mark, code in ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"),
+                       (codecs.BOM_UTF16_BE, "utf-16-be")):  # fmt: skip
+        if raw.startswith(mark):
+            return code, mark
+    return "utf-8", b""
+
+
+def _stamp(raw: bytes) -> str:
+    return hashlib.sha1(raw, usedforsecurity=False).hexdigest()
+
+
+def read_to_edit(folder: str | Path, rel_path: str) -> dict:
+    """A whole text file, to change and save: {ok, text, stamp}. Never a part of one, as saving
+    that would cut the rest off."""
+    target, why = _editable(folder, rel_path)
     if target is None:
-        return {"ok": False, "error": "That path is outside the project folder."}
-    text = str(content if content is not None else "")
-    encoded = text.encode("utf-8")
-    if len(encoded) > MAX_WRITE_BYTES:
-        return {"ok": False, "error": "File is too large for inline editing (over 2 MB)."}
+        return {"ok": False, "error": why}
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        write_atomic(target, text)
+        if target.stat().st_size > MAX_WRITE_BYTES:
+            return {"ok": False, "error": "File is too large for inline editing (over 2 MB)."}
+        raw = target.read_bytes()
     except OSError as exc:
+        return {"ok": False, "error": f"Couldn't read that file: {exc.strerror or exc}"}
+    code, mark = _written_in(raw)
+    try:
+        if b"\0" in raw and code == "utf-8":
+            raise UnicodeError
+        text = raw[len(mark) :].decode(code)
+    except UnicodeError:
+        return {"ok": False, "error": "That isn't a text file Codoh can save again as it was."}
+    return {"ok": True, "text": text.replace("\r\n", "\n"), "stamp": _stamp(raw)}
+
+
+def write_file(folder: str | Path, rel_path: str, content: str, stamp: str = "") -> dict:
+    """Safely save edited text back into a file strictly inside ``folder``, with the line ends and
+    the code it had. ``stamp``: of `read_to_edit`; an agent may have changed it meanwhile."""
+    from abdoh_core.files import write_bytes
+
+    target, why = _editable(folder, rel_path)
+    if target is None:
+        return {"ok": False, "error": why}
+    root = Path(str(folder))
+    text = str(content if content is not None else "").replace("\r\n", "\n")
+    try:
+        old = target.read_bytes() if target.is_file() else None
+        if stamp and (old is None or _stamp(old) != stamp):
+            return {"ok": False, "changed": True,
+                    "error": "This file was changed since you opened it. Copy your text, then "
+                             "open it again."}  # fmt: skip
+        code, mark = _written_in(old or b"")
+        if "\r\n" in (old or b"")[len(mark) :].decode(code, "replace"):
+            text = text.replace("\n", "\r\n")
+        encoded = mark + text.encode(code)
+        if len(encoded) > MAX_WRITE_BYTES:
+            return {"ok": False, "error": "File is too large for inline editing (over 2 MB)."}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        mode = target.stat().st_mode if old is not None else None
+        write_bytes(target, encoded)
+        if mode is not None:
+            target.chmod(mode)  # a script stays one that may run
+    except (OSError, UnicodeError) as exc:
         return {"ok": False, "error": f"Couldn't save file: {exc}"}
     return {
         "ok": True,
         "path": target.relative_to(root.resolve()).as_posix(),
         "bytes": len(encoded),
         "lines": text.count("\n") + (1 if text else 0),
+        "stamp": _stamp(encoded),
     }

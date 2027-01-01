@@ -1591,8 +1591,11 @@ class CodohApi:
     def codoh_preview_proxy(self, url: str) -> dict:
         return self._manager.preview_proxy_url(url)
 
-    def codoh_write_file(self, folder: str, path: str, content: str) -> dict:
-        return workspace.write_file(folder, path, content)
+    def codoh_read_to_edit(self, folder: str, path: str) -> dict:
+        return workspace.read_to_edit(folder, path)
+
+    def codoh_write_file(self, folder: str, path: str, content: str, stamp: str = "") -> dict:
+        return workspace.write_file(folder, path, content, str(stamp or ""))
 
     def codoh_review_list(self, chat_id: str) -> dict:
         items = self._manager.reviews.list(chat_id)
@@ -1615,13 +1618,14 @@ class CodohApi:
         return self._manager.reviews.delete(chat_id, comment_id)
 
     def codoh_review_submit(self, chat_id: str, send: bool = True) -> dict:
-        compiled = self._manager.reviews.compile_prompt(chat_id, clear=bool(send))
-        if not compiled.get("ok"):
+        compiled = self._manager.reviews.compile_prompt(chat_id, clear=False)
+        if not compiled.get("ok") or not send:
             return compiled
-        if send:
-            sent = self._manager.send(chat_id, compiled["text"])
-            return {**compiled, "sent": sent}
-        return compiled
+        sent = self._manager.send(chat_id, compiled["text"])
+        if not sent.get("ok"):  # they stay, to send again
+            return {"ok": False, "error": sent.get("error") or "Couldn't send them."}
+        self._manager.reviews.sent(chat_id, compiled["ids"])
+        return {**compiled, "sent": sent}
 
     def codoh_pty_new(self, chat_id: str, name: str = "", cols: int = 100, rows: int = 28) -> dict:
         return self._manager.pty_new(chat_id, name=name, cols=cols, rows=rows)
@@ -1644,62 +1648,79 @@ class CodohApi:
     def codoh_mcp_list(self, folder: str = "") -> dict:
         from codoh.engine import mcp
 
-        return mcp.list_servers(folder)
+        return mcp.list_servers(folder, kept=self._cfg.app_dir)
 
     def codoh_mcp_save(self, folder: str, server: dict) -> dict:
         from codoh.engine import mcp
 
-        return mcp.save_server(folder, server)
+        return mcp.save_server(folder, server, kept=self._cfg.app_dir)
 
     def codoh_mcp_toggle(
         self, folder: str, name: str, enabled: bool, scope: str = "project"
     ) -> dict:
         from codoh.engine import mcp
 
-        return mcp.toggle_server(folder, name, enabled, scope)
+        return mcp.toggle_server(folder, name, enabled, scope, kept=self._cfg.app_dir)
 
     def codoh_mcp_delete(self, folder: str, name: str, scope: str = "project") -> dict:
         from codoh.engine import mcp
 
-        return mcp.delete_server(folder, name, scope)
+        return mcp.delete_server(folder, name, scope, kept=self._cfg.app_dir)
 
     def codoh_mcp_endpoint(self) -> dict:
-        from abdoh_core.ipc import read_bridge_record
+        """How another agent or editor starts Codoh's own MCP server."""
+        from codoh.engine import mcp
 
-        rec = read_bridge_record("codoh")
-        port = int(rec.get("port") or 0) if isinstance(rec, dict) else 0
+        command, *args = mcp.command()
         return {
             "ok": True,
-            "http_url": f"http://127.0.0.1:{port}/mcp" if port else "",
-            "stdio_command": "python -m codoh mcp-stdio",
-            "tools": [
-                "codoh_list_projects",
-                "codoh_list_chats",
-                "codoh_read_chat",
-                "codoh_new_chat",
-                "codoh_send_message",
-            ],
+            "command": command,
+            "args": args,
+            "typed": subprocess.list2cmdline([command, *args]),
+            "tools": [{"name": t["name"], "about": t["description"]} for t in mcp.TOOLS],
         }
 
     def codoh_issues_list(self, folder: str, provider: str = "github", query: str = "") -> dict:
+        return self._manager.issues(str(folder or ""), str(provider or ""), str(query or ""))
+
+    def codoh_issue_keys(self, keys: dict) -> dict:
+        """Linear's or Jira's keys, kept in Codoh's .env like the other keys."""
         from codoh.engine import issues
 
-        res = issues.list_issues(folder, provider=provider, query=query)
-        res["providers"] = issues.providers_status(folder)
-        return res
+        try:
+            for name, value in (keys or {}).items():
+                if name in issues.KEYS:
+                    save_api_key(self._cfg.env_path, "".join(str(value or "").split()), name)
+        except OSError as e:
+            return {"ok": False, "error": f"Couldn't keep it: {e.strerror or e}"}
+        return {"ok": True}
 
     def codoh_issue_start(self, folder: str, issue: dict, use_copy: bool = True) -> dict:
         return self._manager.start_issue(folder, issue, use_copy=bool(use_copy))
 
     def codoh_project_config(self, folder: str) -> dict:
-        from codoh.engine import project_config
+        from codoh.engine import parcel, project_config
 
-        return project_config.load(folder)
+        cfg = project_config.load(folder)
+        root = parcel.top(Path(folder)) if folder and Path(folder).is_dir() else None
+        allowed = self._manager.trusted.allows(root or folder, cfg["setup"])
+        return {**cfg, "allowed": allowed}
+
+    def codoh_project_config_allow(self, folder: str, on: bool, shown: list) -> dict:
+        """The setup commands you saw (`shown`) may run by themselves in this project's copies."""
+        from codoh.engine import parcel, project_config
+
+        setup = project_config.load(folder)["setup"]
+        if on and setup != [str(c) for c in shown or []]:
+            return {"ok": False, "error": "The commands changed meanwhile. Look at them again."}
+        self._manager.trusted.set(parcel.top(Path(folder)) or folder, setup, bool(on))
+        return {"ok": True}
 
     def codoh_project_config_init(self, folder: str) -> dict:
         from codoh.engine import project_config
 
-        return project_config.init_template(folder)
+        made = project_config.init_template(folder)
+        return {**made, "config": self.codoh_project_config(folder)} if made.get("ok") else made
 
     # ----- Medium-priority API (Race, Goals, Custom Agents, Multi-Repo, SSH, Secrets, Tunnel) -----
 

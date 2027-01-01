@@ -137,8 +137,9 @@ class CodohIpcServer:
         self._focus_window(chat)
         return {"ok": True, "chat": chat}
 
-    def _handle_mcp(self, payload: dict) -> dict:
-        return self._mcp.handle(payload)
+    def _handle_mcp(self, payload: dict) -> dict | tuple[int, dict]:
+        said = self._mcp.handle(payload)
+        return (202, {}) if said is None else said  # a notification gets no answer
 
     def __enter__(self) -> CodohIpcServer:
         self.start()
