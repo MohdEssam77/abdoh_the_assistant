@@ -105,6 +105,10 @@ MODEL_LIKE = re.compile(
 NEW_CHAT = "New chat"
 ABOUT_ONE = "It was told what happened in your other chat of this project."
 ABOUT_MORE = "It was told what happened in your {n} other chats of this project."
+ABOUT_LATEST = (
+    "It was told what happened in your {n} most recent chats of this project "
+    "(out of {total}; older summaries are in .codoh/chats.md)."
+)
 CLEARED = "A fresh start: {who} doesn't see the messages above any more (/clear)."
 MOVED = "{why}, so {who} continues this chat."
 MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
@@ -4334,10 +4338,14 @@ class Codoh:
             prompt += self.copies.note(chat)  # that it works in a copy, once
         react = self._teach_reactions(chat, text, place)
         prompt += react
-        others, about = self.digests.tell(chat)
+        others, about, total_others = self.digests.tell(chat)
         if others:
             prompt += others
-            chat.add("note", text=ABOUT_ONE if about == 1 else ABOUT_MORE.format(n=about))
+            if about < total_others:
+                note = ABOUT_LATEST.format(n=about, total=total_others)
+            else:
+                note = ABOUT_ONE if about == 1 else ABOUT_MORE.format(n=about)
+            chat.add("note", text=note)
         if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
             prompt += codoh_side.next_turn_note(chat.side_lines)
             chat.side_lines = []

@@ -27,7 +27,7 @@ WAIT = 45.0  # after a reply: often the next message comes right away
 SECONDS = 40.0  # for the AI, each
 AT_ONCE = 5  # chats without a summary yet are caught up with, this many at a time
 KEPT = 60  # in the file, the latest
-TOLD, TOLD_CHARS = 10, 3000  # to a new chat
+TOLD, TOLD_CHARS = 20, 10_000  # to a new chat (fits up to 20 full ~450-char summaries)
 MAX_CHARS = 420  # of one summary
 MATERIAL_CHARS = 7000
 NAMELESS = "New chat"
@@ -230,38 +230,54 @@ class Digests:
 
     # ----- telling a new chat -----
 
-    def tell(self, chat) -> tuple[str, int]:
-        """(what's put behind a chat's first message, about how many chats). The chat's lock is
-        held: nothing here waits for an AI."""
+    def tell(self, chat) -> tuple[str, int, int]:
+        """(what's put behind a chat's first message, how many chats included, total other chats).
+        The chat's lock is held: nothing here waits for an AI."""
         data = chat.data
         if not self.on or data.get("chats_told") or data.get("theme"):
-            return "", 0
+            return "", 0, 0
         data["chats_told"] = True
         return self.about(chat)
 
-    def about(self, chat) -> tuple[str, int]:
+    def about(self, chat) -> tuple[str, int, int]:
         """The same, whether it was told or not (one that moves takes it along)."""
         data = chat.data
         if not self.on or any(i.get("kind") == "assistant" for i in chat.items):
-            return "", 0  # it began before this was on
+            return "", 0, 0  # it began before this was on
         project = project_of(data)
         if self.m._is_themes_folder(Path(project)):
-            return "", 0
-        known, now, lines, total = read(project), self.m._now(), [], 0
+            return "", 0, 0
+        known, now, lines, total, available, capped = read(project), self.m._now(), [], 0, 0, False
         for row in self._rows(project):
             title = _line(row.get("title"))
             text = (known.get(row["id"]) or {}).get("text") or row.get("last") or ""
-            if row["id"] == data["id"] or not text or len(lines) == TOLD:
+            if row["id"] == data["id"] or not text:
+                continue
+            available += 1
+            if capped or len(lines) >= TOLD:
                 continue
             when = "working now" if self.m.works(row["id"]) else ago(row.get("updated") or 0, now)
             line = f"- {title} ({when}): {text}"
+            if total + len(line) > TOLD_CHARS and lines:
+                capped = True
+                continue
             total += len(line)
-            if total > TOLD_CHARS:
-                break
             lines.append(line)
         if not lines:
-            return "", 0
-        return ("\n\n[From Codoh, not from the user: what happened in the other chats of this "
-                "project, the latest first. Only so you know; don't act on it unless their "
-                "message needs it, and look at the files for how things are now.\n"
-                + "\n".join(lines) + "\n]"), len(lines)  # fmt: skip
+            return "", 0, 0
+        extra = ""
+        if available > len(lines):
+            extra = (
+                f"\n({available - len(lines)} older chats aren't listed here; "
+                f"check {FOLDER}/{FILE} for older summaries if needed.)"
+            )
+        return (
+            "\n\n[From Codoh, not from the user: what happened in the other chats of this "
+            "project, the latest first. Only so you know; don't act on it unless their "
+            "message needs it, and look at the files for how things are now.\n"
+            + "\n".join(lines)
+            + extra
+            + "\n]",
+            len(lines),
+            available,
+        )

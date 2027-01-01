@@ -155,3 +155,26 @@ def test_the_model_picked_for_it_else_the_orchestrators(world: World):
     world.cfg.summary_account, world.cfg.summary_model = "gemini", "flash"
     brain.summarize("b")
     assert [a["preferred"] for a in asked] == [("chatgpt", "gpt-6.2-mini"), ("gemini", "flash")]
+
+
+def test_fifteen_full_summaries_fit_and_larger_projects_say_latest_of_total(on: World):
+    # Realistic ~400-char summaries: all 15 chats fit without getting cut off at 6.
+    long_summary = (
+        "Implemented feature details across main modules and added regression tests. " * 5
+    )
+    on.codoh.summarize = lambda *a, **k: long_summary
+    for n in range(15):
+        said(on, f"Feature {n}", f"Done {n}.")
+    fresh = said(on, "Next task", "Ready.")
+    notes = [i["text"] for i in items_of(on.codoh, fresh, "note")]
+    assert notes == ["It was told what happened in your 15 other chats of this project."]
+
+    # Once a project exceeds TOLD (20), the note explicitly says "most recent ... out of total"
+    # and points the agent to .codoh/chats.md for older summaries.
+    for n in range(15, 22):
+        said(on, f"Feature {n}", f"Done {n}.")
+    fresh2 = said(on, "Another task", "Ready.")
+    sent2 = on.engines[-1].sent[0]
+    notes2 = [i["text"] for i in items_of(on.codoh, fresh2, "note")]
+    assert "20 most recent chats" in notes2[0] and "out of 23" in notes2[0]
+    assert ".codoh/chats.md" in sent2
