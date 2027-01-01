@@ -294,34 +294,18 @@ def cmd_phone_check(cfg: CodohConfig, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_mcp_stdio(cfg: CodohConfig, _args: argparse.Namespace) -> int:
-    """Serve Codoh's JSON-RPC 2.0 MCP tools over stdin/stdout (one JSON message per line)."""
-    import json
+def cmd_mcp_stdio(_cfg: CodohConfig, _args: argparse.Namespace) -> int:
+    """Serve Codoh's JSON-RPC 2.0 MCP tools over stdin/stdout (one JSON message per line). The
+    open Codoh does the work: a second one on the same chats would get in its way."""
+    from abdoh_core.ipc import LocalBridgeClient
+    from codoh.engine.mcp import relay
 
-    from codoh.engine.manager import CodohManager
-    from codoh.engine.mcp import CodohMcpServer
-
-    manager = CodohManager(cfg)
-    server = CodohMcpServer(manager)
-    try:
-        for raw in sys.stdin:
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                req = json.loads(line)
-            except ValueError:
-                resp = {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32700, "message": "Parse error"},
-                }
-            else:
-                resp = server.handle(req)
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
-    finally:
-        manager.close_all()
+    # Codoh.exe has no console, so Python gives it no stdin and stdout: the pipes are there
+    with (
+        open(0, encoding="utf-8", errors="replace", closefd=False) as asked,
+        open(1, "w", encoding="utf-8", newline="\n", closefd=False) as answers,
+    ):
+        relay(asked, answers, LocalBridgeClient("codoh"))
     return 0
 
 
