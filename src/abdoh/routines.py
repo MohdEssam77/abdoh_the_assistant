@@ -688,6 +688,7 @@ class RoutinesStore:
         self._now = now
         self._lock = threading.RLock()
         self._running: set[str] = set()
+        self._state_cache: dict[str, tuple] = {}  # a state file's (time, size) and text
         self._routines: list[Routine] = self._load()
 
     # ----- kept -----
@@ -716,10 +717,8 @@ class RoutinesStore:
 
     def load_state(self, routine_id: str) -> RoutineState:
         path = self.state_dir / f"{routine_id}.json"
-        sig = self._state_sig(path)
-        cache = getattr(self, "_state_cache", None)
-        if cache is None:
-            cache = self._state_cache = {}
+        sig = self._state_sig(path)  # before reading: a write meanwhile is then read again
+        cache = self._state_cache
         with self._lock:
             entry = cache.get(routine_id)
             if entry is not None and entry[0] == sig:
@@ -731,7 +730,7 @@ class RoutinesStore:
         loaded = read_saved(path, RoutineState(), parse)
         raw_json = json.dumps(loaded.to_dict(), ensure_ascii=False)
         with self._lock:
-            cache[routine_id] = (self._state_sig(path), raw_json)
+            cache[routine_id] = (sig, raw_json)
         return loaded
 
     def save_state(self, routine_id: str, state: RoutineState) -> None:
@@ -744,11 +743,8 @@ class RoutinesStore:
         except OSError:
             log.warning("Couldn't keep what routine %s saw", routine_id, exc_info=True)
             return
-        cache = getattr(self, "_state_cache", None)
-        if cache is None:
-            cache = self._state_cache = {}
         with self._lock:
-            cache[routine_id] = (self._state_sig(path), raw_json)
+            self._state_cache[routine_id] = (self._state_sig(path), raw_json)
 
     def read_again(self) -> None:
         """The file was put back."""
