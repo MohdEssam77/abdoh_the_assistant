@@ -16,6 +16,7 @@ needs no look at all.
 """
 
 import re
+import threading
 from datetime import date, timedelta
 
 from abdoh.conversations import (
@@ -334,7 +335,7 @@ CUT_REMINDED = 160  # of what was said, each side
 RARE = 0.1  # a word that at most this share of what's kept has
 
 
-_REMINDED_CACHE_LOCK = __import__("threading").Lock()
+_REMINDED_CACHE_LOCK = threading.Lock()
 _REMINDED_CACHE: dict[tuple, tuple[Search, Search]] = {}
 
 
@@ -342,15 +343,11 @@ def _reminded_searches(
     conversations: Conversations, today: date, kept: list[Exchange], days: list[Summary]
 ) -> tuple[Search, Search]:
     """Cache the Search indexes for `reminded()` across turns while history is unchanged."""
+    # what's in them, not only how many: a summary written again keeps its day
     sig = (
-        id(conversations),
         today,
-        len(kept),
-        kept[0].at if kept else None,
-        kept[-1].at if kept else None,
-        len(days),
-        days[0].day if days else None,
-        days[-1].day if days else None,
+        hash(tuple((t.at, t.you, t.abdoh) for t in kept)),
+        hash(tuple((d.day, d.headline, d.text) for d in days)),
     )
     with _REMINDED_CACHE_LOCK:
         cached = _REMINDED_CACHE.get(sig)
