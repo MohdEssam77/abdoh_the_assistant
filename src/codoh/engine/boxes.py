@@ -36,7 +36,11 @@ def said_in(talk: list[dict], chars: int = 1500) -> list[tuple[str, str]]:
 
 def about(box: dict, chars: int = QUOTE_CHARS) -> str:
     quote = clip(box.get("quote"), chars)
-    return f"this part of your answer: «{quote}»" if quote else "one of your answers as a whole"
+    if quote:
+        return f"this part of your answer: «{quote}»"
+    return "this chat as a whole (in the Side panel)" if not box.get("parent") else (
+        "one of your answers as a whole"
+    )
 
 
 def quick(box: dict, at: int) -> str:
@@ -69,7 +73,12 @@ def line(box: dict) -> str:
     said = said_in(box["talk"])
     asked = next((t for w, t in reversed(said) if w == "user"), "")
     told = next((t for w, t in reversed(said) if w == "agent"), "")
-    where = f"About «{clip(box.get('quote'), 80)}»" if box.get("quote") else "About an answer"
+    if box.get("quote"):
+        where = f"About «{clip(box.get('quote'), 80)}»"
+    elif not box.get("parent"):
+        where = "On the side"
+    else:
+        where = "About an answer"
     more = sum(1 for w, _ in said if w == "user") - 1
     return (f"- {where} they asked «{clip(asked, 200)}» and were told: "
             f"«{clip(told, side.NEXT_TURN_CHARS)}»{f' ({more} more before it)' if more > 0 else ''}"

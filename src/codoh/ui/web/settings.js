@@ -1230,6 +1230,49 @@
     return el("div", { class: "card" }, el("h3", {}, "Recently deleted"), lead, rows);
   }
 
+  /* Render GitHub release notes (Markdown) safely into DOM nodes. */
+  function renderReleaseNotes(notes) {
+    const box = el("div", { class: "update-notes-body" });
+    if (window.AbdohMarkdown && typeof window.AbdohMarkdown.parse === "function" && typeof window.AbdohMarkdown.render === "function") {
+      box.append(window.AbdohMarkdown.render(window.AbdohMarkdown.parse(String(notes || ""))));
+      return box;
+    }
+    for (const line of String(notes || "").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (/^#{1,4}\s+/.test(trimmed)) box.append(el("h4", {}, trimmed.replace(/^#{1,4}\s+/, "")));
+      else if (/^[-*•]\s+/.test(trimmed)) box.append(el("p", {}, `• ${trimmed.replace(/^[-*•]\s+/, "")}`));
+      else box.append(el("p", {}, trimmed));
+    }
+    return box;
+  }
+
+  function openUpdateNotes(upd, info) {
+    if (!upd) return;
+    const when = upd.published_at ? new Date(upd.published_at) : null;
+    const dateLine = when && !Number.isNaN(when.getTime()) ? `Released ${when.toLocaleDateString()}` : "";
+    const meta = [upd.title && upd.title !== `v${upd.version}` ? upd.title : "", `You have v${info.version || App.version || ""}`, dateLine].filter(Boolean).join(" · ");
+    const content = el("div", {},
+      meta ? el("p", { class: "update-notes-meta" }, meta) : null,
+      upd.notes ? renderReleaseNotes(upd.notes)
+        : el("p", { class: "update-notes-meta" }, "No release notes were included with this version."));
+    const actions = [];
+    if (upd.url) {
+      actions.push(el("button", { class: "btn", type: "button", onclick: () => call("open_link", upd.url) }, "Open on GitHub"));
+    }
+    actions.push(el("div", { class: "spacer" }),
+      el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Close"),
+      el("button", { class: "btn primary", type: "button", onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        const r = await call("install_update");
+        if (r && r.state) state.updating = r;
+        if (r && r.state === "failed") toast(r.error || "The update didn't work.", true);
+        dialog.close();
+        redrawUpdate();
+      } }, `Install v${upd.version}`));
+    const dialog = openModal({ title: `What's new in Codoh v${upd.version}`, wide: true, body: content, actions });
+  }
+
   /* Codoh's version and its update: found, downloaded with a bar and installed here, as in
      Abdoh (story 318). It redraws itself as the download goes (onUpdate). */
   function updateRow(info, settings, upd) {
@@ -1237,6 +1280,7 @@
     const version = (state.updating && state.updating.version) || (upd && upd.version) || "";
     const text = el("small", {});
     const controls = el("div", { class: "btn-row" });
+    let notesBox = null;
     const check = el("button", { class: "btn small", type: "button", onclick: async (e) => {
       e.currentTarget.disabled = true;
       const r = await call("check_update", true);
@@ -1257,19 +1301,27 @@
       text.replaceChildren(going === "failed"
         ? `${state.updating.error || "The update didn't work."} You have ${info.version || App.version || ""}.`
         : brief(`Codoh ${upd.version} is out. You have ${info.version || App.version || ""}. || Installing downloads it here; Codoh then closes and opens again, updated.`, "Update"));
+      if (upd.notes) {
+        notesBox = renderReleaseNotes(upd.notes);
+        notesBox.className = "update-notes-box";
+      }
       controls.append(el("button", { class: "btn small primary", type: "button", onclick: async (e) => {
         e.currentTarget.disabled = true;
         const r = await call("install_update");
         if (r && r.state) state.updating = r;
         if (r && r.state === "failed") toast(r.error || "The update didn't work.", true);
         redrawUpdate();
-      } }, going === "failed" ? "Try again" : `Install v${upd.version}`), check, restart);
+      } }, going === "failed" ? "Try again" : `Install v${upd.version}`));
+      if (upd.notes || upd.url) {
+        controls.append(el("button", { class: "btn small", type: "button", onclick: () => openUpdateNotes(upd, info) }, "What's new"));
+      }
+      controls.append(check, restart);
     } else {
       text.textContent = upd && upd.checked ? "You're on the latest version." : `Data folder: ${info.app_dir || settings.app_dir || ""}`;
       controls.append(check, restart);
     }
     return el("div", { class: "row", id: "st-update-row" },
-      el("div", { class: "label" }, el("b", {}, `Codoh v${info.version || App.version || ""}`), text),
+      el("div", { class: "label" }, el("b", {}, `Codoh v${info.version || App.version || ""}`), text, notesBox),
       controls);
   }
 

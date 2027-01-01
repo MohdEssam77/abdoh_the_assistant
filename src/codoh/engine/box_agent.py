@@ -14,12 +14,12 @@ from codoh.engine.call_agent import CallAgent
 
 FIRST_SECONDS = 60.0  # until its first words (it may read a file first)
 MOST_SECONDS = 170.0
-INTRO = """(The user writes to you beside the chat, in a small box right below a part of one of \
-your answers. This is a copy of your session, only for these boxes: the original goes on with the \
-work and doesn't hear this. Answer briefly, in the user's language; Markdown is fine. You may read \
-what you need, but change and run nothing. When they want something done, say in a sentence what \
-the original should do: the button “Do this” below your answer hands it over. A step that looks \
-interrupted here isn't: the original goes on with it.)"""
+INTRO = """(The user writes to you beside the chat — either in a small box right below a part of \
+one of your answers, or in the Side panel (/side, /btw). This is a copy of your session, only for \
+side questions: the original goes on with the work and doesn't hear this. Answer briefly, in the \
+user's language; Markdown is fine. You may read what you need, but change and run nothing. When \
+they want something done, say in a sentence what the original should do: the button “Do this” \
+hands it over. A step that looks interrupted here isn't: the original goes on with it.)"""
 NO_CHANGES = (
     "You only talk here: don't change or run anything. Say what the agent at work should do; "
     "the user hands it over with a button."
@@ -34,8 +34,17 @@ class BoxAgent(CallAgent):
     no_changes = NO_CHANGES
     ask_back = ASK_HERE
 
-    def __init__(self, manager, chat, session: str):
-        super().__init__(manager, chat, session)
+    def __init__(
+        self,
+        manager,
+        chat,
+        session: str,
+        *,
+        account: str = "",
+        model: str = "",
+        effort: str = "",
+    ):
+        super().__init__(manager, chat, session, account=account, model=model, effort=effort)
         self._knows: dict[str, int] = {}  # box -> how much of its talk it heard
         self._last = ""
         self._show: Callable[[str], None] = lambda text: None
@@ -57,6 +66,8 @@ class BoxAgent(CallAgent):
         return reactions.without(self._text).strip() if self._ok else ""
 
     def _words(self, box: dict, at: int) -> str:
+        from codoh.engine.manager import summary, who
+
         with self.chat.lock:
             told, self._told = self._told, self.chat.rev
             news = call_context.since(self.chat, told, 6_000, skip=("thread",))
@@ -65,7 +76,13 @@ class BoxAgent(CallAgent):
             before = said_in(box["talk"][:at]) if knows is None else []
             question = box["talk"][at].get("text", "")
             self._knows[box["id"]] = at
+            context = ""
+            if not self._asked and not self._copied:
+                fresh = int(self.chat.data.get("fresh_at", 0) or 0)
+                context = summary(self.chat.items[fresh:], who(self.chat.by), chars=8_000)
         parts = [] if self._asked else [INTRO]
+        if context:
+            parts.append(context.strip())
         if news:
             parts.append(f"(What the original did since:\n{news})")
         parts.append(f"({now})")

@@ -64,18 +64,18 @@ CHAT_CALLS = frozenset(
 )
 # ... and about a project's folder.
 FOLDER_CALLS = frozenset(
-    """folder_info forget_folder remove_project project_defaults archive_older new_chat changes
-    diff tree tree_many tree_stamps git_stamp read_document read_image read_file git_op paths
-    find_files search_text""".split()
+    """folder_info where_preview forget_folder remove_project project_defaults archive_older
+    new_chat changes diff tree tree_many tree_stamps git_stamp read_document read_image
+    read_file git_op paths find_files search_text""".split()
 )
 OTHER_CALLS = frozenset({"models", "search_chats", "archived", "load"})
 MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)
 # Asked again when the connection broke: they change nothing.
 LOOKS = frozenset(
-    """chat output step_title commands context skills attachment_view where_info rewind_preview
-    runs term_list term_poll folder_info changes diff tree tree_many tree_stamps git_stamp
-    read_document read_image read_file paths find_files search_text search_chats archived
-    later_times export_text models move_look move_job move_known load""".split()
+    """chat output step_title commands context skills attachment_view where_info where_preview
+    rewind_preview runs term_list term_poll folder_info changes diff tree tree_many tree_stamps
+    git_stamp read_document read_image read_file paths find_files search_text search_chats
+    archived later_times export_text models move_look move_job move_known load""".split()
 )
 OFF = {"ok": False, "offline": True}
 REFUSED = {

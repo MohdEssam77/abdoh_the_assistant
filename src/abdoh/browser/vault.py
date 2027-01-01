@@ -28,7 +28,7 @@ from abdoh_core.files import read_bytes, read_saved, write_atomic, write_bytes
 
 log = logging.getLogger(__name__)
 
-TRUST_TIERS = ("read_only", "ask_first", "blocked")
+TRUST_TIERS = ("read_only", "ask_first", "full_access", "blocked")
 LOGIN_STATES = ("ok", "needs_login", "unknown")
 _SAFE_SLUG = re.compile(r"[^a-z0-9_-]+")
 _URLISH = re.compile(r"https?://\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\.[a-z]{2,}\b", re.I)

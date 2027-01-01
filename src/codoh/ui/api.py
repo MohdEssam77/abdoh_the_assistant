@@ -550,11 +550,28 @@ class CodohApi:
         """Your emoji on an answer ("": taken back)."""
         return self._desk.react_to(str(chat_id or ""), str(item_id or ""), str(emoji or ""))
 
-    def codoh_box_ask(self, chat_id: str, box_id: str, text: str, parent: str = "",
-                      quote: str = "", spot: int = -1) -> dict:  # fmt: skip
+    def codoh_box_ask(
+        self,
+        chat_id: str,
+        box_id: str,
+        text: str,
+        parent: str = "",
+        quote: str = "",
+        spot: int = -1,
+        opts: dict | None = None,
+    ) -> dict:
         """Something written in a box below an answer ("Reply here")."""
         about = str(parent or ""), str(quote or ""), int(spot)
-        return self._desk.box_ask(str(chat_id or ""), str(box_id or ""), str(text or ""), *about)
+        o = opts if isinstance(opts, dict) else {}
+        return self._desk.box_ask(
+            str(chat_id or ""),
+            str(box_id or ""),
+            str(text or ""),
+            *about,
+            effort=str(o.get("effort") or ""),
+            account=str(o.get("account") or ""),
+            model=str(o.get("model") or ""),
+        )
 
     def codoh_box_do(self, chat_id: str, box_id: str, op: str) -> dict:
         """The box's buttons: "do", "moved", "delete", "undelete"."""
@@ -1481,10 +1498,19 @@ class CodohApi:
         return self._updater
 
     def install_update(self) -> dict:
-        check = self.check_update(force=False)
-        if not check.get("available"):
+        checker = self._check_for_update
+        if checker is None:
+            latest = core_updates.check_for_update(
+                __version__,
+                state_path=self._update_state_path(),
+                force=False,
+                asset=CODOH_UPDATE_ASSET,
+            )
+        else:
+            latest = checker(force=False)
+        if not latest:
             return {"state": "failed", "error": "You already have the latest version."}
-        return self._update_job().install(check)
+        return self._update_job().install(latest)
 
     def update_status(self) -> dict:
         return dict(self._update_job().status)

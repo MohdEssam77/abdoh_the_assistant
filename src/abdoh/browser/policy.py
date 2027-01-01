@@ -358,14 +358,17 @@ def _press_needs_ok(key: str, element: dict) -> bool:
     return not field or key.startswith(("ctrl+", "meta+", "alt+"))
 
 
-def action_verdict(action: dict, element: dict | None, read_only: bool) -> tuple[str, str]:
+def action_verdict(
+    action: dict, element: dict | None, read_only: bool, *, full_access: bool = False
+) -> tuple[str, str]:
     """What may happen to one agent action: ("ok" | "approval" | "blocked", why).
 
     Typing stays inside the page until something is sent, so it's allowed (never into a
     password field: Abdoh doesn't sign in), except over what someone wrote in an editor before.
-    Submitting, sending, buying, deleting, sharing... is blocked on a read-only site and needs the
-    user's explicit OK on an ask-first site: by what the site calls the button, and whenever the
-    AI itself says that it changes something ("changes": true). It can't say the opposite."""
+    Submitting, sending, buying, deleting, sharing... is blocked on a read-only site, allowed
+    without pausing on a full-access site, and needs the user's explicit OK on an ask-first site:
+    by what the site calls the button, and whenever the AI itself says that it changes something
+    ("changes": true). It can't say the opposite."""
     element = element or {}
     kind = str(action.get("action") or "").strip().lower()
     label = str(action.get("label") or element.get("label") or "")
@@ -387,6 +390,8 @@ def action_verdict(action: dict, element: dict | None, read_only: bool) -> tuple
         return "ok", ""
     if read_only:
         return "blocked", f"'{label or kind}' would change something, and this site is read-only."
+    if full_access:
+        return "ok", ""
     return "approval", f"{kind} '{label}'".strip()
 
 

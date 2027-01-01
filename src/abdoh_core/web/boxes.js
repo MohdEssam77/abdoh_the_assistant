@@ -17,11 +17,14 @@ const ChatBoxes = (() => {
 .cb { margin: 8px 0 10px; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border)); border-radius: 14px; background: var(--panel); color: var(--text);
   font-size: 13.5px; line-height: 1.5; font-weight: 400; animation: cb-in .16s ease-out; overflow: hidden; scroll-margin: 70px 0 calc(16px + var(--cx-under, 0px)); }
 @keyframes cb-in { from { opacity: 0; transform: translateY(-4px); } }
-.cb-head { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 11px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
-.cb-head b { font-weight: 650; color: var(--accent-text, var(--accent)); white-space: nowrap; }
-.cb-head > span:not([class]) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-head { display: flex; align-items: center; gap: 4px; width: 100%; padding: 3px 6px 3px 4px; color: var(--muted); font-size: 12.5px; }
+.cb-head-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 4px 7px; border: 0; border-radius: 9px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.cb-head-toggle b { font-weight: 650; color: var(--accent-text, var(--accent)); white-space: nowrap; }
+.cb-head-toggle > span:not([class]) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cb-fold { flex: none; transition: transform .15s; }
 .cb.open .cb-fold { transform: rotate(180deg); }
+.cb-close { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.cb-close:hover { background: var(--hover, var(--panel-2)); color: var(--text); }
 .cb:not(.open) > :not(.cb-head) { display: none; }
 .cb-talk { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
 .cb-talk:not(:empty) { padding-top: 2px; padding-bottom: 8px; }
@@ -34,14 +37,21 @@ const ChatBoxes = (() => {
 .cb-do button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 9px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
 .cb-do button:first-child { background: var(--accent-soft, var(--panel-2)); color: var(--accent-text, var(--accent)); font-weight: 650; }
 .cb-do button:hover { color: var(--text); background: var(--hover, var(--panel-2)); }
-.cb-do svg, .cb-send svg, .cb-head svg { display: block; width: 14px; height: 14px; }
-.cb-do button > *, .cb-send > *, .cb-head > [aria-hidden] { width: auto; height: auto; }
-.cb-write { scroll-margin: 70px 0 calc(16px + var(--cx-under, 0px)); display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px 7px 12px; border-top: 1px solid var(--border); }
+.cb-do button[data-away] { opacity: .42; }
+.cb-do svg, .cb-send svg, .cb-head svg, .cb-opt svg { display: block; width: 14px; height: 14px; }
+.cb-do button > *, .cb-send > *, .cb-head-toggle > [aria-hidden], .cb-opt > * { width: auto; height: auto; }
+.cb-write { scroll-margin: 70px 0 calc(16px + var(--cx-under, 0px)); display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 7px 12px; border-top: 1px solid var(--border); }
+.cb-write-row { display: flex; align-items: flex-end; gap: 6px; }
 .cb-write textarea { flex: 1; min-width: 0; padding: 4px 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; resize: none; max-height: 160px; field-sizing: content; }
 .cb-write:focus-within { box-shadow: inset 0 1px 0 var(--accent); }
+.cb-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cb-opt { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; max-width: 190px; }
+.cb-opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-opt:hover { background: var(--hover, var(--panel-2)); color: var(--text); }
+.cb-opt.on { background: var(--accent-soft, var(--panel-2)); color: var(--accent-text, var(--accent)); border-color: color-mix(in srgb, var(--accent) 28%, transparent); }
 .cb-send { display: grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 9px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
 .cb-send:disabled { opacity: .35; cursor: default; }
-@media (pointer: coarse) { .cb { font-size: 14.5px; } .cb-write textarea { font-size: 16px; } .cb-send { width: 38px; height: 38px; } .cb-do button { min-height: 38px; } .cb-head { min-height: 42px; } }
+@media (pointer: coarse) { .cb { font-size: 14.5px; } .cb-write textarea { font-size: 16px; } .cb-send { width: 38px; height: 38px; } .cb-do button { min-height: 38px; } .cb-head-toggle { min-height: 38px; } .cb-close { width: 34px; height: 34px; } .cb-opt { height: 28px; font-size: 12px; } }
 @media (prefers-reduced-motion: reduce) { .cb, .cb-wait { animation: none; } }
 `;
 
@@ -121,14 +131,53 @@ const ChatBoxes = (() => {
 
   /* ----- one box ----- */
 
+  const EFFORT_SHORT = { "": "Default", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+
+  function drawOpts(node) {
+    const bar = node.querySelector(".cb-opts");
+    if (!bar) return;
+    if (!K.pickModel && !K.pickEffort) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const { el, icon } = K, opts = node.box.opts || {};
+    const btns = [];
+    if (K.pickModel) {
+      const label = opts.modelName || opts.model || "Chat's model";
+      const on = Boolean(opts.account || opts.model);
+      btns.push(el("button", { class: `cb-opt${on ? " on" : ""}`, type: "button", title: "Model for this side reply", onclick: (e) => {
+        K.pickModel(node.box, e.currentTarget, (picked) => {
+          const next = { ...(node.box.opts || {}) };
+          if (!picked || (!picked.account && !picked.model)) { delete next.account; delete next.model; delete next.modelName; }
+          else Object.assign(next, { account: picked.account || "", model: picked.model || "", modelName: picked.name || picked.model || "" });
+          node.box = { ...node.box, opts: Object.keys(next).length ? next : undefined };
+          drawOpts(node);
+        });
+      } }, icon("sparkle"), el("span", {}, label)));
+    }
+    if (K.pickEffort) {
+      const eff = opts.effort || "";
+      const label = eff ? `Effort: ${EFFORT_SHORT[eff] || eff}` : "Effort";
+      btns.push(el("button", { class: `cb-opt${eff ? " on" : ""}`, type: "button", title: "How hard this side reply thinks", onclick: (e) => {
+        K.pickEffort(node.box, e.currentTarget, (effort) => {
+          const next = { ...(node.box.opts || {}) };
+          if (!effort) delete next.effort; else next.effort = effort;
+          node.box = { ...node.box, opts: Object.keys(next).length ? next : undefined };
+          drawOpts(node);
+        });
+      } }, icon("clock"), el("span", {}, label)));
+    }
+    bar.replaceChildren(...btns);
+  }
+
   function make(box) {
     const { el, icon } = K;
     const field = el("textarea", { rows: "1", placeholder: "Reply here…", "aria-label": "Reply here", oninput: () => { send.disabled = !field.value.trim(); } });
     const send = el("button", { class: "cb-send", type: "button", title: "Send (Enter)", "aria-label": "Send", disabled: true, onclick: () => go() }, icon("send"));
     const node = el("section", { class: "cb", role: "group" },
-      el("button", { class: "cb-head", type: "button", onclick: () => fold(node, node.classList.contains("open")) }),
-      el("div", { class: "cb-talk", role: "log" }), el("div", { class: "cb-do", hidden: true }),
-      el("div", { class: "cb-write" }, field, send));
+      el("div", { class: "cb-head" },
+        el("button", { class: "cb-head-toggle", type: "button", onclick: () => { if (node.box.talk.length) fold(node, node.classList.contains("open")); } }),
+        el("button", { class: "cb-close", type: "button", title: "Close (Esc)", "aria-label": "Close", onclick: (e) => { e.stopPropagation(); drop(node); } }, icon("x"))),
+      el("div", { class: "cb-talk", role: "log" }), el("div", { class: "cb-do", "data-place": "reply_box", hidden: true }),
+      el("div", { class: "cb-write" }, el("div", { class: "cb-write-row" }, field, send), el("div", { class: "cb-opts", hidden: true })));
     const go = async () => {
       const text = field.value.trim();
       if (!text) return;
@@ -150,6 +199,7 @@ const ChatBoxes = (() => {
     node.box = box;
     node.field = field;
     nodes.set(box.id, node);
+    drawOpts(node);
     fold(node, box.talk.length > LONG);
     return node;
   }
@@ -171,17 +221,50 @@ const ChatBoxes = (() => {
     const { el, icon } = K, { quote, talk } = node.box, open = node.classList.contains("open");
     const n = talk.filter((t) => t.who === "agent" && t.text).length, last = talk.filter((t) => t.text).pop();
     const about = quote ? `“${short(quote, 90)}”` : "this answer";
-    const top = node.querySelector(".cb-head");
-    top.setAttribute("aria-expanded", String(open));
-    top.title = open ? "Fold it to one line" : "Open it";
-    top.replaceChildren(icon("bubble"), ...(open || !n ? [el("b", {}, "On the side"), el("span", {}, about)]
-      : [el("b", {}, n === 1 ? "1 reply" : `${n} replies`), el("span", {}, bare(last.text))]), el("i", { class: "cb-fold" }, icon("down")));
+    const toggle = node.querySelector(".cb-head-toggle");
+    const closeBtn = node.querySelector(".cb-close");
+    if (closeBtn) closeBtn.hidden = talk.length > 0;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.title = !talk.length ? "On the side" : open ? "Fold it to one line" : "Open it";
+    toggle.replaceChildren(icon("bubble"), ...(open || !n ? [el("b", {}, "On the side"), el("span", {}, about)]
+      : [el("b", {}, n === 1 ? "1 reply" : `${n} replies`), el("span", {}, bare(last.text))]),
+      talk.length ? el("i", { class: "cb-fold" }, icon("down")) : null);
     node.setAttribute("aria-label", `On the side, about ${about}`);
+  }
+
+  function drawActions(node) {
+    const { el, icon } = K, bar = node.querySelector(".cb-do");
+    if (!bar) return;
+    const defs = {
+      do: ["Do this", "check", "The agent at work gets it as your message", () => K.act(node.box, "do")],
+      move: ["Move to the chat", "quote", "What was said here goes into your message", () => { K.quote(asText(node.box)); K.act(node.box, "moved"); }],
+      copy: ["Copy", "copy", "Copy the last answer", () => K.copy(node.box.talk[node.box.talk.length - 1].text)],
+      delete: ["Delete", "trash", "Take this box away", async () => {
+        const { box: mine } = node, r = await K.act(mine, "delete");
+        if (r && r.ok) K.undo("The side reply is deleted.", () => K.act(mine, "undelete"));
+      }],
+    };
+    const all = ["do", "move", "copy", "delete"];
+    const cfg = K.actions ? K.actions(all) : { list: all, hidden: new Set() };
+    const buttons = (cfg.list || all).filter((id) => defs[id]).map((id) => {
+      const [name, ic, title, run] = defs[id];
+      const b = el("button", { type: "button", "data-tool": id, title, onclick: run }, icon(ic), name);
+      if (cfg.hidden && cfg.hidden.has(id)) b.setAttribute("data-away", "");
+      return b;
+    });
+    bar.replaceChildren(...buttons);
   }
 
   /* What was said in it. Only what's new or still being written is drawn. */
   function show(node, box) {
-    const { el, icon } = K, talk = node.querySelector(".cb-talk"), was = node.box;
+    const { el } = K, talk = node.querySelector(".cb-talk"), was = node.box;
+    // Keep client-side opts (modelName/override) if server hasn't sent them back yet.
+    const mergedOpts = box.opts || (was && !box.talk.length ? was.opts : null);
+    if (mergedOpts && was && was.opts && was.opts.modelName && mergedOpts.model === was.opts.model && mergedOpts.account === was.opts.account) {
+      box = { ...box, opts: { ...mergedOpts, modelName: was.opts.modelName } };
+    } else if (mergedOpts && !box.opts) {
+      box = { ...box, opts: mergedOpts };
+    }
     node.box = box;
     box.talk.forEach((t, i) => {
       const sig = `${t.who}|${t.state || ""}|${t.text}`, old = talk.children[i];
@@ -194,18 +277,8 @@ const ChatBoxes = (() => {
     while (talk.children.length > box.talk.length) talk.lastChild.remove();
     const last = box.talk[box.talk.length - 1], over = Boolean(last && last.who === "agent" && last.state !== "thinking"), bar = node.querySelector(".cb-do");
     bar.hidden = !over;
-    if (over && !bar.childNodes.length) {
-      const button = (name, ic, title, run) => el("button", { type: "button", title, onclick: run }, icon(ic), name);
-      bar.append(
-        button("Do this", "check", "The agent at work gets it as your message", () => K.act(node.box, "do")),
-        button("Move to the chat", "quote", "What was said here goes into your message", () => { K.quote(asText(node.box)); K.act(node.box, "moved"); }),
-        button("Copy", "copy", "Copy the last answer", () => K.copy(node.box.talk[node.box.talk.length - 1].text)),
-        button("Delete", "trash", "Take this box away", async () => {
-          const { box: mine } = node, r = await K.act(mine, "delete");
-          if (r && r.ok) K.undo("The side reply is deleted.", () => K.act(mine, "undelete"));
-        }));
-    }
-    if (was !== box || !node.querySelector(".cb-head").childNodes.length) head(node);
+    if (over && !bar.childNodes.length) drawActions(node);
+    if (was !== box || !node.querySelector(".cb-head-toggle").childNodes.length) { head(node); drawOpts(node); }
   }
 
   const asText = ({ quote, talk }) => `${quote ? `On “${short(quote, 200)}”:\n` : ""}${talk.filter((t) => t.text && t.state !== "failed").map((t) => `${t.who === "user" ? "Me" : "You"}: ${t.text.trim()}`).join("\n")}`;
@@ -219,8 +292,9 @@ const ChatBoxes = (() => {
     place(parent, body);
     const node = nodes.get(box.id);
     fold(node, false);
-    node.field.focus({ preventScroll: true });
     node.scrollIntoView({ block: "nearest" });
+    node.field.focus({ preventScroll: true });
+    requestAnimationFrame(() => { if (node.field.isConnected) node.field.focus({ preventScroll: true }); });
     return node;
   }
 
@@ -230,5 +304,12 @@ const ChatBoxes = (() => {
     return node || null;
   }
 
-  return { ready, place, hold, start, open, spotOf, waiting: (parent) => (fresh.get(parent) || []).length > 0 };
+  function refresh() {
+    for (const node of nodes.values()) {
+      const bar = node.querySelector(".cb-do");
+      if (bar && !bar.hidden) drawActions(node);
+    }
+  }
+
+  return { ready, place, hold, start, open, refresh, spotOf, waiting: (parent) => (fresh.get(parent) || []).length > 0 };
 })();

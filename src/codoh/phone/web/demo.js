@@ -308,14 +308,22 @@ export function useTheme() {
       const lines = (/useTheme/.test(file) ? HOOK : DIFFS[file] || "// demo file").split("\n");
       return { ok: true, lines, lang: file.split(".").pop(), start: 1, end: lines.length, total: lines.length, truncated: false };
     }
-    if (p === "/api/codoh/changes") return { ok: true, ...CHANGES };
+    if (p === "/api/codoh/where") return { ok: true, where: "local", why_not: "", copy_why_not: "", agent: "claude", setup: "" };
+    if (p === "/api/codoh/changes") {
+      const repos = [
+        { name: "web-app", rel: "apps/web", branch: "feature/dark-mode", changed: 2 },
+        { name: "api-server", rel: "apps/api", branch: "main", changed: 1 },
+      ];
+      const active = arg("repo") || "apps/web";
+      return { ok: true, ...CHANGES, branch: active === "apps/api" ? "main" : CHANGES.branch, repos, active_repo: active };
+    }
     if (p === "/api/codoh/picture") {
       const url = (svg) => "data:image/svg+xml;utf8," + encodeURIComponent(svg);
       return { ok: true, before: { url: url(PICTURE.replace(/#12151d/g, "#f4f5f8").replace(/#e8ecf5/g, "#1b2030")), size: 398000 }, now: { url: url(PICTURE), size: 412000 } };
     }
     if (p === "/api/codoh/diff" && /png$/.test(arg("path"))) return { ok: true, text: "Binary files differ" };
     if (p === "/api/codoh/diff") return { ok: true, text: DIFFS[arg("path")] || THEME_DIFF };
-    if (p === "/api/codoh/log") return { ok: true, commits: [{ hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", author: "You", time: now - 1200, refs: [{ name: "feature/dark-mode", kind: "head" }], head: true, unpushed: true, graph: { lane: 0, colour: 0, through: [], up: [], down: [] } }], more: false, width: 1 };
+    if (p === "/api/codoh/log") return { ok: true, repos: [{ name: "web-app", rel: "apps/web", branch: "feature/dark-mode", changed: 2 }, { name: "api-server", rel: "apps/api", branch: "main", changed: 1 }], active_repo: arg("repo") || "apps/web", commits: [{ hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", author: "You", time: now - 1200, refs: [{ name: "feature/dark-mode", kind: "head" }], head: true, unpushed: true, graph: { lane: 0, colour: 0, through: [], up: [], down: [] } }], more: false, width: 1 };
     if (p === "/api/codoh/show") return { ok: true, hash: "9f3a2c1000000000", short: "9f3a2c1", subject: "Add dark mode toggle", message: "Add dark mode toggle", author: "You", time: now - 1200, files: [{ path: "src/theme.css", state: "M", added: 6, removed: 0 }] };
     if (p === "/api/codoh/term/runs") return { ok: true, own: [], found: [["dev", "vite"], ["build", "vite build"], ["preview", "vite preview"]].map(([name]) => ({ name, command: `npm run ${name}`, from: "package.json", key: `package.json:${name}` })) };
     if (p === "/api/codoh/term/list") return { ok: true, terminals: [{ id: "t1", name: "shell" }], active_id: "t1" };
@@ -334,10 +342,14 @@ export function useTheme() {
       return { ok: true };
     }
     if (p === "/api/codoh/box") {
-      const box = chatOf(body.id).items.find((i) => i.id === body.box) || { id: body.box, kind: "thread", parent: body.parent, quote: body.quote, spot: body.spot, talk: [] };
-      if (body.op) { change(body.id, { id: box.id, gone: body.op === "delete" }); return { ok: true }; }
+      const box = chatOf(body.id).items.find((i) => i.id === body.box) || { id: body.box, kind: "thread", parent: body.parent || "", quote: body.quote || "", spot: body.spot ?? -1, talk: [] };
+      if (body.op) {
+        if (body.op === "delete" || body.op === "undelete") change(body.id, { id: box.id, gone: body.op === "delete" });
+        return { ok: true };
+      }
       const said = [...box.talk, { who: "user", text: body.text }];
-      change(body.id, { ...box, talk: [...said, { who: "agent", text: "", state: "thinking" }] });
+      const opts = (body.effort || body.account || body.model) ? { effort: body.effort || "", account: body.account || "", model: body.model || "" } : box.opts;
+      change(body.id, { ...box, opts, talk: [...said, { who: "agent", text: "", state: "thinking" }] });
       setTimeout(() => change(body.id, { id: box.id, talk: [...said, { who: "agent", text: "The theme file has the colours, so a **toggle** only sets one attribute.", state: "done" }] }), 900);
       return { ok: true };
     }

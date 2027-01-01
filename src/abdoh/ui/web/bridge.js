@@ -752,8 +752,17 @@ const Bridge = (() => {
       claude_test: async () => ({ ok: true, reply: "OK", via: settings.claude.backend === "chatgpt" ? "ChatGPT" : "Claude Code" }),
       refresh_claude: async () => {},
       check_update: async () => (params.get("update")
-        ? { available: true, current: "0.16.2", version: "0.16.3", url: "https://github.com", download: "https://github.com/Abdoh-Setup.exe" }
-        : { available: false, current: "0.16.2" }),
+        ? {
+          available: true,
+          current: "0.26.0",
+          version: "0.27.0",
+          title: "Abdoh v0.27.0",
+          published_at: "2026-12-31T15:00:00Z",
+          notes: "### What's new\n- **Release notes in updates**: see what changed before installing a new version.\n- **Smarter memory**: holds more permanent entries and remembers upcoming dates.",
+          url: "https://github.com/MohdEssam77/abdoh_the_assistant/releases/latest",
+          download: "https://github.com/Abdoh-Setup.exe",
+        }
+        : { available: false, current: "0.26.0" }),
       install_update: async () => {  // a download that goes up, then "installing"
         let percent = 0;
         const step = () => {

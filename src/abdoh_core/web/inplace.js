@@ -83,6 +83,10 @@ window.InPlace = (() => {
       }
     }
     for (const [id, frame] of S.frames) if (!seen.has(id) && !(S.drag && S.drag.frame === frame)) { frame.remove(); S.frames.delete(id); }
+    for (const frame of frames) {
+      const nested = frames.some((other) => other !== frame && other.item.node.contains(frame.item.node));
+      frame.classList.toggle("within", nested || /\bwithin\b/.test(frame.group.cls || ""));
+    }
     const held = document.activeElement;
     frames.forEach((frame, i) => { if (S.layer.children[i] !== frame) S.layer.insertBefore(frame, S.layer.children[i] || null); });
     if (held && held !== document.activeElement && held.isConnected) held.focus({ preventScroll: true });
@@ -189,6 +193,11 @@ window.InPlace = (() => {
     Object.assign(frame.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${w}px`, height: `${h}px`,
       // (only a side that's really cut: the buttons stand out a little)
       clipPath: cut.some((c) => c > 0) ? `inset(${cut.map((c) => `${c > 0 ? c : -60}px`).join(" ")})` : "" });
+    if (frame.classList.contains("inside") && !small && cut[0] > 0) {
+      frame.tools.style.top = `${Math.min(cut[0] + 6, Math.max(5, h - 34))}px`;
+    } else if (frame.tools.style.top) {
+      frame.tools.style.top = "";
+    }
     if (!frame.round) frame.round = parseFloat(getComputedStyle(item.node).borderTopLeftRadius) || 8;
     frame.style.borderRadius = `${Math.min(frame.round + pad, 26)}px`;
   }
@@ -430,6 +439,7 @@ window.InPlace = (() => {
         if (item.open) item.open();
         else if (t && (item.only || item.fresh || (from.x > t.left - 6 && from.x < t.right + 6 && from.y > t.top - 6 && from.y < t.bottom + 6))) rename(frame);
         else if (item.fold) item.fold();
+        else if (item.still && frame.tools.querySelector('[data-do="eye"]:not(:disabled)')) toggle(frame);
       } else if (D.to && D.to.other) moveTo(frame.group, item, D.to.other.item, D.to.after);
       else if (D.to) moveInZones(frame.group, item, D.to.zone.id, zonesOf(frame.group)[D.to.zone.id].filter((n) => n !== item.name).length);
     };

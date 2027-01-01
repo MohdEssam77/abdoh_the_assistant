@@ -1128,8 +1128,32 @@
         boxesReady = true;
         ChatBoxes.ready({ el, icon: (name) => icon(name, "small"), markdown, copy: (text) => copy(text), undo: undoToast, quote: (text) => replyTo(text),
           items: (parent) => (C.boxes.get(parent) || []).map((id) => C.items.get(id)),
-          ask: (box, text) => boxCall("codoh_box_ask", box.id, text, box.parent, box.quote, box.spot),
-          act: (box, op) => boxCall("codoh_box_do", box.id, op) });
+          ask: (box, text) => boxCall("codoh_box_ask", box.id, text, box.parent, box.quote, box.spot, box.opts || null),
+          act: (box, op) => boxCall("codoh_box_do", box.id, op),
+          actions: (all) => ({ list: Arrange.list("reply_box", all, undefined, { all: CL.active() }), hidden: Arrange.hidden("reply_box") }),
+          pickModel: async (box, anchor, onPick) => {
+            const fresh = await askModels();
+            if (fresh) C.models = fresh;
+            if (!anchor.isConnected) return;
+            const cur = box.opts || {};
+            const sections = [{
+              title: "Side reply model",
+              options: [{ label: `Chat's model (${modelName(C.chat)})`, dot: C.chat.agent, selected: !cur.account && !cur.model, run: () => onPick(null) }],
+            }, ...groups().filter((g) => g.ready && (g.models || []).length).map((g) => ({
+              fold: g.account, name: g.name, plan: planWords(g),
+              options: (g.models || []).map((m) => ({
+                label: m.name, id: m.id, dot: m.agent || g.agent,
+                selected: cur.account === g.account && (cur.model === m.id || (m.ids || []).includes(cur.model)),
+                run: () => onPick({ account: g.account, model: m.id === "default" && g.account === "claude" ? "" : m.id, name: m.name }),
+              })),
+            }))];
+            popover(anchor, sections, sideOf(anchor));
+          },
+          pickEffort: (box, anchor, onPick) => {
+            const cur = box.opts || {};
+            const by = cur.account || cur.model ? { account: cur.account || C.chat.account, model: cur.model || "" } : C.chat;
+            popover(anchor, [effortSection(by, cur.effort || "", onPick, "How hard this side reply thinks")], sideOf(anchor));
+          } });
       }
       run();
     }, () => toast("Couldn't open the box. Try again.", true));
@@ -1144,6 +1168,7 @@
 
   /* The boxes of an answer that's on the page, where they belong. */
   function placeBoxes(parent) {
+    if (parent === "") { drawSideTalk(); return; }
     const body = () => { const node = C.nodes.get(parent); return node && node.querySelector(".cx-ai-body"); };
     if (!body() || !(C.boxes.has(parent) || (boxesReady && ChatBoxes.waiting(parent)))) return;
     withBoxes(() => {
@@ -1151,6 +1176,215 @@
       if (!now) return;
       if (!ChatBoxes.place(parent, now) && end && s) s.scrollTop = s.scrollHeight;
     });
+  }
+
+  /* ---------- /side (/btw): persistent side chat in the right panel ---------- */
+
+  const sideDrafts = new Map();  // chatId -> { id, opts, draft }
+  const newSideId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`);
+
+  function activeSideThread() {
+    const ids = C.boxes.get("") || [];
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const item = C.items.get(ids[i]);
+      if (item && !item.gone) return item;
+    }
+    return null;
+  }
+
+  function sideState() {
+    const cid = C.chatId || "";
+    let st = sideDrafts.get(cid);
+    if (!st) { st = { id: newSideId(), opts: {}, draft: "" }; sideDrafts.set(cid, st); }
+    const thread = activeSideThread();
+    if (thread) {
+      st.id = thread.id;
+      if (thread.opts && Object.keys(thread.opts).length && !st.optsPicked) st.opts = { ...thread.opts };
+    }
+    return { st, thread };
+  }
+
+  function sideModelLabel(opts) {
+    if (!opts || (!opts.account && !opts.model)) return "Chat model";
+    if (opts.name) return opts.name;
+    const g = groups().find((x) => x.account === opts.account);
+    const m = g && (g.models || []).find((x) => x.id === opts.model || (x.ids || []).includes(opts.model));
+    return (m && m.name) || opts.model || (g && g.name) || "Model";
+  }
+
+  function sideEffortLabel(opts) {
+    const e = (opts && opts.effort) || "";
+    if (!e) return "Effort";
+    return e.charAt(0).toUpperCase() + e.slice(1);
+  }
+
+  async function sendSideMessage(rawText) {
+    const text = String(rawText || "").trim();
+    if (!text || !C.chatId) return;
+    const { st } = sideState();
+    const opts = st.opts && Object.keys(st.opts).length ? st.opts : null;
+    st.draft = "";
+    const input = $("#cx-side-input");
+    if (input) { input.value = ""; input.style.height = ""; }
+    await boxCall("codoh_box_ask", st.id, text, "", "", -1, opts);
+    drawSideTalk(true);
+  }
+
+  function openSideChat(initialText = "") {
+    if (!C.chat) return;
+    openInspector("side");
+    if (initialText && initialText.trim()) sendSideMessage(initialText.trim());
+    else {
+      const input = $("#cx-side-input");
+      if (input) input.focus();
+    }
+  }
+
+  function drawSideTalk(scrollEnd = false) {
+    const pane = $("#cx-pane-side");
+    if (!pane || pane.hidden) return;
+    const talkEl = pane.querySelector(".cx-side-talk");
+    const actEl = pane.querySelector(".cx-side-actions");
+    const clearBtn = pane.querySelector(".cx-side-clear");
+    if (!talkEl) { renderSidePanel(false); return; }
+    const { st, thread } = sideState();
+    const atEnd = scrollEnd || talkEl.scrollHeight - talkEl.scrollTop - talkEl.clientHeight < 60;
+    const entries = (thread && thread.talk) || [];
+    if (clearBtn) clearBtn.hidden = !entries.length;
+    if (!entries.length) {
+      talkEl.replaceChildren(el("div", { class: "cx-side-intro" },
+        el("div", { class: "cx-side-intro-title" }, "Side chat (/side or /btw)"),
+        el("p", {}, "Ask quick questions alongside this chat without cluttering the main thread. It shares this chat's context and can read project files, without editing anything.")));
+    } else {
+      talkEl.replaceChildren(...entries.map((entry) => {
+        if (entry.who === "user") {
+          return el("div", { class: "cx-side-msg user" }, el("div", { class: "cx-side-bubble" }, entry.text || ""));
+        }
+        const state = entry.state || "done";
+        const body = el("div", { class: `cx-side-bubble md${state === "thinking" && !entry.text ? " thinking" : ""}${state === "failed" ? " failed" : ""}` });
+        if (entry.text) body.append(markdown(entry.text));
+        else if (state === "thinking") body.append(el("span", { class: "cx-side-thinking" }, "Thinking…"));
+        return el("div", { class: "cx-side-msg agent" }, body);
+      }));
+    }
+    const doneReplies = entries.filter((t) => t.who === "agent" && (t.state || "done") === "done" && t.text);
+    const lastReply = doneReplies.length ? doneReplies[doneReplies.length - 1].text : "";
+    if (actEl) {
+      actEl.hidden = !doneReplies.length || !thread;
+      if (!actEl.hidden) {
+        actEl.replaceChildren(
+          el("button", { class: "cx-side-act primary", type: "button", title: "Hand this side conversation to the main chat agent to execute",
+            onclick: () => boxCall("codoh_box_do", thread.id, "do") }, icon("check", "small"), "Do this"),
+          el("button", { class: "cx-side-act", type: "button", title: "Copy this side exchange into your main message box",
+            onclick: () => {
+              const lines = entries.filter((t) => t.text && (t.state || "done") === "done").map((t) => `${t.who === "user" ? "Me" : "You"}: ${t.text}`);
+              replyTo(lines.join("\n"));
+              boxCall("codoh_box_do", thread.id, "moved");
+            } }, icon("quote", "small"), "Move to chat"),
+          lastReply ? el("button", { class: "cx-side-act", type: "button", title: "Copy the last side answer",
+            onclick: () => copy(lastReply) }, icon("copy", "small"), "Copy") : null);
+      }
+    }
+    const modelBtn = pane.querySelector(".cx-side-model");
+    if (modelBtn) {
+      modelBtn.textContent = sideModelLabel(st.opts);
+      modelBtn.classList.toggle("set", Boolean(st.opts && (st.opts.account || st.opts.model)));
+    }
+    const effortBtn = pane.querySelector(".cx-side-effort");
+    if (effortBtn) {
+      effortBtn.textContent = sideEffortLabel(st.opts);
+      effortBtn.classList.toggle("set", Boolean(st.opts && st.opts.effort));
+    }
+    if (atEnd) talkEl.scrollTop = talkEl.scrollHeight;
+  }
+
+  function renderSidePanel(focus = false) {
+    const pane = $("#cx-pane-side");
+    if (!pane || !C.chat) return;
+    const { st } = sideState();
+    if (pane.dataset.chatId !== C.chatId || !pane.querySelector(".cx-side-talk")) {
+      pane.dataset.chatId = C.chatId;
+      const clearBtn = el("button", { class: "cx-side-clear", type: "button", hidden: true, title: "Clear side chat and start fresh",
+        onclick: async () => {
+          const cur = activeSideThread();
+          if (!cur) return;
+          const id = cur.id;
+          const r = await boxCall("codoh_box_do", id, "delete");
+          if (r && r.ok) {
+            sideDrafts.set(C.chatId, { id: newSideId(), opts: { ...(st.opts || {}) }, draft: "" });
+            drawSideTalk();
+            undoToast("Side chat cleared.", () => boxCall("codoh_box_do", id, "undelete"));
+            const inp = $("#cx-side-input");
+            if (inp) inp.focus();
+          }
+        } }, icon("trash", "small"), "Clear");
+      const modelBtn = el("button", { class: "cx-side-pill cx-side-model", type: "button", title: "Pick model for side chat",
+        onclick: async (e) => {
+          const anchor = e.currentTarget;
+          const fresh = await askModels();
+          if (fresh) C.models = fresh;
+          if (!anchor.isConnected) return;
+          const cur = sideState().st.opts || {};
+          const setModel = (picked) => {
+            const s = sideState().st;
+            s.optsPicked = true;
+            if (!picked) { delete s.opts.account; delete s.opts.model; delete s.opts.name; }
+            else { s.opts.account = picked.account; s.opts.model = picked.model; s.opts.name = picked.name; }
+            drawSideTalk();
+          };
+          const sections = [{
+            title: "Side chat model",
+            options: [{ label: `Chat's model (${modelName(C.chat)})`, dot: C.chat.agent, selected: !cur.account && !cur.model, run: () => setModel(null) }],
+          }, ...groups().filter((g) => g.ready && (g.models || []).length).map((g) => ({
+            fold: g.account, name: g.name, plan: planWords(g),
+            options: (g.models || []).map((m) => ({
+              label: m.name, id: m.id, dot: m.agent || g.agent,
+              selected: cur.account === g.account && (cur.model === m.id || (m.ids || []).includes(cur.model)),
+              run: () => setModel({ account: g.account, model: m.id === "default" && g.account === "claude" ? "" : m.id, name: m.name }),
+            })),
+          }))];
+          popover(anchor, sections, sideOf(anchor));
+        } }, sideModelLabel(st.opts));
+      const effortBtn = el("button", { class: "cx-side-pill cx-side-effort", type: "button", title: "Pick effort for side chat",
+        onclick: (e) => {
+          const anchor = e.currentTarget;
+          const cur = sideState().st.opts || {};
+          const by = cur.account || cur.model ? { account: cur.account || C.chat.account, model: cur.model || "" } : C.chat;
+          popover(anchor, [effortSection(by, cur.effort || "", (val) => {
+            const s = sideState().st;
+            s.optsPicked = true;
+            if (val) s.opts.effort = val; else delete s.opts.effort;
+            drawSideTalk();
+          }, "How hard this side chat thinks")], sideOf(anchor));
+        } }, sideEffortLabel(st.opts));
+      const input = el("textarea", {
+        id: "cx-side-input", class: "cx-side-input", rows: "2",
+        placeholder: "Ask on the side… (/side or /btw)",
+        "aria-label": "Side chat message",
+      });
+      input.value = st.draft || "";
+      const autoSize = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 140)}px`; };
+      input.addEventListener("input", () => { sideState().st.draft = input.value; autoSize(); });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendSideMessage(input.value); }
+      });
+      const sendBtn = el("button", { class: "cx-side-send", type: "button", title: "Send side question (Enter)", "aria-label": "Send side question",
+        onclick: () => sendSideMessage(input.value) }, icon("send", "small"));
+      pane.replaceChildren(
+        el("div", { class: "cx-side-head" },
+          el("span", { class: "cx-side-meta" }, "Read-only · shares chat context"),
+          clearBtn),
+        el("div", { class: "cx-side-talk" }),
+        el("div", { class: "cx-side-actions", hidden: true }),
+        el("div", { class: "cx-side-compose" },
+          el("div", { class: "cx-side-picks" }, modelBtn, effortBtn),
+          el("div", { class: "cx-side-row" }, input, sendBtn)));
+    }
+    drawSideTalk(focus);
+    if (focus) {
+      const inp = $("#cx-side-input");
+      if (inp) inp.focus();
+    }
   }
 
   /* `range`: the words that are selected in it; else it's about the whole answer. */
@@ -1414,9 +1648,10 @@
       el("button", { type: "button", title: `${title} (Ctrl+L)`, onclick: addSelected }, icon(part.file ? "plus" : "quote", "small"), part.file ? "Add to message" : "Reply"),
       answer && !inBox ? el("button", { type: "button", "data-here": "", title: "Ask about these words in a small box right here. The work goes on", onclick: () => {
         const item = C.items.get(shows.get(answer)), quote = part.quote();
-        replyHere(item, quote, part.range);
+        const ends = { endContainer: part.range.endContainer, endOffset: part.range.endOffset };
         window.getSelection().removeAllRanges();
         hideReplyButton();
+        replyHere(item, quote, ends);
       } }, icon("bubble", "small"), "Reply here") : null);
     document.body.append(button);
     const within = part.file ? part.file.getBoundingClientRect() : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
@@ -3849,6 +4084,8 @@
      (context, compact, fork, skills). `anchor` is where a menu they open goes. */
   const pillOr = (id) => { const p = $(`#${id}`); return p && p.offsetParent ? p : $("#cx-box-more") || $("#cx-input"); };  // hidden: at the ⋯
   const CODOH_COMMANDS = [
+    { name: "side", about: "Side chat in the right panel (shares context, doesn't clutter the thread)", hint: "[question]", takeArg: true, run: (arg) => openSideChat(arg) },
+    { name: "btw", about: "Alias for /side — quick side question in the right panel", hint: "[question]", takeArg: true, run: (arg) => openSideChat(arg) },
     { name: "context", about: "How full the context is", run: () => openContext(pillOr("cx-ctx")) },
     { name: "compact", about: "Sum up the chat so far, to free the context", hint: "[what to keep]", sendAsTyped: true, run: () => compactNow() },
     { name: "skills", about: "The agent's skills and commands; add one", run: () => openSkills() },
@@ -4278,10 +4515,11 @@
     const name = m[1].toLowerCase();
     const own = CODOH_COMMANDS.find((c) => c.name === name);
     if (own && own.sendAsTyped) return false;  // /compact goes to the agent, with what to keep
-    if (own && !(m[2] || "").trim()) {
+    const arg = (m[2] || "").trim();
+    if (own && (!arg || own.takeArg)) {
       const input = $("#cx-input");
       if (input) { input.value = ""; input.dispatchEvent(new Event("input")); }
-      own.run();
+      own.run(arg);
       return true;
     }
     const data = C.cmds && C.cmds.chatId === C.chatId ? C.cmds.data : null;
@@ -5100,7 +5338,8 @@
         el("div", { class: "cx-hist-bar", id: "cx-hist-bar" }),
         el("div", { class: "cx-hist-list", id: "cx-hist-list" }, el("div", { class: "cx-hist-space", id: "cx-hist-space" })),
         el("div", { class: "cx-split cx-split-diff", id: "cx-split-hist" }),
-        el("div", { class: "cx-hist-detail", id: "cx-hist-detail" })));
+        el("div", { class: "cx-hist-detail", id: "cx-hist-detail" })),
+      el("div", { class: "cx-insp-pane cx-side-pane", id: "cx-pane-side", hidden: C.inspectorTab !== "side" }));
   }
 
   /* The panel's tabs in your order. A hidden one shows while it's open (a file from the chat). */
@@ -5136,7 +5375,7 @@
     $$(".cx-insp-tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === C.inspectorTab));
     const refresh = $("#cx-insp-refresh");
     if (refresh) { refresh.title = REFRESH_TITLE[C.inspectorTab] || "Refresh"; refresh.setAttribute("aria-label", refresh.title); }
-    for (const id of ["files", "preview", "changes", "history"]) {
+    for (const id of ["files", "preview", "changes", "history", "side"]) {
       const pane = $(`#cx-pane-${id}`);
       if (pane) pane.hidden = C.inspectorTab !== id;
     }
@@ -5166,7 +5405,7 @@
 
   /* The panel's refresh button: the tab it shows, from the disk and git again (story 303). The
      icon spins while it works, and a second click waits for the first. */
-  const REFRESH_TITLE = { files: "Refresh the files", preview: "Refresh the file", changes: "Refresh the changes", history: "Refresh the history" };
+  const REFRESH_TITLE = { files: "Refresh the files", preview: "Refresh the file", changes: "Refresh the changes", history: "Refresh the history", side: "Refresh the side chat" };
   async function refreshInspector() {
     if (C.refreshing) return;
     const btn = $("#cx-insp-refresh");
@@ -5179,6 +5418,7 @@
       else if (tab === "preview") await reloadPreview();
       else if (tab === "changes") await loadChanges();
       else if (tab === "history") await reloadHistory();
+      else if (tab === "side") { await poll(true); drawSideTalk(); }
     } catch (e) {
       toast("Couldn't refresh it.", true);
     } finally {
@@ -5210,6 +5450,8 @@
       loadChanges();
     } else if (C.inspectorTab === "history") {
       loadHistory(true);
+    } else if (C.inspectorTab === "side") {
+      renderSidePanel(true);
     }
   }
 
@@ -8737,6 +8979,7 @@
       arrangeBar();
       fillPills();
       arrangeTools();
+      if (boxesReady) ChatBoxes.refresh();
       Arrange.parts(Object.keys(PARTS), CL.active());
       drawAgents();
       updateSend();

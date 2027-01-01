@@ -99,7 +99,7 @@ def _linkedin_order(app_dir) -> str:
     for site in SiteVault(app_dir).list_sites():
         host = urlparse(site.url).hostname or ""
         if (host == "linkedin.com" or host.endswith(".linkedin.com")) and (
-            site.trust == "ask_first" and site.login_status != "needs_login"
+            site.trust in ("ask_first", "full_access") and site.login_status != "needs_login"
         ):
             return (". They're signed in to LinkedIn in Abdoh's own browser too, which can do "
                     "more: use ACTION browser first for anything on LinkedIn, and this only when "

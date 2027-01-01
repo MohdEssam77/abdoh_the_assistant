@@ -228,7 +228,28 @@ class CodohStore:
             if (index.get(chat_id) or {}).pop("unread", None):
                 _write(self.root / "index.json", index)
 
+    @property
+    def handoff_dir(self) -> Path:
+        return self.root / "handoffs"
+
+    def handoff_path(self, chat_id: str) -> Path:
+        safe = "".join(c for c in str(chat_id) if c.isalnum() or c in "-_") or "chat"
+        return self.handoff_dir / f"{safe}.md"
+
+    def write_handoff(self, chat_id: str, text: str) -> Path:
+        path = self.handoff_path(chat_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(path, text)
+        return path
+
+    def delete_handoff(self, chat_id: str) -> None:
+        try:
+            self.handoff_path(chat_id).unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def delete(self, chat_id: str) -> None:
+        self.delete_handoff(chat_id)
         self.chat_path(chat_id).unlink(missing_ok=True)
         with self._index_lock:
             index = self._index()
@@ -257,6 +278,7 @@ class CodohStore:
             _write(kept / "gone.json", {"id": chat_id, "at": self._clock(), "row": row})
             _move(path, kept / "chat.json")
             _write(self.root / "index.json", index)
+        self.delete_handoff(chat_id)
         files = self.root / "attachments" / path.stem
         if files.is_dir():
             try:
@@ -301,6 +323,7 @@ class CodohStore:
 
     def forget(self, chat_id: str) -> None:
         """A deleted chat goes for good."""
+        self.delete_handoff(chat_id)
         shutil.rmtree(self._trash_dir(chat_id), ignore_errors=True)
         files = self.root / "attachments" / self.chat_path(chat_id).stem
         if files.is_dir() and not self.chat_path(chat_id).exists():

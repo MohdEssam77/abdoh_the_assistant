@@ -248,7 +248,9 @@ def test_the_site_settings_by_voice(tmp_path):
     assert vault.get(site.id).trust == "ask_first"
     assert daemon._browser_action("trust | the cms | Read-only") == ""
     assert vault.get(site.id).trust == "read_only"
-    assert "read only, ask first or blocked" in daemon._browser_action("trust | cms | maybe")
+    assert "read only, ask first, full access or blocked" in daemon._browser_action(
+        "trust | cms | maybe"
+    )
     assert ("browser_sites", None) in events  # the Browser page shows it at once
     r = daemon.routines_store().add("CMS deadlines", sources=[f"browser:{site.id}"])
     assert daemon._browser_action("remove | cms") == ""

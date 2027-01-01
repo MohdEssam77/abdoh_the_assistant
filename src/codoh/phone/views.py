@@ -43,7 +43,7 @@ KEEP = {
         "react_by",
     ),
     "side": ("parent", "text", "state", "tier", "sent"),
-    "thread": ("parent", "quote", "spot", "talk", "gone"),
+    "thread": ("parent", "quote", "spot", "talk", "gone", "opts"),
     "assistant": ("text", "by", "react"),
     "tool": (
         "kind_of",
@@ -333,10 +333,12 @@ def new_chat(
     mode: str = "",
     own_copy: bool = False,
     effort: str | None = None,
+    where: str = "",
 ) -> dict:
     """Create a new chat in a known Codoh folder and optionally send the opening prompt. With
     `own_copy` it works in its own copy of the project. `effort`: picked on the phone (""
-    the model's own); None leaves the project's or the usual one."""
+    the model's own); None leaves the project's or the usual one. `where`: "local", "cloud",
+    or "auto" ("" leaves the project's or global default)."""
     try:
         known_folder(codoh, folder)
     except LookupError as e:
@@ -347,8 +349,15 @@ def new_chat(
     chat_id = made["chat"]["id"]
     if unmark(folder)[0]:  # another computer's: this one's list has it
         pins.hide(codoh.layout, str(folder), False)
+    cfg: dict[str, str] = {}
     if effort is not None:  # before the first message, so it runs with it
-        codoh.configure(chat_id, {"effort": effort})
+        cfg["effort"] = effort
+    if where and not own_copy:
+        cfg["where"] = where
+    elif own_copy:
+        cfg["where"] = "local"
+    if cfg:
+        codoh.configure(chat_id, cfg)
     if own_copy:
         copied = codoh.copy_start(chat_id)
         if not copied.get("ok"):
@@ -387,6 +396,7 @@ GETS = (
     "/api/codoh/log",
     "/api/codoh/show",
     "/api/codoh/folder",
+    "/api/codoh/where",
     "/api/codoh/term/list",
     "/api/codoh/term/poll",
     "/api/codoh/term/runs",
@@ -465,6 +475,14 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         if route == "/api/codoh/term/runs":  # Run buttons (story 311)
             return codoh.runs(chat_id)
         return codoh.term_poll(chat_id, _int(q("since")), str(q("term") or ""))
+    if route == "/api/codoh/where":
+        if q("id"):
+            return {"ok": True, **codoh.where_info(str(q("id") or ""))}
+        folder = known_folder(codoh, str(q("folder") or ""))
+        return {
+            "ok": True,
+            **codoh.where_preview(folder, str(q("account") or ""), str(q("model") or "")),
+        }
     folder = known_folder(codoh, str(q("folder") or ""))
     repo = str(q("repo") or "")
     if route == "/api/codoh/folder":
@@ -476,7 +494,15 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
     if route == "/api/codoh/search_text":
         return codoh.search_text(folder, str(q("q") or ""))
     if route == "/api/codoh/changes":
-        return codoh.git_op(folder, repo, "status", {})
+        finder = getattr(codoh, "changes", None)
+        if not callable(finder):
+            return codoh.git_op(folder, repo, "status", {})
+        found = finder(folder, repo)
+        if not found.get("ok"):
+            return found
+        active = str(found.get("active_repo") or "")
+        st = codoh.git_op(folder, active, "status", {})
+        return {**st, "repos": found.get("repos") or [], "active_repo": active}
     if route == "/api/codoh/diff":
         args = {"path": str(q("path") or ""), "staged": q("staged") == "1"}
         if q("commit"):
@@ -505,7 +531,16 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
             "all": q("all") != "0",
             "search": str(q("search") or ""),
         }
-        return codoh.git_op(folder, repo, "log", args)
+        active = repo
+        repos: list = []
+        finder = getattr(codoh, "changes", None)
+        if not active and callable(finder):
+            found = finder(folder, "")
+            if found.get("ok"):
+                repos = found.get("repos") or []
+                active = str(found.get("active_repo") or "")
+        done = codoh.git_op(folder, active, "log", args)
+        return {**done, "repos": repos, "active_repo": active} if repos else done
     if route == "/api/codoh/show":
         return codoh.git_op(folder, repo, "show", {"ref": str(q("commit") or "")})
     raise KeyError(route)
@@ -572,7 +607,15 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
         if d("op"):
             return codoh.box_do(chat_id, box, str(d("op")))
         about = str(d("parent") or ""), str(d("quote") or ""), _int(d("spot"), -1)
-        return codoh.box_ask(chat_id, box, str(d("text") or ""), *about)
+        return codoh.box_ask(
+            chat_id,
+            box,
+            str(d("text") or ""),
+            *about,
+            effort=str(d("effort") or ""),
+            account=str(d("account") or ""),
+            model=str(d("model") or ""),
+        )
     if route == "/api/codoh/react":  # your emoji on an answer ("": taken back)
         return codoh.react_to(chat_id, str(d("item") or ""), str(d("emoji") or ""))
     if route == "/api/codoh/fork":  # a new chat with the conversation up to a message

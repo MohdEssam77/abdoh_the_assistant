@@ -87,7 +87,7 @@
           <span class="browser-pill">${esc(engineText(st))}</span>
         </div>
         ${installLine ? `<p class="browser-safety-note">${esc(installLine)}</p>` : ""}
-        <p class="browser-safety-note"><span class="brief">${briefHtml("Don't sign in to your bank or password manager here. || Background checks only read. On an “Ask first” site Abdoh can do everything you can, and asks you before anything is sent, posted, bought or deleted. “Read only” sites are only read. It never leaves the site it's working on.", "Safety")}</span></p>
+        <p class="browser-safety-note"><span class="brief">${briefHtml("Don't sign in to your bank or password manager here. || Background checks only read. On an “Ask first” site Abdoh can do everything you can, and asks you before anything is sent, posted, bought or deleted. “Full access” skips those prompts — use it only on sites you trust. “Read only” sites are only read. It never leaves the site it's working on.", "Safety")}</span></p>
         <div id="br-hand-over"></div>
       </div>
 
@@ -117,10 +117,12 @@
               ${siteBadge(s.login_status)}
             </div>
             ${/(^|[/.])linkedin\.com/i.test(s.url) ? `<div class="muted"><span class="brief">${briefHtml("LinkedIn doesn't allow tools that act for you. || Its rules forbid bots, and it can limit an account that uses one. Now and then for yourself is the least risky; don't let Abdoh do many things in a row there.", "LinkedIn's rules")}</span></div>` : ""}
+            ${s.trust === "full_access" ? `<div class="browser-full-warn"><b>Full access:</b> Abdoh can click, post, submit, and delete on ${esc(s.name)} without asking you first.</div>` : ""}
             <div class="browser-site-actions">
-              <select class="br-trust" data-id="${esc(s.id)}" aria-label="What Abdoh may do on ${esc(s.name)}">
+              <select class="br-trust${s.trust === "full_access" ? " full" : ""}" data-id="${esc(s.id)}" data-name="${esc(s.name)}" data-prev="${esc(s.trust)}" aria-label="What Abdoh may do on ${esc(s.name)}">
                 <option value="read_only" ${s.trust === "read_only" ? "selected" : ""}>Read only</option>
                 <option value="ask_first" ${s.trust === "ask_first" ? "selected" : ""}>Ask first</option>
+                <option value="full_access" ${s.trust === "full_access" ? "selected" : ""}>Full access</option>
                 <option value="blocked" ${s.trust === "blocked" ? "selected" : ""}>Blocked</option>
               </select>
               <button class="btn small primary br-open" data-url="${esc(s.url)}">${s.login_status === "needs_login" ? "Sign in again" : "Open"}</button>
@@ -612,7 +614,22 @@
     });
     on(".br-open", (b) => openBrowser(b.dataset.url));
     root.querySelectorAll(".br-trust").forEach((sel) => {
-      sel.onchange = async () => { await call("browser_set_trust", sel.dataset.id, sel.value); refresh(); };
+      sel.onchange = async () => {
+        const prev = sel.dataset.prev || "read_only";
+        const next = sel.value;
+        if (next === "full_access" && prev !== "full_access") {
+          const name = sel.dataset.name || "this site";
+          const ok = await confirmBox(
+            `Give Abdoh full access to ${name}? Abdoh will be able to click, submit, post, send, and delete on ${name} without asking you first. Only use Full access on sites you trust — untrusted instructions on a web page could still be risky.`,
+            "Allow full access",
+            true
+          );
+          if (!ok) { sel.value = prev; return; }
+        }
+        const res = await call("browser_set_trust", sel.dataset.id, next);
+        if (res && !res.ok) toast(res.error || "Couldn't change site access.", true);
+        refresh();
+      };
     });
     on(".br-clear", async (b) => {
       if (!b.dataset.sure) {  // a second click: every site on the same profile is signed out

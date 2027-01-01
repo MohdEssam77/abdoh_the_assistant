@@ -89,6 +89,7 @@ TIDY_FIRST_SECONDS = 5.0  # its first look: the accounts are known by then
 EXE_SECONDS = 30.0  # where Claude Code was found is kept this long (looking takes milliseconds)
 HOLD_SECONDS = 120.0  # a queued message being edited waits this long at most (story 240)
 SUMMARY_CHARS = 12_000
+HANDOFF_TOOL_CHARS = 8_000  # per tool output/diff in the full handoff transcript snapshot
 CLOUD_SUMMARY_CHARS = 8_000  # a cloud task's first words fit on a command line
 # What a cloud task's card in the chat shows (the rest is Codoh's own bookkeeping)
 CLOUD_CARD = ("agent", "state", "url", "web", "branch", "commits", "stat", "started", "needs",
@@ -278,18 +279,73 @@ FORKABLE = ("claude", "codex", "antigravity")
 FORKED = "Forked from “{title}”. What follows happens only here."
 
 
-def summary(
-    items: list[dict],
-    before: str,
-    chars: int = SUMMARY_CHARS,
-    rejoin: bool = False,
-    again: bool = False,
-    template: str = "",
-) -> str:
-    """The chat in lines, for the agent that takes it over (the latest kept), each part with
-    who did it. `rejoin`: for an agent that worked on it before (only what came since);
-    `again`: the same agent in a new session (a fork, Edit from here)."""
-    lines = []
+def _clip_handoff_block(text: str, limit: int) -> str:
+    raw = str(text or "")
+    if len(raw) <= limit:
+        return raw
+    return f"{raw[:limit]}\n... (truncated from {len(raw):,} chars)"
+
+
+def render_transcript(items: list[dict], max_tool_chars: int = HANDOFF_TOOL_CHARS) -> str:
+    """Full Markdown transcript of a chat (messages + capped tool outputs/diffs + side replies)
+    written to disk on model/agent switches so the new agent can search or read earlier details."""
+    parts = [
+        "# Codoh Chat Transcript (Read-Only Handoff Snapshot)",
+        "",
+        "Full messages and capped tool outputs/diffs from this chat up to the model switch.",
+        "",
+    ]
+    turn = 0
+    for item in items:
+        kind = item.get("kind")
+        if kind == "user" and item.get("state") not in NOT_ASKED:
+            turn += 1
+            parts.append(f"## Turn {turn} — User")
+            parts.append(str(item.get("text") or "").strip())
+            if item.get("react"):
+                parts.append(f"_{who(item.get('react_by'), plan=False)} reacted: {item['react']}_")
+            parts.append("")
+        elif kind == "assistant" and item.get("text"):
+            turn += 1
+            parts.append(f"## Turn {turn} — {who(item.get('by'), plan=False)}")
+            parts.append(str(item["text"]).strip())
+            if item.get("react"):
+                parts.append(f"_User reacted: {item['react']}_")
+            parts.append("")
+        elif kind == "tool":
+            verb = VERBS.get(item.get("kind_of", ""), "used")
+            state = "" if item.get("ok", True) else " (failed)"
+            title = str(item.get("title") or "").strip()
+            parts.append(f"### Tool: {verb} {title}{state}")
+            if item.get("detail"):
+                parts.append(str(item["detail"]).strip())
+            diff = str(item.get("diff") or "").strip()
+            if diff:
+                parts.append("```diff")
+                parts.append(_clip_handoff_block(diff, max_tool_chars))
+                parts.append("```")
+            output = str(item.get("output") or "").strip()
+            if output:
+                parts.append("```text")
+                parts.append(_clip_handoff_block(output, max_tool_chars))
+                parts.append("```")
+            parts.append("")
+        elif kind == "thread" and not item.get("gone"):
+            said = boxes.said_in(item.get("talk") or [], chars=4_000)
+            if said:
+                quote = boxes.clip(item.get("quote"), 160)
+                head = f'### Side reply (about "{quote}")' if quote else "### Side reply"
+                parts.append(head)
+                for speaker, words in said:
+                    parts.append(f"- **{'User' if speaker == 'user' else 'Assistant'}:** {words}")
+                parts.append("")
+    return "\n".join(parts).rstrip() + "\n"
+
+
+def _summary_lines(items: list[dict]) -> tuple[list[str], bool]:
+    """Build inline summary lines and report whether any detail was trimmed or omitted."""
+    lines: list[str] = []
+    trimmed = False
     for item in items:
         kind = item.get("kind")
         if kind == "user" and item.get("state") not in NOT_ASKED:
@@ -298,24 +354,61 @@ def summary(
                 lines.append(f"[{who(item.get('react_by'), plan=False)} reacted: {item['react']}]")
         elif kind == "assistant" and item.get("text"):
             text = item["text"].strip()
+            if len(text) > 1500:
+                trimmed = True
             said = f"{text[:1500]}{'…' if len(text) > 1500 else ''}"
             lines.append(f"{who(item.get('by'), plan=False)}: {said}")
             if item.get("react"):
                 lines.append(f"[the user reacted: {item['react']}]")
         elif kind == "tool":
+            if item.get("output") or item.get("diff"):
+                trimmed = True
             verb = VERBS.get(item.get("kind_of", ""), "used")
             state = "" if item.get("ok", True) else " (it failed)"
             lines.append(f"[{verb} {item.get('title', '')}{state}]")
         elif kind == "thread" and boxes.news([{**item, "told": 0}]):
             lines.append(f"[Beside the chat: {boxes.line(item)[2:]}]")
+    return lines, trimmed
+
+
+def summary_trimmed(items: list[dict], chars: int = SUMMARY_CHARS) -> bool:
+    """Whether `summary()` would drop turns, clip replies, or omit tool outputs."""
+    lines, trimmed = _summary_lines(items)
+    if trimmed:
+        return True
+    total = sum(len(line) + 1 for line in lines)
+    return total > chars
+
+
+def summary(
+    items: list[dict],
+    before: str,
+    chars: int = SUMMARY_CHARS,
+    rejoin: bool = False,
+    again: bool = False,
+    template: str = "",
+    transcript_path: str = "",
+) -> str:
+    """The chat in lines, for the agent that takes it over (the latest kept), each part with
+    who did it. `rejoin`: for an agent that worked on it before (only what came since);
+    `again`: the same agent in a new session (a fork, Edit from here)."""
+    lines, _ = _summary_lines(items)
     text, total = [], 0
     for line in reversed(lines):
         total += len(line) + 1
         if total > chars:
             break
         text.append(line)
+    body = "\n".join(reversed(text))
+    if transcript_path:
+        body = (
+            f"{body}\n\n"
+            "(The summary above trims long replies, tool outputs, or earlier turns. "
+            f"The full chat transcript up to this point is saved at: {transcript_path} — "
+            "search or read sections of it only if you need an earlier detail.)"
+        ).strip()
     template = template or (AGAIN if again else REJOIN if rejoin else HANDOFF)
-    return template.format(before=before, lines="\n".join(reversed(text)))
+    return template.format(before=before, lines=body)
 
 
 def _cfg_code_path(cfg) -> str:
@@ -2748,7 +2841,7 @@ class Codoh:
                 ready = self.accounts()[acct]
                 if not ready["ready"] or setup.exe() is None:
                     raise RuntimeError(ready["why"] or why["missing"])
-        return self.runner.start(
+        proc = self.runner.start(
             agent=agent,
             account=account,
             model=model,
@@ -2759,6 +2852,9 @@ class Codoh:
             extra_env=None,
             on_event=on_event,
         )
+        if target.kind == LOCAL and hasattr(proc, "extra_dirs") and self.store.handoff_dir.is_dir():
+            proc.extra_dirs = [str(self.store.handoff_dir)]
+        return proc
 
     # ----- in the cloud (codoh/engine/cloud.py) -----
 
@@ -2836,6 +2932,24 @@ class Codoh:
             "copy_why_not": self.copies.why_not(data),
             "agent": data["agent"],
             "setup": cloud.SETUP.get(data["agent"], ("", ""))[1],
+        }
+
+    def where_preview(self, folder: str, account: str = "", model: str = "") -> dict:
+        """Cloud & own-copy eligibility for a project folder before a chat is created."""
+        own = self.store.defaults().get(folder_key(folder), {})
+        acct = account if account in ACCOUNTS else ""
+        mdl = str(model or "")
+        if not acct and not mdl and own.get("account"):
+            acct, mdl, _ = self._default_model(own)
+        acct = acct if acct in ACCOUNTS else self.default_account()
+        agent = agent_for(acct, mdl)
+        fake = {"folder": str(folder), "agent": agent, "account": acct, "model": mdl}
+        return {
+            "where": own.get("where") or where.choice(getattr(self.cfg, "run_where", "")),
+            "why_not": self._cloud_cant(fake),
+            "copy_why_not": self.copies.why_not(fake),
+            "agent": agent,
+            "setup": cloud.SETUP.get(agent, ("", ""))[1],
         }
 
     def where_hint(self, chat_id: str, text: str) -> dict:
@@ -3717,26 +3831,56 @@ class Codoh:
     # ... boxes below an answer (codoh/engine/boxes.py)
 
     @_stays
-    def box_ask(self, chat_id: str, box_id: str, text: str, parent: str = "", quote: str = "",
-                spot: int = -1) -> dict:  # fmt: skip
+    def box_ask(
+        self,
+        chat_id: str,
+        box_id: str,
+        text: str,
+        parent: str = "",
+        quote: str = "",
+        spot: int = -1,
+        effort: str = "",
+        account: str = "",
+        model: str = "",
+    ) -> dict:
         """Something written in a box; the first makes it: `parent` the answer it's below,
-        `quote` the part it's about, `spot` that part's paragraph. The answer comes in the box."""
+        `quote` the part it's about, `spot` that part's paragraph. Optional `effort`, `account`,
+        `model` override the side copy for this box. The answer comes in the box."""
         chat = self._chat(chat_id)
         text = str(text or "").strip()
         if chat is None or not text:
             return {"ok": False, "error": "Write something first."}
+        effort = str(effort or "").strip()
+        if effort and effort not in EFFORTS:
+            effort = ""
+        account = str(account or "").strip()
+        if account and account not in ACCOUNTS:
+            account = ""
+        model = str(model or "").strip()
         self.quiet.wrote(chat_id)
         with chat.lock:
             box = chat.by_id.get(box_id)
             if box is None:
-                answer = chat.by_id.get(parent) or {}
-                if answer.get("kind") != "assistant" or not boxes.ID.fullmatch(box_id):
-                    return {"ok": False, "error": "That answer isn't there any more."}
-                box = chat.add("thread", id=box_id, parent=parent, talk=[], by=answer.get("by"),
-                               quote=str(quote or "")[: boxes.QUOTE_CHARS], spot=int(spot),
-                               section=answer.get("section", ""))  # fmt: skip
+                if not boxes.ID.fullmatch(box_id):
+                    return {"ok": False, "error": "That box isn't valid."}
+                parent = str(parent or "").strip()
+                if parent:
+                    answer = chat.by_id.get(parent) or {}
+                    if answer.get("kind") != "assistant":
+                        return {"ok": False, "error": "That answer isn't there any more."}
+                    box = chat.add("thread", id=box_id, parent=parent, talk=[], by=answer.get("by"),
+                                   quote=str(quote or "")[: boxes.QUOTE_CHARS], spot=int(spot),
+                                   section=answer.get("section", ""))  # fmt: skip
+                else:
+                    box = chat.add("thread", id=box_id, parent="", talk=[], by=chat.by,
+                                   quote="", spot=-1, section="")  # fmt: skip
             elif box.get("kind") != "thread" or box.get("gone"):
                 return {"ok": False, "error": "That box is gone."}
+            if effort or account or model:
+                pairs = (("effort", effort), ("account", account), ("model", model))
+                box["opts"] = {k: v for k, v in pairs if v}
+            elif "opts" in box and (effort == "" and account == "" and model == ""):
+                box.pop("opts", None)
             now = self._now()
             box["talk"].append({"who": "user", "text": text, "at": now})
             box["talk"].append({"who": "agent", "text": "", "at": now, "state": "thinking"})
@@ -3799,20 +3943,44 @@ class Codoh:
                     self._save(chat)
 
     def _by_copy(self, chat: Chat, box: dict, at: int, show) -> str:
-        """The chat's own agent answers: its copy, a new one when that's old or closed."""
+        """The chat's own agent answers: its copy, a new one when that's old or closed (or when
+        this box picked a different model or effort)."""
+        opts = box.get("opts") or {}
+        want_account = str(opts.get("account") or "")
+        want_model = str(opts.get("model") or "")
+        want_effort = str(opts.get("effort") or "")
+        data = chat.data
+        wanted = (
+            want_account or data["account"],
+            want_model if (want_account or want_model) else data.get("model", ""),
+            want_effort or "medium",
+        )
         agent = chat.box_agent
-        if agent and (not agent.alive() or agent.stale() or agent.of != agent.source(chat)):
+        if agent and (
+            not agent.alive()
+            or agent.stale()
+            or agent.of != agent.source(chat)
+            or getattr(agent, "choice", None) != wanted
+        ):
             self._no_boxes(chat)
             agent = None
         try:
             if agent is None:
                 with chat.lock:
                     session = self._session_to_copy(chat)
-                if not session:
+                other_account = bool(want_account and want_account != data["account"])
+                if not session and not other_account:
                     return ""
                 from codoh.engine.box_agent import BoxAgent
 
-                agent = chat.box_agent = BoxAgent(self, chat, session)
+                agent = chat.box_agent = BoxAgent(
+                    self,
+                    chat,
+                    session,
+                    account=want_account,
+                    model=want_model,
+                    effort=want_effort,
+                )
             if text := agent.write(box, at, show):
                 return text
         except (RuntimeError, OSError) as e:
@@ -4084,6 +4252,35 @@ class Codoh:
             rest = f"{quoted.rstrip()}\n\n{rest}".rstrip()
         return found[0], rest, None
 
+    def _handoff_text(
+        self,
+        chat: Chat,
+        items: list[dict],
+        before_who: str,
+        *,
+        rejoin: bool = False,
+        again: bool = False,
+        for_cloud: bool = False,
+        full_items: list[dict] | None = None,
+    ) -> str:
+        """Build a handoff summary and, when local and trimmed, write a full Markdown snapshot
+        so the new agent can search/read earlier details on demand."""
+        transcript_path = ""
+        source = full_items if full_items is not None else items
+        if not for_cloud and summary_trimmed(items) and source:
+            try:
+                path = self.store.write_handoff(chat.data["id"], render_transcript(source))
+                transcript_path = str(path)
+            except OSError:
+                log.debug("Codoh: couldn't write handoff transcript", exc_info=True)
+        return summary(
+            items,
+            before_who,
+            rejoin=rejoin,
+            again=again,
+            transcript_path=transcript_path,
+        )
+
     def _joins(self, chat: Chat) -> None:
         """An agent without its own session in a chat that has a past (an older chat whose
         agent Codoh no longer has, a session that was lost): it gets the summary too."""
@@ -4100,7 +4297,9 @@ class Codoh:
             return  # nothing was answered yet (the first message, one that failed)
         made = next((i.get("by") for i in reversed(before)
                      if i.get("kind") == "assistant" and i.get("by")), None)  # fmt: skip
-        data["handoff"] = summary(before, who(made) if made else "an earlier one")
+        data["handoff"] = self._handoff_text(
+            chat, before, who(made) if made else "an earlier one"
+        )
 
     def _run(
         self,
@@ -4347,6 +4546,7 @@ class Codoh:
             proc, chat.proc = chat.proc, None
             chat.data["sessions"] = {}
             chat.data.pop("handoff", None)
+            self.store.delete_handoff(chat_id)
             chat.data["fresh_at"] = len(chat.items)
             chat.add("note", text=CLEARED.format(who=who(chat.by)), cleared=True)
             self._save(chat)
@@ -6124,10 +6324,15 @@ class Codoh:
                 self._save(chat)
                 summary = chat.summary()
             else:
-                if "model" in changes:
-                    account, _, model = str(changes["model"] or "").partition(":")
+                if "model" in changes or "account" in changes:
+                    raw_model = str(changes.get("model") or "")
+                    explicit_account = str(changes.get("account") or "")
+                    account, _, model = raw_model.partition(":")
                     if account not in ACCOUNTS:
-                        account, model = data["account"], str(changes["model"] or "")
+                        account = (
+                            explicit_account if explicit_account in ACCOUNTS else data["account"]
+                        )
+                        model = raw_model
                     runner = agent_for(account, model)
                     if account != data["account"] or runner != data["agent"]:
                         if chat.running:
@@ -6275,11 +6480,23 @@ class Codoh:
         data["account"], data["model"] = account, model
         session = data["sessions"].get(chat.key) or {}
         upto = int(session.get("upto", 0) or 0)
+        fresh = int(data.get("fresh_at", 0) or 0)
+        all_since_clear = chat.items[fresh:]
+        is_cloud = where.choice(data.get("where")) == where.CLOUD
         if session.get("session"):  # it was here: what came since
             if any(i.get("kind") == "user" for i in chat.items[upto:]):
-                data["handoff"] = summary(chat.items[upto:], before_who, rejoin=True)
-        elif any(i.get("kind") == "user" for i in chat.items[int(data.get("fresh_at", 0) or 0) :]):
-            data["handoff"] = summary(chat.items[int(data.get("fresh_at", 0) or 0) :], before_who)
+                data["handoff"] = self._handoff_text(
+                    chat,
+                    chat.items[upto:],
+                    before_who,
+                    rejoin=True,
+                    for_cloud=is_cloud,
+                    full_items=all_since_clear,
+                )
+        elif any(i.get("kind") == "user" for i in all_since_clear):
+            data["handoff"] = self._handoff_text(
+                chat, all_since_clear, before_who, for_cloud=is_cloud
+            )
         name = ACCOUNTS.get(account, account)
         if account == "openrouter":
             name = f"{model or name} in {RUNNER_NAMES.get(data['agent'], data['agent'])}"

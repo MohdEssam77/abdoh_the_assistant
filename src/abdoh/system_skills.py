@@ -36,13 +36,21 @@ _YES = re.compile(rf"(?:{_YES_EXTRA} )*{_YES_WORD}(?: (?:{_YES_WORD}|{_YES_EXTRA
 _LOOSE_WORD = (
     r"(?:" + _YES_WORD[3:-1] + r"|perfect|correct|right|exactly|thats right|thats it|go on|"
     r"sounds good|looks good|fine|cool|great|good|nice|awesome|yalla|yallah|100|100 percent|"
-    r"for sure|why not|no problem|no worries|you bet|indeed|affirmative|send it|send that|"
-    r"post it|save it|book it|run it|start it|نعم|أيوه|ايوه|ايوة|أيوة|ايوا|اه|تمام|ماشي|"
-    r"اكيد|أكيد|يلا|يالا|طيب|اوكي|أوكي)"
+    r"for sure|why not|no problem|no worries|you bet|indeed|affirmative|proceed|approve|"
+    r"approved|allow|allowed|accept|continue|carry on|fire away|by all means|go right ahead|"
+    r"make it happen|sure thing|be my guest|have at it|knock yourself out|shoot|roger|"
+    r"roger that|copy that|deal|bet|done deal|got it|works for me|that works|fine by me|"
+    r"fine with me|good with me|im good with that|i am good with that|feel free|please|"
+    r"go|do|send it|send that|post it|post that|save it|save that|book it|run it|start it|"
+    r"click it|click that|submit it|submit that|delete it|delete that|remove it|remove that|"
+    r"repost it|repost that|share it|share that|publish it|publish that|apply it|apply that|"
+    r"press it|hit it|reply to it|like it|comment it|send away|"
+    r"نعم|أيوه|ايوه|ايوة|أيوة|ايوا|اه|تمام|ماشي|موافق|موافقة|اتفضل|تفضل|"
+    r"اكيد|أكيد|يلا|يالا|طيب|اوكي|أوكي|اعملها|ابعت|ابعتها|احذفها|امسحها|انشر|انشرها|كمل|أجل)"
 )
 _LOOSE_EXTRA = (
     r"(?:" + _YES_EXTRA[3:-1] + r"|bro|man|dude|mate|habibi|buddy|sir|very|really|all|good|"
-    r"من فضلك|لو سمحت)"
+    r"right|away|ahead|already|من فضلك|لو سمحت)"
 )
 _LOOSE_YES = re.compile(rf"(?:{_LOOSE_EXTRA} )*{_LOOSE_WORD}(?: (?:{_LOOSE_WORD}|{_LOOSE_EXTRA}))*")
 _NO = re.compile(r"(?:no|nope|dont|do not|cancel|never mind|stop)(?: .*)?")
@@ -68,8 +76,12 @@ _judge: Callable[[str, str], str] | None = None
 log = logging.getLogger(__name__)
 JUDGE_PROMPT = (
     'A voice assistant asked its user: "{question}"\nThe user answered: "{words}"\n'
-    "Does the answer mean yes, no, or something else? A yes that changes or adds something "
-    '("yes but make it tomorrow", "send it to Sara instead") is something else. Reply with one '
+    "Does the answer mean yes, no, or something else? Treat ANY natural phrasing that implies "
+    "consent, approval, or telling the assistant to proceed as yes — the user does not have to "
+    'say the word "yes" (for example: "go ahead and delete it", "I already told you to", '
+    '"what are you waiting for", "obviously", "feel free", "that\'s what I asked for"). '
+    "A yes that changes, qualifies, or adds a condition "
+    '("yes but make it tomorrow", "send it to Sara instead") is other. Reply with one '
     "word: yes, no or other."
 )
 
