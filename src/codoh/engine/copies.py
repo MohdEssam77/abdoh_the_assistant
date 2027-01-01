@@ -134,13 +134,7 @@ def make(
                 shutil.copy2(root / name, path / name)
         proj_cfg = project_config.load(root)
         if proj_cfg.get("ok") and proj_cfg.get("found"):
-            work_dir = path if sub == Path(".") else path / sub
-            if proj_cfg.get("copy_files"):
-                copied = project_config.copy_declared_files(root, path, proj_cfg["copy_files"])
-                if copied:
-                    copy["copied_files"] = copied
-            if proj_cfg.get("setup"):
-                copy["setup"] = project_config.run_setup_hooks(work_dir, proj_cfg["setup"])
+            project_config.copy_declared_files(root, path, proj_cfg["copy_files"])
     except (CopyError, OSError):
         throw_away(copy)
         raise

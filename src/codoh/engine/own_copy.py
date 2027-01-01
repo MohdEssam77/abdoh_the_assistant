@@ -18,7 +18,7 @@ import threading
 from pathlib import Path
 
 from abdoh_core.files import read_saved
-from codoh.engine import checkpoints, copies
+from codoh.engine import checkpoints, copies, project_config
 from codoh.engine.copies import CopyError
 from codoh.engine.store import _write, project_of
 
@@ -163,7 +163,8 @@ class OwnCopies:
 
         try:
             copy, folder = copies.make(project, self.room, begun, like)
-            files, packages = copies.missing(copy), copies.packages(project, folder)
+            files = copies.missing(copy)
+            packages = self._set_up(chat, copy) or copies.packages(project, folder)
         except (CopyError, OSError) as e:
             log.warning("Codoh: a copy couldn't be made: %s", e)
             words = str(e) if isinstance(e, CopyError) else f"{e.strerror or e}"
@@ -192,6 +193,24 @@ class OwnCopies:
             self._told(chat)
         log.info("Codoh: a chat works in its own copy of %s", Path(project).name)
         self.m._drain_if_idle(chat_id)  # what was sent meanwhile goes now
+
+    def _set_up(self, chat, copy: dict) -> str:
+        """The project's own setup for a copy (codoh.json): run when you allowed these commands
+        for it, else given back as one line, for the copy's Install button."""
+        commands = project_config.load(copy["root"])["setup"]
+        if not commands:
+            return ""
+        if not self.m.trusted.allows(copy["root"], commands):
+            return project_config.as_one(commands)
+        failed = [r for r in project_config.run_setup_hooks(copy["path"], commands) if not r["ok"]]
+        with chat.lock:
+            text = "Set the copy up: " + ", ".join(f"`{c}`" for c in commands)
+            if failed:
+                text = (
+                    f"The copy's setup stopped at `{failed[0]['command']}`:\n{failed[0]['output']}"
+                )
+            chat.add("note", text=text)
+        return project_config.as_one(commands) if failed else ""
 
     def _told(self, chat) -> None:
         chat.bump()
