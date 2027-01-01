@@ -226,35 +226,28 @@ def windows_snapshot() -> Snapshot | None:
         return None
     import comtypes
 
-    com_init = False
     try:
         comtypes.CoInitialize()
-        com_init = True
     except OSError:
-        pass
+        pass  # this thread already uses COM another way
+    # Not undone after: comtypes lets go of its objects later, when they're collected, and
+    # COM has to be there still. It's a count per thread, gone when the thread ends.
+    com = _coreaudio_com()
+    devices = comtypes.CoCreateInstance(com["clsid"], com["enumerator"], comtypes.CLSCTX_ALL)
+    render, capture, active = 0, 1, 1
+    microphone = _default_id(devices, capture)
+    speakers = _default_id(devices, render)
+    mics_list: list[tuple[str, str]] = []
     try:
-        com = _coreaudio_com()
-        devices = comtypes.CoCreateInstance(com["clsid"], com["enumerator"], comtypes.CLSCTX_ALL)
-        render, capture, active = 0, 1, 1
-        microphone = _default_id(devices, capture)
-        speakers = _default_id(devices, render)
-        mics_list: list[tuple[str, str]] = []
-        try:
-            found = devices.EnumAudioEndpoints(capture, active)
-            for i in range(found.GetCount()):
-                dev = found.Item(i)
-                ident = _device_id(dev)
-                read = lambda dev=dev: property_text(dev, com["name_key"])  # noqa: E731
-                mics_list.append((ident, _names.of(ident, read)))
-        except Exception:
-            log.debug("Couldn't list connected microphones", exc_info=True)
-        return Snapshot(microphone, speakers, tuple(sorted(mics_list)))
-    finally:
-        if com_init:
-            try:
-                comtypes.CoUninitialize()
-            except Exception:
-                pass
+        found = devices.EnumAudioEndpoints(capture, active)
+        for i in range(found.GetCount()):
+            dev = found.Item(i)
+            ident = _device_id(dev)
+            read = lambda dev=dev: property_text(dev, com["name_key"])  # noqa: E731
+            mics_list.append((ident, _names.of(ident, read)))
+    except Exception:
+        log.debug("Couldn't list connected microphones", exc_info=True)
+    return Snapshot(microphone, speakers, tuple(sorted(mics_list)))
 
 
 class DeviceWatch:
