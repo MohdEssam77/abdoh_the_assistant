@@ -808,6 +808,15 @@ class Codoh:
         self.reviews = ReviewStore()
         self._preview_proxy = None
         self._ptys: dict[str, dict[str, object]] = {}
+        from codoh.engine.fanout import FanOutManager
+        from codoh.engine.goals import DelegationGraph, GoalLoopManager
+        from codoh.engine.secrets import SecretVault
+
+        self.fanout = FanOutManager(copies.room(cfg.app_dir))
+        self.goals = GoalLoopManager()
+        self.delegations = DelegationGraph()
+        self.secrets = SecretVault(cfg.app_dir)
+        self._tunnel = None
         self._trash_looked = 0.0  # when the trash was last looked through
         self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end
@@ -7328,6 +7337,9 @@ class Codoh:
             for sess in list(tabs.values()):
                 sess.close()
         self._ptys.clear()
+        if self._tunnel is not None:
+            self._tunnel.stop()
+            self._tunnel = None
 
     # ----- High-priority workbench helpers (Design Mode, PTY/CLI, Issues) -----
 
@@ -7451,6 +7463,31 @@ class Codoh:
             "copy": copy_res,
             "sent": sent,
         }
+
+    # ----- Medium-priority helpers (Fan-out races, Goals/Delegation, Tunnel) -----
+
+    def race_start(self, folder: str, prompt: str, candidates: list[dict]) -> dict:
+        def _launch(race: dict, cand: dict) -> None:
+            created = self.new_chat(
+                folder=cand["folder"],
+                account=cand["account"],
+                model=cand["model"],
+            )
+            if created.get("ok") and created.get("chat", {}).get("id"):
+                cid = created["chat"]["id"]
+                self.rename(cid, f"Race ({cand['label']}): {prompt[:40]}")
+                self.fanout.update_candidate(race["id"], cand["id"], chat_id=cid)
+                self.send(cid, prompt)
+
+        return self.fanout.start(folder, prompt, candidates, on_candidate=_launch)
+
+    def tunnel(self):
+        from codoh.phone.tunnel import QuickTunnel
+
+        with self._lock:
+            if self._tunnel is None:
+                self._tunnel = QuickTunnel()
+            return self._tunnel
 
 
 CodohManager = Codoh

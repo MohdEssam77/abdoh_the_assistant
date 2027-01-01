@@ -325,6 +325,14 @@ def cmd_mcp_stdio(cfg: CodohConfig, _args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(cfg: CodohConfig, args: argparse.Namespace) -> int:
+    """Run Codoh in zero-GUI headless server mode (Phone/Web + /mcp)."""
+    from codoh.headless import HeadlessServer
+
+    server = HeadlessServer(cfg, host=args.host, port=args.port)
+    return server.serve_forever()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="codoh",
@@ -360,6 +368,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_mcp = sub.add_parser("mcp-stdio", help="Run Codoh as a stdio JSON-RPC 2.0 MCP server.")
     p_mcp.set_defaults(func=cmd_mcp_stdio)
+
+    p_serve = sub.add_parser("serve", help="Run Codoh headless (no GUI) for remote/VPS hosting.")
+    p_serve.add_argument("--host", default="127.0.0.1", help="Bind host (default 127.0.0.1).")
+    p_serve.add_argument("--port", type=int, default=None, help="HTTP server port.")
+    p_serve.set_defaults(func=cmd_serve)
 
     return parser
 

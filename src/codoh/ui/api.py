@@ -1700,3 +1700,151 @@ class CodohApi:
         from codoh.engine import project_config
 
         return project_config.init_template(folder)
+
+    # ----- Medium-priority API (Race, Goals, Custom Agents, Multi-Repo, SSH, Secrets, Tunnel) -----
+
+    def codoh_race_start(self, folder: str, prompt: str, candidates: list) -> dict:
+        return self._manager.race_start(folder, prompt, candidates)
+
+    def codoh_race_list(self) -> dict:
+        return {"ok": True, "races": self._manager.fanout.list()}
+
+    def codoh_race_pick(self, race_id: str, candidate_id: str) -> dict:
+        return self._manager.fanout.pick_winner(race_id, candidate_id)
+
+    def codoh_race_discard(self, race_id: str) -> dict:
+        return self._manager.fanout.discard(race_id)
+
+    def codoh_goal_start(
+        self, chat_id: str, objective: str, max_turns: int = 5, verify: str = ""
+    ) -> dict:
+        res = self._manager.goals.start(chat_id, objective, max_turns=max_turns, verify=verify)
+        if res.get("ok") and res.get("prompt"):
+            sent = self._manager.send(chat_id, res["prompt"])
+            res["sent"] = sent
+        return res
+
+    def codoh_goal_status(self, chat_id: str) -> dict:
+        return {
+            "ok": True,
+            "goal": self._manager.goals.get(chat_id),
+            "delegations": self._manager.delegations.tree(chat_id),
+        }
+
+    def codoh_goal_stop(self, chat_id: str) -> dict:
+        return self._manager.goals.stop(chat_id)
+
+    def codoh_delegate_add(
+        self,
+        parent_chat: str,
+        target_model: str,
+        task: str,
+        depends_on=None,
+        use_worktree: bool = True,
+    ) -> dict:
+        return self._manager.delegations.add(
+            parent_chat,
+            target_model,
+            task,
+            depends_on=depends_on,
+            use_worktree=bool(use_worktree),
+        )
+
+    def codoh_custom_agents_list(self) -> dict:
+        from abdoh_core.ai.agents import custom
+
+        return custom.list_registry(self._cfg.app_dir)
+
+    def codoh_custom_agent_save(self, spec: dict) -> dict:
+        from abdoh_core.ai.agents import custom
+
+        return custom.save_agent(self._cfg.app_dir, spec)
+
+    def codoh_custom_agent_preset(self, preset_id: str) -> dict:
+        from abdoh_core.ai.agents import custom
+
+        return custom.enable_preset(self._cfg.app_dir, preset_id)
+
+    def codoh_custom_agent_delete(self, agent_id: str) -> dict:
+        from abdoh_core.ai.agents import custom
+
+        return custom.delete_agent(self._cfg.app_dir, agent_id)
+
+    def codoh_workspaces_list(self) -> dict:
+        from codoh.engine import workspaces
+
+        return {"ok": True, "workspaces": workspaces.list_workspaces(self._cfg.app_dir)}
+
+    def codoh_workspace_save(self, name: str, repos: list, ws_id: str = "") -> dict:
+        from codoh.engine import workspaces
+
+        return workspaces.save_workspace(self._cfg.app_dir, name, repos, ws_id=ws_id)
+
+    def codoh_workspace_delete(self, ws_id: str) -> dict:
+        from codoh.engine import workspaces
+
+        return workspaces.delete_workspace(self._cfg.app_dir, ws_id)
+
+    def codoh_workspace_status(self, ws_id: str) -> dict:
+        from codoh.engine import workspaces
+
+        return workspaces.workspace_status(self._cfg.app_dir, ws_id)
+
+    def codoh_ssh_list(self) -> dict:
+        from codoh.engine import ssh_remote
+
+        return {"ok": True, "hosts": ssh_remote.list_hosts(self._cfg.app_dir)}
+
+    def codoh_ssh_save(self, host: dict) -> dict:
+        from codoh.engine import ssh_remote
+
+        return ssh_remote.save_host(
+            self._cfg.app_dir,
+            name=str((host or {}).get("name") or ""),
+            target=str((host or {}).get("target") or ""),
+            port=int((host or {}).get("port") or 22),
+            identity_file=str((host or {}).get("identity_file") or ""),
+            root_dir=str((host or {}).get("root_dir") or "~"),
+            host_id=str((host or {}).get("id") or ""),
+        )
+
+    def codoh_ssh_delete(self, host_id: str) -> dict:
+        from codoh.engine import ssh_remote
+
+        return ssh_remote.delete_host(self._cfg.app_dir, host_id)
+
+    def codoh_ssh_worktree_create(
+        self, host_id: str, repo_path: str, branch: str, worktree_path: str = ""
+    ) -> dict:
+        from codoh.engine import ssh_remote
+
+        host = next(
+            (h for h in ssh_remote.list_hosts(self._cfg.app_dir) if h.get("id") == host_id), None
+        )
+        if host is None:
+            return {"ok": False, "error": "SSH host not found."}
+        return ssh_remote.create_remote_worktree(host, repo_path, branch, worktree_path)
+
+    def codoh_secrets_list(self) -> dict:
+        return {"ok": True, "secrets": self._manager.secrets.list_names()}
+
+    def codoh_secret_save(self, name: str, value: str, env_var: str = "") -> dict:
+        return self._manager.secrets.set_secret(name, value, env_var=env_var)
+
+    def codoh_secret_delete(self, name: str) -> dict:
+        return self._manager.secrets.delete_secret(name)
+
+    def codoh_tunnel_status(self) -> dict:
+        from codoh.phone.tunnel import active_previews
+
+        return {
+            "ok": True,
+            "tunnel": self._manager.tunnel().status(),
+            "previews": active_previews(self._manager),
+        }
+
+    def codoh_tunnel_start(self) -> dict:
+        return self._manager.tunnel().start(self._cfg.phone_port)
+
+    def codoh_tunnel_stop(self) -> dict:
+        return self._manager.tunnel().stop()
