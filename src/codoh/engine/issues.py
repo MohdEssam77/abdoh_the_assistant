@@ -10,6 +10,7 @@ import base64
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import urllib.error
@@ -18,7 +19,6 @@ import urllib.request
 from pathlib import Path
 
 from abdoh_core.proc import NO_WINDOW
-from codoh.engine import prs
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +80,9 @@ def list_github(
             cwd=str(folder),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
             timeout=TIMEOUT,
             creationflags=NO_WINDOW,
         )
@@ -126,7 +129,8 @@ def list_linear(
             "ok": False,
             "provider": "linear",
             "issues": [],
-            "error": "Set LINEAR_API_KEY to connect Linear.",
+            "needs": ["LINEAR_API_KEY"],
+            "error": "Connect Linear with an API key (Linear: Settings > Security & access).",
         }
     gql = """
     query($first: Int!, $filter: IssueFilter) {
@@ -139,9 +143,10 @@ def list_linear(
       }
     }
     """
-    variables: dict = {"first": LIMIT}
+    wanted: dict = {"state": {"type": {"nin": ["completed", "canceled"]}}}  # still to do
     if str(query or "").strip():
-        variables["filter"] = {"title": {"containsIgnoreCase": str(query).strip()}}
+        wanted["title"] = {"containsIgnoreCase": str(query).strip()}
+    variables = {"first": LIMIT, "filter": wanted}
     try:
         data = _http_json(
             "https://api.linear.app/graphql",
@@ -152,6 +157,9 @@ def list_linear(
         )
     except (urllib.error.URLError, OSError, ValueError) as exc:
         return {"ok": False, "provider": "linear", "issues": [], "error": str(exc)}
+    if data.get("errors"):
+        said = str((data["errors"][0] or {}).get("message") or "Linear didn't answer.")
+        return {"ok": False, "provider": "linear", "issues": [], "error": said[:240]}
     nodes = (((data.get("data") or {}).get("issues") or {}).get("nodes")) or []
     issues = [
         {
@@ -173,6 +181,25 @@ def list_linear(
     return {"ok": True, "provider": "linear", "issues": issues}
 
 
+def _plain(node) -> str:
+    """Jira's rich text (a tree of blocks) as plain text."""
+    if isinstance(node, str):
+        return node
+    if isinstance(node, list):
+        return "".join(_plain(n) for n in node)
+    if not isinstance(node, dict):
+        return ""
+    kind = node.get("type")
+    if kind == "text":
+        return str(node.get("text") or "")
+    if kind == "hardBreak":
+        return "\n"
+    inside = _plain(node.get("content"))
+    if kind == "listItem":
+        return f"- {inside.strip()}\n"
+    return f"{inside}\n" if kind in ("paragraph", "heading", "codeBlock", "blockquote") else inside
+
+
 def list_jira(
     query: str = "",
     *,
@@ -190,16 +217,25 @@ def list_jira(
             "ok": False,
             "provider": "jira",
             "issues": [],
-            "error": "Set JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN to connect Jira.",
+            "needs": ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"],
+            "error": "Connect Jira with its address, your email and an API token.",
         }
-    q = str(query or "").strip().replace('"', "")
+    if not base.lower().startswith("https://"):  # the token goes along
+        return {
+            "ok": False,
+            "provider": "jira",
+            "issues": [],
+            "needs": ["JIRA_BASE_URL"],
+            "error": "Jira's address starts with https://, like https://you.atlassian.net.",
+        }
+    q = re.sub(r'["\\]', " ", str(query or "")).strip()
     jql = (
         f'text ~ "{q}" AND statusCategory != Done ORDER BY updated DESC'
         if q
         else "statusCategory != Done ORDER BY updated DESC"
     )
     url = f"{base}/rest/api/3/search/jql?" + urllib.parse.urlencode(
-        {"jql": jql, "maxResults": LIMIT, "fields": "summary,status,labels"}
+        {"jql": jql, "maxResults": LIMIT, "fields": "summary,status,labels,description"}
     )
     auth = base64.b64encode(f"{user}:{token}".encode()).decode("ascii")
     try:
@@ -218,13 +254,16 @@ def list_jira(
                 "provider": "jira",
                 "id": key,
                 "title": str(fields.get("summary") or ""),
-                "body": "",
+                "body": _plain(fields.get("description")).strip()[:3000],
                 "url": f"{base}/browse/{key}" if key else "",
                 "state": str(((fields.get("status") or {}).get("name")) or ""),
                 "labels": [str(x) for x in (fields.get("labels") or [])],
             }
         )
     return {"ok": True, "provider": "jira", "issues": issues}
+
+
+KEYS = ("LINEAR_API_KEY", "JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN")  # kept in .env
 
 
 def list_issues(folder: str | Path, provider: str = "github", query: str = "", **creds) -> dict:
@@ -261,20 +300,3 @@ def issue_prompt(issue: dict) -> str:
         ["", "Investigate the codebase, implement the fix/feature, and run relevant tests."]
     )
     return "\n".join(lines)
-
-
-def providers_status(folder: str | Path = "") -> dict:
-    """Return connection availability for GitHub, Linear, and Jira."""
-    gh = bool(shutil.which("gh"))
-    remote = prs.status(folder).get("provider") if folder else ""
-    return {
-        "github": {"available": gh, "remote": remote == "github"},
-        "linear": {"available": bool(os.environ.get("LINEAR_API_KEY"))},
-        "jira": {
-            "available": bool(
-                os.environ.get("JIRA_BASE_URL")
-                and os.environ.get("JIRA_EMAIL")
-                and os.environ.get("JIRA_API_TOKEN")
-            )
-        },
-    }
