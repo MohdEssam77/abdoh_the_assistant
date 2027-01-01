@@ -256,7 +256,7 @@ function _cleanMermaidSvg(node) {
     else if (child.localName === "switch") {  // a journey's words: HTML, or the same as text
       const text = Array.from(child.children).find((c) => c.localName === "text");
       const kept = text && _cleanMermaidSvg(text);
-      if (kept) copy.append(kept);
+      if (kept) { kept.removeAttribute("class"); copy.append(kept); }  // (its class fills it like the box)
     } else if (child.nodeType === 1) {
       const kept = _cleanMermaidSvg(child);
       if (kept) copy.append(kept);
