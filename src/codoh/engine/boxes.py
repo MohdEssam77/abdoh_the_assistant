@@ -38,8 +38,10 @@ def about(box: dict, chars: int = QUOTE_CHARS) -> str:
     quote = clip(box.get("quote"), chars)
     if quote:
         return f"this part of your answer: «{quote}»"
-    return "this chat as a whole (in the Side panel)" if not box.get("parent") else (
-        "one of your answers as a whole"
+    return (
+        "this chat as a whole (in the Side panel)"
+        if not box.get("parent")
+        else ("one of your answers as a whole")
     )
 
 

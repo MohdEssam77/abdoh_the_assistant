@@ -74,8 +74,7 @@ def test_ab03_work_fail_closed_inside_folders(tmp_path):
     # Multi-file edits list inside allowed_dir is permitted
     inside_file = allowed_dir / "ok.txt"
     assert (
-        work.allowed(cfg, "edit", {"edits": [{"path": str(inside_file)}]}, base=allowed_dir)
-        is True
+        work.allowed(cfg, "edit", {"edits": [{"path": str(inside_file)}]}, base=allowed_dir) is True
     )
 
 

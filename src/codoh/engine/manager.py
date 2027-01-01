@@ -4299,9 +4299,7 @@ class Codoh:
             return  # nothing was answered yet (the first message, one that failed)
         made = next((i.get("by") for i in reversed(before)
                      if i.get("kind") == "assistant" and i.get("by")), None)  # fmt: skip
-        data["handoff"] = self._handoff_text(
-            chat, before, who(made) if made else "an earlier one"
-        )
+        data["handoff"] = self._handoff_text(chat, before, who(made) if made else "an earlier one")
 
     def _run(
         self,

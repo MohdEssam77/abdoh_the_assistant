@@ -30,11 +30,29 @@ SECONDS = 300.0  # a task gets five minutes
 WEB_TOOLS = {"websearch", "webfetch", "web_search", "web_fetch", "fetch", "search_web"}
 SHELL_TOOLS = {"bash", "execute", "shell", "command", "terminal", "run_command", "run"}
 READ_IN_BASE_TOOLS = {
-    "glob", "grep", "ls", "list", "find", "search", "find_by_name", "grep_search", "list_dir",
+    "glob",
+    "grep",
+    "ls",
+    "list",
+    "find",
+    "search",
+    "find_by_name",
+    "grep_search",
+    "list_dir",
 }
 PATH_KEYS = (
-    "file_path", "path", "directory", "dir", "cwd", "target_file", "source", "destination",
-    "old_path", "new_path", "folder", "root",
+    "file_path",
+    "path",
+    "directory",
+    "dir",
+    "cwd",
+    "target_file",
+    "source",
+    "destination",
+    "old_path",
+    "new_path",
+    "folder",
+    "root",
 )
 TOO_LONG = "The task took too long, so I stopped it."
 FAILED = "{who} couldn't do the task."

@@ -1435,6 +1435,7 @@ class Daemon:
                 if tier is None:
                     return f"Should {site.name} be read only, ask first, full access or blocked?"
                 if tier == "full_access" and site.trust != "full_access":
+
                     def _grant_full(sid=site.id, name=site.name) -> str:
                         mgr.vault.set_trust(sid, "full_access")
                         self.bus.emit("browser_sites", None)
@@ -5066,9 +5067,7 @@ class Daemon:
         if kind != "stop_listening" and (self._you_stopped or self.paused):
             kind = "stop"  # you stopped it (or paused it) meanwhile: nothing more to do
         elif (
-            not explicit_answer
-            and kind not in ("nothing", "backchannel")
-            and self._own_words(text)
+            not explicit_answer and kind not in ("nothing", "backchannel") and self._own_words(text)
         ):
             kind = "echo"  # Abdoh's own words came back through the microphone: go on
         if kind in ("echo", "nothing"):
