@@ -31,7 +31,6 @@ SETTINGS = (
     "voice_interrupt_sensitivity", "duck_others", "duck_percent", "wake_media_action",
     "wake_call_action", "memory", "keep_conversations", "conversation_days", "day_summaries",
     "summary_days", "think_ahead", "reminded_by_itself", "learn_from_days", "browser_hand_over",
-    "browser_without_asking",
     "max_record_seconds", "tts_engine", "piper_voice_en", "piper_voice_de",
     "piper_voice_ar", "tts_rate", "tts_voice", "check_updates", "dates_with_ai", "theme",
     "claude.order", "claude.code_model", "claude.model", "claude.max_tokens",
@@ -45,7 +44,8 @@ SETTINGS = (
 )  # fmt: skip
 # What Abdoh and its AI may do: with a tick of its own when it's loaded.
 TRUST = (
-    "allow_run", "allow_power", "mail_send_without_asking", "claude.backend", "claude.allow_web",
+    "allow_run", "allow_power", "mail_send_without_asking", "browser_without_asking",
+    "claude.backend", "claude.allow_web",
     "claude.allow_files", "claude.allow_screen", "claude.allow_control", "claude.allow_self_edit",
     "claude.allow_logs", "claude.allow_browser", "claude.actions", "claude.instructions",
     "claude.connectors",

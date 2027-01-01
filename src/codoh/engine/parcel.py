@@ -439,9 +439,17 @@ _SAFE_ORIGIN_RE = re.compile(r"^(?:https?://|ssh://|git@[\w.-]+:)\S+$", re.I)
 
 def _safe_origin(url: str) -> str:
     raw = str(url or "").strip()
-    if not raw or raw.startswith("-") or any(c.isspace() or ord(c) < 32 for c in raw):
+    if not raw or raw.startswith("-") or any(ord(c) < 32 for c in raw):
         return ""
-    return raw if _SAFE_ORIGIN_RE.fullmatch(raw) else ""
+    if _SAFE_ORIGIN_RE.fullmatch(raw):
+        return raw
+    # Allow an existing local bare/git repository path (never file://, ext::, or flag strings).
+    if "://" in raw or raw.lower().startswith(("ext::", "fd::", "file:")):
+        return ""
+    p = Path(raw)
+    if p.is_dir() and ((p / "HEAD").is_file() or (p / ".git").exists()):
+        return raw
+    return ""
 
 
 def _fetch(root: Path, parcel: zipfile.ZipFile, info: dict, room: Path) -> None:

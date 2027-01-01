@@ -177,7 +177,8 @@ def property_text(device, key) -> str:
         return ""
     try:
         # VT_LPWSTR == 31: never dereference value.text on non-string PROPVARIANT variants.
-        if (getattr(value, "vt", 0) & 0xFFFF) != 31 or not value.text:
+        vt = getattr(value, "vt", None)
+        if (vt is not None and (vt & 0xFFFF) != 31) or not value.text:
             return ""
         return str(value.text)
     finally:
