@@ -681,6 +681,32 @@ is hidden): the phone app, the link to Abdoh, spoken alerts on or off, themes, s
 **A chat's own menu** is the ⋯ above it, and on each chat in the list when you point at it (or
 right-click it): rename, name it with AI, open its folder, delete. The open chat stays open.
 
+**Tools** (the three dots next to Codoh's name):
+- **Issues**: the open ones on GitHub (with `gh` signed in), Linear or Jira (Codoh asks for their key once
+  and keeps it in its `.env`). **Start** makes a chat for one, in its own copy of the project.
+- **MCP servers**: those of the project (`.mcp.json`), Claude Code, Codex, OpenCode and Antigravity in one list:
+  add, turn off, delete. Only that server is changed in the file. **Let other agents use Codoh** gives the
+  command (`Codoh.exe mcp-stdio`) another agent or editor needs to read your chats and start new ones while
+  Codoh is open; it can't give itself full access.
+- **Project setup**: a `codoh.json` in the project (a `t3.json` is read too) with `setup` (commands for a fresh
+  copy, like `npm ci`), `copyFiles` (ignored files that go along) and `runs` (for the Run menu). The setup
+  only runs by itself once you press **Allow** there; when its commands change, Codoh asks again.
+
+**Pull requests** (the Changes panel, or a chat's ⋯): the branch's pull request and its checks, and **Create pull
+request** when there's none. With `gh` it's made right away; without it, or on GitLab and Bitbucket, the branch is
+pushed and the site's form opens, filled in.
+
+**Notes on a diff** (the Changes panel): point at a line and press **+**. Your notes go to the agent together,
+with **Send**.
+
+**In Preview**, the pencil edits a file right there (Ctrl+S saves; if an agent changed it meanwhile, it isn't
+overwritten). On a page of your dev server, the wand lets you click an element: what it is and how it
+looks goes into your message.
+
+**The interactive terminal** (the arrow in the terminal's bar) is a real one, for programs that ask things or fill the
+screen. **Open in the agent's own program** (a chat's ⋯) goes on with the same conversation in Claude Code, Codex,
+Antigravity or OpenCode itself.
+
 **Themes** (Settings → Themes): five dark ones (Indigo Night, Abdoh Night, Neon Sunset, Deep Ocean,
 Ember), five light ones (Indigo Day, Abdoh Day, Cherry Blossom, Citrus, Lagoon), or follow Windows.
 A click colours the window and the phone app at once.
@@ -3389,7 +3415,7 @@ voice has its own license, listed on its model card at huggingface.co/rhasspy/pi
 What comes with Abdoh or is downloaded when you choose it, and whose it is:
 
 - **Board:** KaTeX and its mhchem extension (MIT), Graphviz through `@viz-js/viz` (MIT; Graphviz
-  EPL 1.0, Expat MIT), Mermaid (MIT): see `src/abdoh/ui/web/vendor/*/README.md`. Photos keep
+  EPL 1.0, Expat MIT), Mermaid (MIT), xterm.js (MIT, in `src/abdoh_core/web/vendor/xterm/`): see `src/abdoh/ui/web/vendor/*/README.md`. Photos keep
   their own credit and license (Wikimedia Commons, Openverse), shown under each one.
 - **Codoh's model logos** (Claude, OpenAI, Gemini, Qwen, DeepSeek, Mistral, Meta, Grok, Kimi,
   Zhipu, MiniMax, OpenCode, OpenRouter): LobeHub's icons (MIT), in `src/abdoh/ui/web/logos.js`.
