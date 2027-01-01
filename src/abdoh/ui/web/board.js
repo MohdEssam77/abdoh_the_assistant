@@ -296,7 +296,7 @@ const Board = (() => {
     "textLength", "lengthAdjust", "style", "href", "xlink:href", "role", "version", "overflow",
     "color", "paint-order", "shape-rendering", "text-rendering",
   ]);
-  const BAD_VALUE = /javascript:|vbscript:|data:|expression\s*\(|@import|url\s*\(\s*(?!['"]?#)/i;
+  const BAD_VALUE = /\\|javascript:|vbscript:|data:|expression\s*\(|@import|url\s*\(\s*(?!['"]?#)/i;
 
   /* May a drawing have this element? <style> only from Graphviz or Mermaid (they style their
      own drawings), never from Claude's SVG. */

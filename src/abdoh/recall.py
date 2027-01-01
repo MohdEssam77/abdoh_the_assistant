@@ -334,6 +334,36 @@ CUT_REMINDED = 160  # of what was said, each side
 RARE = 0.1  # a word that at most this share of what's kept has
 
 
+_REMINDED_CACHE_LOCK = __import__("threading").Lock()
+_REMINDED_CACHE: dict[tuple, tuple[Search, Search]] = {}
+
+
+def _reminded_searches(
+    conversations: Conversations, today: date, kept: list[Exchange], days: list[Summary]
+) -> tuple[Search, Search]:
+    """Cache the Search indexes for `reminded()` across turns while history is unchanged."""
+    sig = (
+        id(conversations),
+        today,
+        len(kept),
+        kept[0].at if kept else None,
+        kept[-1].at if kept else None,
+        len(days),
+        days[0].day if days else None,
+        days[-1].day if days else None,
+    )
+    with _REMINDED_CACHE_LOCK:
+        cached = _REMINDED_CACHE.get(sig)
+    if cached is not None:
+        return cached
+    built = (Search([_of(t) for t in kept]), Search([_of_day(d) for d in days]))
+    with _REMINDED_CACHE_LOCK:
+        if len(_REMINDED_CACHE) >= 4:
+            _REMINDED_CACHE.clear()
+        _REMINDED_CACHE[sig] = built
+    return built
+
+
 def reminded(conversations: Conversations, request: str, given: set) -> str:
     """What the request itself reminds of, for the AI, before it asks: the one exchange or day
     that has most of its words, one of them rare ("" for nearly everything you ask). Each only
@@ -346,10 +376,11 @@ def reminded(conversations: Conversations, request: str, given: set) -> str:
     days = [d for d in conversations.summaries() if d.day < today]
     if not kept and not days:
         return ""
+    kept_search, days_search = _reminded_searches(conversations, today, kept, days)
     found = []
-    for things, parts in ((kept, _of), (days, _of_day)):
+    for things, search in ((kept, kept_search), (days, days_search)):
         few = max(RARE, 1 / len(things)) if things else 0
-        looked = Search([parts(t) for t in things]).look(wanted)
+        looked = search.look(wanted)
         for i, (score, n, share) in enumerate(looked):
             if n >= 2 and n >= len(wanted) / 2 and share <= few:
                 found.append((n, things is kept, score, i, things[i]))

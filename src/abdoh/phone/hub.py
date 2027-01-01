@@ -83,7 +83,7 @@ KINDS = frozenset(
      "phone_say", "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step",
      "phone_image", "phone_note", "phone_file", "board", "board_picture", "phone_live",
      "setting_changed", "phone_alarm", "phone_remote", "phone_reminder", "phone_notify",
-     "phone_wake",
+     "phone_wake", "layout",
      "away"}
 )  # fmt: skip
 

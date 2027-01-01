@@ -111,7 +111,8 @@
     wakeup() {
       const next = (data.wakeup || []).find((w) => w.clock);
       if (!next) return [nothing("None set. ", link("Set one", openWakeUps))];
-      return [el("button", { class: "card-wake", type: "button", onclick: openWakeUps }, el("span", { class: "card-time" }, WakeUps.clockText(next.clock)), el("small", {}, next.days || next.when || ""))];
+      const sub = (Array.isArray(next.days) ? WakeUps.daysText(next.days) : next.days) || next.date || next.when || "";
+      return [el("button", { class: "card-wake", type: "button", onclick: openWakeUps }, el("span", { class: "card-time" }, WakeUps.clockText(next.clock)), el("small", {}, sub))];
     },
     note() {
       const text = el("textarea", { class: "card-note", maxlength: 300, rows: 3, placeholder: "Something to remember", "aria-label": "Your note" });

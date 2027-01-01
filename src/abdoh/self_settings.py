@@ -202,9 +202,10 @@ _FIXED = {"config_version", "setup_done"}
 # What Abdoh and Claude may do: more of it only after a yes to Abdoh (see needs_yes).
 TRUSTED = {
     "allow_run", "allow_power", "phone", "phone_control", "phone_port", "log_file",
-    "mail_send_without_asking", "wake_word_model", "claude.backend", "claude.code_path",
-    "claude.allow_web", "claude.allow_files", "claude.allow_screen", "claude.allow_control",
-    "claude.allow_self_edit", "claude.allow_logs", "claude.actions", "claude.folders",
+    "mail_send_without_asking", "browser_without_asking", "wake_word_model", "claude.backend",
+    "claude.code_path", "claude.allow_web", "claude.allow_files", "claude.allow_browser",
+    "claude.allow_screen", "claude.allow_control", "claude.allow_self_edit",
+    "claude.allow_logs", "claude.actions", "claude.folders",
     "claude.instructions", "claude.connectors",
 }  # fmt: skip
 # Where the window shows the others: (its page, its card).
@@ -324,6 +325,15 @@ def needs_yes(knob: Knob, value, cfg: Config) -> bool:
     if knob.kind == "bool" and value is False:
         return False
     old = current(knob, cfg)
+    if knob.key == "claude.folders":
+        # Empty claude.folders means home-folder access; setting ["C:/"] can widen beyond home,
+        # and clearing a non-empty restriction opens full home-folder access. Only narrowing to a
+        # non-empty subset of already-allowed folders skips confirmation.
+        if not old:
+            return bool(value)
+        if not value:
+            return True
+        return not (set(value) <= set(old))
     if knob.kind == "list" and isinstance(old, list) and set(value) <= set(old):
         return False
     return value != old

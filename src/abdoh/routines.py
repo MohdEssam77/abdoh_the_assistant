@@ -707,20 +707,48 @@ class RoutinesStore:
         except OSError:
             log.warning("Couldn't keep the routines", exc_info=True)
 
+    def _state_sig(self, path: Path) -> tuple[int, int] | None:
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
     def load_state(self, routine_id: str) -> RoutineState:
+        path = self.state_dir / f"{routine_id}.json"
+        sig = self._state_sig(path)
+        cache = getattr(self, "_state_cache", None)
+        if cache is None:
+            cache = self._state_cache = {}
+        with self._lock:
+            entry = cache.get(routine_id)
+            if entry is not None and entry[0] == sig:
+                return RoutineState.from_dict(json.loads(entry[1]))
+
         def parse(text: str) -> RoutineState:
             return RoutineState.from_dict(json.loads(text))
 
-        return read_saved(self.state_dir / f"{routine_id}.json", RoutineState(), parse)
+        loaded = read_saved(path, RoutineState(), parse)
+        raw_json = json.dumps(loaded.to_dict(), ensure_ascii=False)
+        with self._lock:
+            cache[routine_id] = (self._state_sig(path), raw_json)
+        return loaded
 
     def save_state(self, routine_id: str, state: RoutineState) -> None:
         from abdoh.config import write_atomic
 
+        path = self.state_dir / f"{routine_id}.json"
+        raw_json = json.dumps(state.to_dict(), indent=1, ensure_ascii=False)
         try:
-            write_atomic(self.state_dir / f"{routine_id}.json",
-                         json.dumps(state.to_dict(), indent=1, ensure_ascii=False))  # fmt: skip
+            write_atomic(path, raw_json)
         except OSError:
             log.warning("Couldn't keep what routine %s saw", routine_id, exc_info=True)
+            return
+        cache = getattr(self, "_state_cache", None)
+        if cache is None:
+            cache = self._state_cache = {}
+        with self._lock:
+            cache[routine_id] = (self._state_sig(path), raw_json)
 
     def read_again(self) -> None:
         """The file was put back."""

@@ -19,8 +19,16 @@ LIKE_SHORT = 0.9  # ... for 1 or 2 words, which match by chance more easily
 SECONDS = 20.0  # what Abdoh said this long ago still counts (a sentence takes a few seconds)
 
 
+_ARABIC_MARKS = re.compile(r"[\u064b-\u065f\u0670\u0640]")
+_ARABIC_NORM = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ة": "ه"})
+_WORD_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)?", re.UNICODE)
+
+
 def words(text: str) -> list[str]:
-    return re.sub(r"[^a-z0-9' ]+", " ", str(text).lower().replace("’", "'")).split()
+    clean = _ARABIC_MARKS.sub("", str(text or "").casefold().replace("’", "'")).translate(
+        _ARABIC_NORM
+    )
+    return _WORD_RE.findall(clean)
 
 
 def likeness(heard: str, said: str) -> float:

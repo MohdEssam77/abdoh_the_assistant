@@ -209,6 +209,58 @@ function _loadMermaid() {
   return _mermaidPromise;
 }
 
+const _SVG_NS = "http://www.w3.org/2000/svg";
+const _SVG_TAGS = new Set([
+  "svg", "g", "defs", "title", "desc", "path", "rect", "circle", "ellipse", "line", "polyline",
+  "polygon", "text", "tspan", "textPath", "marker", "linearGradient", "radialGradient", "stop",
+  "clipPath", "mask", "pattern", "symbol", "use", "style",
+]);
+const _SVG_ATTRS = new Set([
+  "id", "class", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "fx", "fy",
+  "width", "height", "viewBox", "preserveAspectRatio", "d", "points", "transform", "fill",
+  "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+  "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity",
+  "font-size", "font-family", "font-weight", "font-style", "text-anchor", "dominant-baseline",
+  "alignment-baseline", "baseline-shift", "dx", "dy", "rotate", "letter-spacing", "word-spacing",
+  "text-decoration", "marker-start", "marker-mid", "marker-end", "markerWidth", "markerHeight",
+  "refX", "refY", "orient", "markerUnits", "offset", "stop-color", "stop-opacity",
+  "gradientUnits", "gradientTransform", "spreadMethod", "clip-path", "clipPathUnits",
+  "clip-rule", "mask", "maskUnits", "maskContentUnits", "patternUnits", "patternContentUnits",
+  "patternTransform", "visibility", "display", "vector-effect", "pathLength", "startOffset",
+  "textLength", "lengthAdjust", "style", "href", "xlink:href", "role", "version", "overflow",
+  "color", "paint-order", "shape-rendering", "text-rendering",
+]);
+const _BAD_SVG_VAL = /\\|javascript:|vbscript:|data:|expression\s*\(|@import|url\s*\(\s*(?!['"]?#)/i;
+
+function _cleanMermaidSvg(node) {
+  if (!node || !_SVG_TAGS.has(node.localName)) return null;
+  if (node.localName === "style") {
+    const css = node.textContent || "";
+    if (_BAD_SVG_VAL.test(css)) return null;
+    const style = document.createElementNS(_SVG_NS, "style");
+    style.textContent = css;
+    return style;
+  }
+  const copy = document.createElementNS(_SVG_NS, node.localName);
+  for (const a of Array.from(node.attributes || [])) {
+    const lower = a.name.toLowerCase();
+    if (a.name.startsWith("xmlns") || lower.startsWith("on")) continue;
+    if (!_SVG_ATTRS.has(a.name) && !lower.startsWith("aria-")) continue;
+    if ((lower === "href" || lower === "xlink:href") && !String(a.value).startsWith("#")) continue;
+    if (_BAD_SVG_VAL.test(String(a.value))) continue;
+    if (a.name === "xlink:href") copy.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", a.value);
+    else copy.setAttribute(a.name, a.value);
+  }
+  for (const child of Array.from(node.childNodes)) {
+    if (child.nodeType === 3) copy.append(document.createTextNode(child.nodeValue));
+    else if (child.nodeType === 1) {
+      const kept = _cleanMermaidSvg(child);
+      if (kept) copy.append(kept);
+    }
+  }
+  return copy;
+}
+
 window.Board = {
   async draw(kind, source) {
     if (String(kind).toLowerCase() !== "mermaid") throw new Error("Unsupported diagram kind");
@@ -218,11 +270,20 @@ window.Board = {
       (!document.documentElement.getAttribute("data-theme") &&
         window.matchMedia &&
         window.matchMedia("(prefers-color-scheme: dark)").matches);
-    m.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "default" });
+    m.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      htmlLabels: false,
+      flowchart: { htmlLabels: false },
+      secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "themeCSS", "htmlLabels"],
+      theme: dark ? "dark" : "default",
+    });
     const id = `codoh-mmd-${++_mermaidSeq}`;
     const { svg: markup } = await m.render(id, String(source || ""));
-    const wrap = el("div", { class: "cx-mermaid-svg", html: markup });
-    return wrap.firstElementChild || wrap;
+    const parsed = new DOMParser().parseFromString(markup, "image/svg+xml");
+    const clean = _cleanMermaidSvg(parsed.documentElement);
+    if (!clean) throw new Error("Mermaid produced an unsafe diagram");
+    return clean;
   },
 };
 

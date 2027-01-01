@@ -28,8 +28,14 @@ log = logging.getLogger(__name__)
 SECONDS = 300.0  # a task gets five minutes
 # Tools that only reach the web: allowed by claude.allow_web; everything else by allow_files.
 WEB_TOOLS = {"websearch", "webfetch", "web_search", "web_fetch", "fetch", "search_web"}
-SHELL_TOOLS = {"bash", "execute", "shell", "command", "terminal"}
-PATH_KEYS = ("file_path", "path", "directory", "dir", "cwd", "target_file", "source", "destination")
+SHELL_TOOLS = {"bash", "execute", "shell", "command", "terminal", "run_command", "run"}
+READ_IN_BASE_TOOLS = {
+    "glob", "grep", "ls", "list", "find", "search", "find_by_name", "grep_search", "list_dir",
+}
+PATH_KEYS = (
+    "file_path", "path", "directory", "dir", "cwd", "target_file", "source", "destination",
+    "old_path", "new_path", "folder", "root",
+)
 TOO_LONG = "The task took too long, so I stopped it."
 FAILED = "{who} couldn't do the task."
 STOPPED = "Stopped."
@@ -95,30 +101,53 @@ def _paths_in(data: dict | None) -> list[str]:
         val = data.get(key)
         if isinstance(val, str) and val.strip():
             found.append(val.strip())
-    for item in data.get("paths") or []:
-        if isinstance(item, str) and item.strip():
-            found.append(item.strip())
-    for loc in data.get("locations") or []:
-        if isinstance(loc, dict) and isinstance(loc.get("path"), str) and loc["path"].strip():
-            found.append(loc["path"].strip())
+    for list_key in ("paths", "files", "edits", "locations"):
+        items = data.get(list_key)
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, str) and item.strip():
+                    found.append(item.strip())
+                elif isinstance(item, dict):
+                    for key in PATH_KEYS:
+                        val = item.get(key)
+                        if isinstance(val, str) and val.strip():
+                            found.append(val.strip())
+    changes = data.get("changes")
+    if isinstance(changes, dict):
+        for path_key in changes:
+            if isinstance(path_key, str) and path_key.strip():
+                found.append(path_key.strip())
+    elif isinstance(changes, list):
+        for item in changes:
+            if isinstance(item, str) and item.strip():
+                found.append(item.strip())
+            elif isinstance(item, dict):
+                for key in PATH_KEYS:
+                    val = item.get(key)
+                    if isinstance(val, str) and val.strip():
+                        found.append(val.strip())
     return found
 
 
 def inside_folders(
     cfg: Config, tool: str, data: dict | None = None, base: Path | None = None
 ) -> bool:
-    """Enforce claude.folders across file, search, and shell tools."""
+    """Enforce claude.folders across file, search, and shell tools (fail-closed)."""
     name = str(tool or "").strip().lower()
     if name in WEB_TOOLS:
         return True
     only = [Path(f).expanduser().resolve() for f in cfg.claude.folders if str(f).strip()]
     if not only:
         return True
-    if name in SHELL_TOOLS:
+    if name in SHELL_TOOLS or "access" in name or "permission" in name:
+        return False
+    if isinstance(data, dict) and (data.get("permissions") or data.get("additionalPermissions")):
         return False
     paths = _paths_in(data)
     if not paths:
-        if base is None:
+        # Fail closed when a restricted tool provides no inspectable paths unless it is a known
+        # read-only search/listing tool rooted inside an allowed folder.
+        if base is None or name not in READ_IN_BASE_TOOLS:
             return False
         try:
             resolved = Path(base).expanduser().resolve()

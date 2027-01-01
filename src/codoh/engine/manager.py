@@ -2958,10 +2958,10 @@ class Codoh:
         if chat is None or chat.running or where.choice(chat.data.get("where")) != "local":
             return {}
         data = chat.data
+        if self._cloud_cant(data):
+            return {}
         kind, why = where.judge(text, self.ask_ai)
         if kind != where.CLOUD:
-            return {}
-        if self._cloud_cant(data):
             return {}
         return {"where": where.CLOUD, "reason": why}
 
@@ -2971,7 +2971,9 @@ class Codoh:
             return
         if getattr(chat, "judged", ("",))[0] == text:
             return  # looked at already, with your other computers (codoh/spread.py)
-        if not cloud.going(chat.data.get("cloud"), chat.data["agent"]):
+        if not cloud.going(chat.data.get("cloud"), chat.data["agent"]) and not self._cloud_cant(
+            chat.data
+        ):
             chat.judged = (text, *where.judge(text, self.ask_ai))
 
     # ----- a new chat that begins on another computer (codoh/spread.py) -----
@@ -4632,6 +4634,25 @@ class Codoh:
             data["reacted"] = reacted  # its agent hasn't heard of those either
         forked = Chat(data, self._chat_changed)
         forked.add("note", text=FORKED.format(title=title))
+        # Copy any external chat attachments referenced in kept turns into the fork's folder.
+        import shutil
+
+        from codoh.engine import attachments as _att
+
+        src_atts = _att.attachments_dir(self.store.root, chat_id)
+        if src_atts.is_dir():
+            dst_atts = _att.attachments_dir(self.store.root, data["id"])
+            needed = {
+                str(att.get("id") or "")
+                for item in kept
+                for att in (item.get("attachments") or [])
+                if isinstance(att, dict) and att.get("id")
+            }
+            for att_id in needed:
+                found_att = _att.find(self.store.root, chat_id, att_id)
+                if found_att is not None and found_att.is_file():
+                    dst_atts.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(found_att, dst_atts / found_att.name)
         self.store.save(data)
         with self._lock:
             self._chats[data["id"]] = forked

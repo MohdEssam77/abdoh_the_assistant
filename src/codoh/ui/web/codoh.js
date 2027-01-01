@@ -3052,7 +3052,7 @@
       C.treeCache.clear();
       C.preview = null;
       const head = $(".cx-head");
-      if (head) head.replaceWith(chatView()[0]);
+      if (head) head.replaceWith(chatHeader());
       folderGit(C.chat.folder);
       if (C.changesOpen) refreshInspector();
     }
@@ -3076,7 +3076,7 @@
     return Boolean(chat && (chat.theme || ((C.state || {}).chats || []).some((c) => c.id === chat.id && c.kind === "theme")));
   }
 
-  function chatView() {
+  function chatHeader() {
     const chat = C.chat;
     const git = C.git[chat.folder];
     const title = el("button", { class: "cx-title", type: "button", title: "Rename", onclick: () => rename(C.chat) }, chat.title || "New chat");
@@ -3105,6 +3105,11 @@
       UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-swap", type: "button", title: "Swap the two chats", "aria-label": "Swap the two chats", onclick: () => UP.CodohBeside.swap() }, icon("swap")) : null,
       UP ? el("button", { class: "cx-icon-btn", id: "cx-beside-close", type: "button", title: `Close it here (${Keys.words(Keys.of("beside")[0]) || "the chat goes on"})`, "aria-label": "Close it here", onclick: () => UP.CodohBeside.close() }, icon("x")) : null);
     arrangeHead(head);
+    return head;
+  }
+
+  function chatView() {
+    const head = chatHeader();
     const thread = el("div", { class: "cx-thread", id: "cx-thread", onpointerover: toolsFor, onfocusin: toolsFor, onpointerleave: () => { if (!CL.active()) toolsOff(messageOf(document.activeElement)); } });
     const scroll = el("div", { class: "cx-scroll", id: "cx-scroll" }, thread);
     scroll.addEventListener("scroll", () => {
@@ -8246,7 +8251,7 @@
         if (board) touchedBoards.add(board);
         continue;
       }
-      if (old.classList.contains("open") && node.querySelector(".cx-tool-head")) {
+      if (old.classList.contains("open") && !node.classList.contains("open") && node.querySelector(".cx-tool-head")) {
         node.querySelector(".cx-tool-head").click();
       }
       old.replaceWith(node);
@@ -8632,10 +8637,20 @@
     const id = C.chatId, mine = ++C.asked;
     let took = 0, missed = true;
     try {
-      const result = await App.api.codoh_chat(id, C.rev, now ? 0 : CHAT_WAIT, C.mark);
+      const prevRev = C.rev;
+      let result = await App.api.codoh_chat(id, prevRev, now ? 0 : CHAT_WAIT, C.mark);
       if (mine !== C.asked) return;  // a newer call has it all
       if (result && result.ok && id === C.chatId) {
         const start = performance.now();
+        // If another pane/device rewound or deleted items, local count exceeds server count: reload cleanly.
+        const added = (result.items || []).filter((item) => !C.items.has(item.id)).length;
+        if (prevRev > 0 && typeof result.count === "number" && C.items.size + added > result.count) {
+          result = await App.api.codoh_chat(id, 0, 0, "");
+          if (mine !== C.asked || !result || !result.ok || id !== C.chatId) return;
+          C.items = new Map(); C.boxes = new Map(); C.nodes = new Map(); C.order = []; C.at = new Map(); C.rev = 0;
+          const th = $("#cx-thread");
+          if (th) th.replaceChildren();
+        }
         apply(result);
         took = performance.now() - start;
         missed = false;
