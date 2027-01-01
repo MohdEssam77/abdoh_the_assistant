@@ -253,7 +253,11 @@ function _cleanMermaidSvg(node) {
   }
   for (const child of Array.from(node.childNodes)) {
     if (child.nodeType === 3) copy.append(document.createTextNode(child.nodeValue));
-    else if (child.nodeType === 1) {
+    else if (child.localName === "switch") {  // a journey's words: HTML, or the same as text
+      const text = Array.from(child.children).find((c) => c.localName === "text");
+      const kept = text && _cleanMermaidSvg(text);
+      if (kept) copy.append(kept);
+    } else if (child.nodeType === 1) {
       const kept = _cleanMermaidSvg(child);
       if (kept) copy.append(kept);
     }
