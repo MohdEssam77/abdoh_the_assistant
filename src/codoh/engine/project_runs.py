@@ -103,13 +103,38 @@ def _from_django(folder: Path) -> list[dict]:
              "about": "Django's development server"}]  # fmt: skip
 
 
+def _from_project_config(folder: Path) -> list[dict]:
+    from codoh.engine import project_config
+
+    cfg = project_config.load(folder)
+    if not cfg.get("ok") or not cfg.get("found"):
+        return []
+    src = cfg.get("source") or "codoh.json"
+    return [
+        {
+            "name": r["name"],
+            "command": r["command"],
+            "url": r.get("url") or "",
+            "from": src,
+            "about": r.get("about") or "",
+        }
+        for r in (cfg.get("runs") or [])
+    ]
+
+
 def found(folder: str | Path) -> list[dict]:
     """The project's scripts: [{name, command, from, about}], file by file."""
     root = Path(str(folder or ""))
     if not root.is_dir():
         return []
     out: list[dict] = []
-    for finder in (_from_package, _from_pyproject, _from_makefile, _from_django):
+    for finder in (
+        _from_project_config,
+        _from_package,
+        _from_pyproject,
+        _from_makefile,
+        _from_django,
+    ):
         try:
             out += finder(root)
         except Exception:  # a broken file never breaks the menu

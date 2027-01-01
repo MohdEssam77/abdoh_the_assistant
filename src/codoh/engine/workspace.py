@@ -716,3 +716,39 @@ def _redrawn(picture: Path | bytes, side: int = REDRAWN_SIDE) -> tuple[bytes, st
     except (ValueError, SyntaxError, Image.DecompressionBombError) as e:
         raise OSError(0, "it's damaged, or too big") from e
     return out.getvalue(), "image/png" if see_through else "image/jpeg"
+
+
+MAX_WRITE_BYTES = 2 * 1024 * 1024
+
+
+def write_file(folder: str | Path, rel_path: str, content: str) -> dict:
+    """Safely save edited text back into a file strictly inside ``folder``."""
+    from abdoh_core.files import write_atomic
+
+    root = Path(str(folder or ""))
+    if not root.is_dir():
+        return {"ok": False, "error": "Project folder doesn't exist."}
+    clean = str(rel_path or "").strip()
+    if not clean:
+        return {"ok": False, "error": "Missing file path."}
+    try:
+        target = codoh_git.inside(root, clean)
+    except ValueError:
+        target = None
+    if target is None:
+        return {"ok": False, "error": "That path is outside the project folder."}
+    text = str(content if content is not None else "")
+    encoded = text.encode("utf-8")
+    if len(encoded) > MAX_WRITE_BYTES:
+        return {"ok": False, "error": "File is too large for inline editing (over 2 MB)."}
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(target, text)
+    except OSError as exc:
+        return {"ok": False, "error": f"Couldn't save file: {exc}"}
+    return {
+        "ok": True,
+        "path": target.relative_to(root.resolve()).as_posix(),
+        "bytes": len(encoded),
+        "lines": text.count("\n") + (1 if text else 0),
+    }

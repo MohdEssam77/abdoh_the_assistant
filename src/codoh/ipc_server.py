@@ -16,6 +16,7 @@ from pathlib import Path
 
 from abdoh_core.ipc import LocalBridgeServer
 from codoh import __version__
+from codoh.engine.mcp import CodohMcpServer
 from codoh.engine.report import report as build_report
 from codoh.engine.voice import act as run_voice_act
 
@@ -41,6 +42,7 @@ class CodohIpcServer:
         self.directory = Path(directory) if directory is not None else None
         self._act = act_fn or run_voice_act
         self._report = report_fn or build_report
+        self._mcp = CodohMcpServer(manager)
         self._running = False
         self._server = LocalBridgeServer(
             "codoh",
@@ -51,6 +53,7 @@ class CodohIpcServer:
                 ("GET", "/ipc/report"): self._handle_report,
                 ("POST", "/ipc/act"): self._handle_act,
                 ("POST", "/ipc/open"): self._handle_open,
+                ("POST", "/mcp"): self._handle_mcp,
             },
             directory=self.directory,
         )
@@ -133,6 +136,9 @@ class CodohIpcServer:
         chat = str((payload or {}).get("chat") or "")
         self._focus_window(chat)
         return {"ok": True, "chat": chat}
+
+    def _handle_mcp(self, payload: dict) -> dict:
+        return self._mcp.handle(payload)
 
     def __enter__(self) -> CodohIpcServer:
         self.start()

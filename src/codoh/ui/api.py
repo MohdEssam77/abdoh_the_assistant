@@ -1562,3 +1562,141 @@ class CodohApi:
             return False
         self._open_url(target)
         return True
+
+    # ----- High-priority workbench API (PRs, Design Mode, PTY, Reviews, MCP, Issues, Config) -----
+
+    def codoh_pr_status(self, folder: str, repo: str = "") -> dict:
+        from codoh.engine import prs
+
+        return prs.status(folder, repo)
+
+    def codoh_pr_draft(self, folder: str, repo: str = "", base: str = "") -> dict:
+        from codoh.engine import prs
+
+        return prs.draft_pr(folder, repo, base=base)
+
+    def codoh_pr_create(
+        self,
+        folder: str,
+        repo: str = "",
+        title: str = "",
+        body: str = "",
+        base: str = "",
+        draft: bool = False,
+    ) -> dict:
+        from codoh.engine import prs
+
+        return prs.create(folder, repo, title=title, body=body, base=base, draft=bool(draft))
+
+    def codoh_preview_proxy(self, url: str) -> dict:
+        return self._manager.preview_proxy_url(url)
+
+    def codoh_write_file(self, folder: str, path: str, content: str) -> dict:
+        return workspace.write_file(folder, path, content)
+
+    def codoh_review_list(self, chat_id: str) -> dict:
+        items = self._manager.reviews.list(chat_id)
+        return {"ok": True, "comments": items, "count": len(items)}
+
+    def codoh_review_add(
+        self,
+        chat_id: str,
+        path: str,
+        line: int,
+        comment: str,
+        side: str = "new",
+        code: str = "",
+    ) -> dict:
+        return self._manager.reviews.add(
+            chat_id, path=path, line=line, comment=comment, side=side, code=code
+        )
+
+    def codoh_review_delete(self, chat_id: str, comment_id: str) -> dict:
+        return self._manager.reviews.delete(chat_id, comment_id)
+
+    def codoh_review_submit(self, chat_id: str, send: bool = True) -> dict:
+        compiled = self._manager.reviews.compile_prompt(chat_id, clear=bool(send))
+        if not compiled.get("ok"):
+            return compiled
+        if send:
+            sent = self._manager.send(chat_id, compiled["text"])
+            return {**compiled, "sent": sent}
+        return compiled
+
+    def codoh_pty_new(self, chat_id: str, name: str = "", cols: int = 100, rows: int = 28) -> dict:
+        return self._manager.pty_new(chat_id, name=name, cols=cols, rows=rows)
+
+    def codoh_pty_agent_cli(self, chat_id: str, cols: int = 100, rows: int = 28) -> dict:
+        return self._manager.pty_agent_cli(chat_id, cols=cols, rows=rows)
+
+    def codoh_pty_input(self, chat_id: str, term_id: str, data: str) -> dict:
+        return self._manager.pty_input(chat_id, term_id, data)
+
+    def codoh_pty_resize(self, chat_id: str, term_id: str, cols: int, rows: int) -> dict:
+        return self._manager.pty_resize(chat_id, term_id, cols, rows)
+
+    def codoh_pty_poll(self, chat_id: str, term_id: str, since: int = 0) -> dict:
+        return self._manager.pty_poll(chat_id, term_id, since=since)
+
+    def codoh_pty_close(self, chat_id: str, term_id: str) -> dict:
+        return self._manager.pty_close(chat_id, term_id)
+
+    def codoh_mcp_list(self, folder: str = "") -> dict:
+        from codoh.engine import mcp
+
+        return mcp.list_servers(folder)
+
+    def codoh_mcp_save(self, folder: str, server: dict) -> dict:
+        from codoh.engine import mcp
+
+        return mcp.save_server(folder, server)
+
+    def codoh_mcp_toggle(
+        self, folder: str, name: str, enabled: bool, scope: str = "project"
+    ) -> dict:
+        from codoh.engine import mcp
+
+        return mcp.toggle_server(folder, name, enabled, scope)
+
+    def codoh_mcp_delete(self, folder: str, name: str, scope: str = "project") -> dict:
+        from codoh.engine import mcp
+
+        return mcp.delete_server(folder, name, scope)
+
+    def codoh_mcp_endpoint(self) -> dict:
+        from abdoh_core.ipc import read_bridge_record
+
+        rec = read_bridge_record("codoh")
+        port = int(rec.get("port") or 0) if isinstance(rec, dict) else 0
+        return {
+            "ok": True,
+            "http_url": f"http://127.0.0.1:{port}/mcp" if port else "",
+            "stdio_command": "python -m codoh mcp-stdio",
+            "tools": [
+                "codoh_list_projects",
+                "codoh_list_chats",
+                "codoh_read_chat",
+                "codoh_new_chat",
+                "codoh_send_message",
+            ],
+        }
+
+    def codoh_issues_list(self, folder: str, provider: str = "github", query: str = "") -> dict:
+        from codoh.engine import issues
+
+        res = issues.list_issues(folder, provider=provider, query=query)
+        res["providers"] = issues.providers_status(folder)
+        return res
+
+    def codoh_issue_start(self, folder: str, issue: dict, use_copy: bool = True) -> dict:
+        return self._manager.start_issue(folder, issue, use_copy=bool(use_copy))
+
+    def codoh_project_config(self, folder: str) -> dict:
+        from codoh.engine import project_config
+
+        return project_config.load(folder)
+
+    def codoh_project_config_init(self, folder: str) -> dict:
+        from codoh.engine import project_config
+
+        return project_config.init_template(folder)

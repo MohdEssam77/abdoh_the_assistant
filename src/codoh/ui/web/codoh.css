@@ -2109,3 +2109,56 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-side-input:focus { border-color: var(--accent); }
 .cx-side-send { flex: none; width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; cursor: pointer; }
 .cx-side-send:hover { filter: brightness(1.06); }
+
+/* High-priority workbench UI (PRs, diff review, Design Mode, PTY, MCP, Issues, Config) */
+.cx-wb-pr, .cx-wb-review-bar, .cx-wb-design-bar {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  margin-bottom: 8px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--panel2); font-size: 12.5px;
+}
+.cx-wb-review-bar, .cx-wb-design-bar { flex-direction: row; align-items: center; }
+.cx-wb-pr-row, .cx-wb-row { display: flex; align-items: center; gap: 8px; }
+.cx-wb-pr-meta { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.cx-wb-pr-meta b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cx-wb-badges, .cx-wb-checks, .cx-wb-tabs { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.cx-wb-badge, .cx-wb-check-pill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px;
+  border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+}
+.cx-wb-badge.good, .cx-wb-check-pill.pass { color: var(--good, #22c55e); border-color: color-mix(in srgb, var(--good, #22c55e) 40%, var(--border)); }
+.cx-wb-badge.warn, .cx-wb-check-pill.pending { color: var(--warn, #eab308); border-color: color-mix(in srgb, var(--warn, #eab308) 40%, var(--border)); }
+.cx-wb-badge.bad, .cx-wb-check-pill.fail { color: var(--bad, #ef4444); border-color: color-mix(in srgb, var(--bad, #ef4444) 40%, var(--border)); }
+.cx-wb-badge.info { color: var(--accentText, var(--accent)); }
+.cx-wb-form { display: flex; flex-direction: column; gap: 10px; }
+.cx-wb-form > label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.cx-wb-form > label.cx-wb-check { flex-direction: row; align-items: center; gap: 6px; }
+.cx-wb-area, .cx-wb-editor { width: 100%; min-height: 90px; resize: vertical; padding: 8px 10px; font-size: 12.5px; }
+.cx-wb-editor { min-height: 360px; line-height: 1.45; }
+.cx-wb-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
+.cx-wb-item { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel2); }
+.cx-wb-item-main { flex: 1; min-width: 0; }
+.cx-wb-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 3px; }
+.cx-wb-code { display: inline-block; font-family: ui-monospace, monospace; font-size: 11.5px; color: var(--muted); word-break: break-all; }
+.cx-wb-card { padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel2); margin-bottom: 10px; }
+.cx-wb-kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; font-size: 12px; align-items: center; }
+.cx-wb-grid { display: grid; grid-template-columns: 1fr 140px; gap: 8px; }
+.cx-wb-ul { margin: 4px 0 10px; padding-left: 18px; font-size: 12.5px; }
+.cx-dl { position: relative; }
+.cx-wb-add-rev {
+  position: absolute; left: 2px; top: 50%; transform: translateY(-50%); z-index: 2;
+  opacity: 0; border: 0; background: var(--accent); color: var(--onAccent, #fff);
+  width: 16px; height: 16px; line-height: 14px; font-size: 12px; border-radius: 4px;
+  cursor: pointer; padding: 0;
+}
+.cx-dl:hover .cx-wb-add-rev, .cx-wb-add-rev:focus { opacity: 1; }
+.cx-wb-snippet { padding: 8px 10px; border-radius: 8px; background: var(--code, var(--panel2)); font-family: ui-monospace, monospace; font-size: 12px; overflow-x: auto; margin: 0; }
+.cx-wb-pty { display: flex; flex-direction: column; gap: 8px; }
+.cx-wb-pty-bar, .cx-wb-pty-input, .cx-wb-term-btns { display: flex; align-items: center; gap: 6px; }
+.cx-wb-pty-screen {
+  margin: 0; padding: 12px; height: 320px; overflow: auto; border-radius: 10px;
+  background: #0b1020; color: #e2e8f0; font-family: ui-monospace, Consolas, monospace;
+  font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+}
+.cx-wb-pty-input input { flex: 1; }
+.cx-wb-hint { font-size: 12px; font-weight: 600; color: var(--muted); }
