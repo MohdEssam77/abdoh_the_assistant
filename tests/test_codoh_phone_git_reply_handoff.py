@@ -303,6 +303,6 @@ def test_claude_agent_adds_extra_dirs_flag(tmp_path):
 def test_customize_sidebar_css_prevents_stretched_bar_and_eye_overlap():
     shared_css = Path("src/abdoh_core/web/shared.css").read_text(encoding="utf-8")
     codoh_css = Path("src/codoh/ui/web/codoh.css").read_text(encoding="utf-8")
-    assert ".ip-frame.inside > .ip-tools { top: 5px; bottom: auto; right: 6px; }" in shared_css
+    assert ".ip-frame.inside > .ip-tools { top: 6px; bottom: auto; right: 6px; }" in shared_css
     assert ".ip-frame.inside.small > .ip-tools" in shared_css
     assert "body.customizing .cx-hidden-row { padding-right: 36px; }" in codoh_css

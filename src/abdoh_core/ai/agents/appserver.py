@@ -47,21 +47,27 @@ class AppServer:
         self._on_message = on_message
         self._on_exit = on_exit
         self._lock = threading.Lock()
+        self._dead = False
         self._numbers = 0
         self._waiting: dict[int, list] = {}  # id -> [event, answer]
         self._stderr = tempfile.TemporaryFile()
-        self._proc = popen(
-            command,
-            cwd=cwd,
-            env=env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self._stderr,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=NO_WINDOW,
-        )  # OSError when it can't start
+        try:
+            self._proc = popen(
+                command,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=self._stderr,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=NO_WINDOW,
+            )  # OSError when it can't start
+        except Exception:
+            self._stderr.close()
+            self._stderr = None
+            raise
         threading.Thread(target=self._read, name=f"abdoh-{name}-rpc", daemon=True).start()
 
     def alive(self) -> bool:
@@ -84,6 +90,8 @@ class AppServer:
     def request(self, method: str, params: dict | None = None, timeout: float = 30.0):
         """Ask and wait for the answer's `result`. Raises AppServerError."""
         with self._lock:
+            if self._dead or self._proc is None:
+                raise AppServerError(f"{self.name} isn't running", gone=True)
             self._numbers += 1
             number = self._numbers
             waiting = self._waiting[number] = [threading.Event(), None]
@@ -144,36 +152,58 @@ class AppServer:
                     log.exception("Couldn't handle %s from %s", message.get("method"), self.name)
         except (OSError, ValueError):
             pass
+        finally:
+            self._wake_dead()
+        self._on_exit(self.error_text())
+
+    def _wake_dead(self) -> None:
         with self._lock:
+            self._dead = True
             waiting = list(self._waiting.values())
+            self._waiting.clear()
         for event_answer in waiting:  # nobody waits forever for a server that's gone
             event_answer[1] = {"gone": True}
             event_answer[0].set()
-        self._on_exit(self.error_text())
 
     def error_text(self) -> str:
         """The end of what the server wrote to stderr (once it's gone)."""
         try:
-            self._proc.wait(timeout=5)
-            self._stderr.seek(0)
-            return self._stderr.read().decode("utf-8", "replace").strip()[-800:]
+            proc = self._proc
+            stderr = self._stderr
+            if proc is not None:
+                proc.wait(timeout=5)
+            if stderr is None:
+                return ""
+            stderr.seek(0)
+            return stderr.read().decode("utf-8", "replace").strip()[-800:]
         except Exception:
             return ""
 
     def close(self) -> None:
         with self._lock:
             proc, self._proc = self._proc, None
-        if proc is None:
-            return
-        try:
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait(timeout=5)
-        except Exception:
-            log.debug("Couldn't stop %s cleanly", self.name, exc_info=True)
-        for stream in (proc.stdin, proc.stdout):
+            stderr, self._stderr = self._stderr, None
+            self._dead = True
+            waiting = list(self._waiting.values())
+            self._waiting.clear()
+        for event_answer in waiting:
+            event_answer[1] = {"gone": True}
+            event_answer[0].set()
+        if proc is not None:
             try:
-                if stream is not None:
-                    stream.close()
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait(timeout=5)
+            except Exception:
+                log.debug("Couldn't stop %s cleanly", self.name, exc_info=True)
+            for stream in (proc.stdin, proc.stdout):
+                try:
+                    if stream is not None:
+                        stream.close()
+                except Exception:  # noqa: S110 - already gone
+                    pass
+        if stderr is not None:
+            try:
+                stderr.close()
             except Exception:  # noqa: S110 - already gone
                 pass

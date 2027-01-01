@@ -1280,7 +1280,9 @@ window.PhoneCodoh = (() => {
       const r = await tryCall("POST", "/api/codoh/cloud", { id: P.chatId, action });
       if (r && r.ok && said) toast(said);
     };
-    const link = (href, text) => el("a", { class: "pc-route", href, target: "_blank", rel: "noopener" }, text);
+    const link = (href, text) => (/^https?:\/\//i.test(String(href || "").trim())
+      ? el("a", { class: "pc-route", href: String(href).trim(), target: "_blank", rel: "noopener" }, text)
+      : el("span", { class: "pc-route" }, text));
     const button = (text, run) => el("button", { class: "pc-route on", type: "button", onclick: run }, text);
     const needs = item.state === "running" && item.needs;  // it waits there for something Codoh can't show
     const back = ["ready", "stopped"].includes(item.state) || (item.state === "asked" && (item.commits || []).length);
@@ -1573,11 +1575,19 @@ window.PhoneCodoh = (() => {
     let wait = 0;
     while (P.open && gen === P.chatGen && id === P.chatId) {
       try {
-        const data = await call("GET", `/api/codoh/chat?${q({ id, since: P.rev, wait: wait || "", seen: wait ? P.mark : "", lean: 1 })}`, undefined, { timeout: (wait + 8) * 1000, abort: waiting("chat") });
+        const prevRev = P.rev;
+        let data = await call("GET", `/api/codoh/chat?${q({ id, since: prevRev, wait: wait || "", seen: wait ? P.mark : "", lean: 1 })}`, undefined, { timeout: (wait + 8) * 1000, abort: waiting("chat") });
         if (gen !== P.chatGen || id !== P.chatId) return;
         if (!data.ok && data.offline) { P.lost = true; drawPlace(null); await sleep(3000); continue; }
         if (P.lost) { P.lost = false; drawPlace(null); }
         if (!data.ok) { document.getElementById("pc-thread").replaceChildren(empty(data.error || "That chat is gone.")); return; }
+        // Rewind/deletion on another device: server count dropped below local count -> reload full snapshot.
+        const added = (data.items || []).filter((item) => !P.items.has(item.id)).length;
+        if (prevRev > 0 && typeof data.count === "number" && P.items.size + added > data.count) {
+          data = await call("GET", `/api/codoh/chat?${q({ id, since: 0, lean: 1 })}`, undefined, { timeout: 10000, abort: waiting("chat") });
+          if (gen !== P.chatGen || id !== P.chatId || !data || !data.ok) continue;
+          P.items = new Map(); P.order = []; P.rev = 0; P.from = null;
+        }
         apply(data);
         wait = WAIT;
         // the computer answers as soon as something changes: what streams in comes in turns

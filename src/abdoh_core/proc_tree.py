@@ -46,8 +46,24 @@ def _snapshot():
         ]  # fmt: skip
 
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ENTRY)]
+    k32.Process32FirstW.restype = wintypes.BOOL
+    k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ENTRY)]
+    k32.Process32NextW.restype = wintypes.BOOL
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     k32.OpenProcess.restype = wintypes.HANDLE
+    k32.GetProcessTimes.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+    ]
+    k32.GetProcessTimes.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
     snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if not snap or snap == wintypes.HANDLE(-1).value:
         return None
@@ -129,7 +145,13 @@ def kill_tree(pid: int) -> bool:
 
 def agent_pid(agent) -> int | None:
     """The process id of an agent session (claude.py's _proc, codex/acp's server's _proc)."""
-    for path in (("_proc",), ("_server", "_proc"), ("server", "_proc"), ("proc",)):
+    for path in (
+        ("_proc",),
+        ("_server", "_proc"),
+        ("server", "_proc"),
+        ("_agent", "server", "_proc"),
+        ("proc",),
+    ):
         obj = agent
         for name in path:
             obj = getattr(obj, name, None)

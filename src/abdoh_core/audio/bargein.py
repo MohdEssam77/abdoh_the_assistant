@@ -386,4 +386,6 @@ def make_watch(sensitivity: str = "medium") -> VoiceWatch:
             log.exception("Couldn't start the echo canceller")
     else:
         log.info("No echo canceller (livekit isn't installed): talking over it goes by loudness")
-    return VoiceWatch(SpeakerTap(), canceller, load_vad(), sensitivity, raw_vad=load_vad())
+    vad = load_vad()
+    raw_vad = vad.fresh() if vad is not None else None
+    return VoiceWatch(SpeakerTap(), canceller, vad, sensitivity, raw_vad=raw_vad)

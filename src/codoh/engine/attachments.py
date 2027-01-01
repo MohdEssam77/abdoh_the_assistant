@@ -182,20 +182,34 @@ def find(store_root: Path, chat_id: str, att_id: str) -> Path | None:
     return next((f for f in sorted(folder.glob(f"{token}-*")) if f.is_file()), None)
 
 
+def _inside_dir(root: Path, candidate: Path) -> bool:
+    try:
+        return candidate.resolve().is_relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+
+
 def located(store_root: Path, chat_id: str, folder: str | Path, items: list | None) -> list[dict]:
-    """A sent message's files, to send again (Try again, Edit from here): the chat keeps them
-    without their path, so each is found again, in the chat's folder or the project. One that's
-    gone is left out."""
+    """A sent message's files, resolved strictly inside the chat's attachment store or the
+    project folder. Any untrusted client-supplied `"path"` outside those roots is dropped."""
+    att_root = attachments_dir(store_root, chat_id)
+    proj_root = Path(folder)
     out: list[dict] = []
     for raw in items or []:
-        if isinstance(raw, dict) and not raw.get("path"):
-            path = find(store_root, chat_id, str(raw.get("id") or ""))
-            if path is None and raw.get("rel"):
-                path = workspace.resolve_inside(Path(folder), str(raw["rel"]))
-            if path is None or not path.is_file():
-                continue
-            raw = {**raw, "path": str(path)}
-        out.append(raw)
+        if not isinstance(raw, dict):
+            continue
+        path = find(store_root, chat_id, str(raw.get("id") or ""))
+        if path is None and raw.get("rel"):
+            path = workspace.resolve_inside(proj_root, str(raw["rel"]))
+        if path is None and raw.get("path"):
+            candidate = Path(str(raw["path"]))
+            if candidate.is_file() and (
+                _inside_dir(att_root, candidate) or _inside_dir(proj_root, candidate)
+            ):
+                path = candidate.resolve()
+        if path is None or not path.is_file():
+            continue
+        out.append({**raw, "path": str(path)})
     return out
 
 

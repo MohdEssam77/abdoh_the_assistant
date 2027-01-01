@@ -15,12 +15,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import logging
 import re
 import secrets
 import threading
 import time
 import webbrowser
+from contextlib import contextmanager
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from abdoh_core.signin import callback_server
@@ -45,12 +47,55 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def _is_local_host(host: str) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    if h in ("localhost", "127.0.0.1", "::1") or h.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        return ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
+    except ValueError:
+        return False
+
+
+def _safe_url(raw: str, *, allow_local: bool = False) -> str:
+    """Validate an OAuth endpoint URL: only https:// (or http:// on localhost when the MCP
+    server itself is local), never file:///UNC/javascript:, no credentials, no SSRF."""
+    url = str(raw or "").strip()
+    if not url or any(ord(c) < 32 for c in url):
+        raise McpAuthError("That sign-in address isn't valid.")
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").strip().lower()
+    if not host or parsed.username or parsed.password:
+        raise McpAuthError("That sign-in address isn't valid.")
+    local = _is_local_host(host)
+    if local and not allow_local:
+        raise McpAuthError("Refused a local sign-in address for a remote connector.")
+    if parsed.scheme == "https":
+        return url
+    if parsed.scheme == "http" and allow_local and local:
+        return url
+    raise McpAuthError("Only HTTPS sign-in addresses are allowed.")
+
+
 def _http(http=None):
     if http is not None:
         return http
     import httpx
 
     return httpx.Client(timeout=TIMEOUT, follow_redirects=True)
+
+
+@contextmanager
+def _managed_http(http=None):
+    if http is not None:
+        yield http
+        return
+    client = _http(None)
+    try:
+        yield client
+    finally:
+        client.close()
 
 
 def _json(http, method: str, url: str, **kw) -> dict | None:
@@ -78,39 +123,51 @@ def resource_metadata(www: str) -> str:
 def discover(url: str, www: str = "", http=None) -> dict:
     """Where to sign in for the MCP server at `url`: {issuer, authorize, token, register,
     scopes}. Raises McpAuthError when the server doesn't say."""
-    http = _http(http)
     parts = urlparse(url)
+    allow_local = _is_local_host(parts.hostname or "")
+    _safe_url(url, allow_local=allow_local)
     origin = f"{parts.scheme}://{parts.netloc}"
     path = parts.path.rstrip("/")
-    tried = [resource_metadata(www)] if resource_metadata(www) else []
+    tried: list[str] = []
+    rm = resource_metadata(www)
+    if rm:
+        try:
+            tried.append(_safe_url(rm, allow_local=allow_local))
+        except McpAuthError:
+            log.warning("MCP sign-in: ignored unsafe resource_metadata URL")
     tried += [f"{origin}/.well-known/oauth-protected-resource{path}",
               f"{origin}/.well-known/oauth-protected-resource"]  # fmt: skip
-    resource = None
-    for address in tried:
-        resource = _json(http, "GET", address)
-        if resource:
-            break
-    issuers = (resource or {}).get("authorization_servers") or [origin]
-    issuer = str(issuers[0]).rstrip("/")
-    ip = urlparse(issuer)
-    ipath = ip.path.rstrip("/")
-    base = f"{ip.scheme}://{ip.netloc}"
-    meta = None
-    for address in (f"{base}/.well-known/oauth-authorization-server{ipath}",
-                    f"{base}/.well-known/openid-configuration{ipath}",
-                    f"{issuer}/.well-known/openid-configuration"):  # fmt: skip
-        meta = _json(http, "GET", address)
-        if meta and meta.get("authorization_endpoint") and meta.get("token_endpoint"):
-            break
+    with _managed_http(http) as client:
+        resource = None
+        for address in tried:
+            resource = _json(client, "GET", address)
+            if resource:
+                break
+        issuers = (resource or {}).get("authorization_servers") or [origin]
+        issuer = _safe_url(str(issuers[0]).rstrip("/"), allow_local=allow_local)
+        ip = urlparse(issuer)
+        ipath = ip.path.rstrip("/")
+        base = f"{ip.scheme}://{ip.netloc}"
         meta = None
+        for address in (f"{base}/.well-known/oauth-authorization-server{ipath}",
+                        f"{base}/.well-known/openid-configuration{ipath}",
+                        f"{issuer}/.well-known/openid-configuration"):  # fmt: skip
+            meta = _json(client, "GET", address)
+            if meta and meta.get("authorization_endpoint") and meta.get("token_endpoint"):
+                break
+            meta = None
     if not meta:
         raise McpAuthError("This connector doesn't say how to sign in to it.")
+    authorize = _safe_url(str(meta["authorization_endpoint"]), allow_local=allow_local)
+    token = _safe_url(str(meta["token_endpoint"]), allow_local=allow_local)
+    reg_raw = str(meta.get("registration_endpoint") or "").strip()
+    register = _safe_url(reg_raw, allow_local=allow_local) if reg_raw else ""
     scopes = (resource or {}).get("scopes_supported") or meta.get("scopes_supported") or []
     return {
         "issuer": issuer,
-        "authorize": str(meta["authorization_endpoint"]),
-        "token": str(meta["token_endpoint"]),
-        "register": str(meta.get("registration_endpoint") or ""),
+        "authorize": authorize,
+        "token": token,
+        "register": register,
         "scopes": [str(s) for s in scopes if isinstance(s, str)],
         "resource": str((resource or {}).get("resource") or url),
     }
@@ -138,6 +195,7 @@ class SignIn:
         self.name = name
         self.on_done = on_done
         self.www = www
+        self._owns_http = http is None
         self._http = _http(http)
         self._open = open_browser
         self._clock = clock
@@ -158,7 +216,11 @@ class SignIn:
         self._server = callback_server(self.callback)
         port = self._server.server_address[1]
         self.redirect_uri = f"http://127.0.0.1:{port}/callback"
-        self._client_id = self._register()
+        try:
+            self._client_id = self._register()
+        except Exception:
+            self.stop()
+            raise
         challenge = _b64url(hashlib.sha256(self._verifier.encode("ascii")).digest())
         params = {"response_type": "code", "client_id": self._client_id,
                   "redirect_uri": self.redirect_uri, "state": self._state,
@@ -205,6 +267,12 @@ class SignIn:
         if server is not None:
             threading.Thread(target=lambda: (server.shutdown(), server.server_close()),
                              daemon=True).start()  # fmt: skip
+        if self._owns_http and self._http is not None:
+            client, self._http = self._http, None
+            try:
+                client.close()
+            except Exception:
+                pass
 
     def callback(self, path: str) -> tuple[int, str]:
         url = urlparse(path)
@@ -213,15 +281,17 @@ class SignIn:
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if not hmac.compare_digest(query.get("state", ""), self._state):
             return 400, "This sign-in is out of date. Start again from Abdoh's Connectors."
-        with self._lock:
-            if self.state != "waiting":
-                return 400, "This sign-in is over. Start again from Abdoh's Connectors."
-            try:
-                self._finish(query)
-                self.state = "done"
-            except McpAuthError as e:
-                self.state, self.error = "failed", str(e)
-        self.stop()
+        try:
+            with self._lock:
+                if self.state != "waiting":
+                    return 400, "This sign-in is over. Start again from Abdoh's Connectors."
+                try:
+                    self._finish(query)
+                    self.state = "done"
+                except McpAuthError as e:
+                    self.state, self.error = "failed", str(e)
+        finally:
+            self.stop()
         if self.state == "done":
             return 200, f"Abdoh is connected to {self.name}. You can close this tab."
         return 400, f"{self.error} You can close this tab."
@@ -258,15 +328,23 @@ def fresh(record: dict, save, http=None, now=time.time, force: bool = False) -> 
         if not force and expires > now():
             return str(record["access_token"])
         raise McpAuthError("Sign in again.")
+    resource = str(record.get("resource") or "").strip()
+    allow_local = (
+        _is_local_host(urlparse(resource).hostname or "")
+        if resource
+        else _is_local_host(urlparse(str(record["token_url"])).hostname or "")
+    )
+    token_url = _safe_url(str(record["token_url"]), allow_local=allow_local)
     form = {"grant_type": "refresh_token", "refresh_token": record["refresh_token"],
             "client_id": record.get("client_id", ""),
             "resource": record.get("resource", "")}  # fmt: skip
     try:
-        r = _http(http).request("POST", record["token_url"], data=form)
+        with _managed_http(http) as client:
+            r = client.request("POST", token_url, data=form)
         busy = r.status_code >= 500 or r.status_code in (408, 429)
         answer = None if busy else r.json()
     except Exception as e:  # no internet, or a hotel's page that isn't an answer
-        log.info("MCP sign-in: couldn't refresh at %s: %s", record["token_url"], e)
+        log.info("MCP sign-in: couldn't refresh at %s: %s", token_url, e)
         answer = None
     if not isinstance(answer, dict):
         raise McpAuthError("Its sign-in server doesn't answer now.", later=True)

@@ -104,23 +104,51 @@ class CodohStore:
         # and written by one at a time
         self._index_lock = threading.Lock()
         self._gone: set[str] = set()  # deleted while Codoh runs: a late save leaves them alone
+        self._folders_cache: tuple[tuple[int, int] | None, list[dict]] | None = None
+        self._index_cache: tuple[tuple[int, int] | None, dict] | None = None
+
+    @staticmethod
+    def _file_sig(path: Path) -> tuple[int, int] | None:
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
 
     # ----- folders -----
 
     def folders(self) -> list[dict]:
-        found = read_saved(self.root / "folders.json", [])
-        return [f for f in found if isinstance(f, dict) and f.get("path")]
+        path = self.root / "folders.json"
+        sig = self._file_sig(path)
+        with self._index_lock:
+            if self._folders_cache is not None and self._folders_cache[0] == sig:
+                return [dict(f) for f in self._folders_cache[1]]
+            found = read_saved(path, [])
+            clean = [f for f in found if isinstance(f, dict) and f.get("path")]
+            self._folders_cache = (self._file_sig(path), clean)
+            return [dict(f) for f in clean]
 
     def add_folder(self, path: Path) -> dict:
         path = Path(path)
         entry = {"path": str(path), "name": path.name or str(path), "opened": self._clock()}
-        rest = [f for f in self.folders() if Path(f["path"]) != path]
-        _write(self.root / "folders.json", [entry, *rest][:MAX_FOLDERS])
+        with self._index_lock:
+            f_path = self.root / "folders.json"
+            found = read_saved(f_path, [])
+            current = [f for f in found if isinstance(f, dict) and f.get("path")]
+            rest = [f for f in current if Path(f["path"]) != path]
+            updated = [entry, *rest][:MAX_FOLDERS]
+            _write(f_path, updated)
+            self._folders_cache = (self._file_sig(f_path), updated)
         return entry
 
     def forget_folder(self, path: str) -> None:
-        rest = [f for f in self.folders() if Path(f["path"]) != Path(path)]
-        _write(self.root / "folders.json", rest)
+        with self._index_lock:
+            f_path = self.root / "folders.json"
+            found = read_saved(f_path, [])
+            current = [f for f in found if isinstance(f, dict) and f.get("path")]
+            rest = [f for f in current if Path(f["path"]) != Path(path)]
+            _write(f_path, rest)
+            self._folders_cache = (self._file_sig(f_path), rest)
 
     # ----- the user's own Run buttons, per folder (story 311) -----
 
@@ -177,25 +205,37 @@ class CodohStore:
     def _index(self) -> dict:
         """The chats list, by id (call it with the lock). Damaged or gone, it's made again: the
         chats' own files have everything, and saving one chat would leave out all the others."""
-        index = read_saved(self.root / "index.json")
+        idx_path = self.root / "index.json"
+        sig = self._file_sig(idx_path)
+        if self._index_cache is not None and self._index_cache[0] == sig:
+            return {k: dict(v) for k, v in self._index_cache[1].items() if isinstance(v, dict)}
+        index = read_saved(idx_path)
         if isinstance(index, dict):
+            self._index_cache = (sig, {k: dict(v) for k, v in index.items() if isinstance(v, dict)})
             return index
         chats = (self.load(path.stem) for path in (self.root / "chats").glob("*.json"))
         index = {chat["id"]: _row(chat) for chat in chats if chat}
         if len(index) > 1:  # (one: the very first chat)
             log.warning("The list of chats couldn't be used: made again from %d chats", len(index))
-            _write(self.root / "index.json", index)
+            _write(idx_path, index)
+        self._index_cache = (self._file_sig(idx_path), {k: dict(v) for k, v in index.items()})
         return index
+
+    def _write_index(self, index: dict) -> None:
+        idx_path = self.root / "index.json"
+        _write(idx_path, index)
+        self._index_cache = (
+            self._file_sig(idx_path),
+            {k: dict(v) for k, v in index.items() if isinstance(v, dict)},
+        )
 
     def chats(self) -> list[dict]:
         """Every chat's summary, the latest first."""
         from abdoh_core.ai.agents import AGENTS, agent_for
 
-        index = read_saved(self.root / "index.json")
-        if not isinstance(index, dict):
-            with self._index_lock:
-                index = self._index()
-        found = [c for c in index.values() if isinstance(c, dict) and c.get("id")]
+        with self._index_lock:
+            index = self._index()
+        found = [dict(c) for c in index.values() if isinstance(c, dict) and c.get("id")]
         for c in found:  # from before agents (or with an agent Codoh no longer has)
             if "agent" not in c:
                 c["account"] = "chatgpt" if c.pop("engine", "") == "chatgpt" else "claude"
@@ -219,14 +259,14 @@ class CodohStore:
                 return
             index = self._index()
             index[chat["id"]] = _row(chat)
-            _write(self.root / "index.json", index)
+            self._write_index(index)
 
     def mark_read(self, chat_id: str) -> None:
         """The chat's line in the list isn't unread (its own file is saved by the caller)."""
         with self._index_lock:
             index = self._index()
             if (index.get(chat_id) or {}).pop("unread", None):
-                _write(self.root / "index.json", index)
+                self._write_index(index)
 
     @property
     def handoff_dir(self) -> Path:
@@ -254,7 +294,7 @@ class CodohStore:
         with self._index_lock:
             index = self._index()
             if index.pop(chat_id, None) is not None:
-                _write(self.root / "index.json", index)
+                self._write_index(index)
 
     # ----- deleted chats: kept a while (ABDOH_EPIC_27.md) -----
 
@@ -270,14 +310,14 @@ class CodohStore:
             row = index.pop(chat_id, None)
             if not path.exists():
                 if row is not None:
-                    _write(self.root / "index.json", index)
+                    self._write_index(index)
                 return False
             self._gone.add(chat_id)
             shutil.rmtree(kept, ignore_errors=True)
             kept.mkdir(parents=True)
             _write(kept / "gone.json", {"id": chat_id, "at": self._clock(), "row": row})
             _move(path, kept / "chat.json")
-            _write(self.root / "index.json", index)
+            self._write_index(index)
         self.delete_handoff(chat_id)
         files = self.root / "attachments" / path.stem
         if files.is_dir():
@@ -299,7 +339,7 @@ class CodohStore:
             self._gone.discard(chat_id)
             index = self._index()
             index[chat_id] = row or _row(self.load(chat_id) or {"id": chat_id})
-            _write(self.root / "index.json", index)
+            self._write_index(index)
         if (kept / "attachments").is_dir():
             (self.root / "attachments").mkdir(exist_ok=True)
             _move(kept / "attachments", self.root / "attachments" / path.stem)

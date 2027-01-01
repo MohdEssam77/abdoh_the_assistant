@@ -805,7 +805,8 @@ class CodohApi:
         return self._desk.archive_older(str(folder), int(days or 30), bool(do))
 
     def codoh_archived(self, machine: str = "") -> dict:
-        return self._desk.archived(str(machine or ""))
+        target = str(machine or "")
+        return self._desk.archived(target) if target else self._desk.archived()
 
     def codoh_undelete(self, undo_id: str) -> dict:
         """The Undo after deleting a chat or removing a project."""

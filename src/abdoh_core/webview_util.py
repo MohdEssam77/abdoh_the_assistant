@@ -466,6 +466,19 @@ class LocalAssetServer:
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("X-Content-Type-Options", "nosniff")
+                if ctype.startswith("text/html"):
+                    self.send_header(
+                        "Content-Security-Policy",
+                        "default-src 'self' data: blob:; "
+                        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+                        "style-src 'self' 'unsafe-inline'; "
+                        "img-src 'self' data: blob: https: http:; "
+                        "media-src 'self' data: blob:; "
+                        "font-src 'self' data:; "
+                        "connect-src 'self' http://127.0.0.1:* https://127.0.0.1:* "
+                        "ws://127.0.0.1:*; "
+                        "frame-src 'self'; object-src 'none'; base-uri 'self'",
+                    )
                 self.end_headers()
                 if not head_only:
                     self.wfile.write(data)

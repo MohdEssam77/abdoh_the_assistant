@@ -599,10 +599,15 @@ class Connectors:
         """The "Authorization" for a request now: the token, renewed when it's about to expire,
         or when it's the one the server just `refused`."""
         with self._sign_in_of(cid):
-            record = self.vault.get(cid).get("oauth") or {}
+            saved = self.vault.get(cid)
+            record = saved.get("oauth") or {}
             again = bool(refused) and refused == f"Bearer {record.get('access_token')}"
-            return "Bearer " + fresh(record, lambda r: self.vault.put(cid, {"oauth": r}),
-                                     http=self._http, force=again)  # fmt: skip
+            return "Bearer " + fresh(
+                record,
+                lambda r: self.vault.put(cid, {**saved, "oauth": r}),
+                http=self._http,
+                force=again,
+            )
 
     def _client(self, item: dict) -> McpClient:
         with self._lock:
@@ -625,7 +630,7 @@ class Connectors:
             try:
                 return work(self._client(item))
             except McpError as e:
-                if not (e.auth and item.get("sign_in") == "oauth"):
+                if not (e.auth and item.get("sign_in") in ("oauth", "app")):
                     raise
                 self._bearer(item["id"], refused=e.used)  # refused early: renewed
                 self._forget_client(item["id"])

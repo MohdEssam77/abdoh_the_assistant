@@ -182,10 +182,12 @@ def test_browser_agent_runs_full_access_without_pausing_and_keeps_checks_read_on
             opened_read_only.append(read_only)
             yield FakeSession(read_only)
 
-    replies = iter([
-        '{"action": "click", "id": 1}',
-        '{"action": "done", "summary": "Posted it."}',
-    ])
+    replies = iter(
+        [
+            '{"action": "click", "id": 1}',
+            '{"action": "done", "summary": "Posted it."}',
+        ]
+    )
     fake_brain = SimpleNamespace(
         account_id="test",
         stream=lambda prompt, **kw: [next(replies)],

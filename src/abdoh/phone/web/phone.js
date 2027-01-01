@@ -2675,7 +2675,8 @@ function unlockAudio() {
 }
 
 function play(event) {
-  player.queue.push({ text: event.text, sound: event.audio ? fetchSound(event.audio) : null });
+  const sound = event.audio ? fetchSound(event.audio).catch(() => null) : null;
+  player.queue.push({ text: event.text, sound });
   if (!player.playing) next(player.turn);
   render();
 }
@@ -2699,7 +2700,8 @@ async function next(turn) {
   player.playing = true;
   if (call.on) callSays(item.text);
   try {
-    if (item.sound) await playSound(await item.sound);
+    const buf = item.sound ? await item.sound : null;
+    if (buf) await playSound(buf);
     else await speakHere(item.text);
   } catch (error) {
     if (turn === player.turn) await speakHere(item.text); // the sound didn't come: the phone's voice
@@ -2707,9 +2709,20 @@ async function next(turn) {
   next(turn);
 }
 
-function playSound(buffer) {
+async function playSound(buffer) {
+  const ctx = audioContext();
+  if (ctx.state !== "running") {
+    try {
+      await Promise.race([
+        ctx.resume(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("audio suspended")), 1500)),
+      ]);
+    } catch (e) {
+      throw new Error("audio context suspended");
+    }
+    if (ctx.state !== "running") throw new Error("audio context suspended");
+  }
   return new Promise((resolve) => {
-    const ctx = audioContext();
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(output());

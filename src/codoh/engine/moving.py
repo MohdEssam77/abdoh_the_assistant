@@ -342,7 +342,13 @@ class Moves:
             if len(has) < len(needs):
                 raise ParcelError("The project here changed meanwhile. Try again.")
             root = parcel.unpack(box, code, self.parent, self.room, base if needs else None)
-        folder = root / code["sub"] if code.get("sub") else root
+        sub = str(code.get("sub") or "").strip()
+        if sub:
+            folder = parcel._inside(root, sub)
+            if folder is None:
+                raise ParcelError("That parcel's subfolder isn't valid.")
+        else:
+            folder = root
         chat_id = str(info["id"]) if left or before is None else new_id()
         if not re.fullmatch(r"[0-9a-f]{12}", chat_id):
             chat_id = new_id()

@@ -8,6 +8,11 @@
 (() => {
   const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
   const FENCE = /^(\s*)(```+|~~~+)\s*([\w+#.-]*)/;
+  const MAX_DEPTH = 32;
+  const safeHref = (url) => {
+    const clean = String(url || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+    return /^(?:https?:\/\/|mailto:|#)/i.test(clean) ? clean : "";
+  };
 
   const indentOf = (line) => {
     let n = 0;
@@ -31,7 +36,7 @@
   const isTableRule = (line) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line) && line.includes("-");
 
   /* A list starting at lines[i]: its items, each with its own blocks (parsed again). */
-  function parseList(lines, i) {
+  function parseList(lines, i, depth = 0) {
     const first = ITEM.exec(lines[i]);
     const base = indentOf(first[1]);
     const ordered = /\d/.test(first[2]);
@@ -86,12 +91,16 @@
       let task = null;
       const t = /^\[([ xX])\]\s+(.*)$/.exec(body[0]);
       if (t) { task = t[1] !== " "; body[0] = t[2]; }
-      list.items.push({ task, blocks: parseBlocks(body) });
+      list.items.push({ task, blocks: parseBlocks(body, depth + 1) });
     }
     return [list, i];
   }
 
-  function parseBlocks(lines) {
+  function parseBlocks(lines, depth = 0) {
+    if (depth >= MAX_DEPTH) {
+      const text = lines.map((l) => String(l || "").trim()).filter(Boolean).join("\n");
+      return text ? [{ type: "para", text }] : [];
+    }
     const blocks = [];
     let i = 0;
     while (i < lines.length) {
@@ -122,7 +131,7 @@
       if (/^\s*>/.test(line)) {
         const quote = [];
         while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ""));
-        blocks.push({ type: "quote", blocks: parseBlocks(quote) });
+        blocks.push({ type: "quote", blocks: parseBlocks(quote, depth + 1) });
         continue;
       }
       if (isTableRow(line) && i + 1 < lines.length && isTableRule(lines[i + 1])) {
@@ -136,7 +145,7 @@
         continue;
       }
       if (ITEM.test(line)) {
-        const [list, next] = parseList(lines, i);
+        const [list, next] = parseList(lines, i, depth);
         blocks.push(list);
         i = next;
         continue;
@@ -234,10 +243,18 @@
         out.append(opts.image ? opts.image(to, alt) : alt);
       } else if (t.startsWith("[")) {
         const label = t.slice(1, t.indexOf("]"));
-        out.append(opts.link ? opts.link(to, label) : h("a", { href: to, target: "_blank", rel: "noopener" }, label));
+        if (opts.link) out.append(opts.link(to, label));
+        else {
+          const href = safeHref(to);
+          out.append(href ? h("a", { href, target: "_blank", rel: "noopener" }, label) : h("span", {}, label));
+        }
       } else {
         const url = t.startsWith("<") ? t.slice(1, -1) : t;  // <https://…>: an autolink
-        out.append(opts.link ? opts.link(url, url) : h("a", { href: url, target: "_blank", rel: "noopener" }, url));
+        if (opts.link) out.append(opts.link(url, url));
+        else {
+          const href = safeHref(url);
+          out.append(href ? h("a", { href, target: "_blank", rel: "noopener" }, url) : h("span", {}, url));
+        }
       }
       at = m.index + t.length;
     }

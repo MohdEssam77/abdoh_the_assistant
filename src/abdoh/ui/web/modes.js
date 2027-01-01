@@ -96,21 +96,29 @@
   /* After screens change: a way back if a screen you need went dark. */
   function keepOrGoBack(mode) {
     let left = KEEP_SECONDS;
+    let kept = false;
+    let reverted = false;
+    const revert = () => {
+      if (kept || reverted) return;
+      reverted = true;
+      clearInterval(timer);
+      endMode();
+    };
     const count = el("div", { class: "countdown" }, String(left));
     const timer = setInterval(() => {
       left -= 1;
       count.textContent = String(left);
-      if (left <= 0) { clearInterval(timer); dialog.close(); endMode(); }
+      if (left <= 0) { clearInterval(timer); dialog.close(); revert(); }
     }, 1000);
     const dialog = openModal({
       title: "Keep these screens?",
       body: el("div", {}, el("p", { class: "muted", style: "margin:0" }, `${mode.name} mode changed which screens are on. If you don't answer, everything goes back in:`), count),
       actions: [
-        el("button", { class: "btn", onclick: () => { clearInterval(timer); dialog.close(); endMode(); } }, "Go back"),
+        el("button", { class: "btn", onclick: () => { clearInterval(timer); dialog.close(); revert(); } }, "Go back"),
         el("div", { class: "spacer" }),
-        el("button", { class: "btn primary", onclick: () => { clearInterval(timer); dialog.close(); } }, "Keep"),
+        el("button", { class: "btn primary", onclick: () => { kept = true; clearInterval(timer); dialog.close(); } }, "Keep"),
       ],
-      onClose: () => clearInterval(timer),
+      onClose: () => { clearInterval(timer); if (!kept) revert(); },
     });
   }
 

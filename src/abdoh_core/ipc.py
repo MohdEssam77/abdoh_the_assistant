@@ -35,6 +35,8 @@ HOST = "127.0.0.1"
 MAX_BODY = 256 * 1024  # 256 KB, unless a route takes more (`limits`)
 DEFAULT_GET_TIMEOUT = 2.0
 DEFAULT_POST_TIMEOUT = 5.0
+# Bypass system/WinINET proxies for localhost IPC so Bearer tokens/audio stay on loopback.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 _APP_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -323,6 +325,8 @@ class LocalBridgeServer:
 
                 found = bridge._lookup(method, url.path)
                 if found is None:
+                    if length > 0:
+                        self.close_connection = True
                     self._send_json(404, {"ok": False, "error": "Not found."})
                     return
 
@@ -474,7 +478,7 @@ class LocalBridgeClient:
             headers["Content-Type"] = "application/json; charset=utf-8"
         req = urllib.request.Request(url, data=body, headers=headers, method=method.upper())
         try:
-            with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
+            with _LOCAL_OPENER.open(req, timeout=float(timeout)) as resp:
                 raw = resp.read()
         except urllib.error.HTTPError as e:
             detail = ""

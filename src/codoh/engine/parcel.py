@@ -434,8 +434,18 @@ def _bundle(parcel: zipfile.ZipFile, room: Path) -> Path:
     return path
 
 
+_SAFE_ORIGIN_RE = re.compile(r"^(?:https?://|ssh://|git@[\w.-]+:)\S+$", re.I)
+
+
+def _safe_origin(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw or raw.startswith("-") or any(c.isspace() or ord(c) < 32 for c in raw):
+        return ""
+    return raw if _SAFE_ORIGIN_RE.fullmatch(raw) else ""
+
+
 def _fetch(root: Path, parcel: zipfile.ZipFile, info: dict, room: Path) -> None:
-    for name in ("work", "staged", "head"):
+    for name in ("work", "staged", "head", "tree", "staged_tree"):
         if info.get(name) and not re.fullmatch(r"[0-9a-f]{40,64}", str(info[name])):
             raise ParcelError("That parcel isn't one Codoh made.")
     if not re.fullmatch(re.escape(REFS) + r"/[0-9a-f]{8}", str(info.get("refs"))):
@@ -483,17 +493,24 @@ def _unpack_git(
     _git(making, "read-tree", "--reset", "-u", info["work"], env=NO_LFS, seconds=LONG)
     _git(making, "read-tree", info["staged"])  # staged there: staged here
     _ask(making, "update-index", "-q", "--refresh")
-    if info.get("origin"):
-        _git(making, "remote", "add", "origin", str(info["origin"]))
+    origin = _safe_origin(str(info.get("origin") or ""))
+    if origin:
+        _git(making, "remote", "add", "--", "origin", origin)
         follows = info.get("follows") or {}
-        name, commit = str(follows.get("branch") or ""), str(follows.get("commit") or "")
-        if branch and name and commit and _ask(making, "cat-file", "-t", commit) == "commit":
+        name = _branch(making, {"branch": follows.get("branch")})
+        commit = str(follows.get("commit") or "")
+        if (
+            branch
+            and name
+            and re.fullmatch(r"[0-9a-f]{40,64}", commit)
+            and _ask(making, "cat-file", "-t", commit) == "commit"
+        ):
             _git(making, "update-ref", f"refs/remotes/origin/{name}", commit)
-            _git(making, "config", f"branch.{branch}.remote", "origin")
-            _git(making, "config", f"branch.{branch}.merge", f"refs/heads/{name}")
+            _git(making, "config", "--", f"branch.{branch}.remote", "origin")
+            _git(making, "config", "--", f"branch.{branch}.merge", f"refs/heads/{name}")
     for key, value in (info.get("user") or {}).items():
         if key in ("name", "email") and value:
-            _git(making, "config", f"user.{key}", str(value))
+            _git(making, "config", "--", f"user.{key}", str(value))
     _drop_refs(making, info)
 
 
