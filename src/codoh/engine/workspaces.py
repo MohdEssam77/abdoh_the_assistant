@@ -1,138 +1,74 @@
-"""Multi-repo workspace manager for Codoh.
-
-Groups 2+ independent Git repositories (e.g. ``frontend``, ``backend``, ``shared``) under a single
-named workspace with unified git status rollups and coordinated multi-repo worktree creation.
-"""
+"""Workspaces: projects that belong together (a frontend, its backend, what they share), under one
+name. You see how each stands, and can give them one task: every project gets a chat with its own
+copy, told about the others (fanout.py)."""
 
 from __future__ import annotations
 
 import json
-import logging
-import uuid
+import threading
 from pathlib import Path
 
-from abdoh_core.files import read_text, write_atomic
-from codoh.engine import copies
+from abdoh_core.files import read_saved, write_atomic
 from codoh.engine import git as codoh_git
+from codoh.engine.store import folder_key, new_id
 
-log = logging.getLogger(__name__)
-
-
-def _path(app_dir: str | Path) -> Path:
-    return Path(app_dir) / "workspaces.json"
-
-
-def _load(app_dir: str | Path) -> list[dict]:
-    file = _path(app_dir)
-    if not file.is_file():
-        return []
-    try:
-        rows = json.loads(read_text(file))
-        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    except (OSError, ValueError):
-        return []
+FILE = "workspaces.json"
+MOST = 6  # projects in one
+_lock = threading.RLock()
 
 
-def _save(app_dir: str | Path, rows: list[dict]) -> None:
-    file = _path(app_dir)
-    file.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(file, json.dumps(rows, indent=2) + "\n")
+def _write(app_dir: str | Path, rows: list[dict]) -> None:
+    write_atomic(Path(app_dir) / FILE, json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
 
 
 def list_workspaces(app_dir: str | Path) -> list[dict]:
-    return _load(app_dir)
+    rows = read_saved(Path(app_dir) / FILE, [])
+    return [r for r in rows if isinstance(r, dict) and r.get("repos")
+            ] if isinstance(rows, list) else []  # fmt: skip
+
+
+def find(app_dir: str | Path, ws_id: str) -> dict | None:
+    return next((w for w in list_workspaces(app_dir) if w.get("id") == ws_id), None)
 
 
 def save_workspace(app_dir: str | Path, name: str, repos: list[str], *, ws_id: str = "") -> dict:
-    """Create or update a named multi-repo workspace."""
-    label = str(name or "").strip()[:60]
+    """Make one, or change it (`ws_id`)."""
+    label = " ".join(str(name or "").split())[:60]
     if not label:
-        return {"ok": False, "error": "Workspace name is required."}
-    cleaned: list[dict] = []
-    seen: set[str] = set()
+        return {"ok": False, "error": "Give the workspace a name."}
+    picked: dict[str, dict] = {}
     for raw in repos or []:
-        p = Path(str(raw or "").strip())
-        if not p.is_dir():
-            continue
-        norm = str(p.resolve())
-        if norm.lower() in seen:
-            continue
-        seen.add(norm.lower())
-        cleaned.append({"name": p.name or norm, "path": norm})
-    if len(cleaned) < 2:
-        return {
-            "ok": False,
-            "error": "Pick at least 2 existing folders for a multi-repo workspace.",
-        }
-
-    rows = _load(app_dir)
-    wid = str(ws_id or "").strip() or f"ws-{uuid.uuid4().hex[:6]}"
-    entry = {"id": wid, "name": label, "repos": cleaned}
-    rows = [r for r in rows if r.get("id") != wid]
-    rows.insert(0, entry)
-    _save(app_dir, rows)
-    return {"ok": True, "workspace": entry, "workspaces": rows}
+        folder = Path(str(raw or "").strip())
+        if not str(raw or "").strip() or not folder.is_dir():
+            return {"ok": False, "error": f"There's no folder {raw}."}
+        picked.setdefault(folder_key(folder), {"name": folder.name, "path": str(folder)})
+    if not 2 <= len(picked) <= MOST:
+        return {"ok": False, "error": f"Pick 2 to {MOST} projects."}
+    entry = {"id": ws_id or new_id(), "name": label, "repos": list(picked.values())}
+    with _lock:
+        rows = [r for r in list_workspaces(app_dir) if r["id"] != entry["id"]]
+        _write(app_dir, [entry, *rows])
+    return {"ok": True, "workspace": entry, "workspaces": [entry, *rows]}
 
 
 def delete_workspace(app_dir: str | Path, ws_id: str) -> dict:
-    rows = _load(app_dir)
-    kept = [r for r in rows if r.get("id") != ws_id]
-    _save(app_dir, kept)
-    return {"ok": True, "removed": len(kept) != len(rows), "workspaces": kept}
+    """Only the name for them: the projects and their chats stay."""
+    with _lock:
+        kept = [r for r in list_workspaces(app_dir) if r["id"] != ws_id]
+        _write(app_dir, kept)
+    return {"ok": True, "workspaces": kept}
 
 
 def workspace_status(app_dir: str | Path, ws_id: str) -> dict:
-    """Return aggregated branch and uncommitted-change counts across every repo in a workspace."""
-    ws = next((w for w in _load(app_dir) if w.get("id") == ws_id), None)
-    if ws is None:
-        return {"ok": False, "error": "Workspace not found."}
-    details = []
-    total_changed = 0
-    for repo in ws.get("repos") or []:
+    """Each project's branch, and how many files it has changed."""
+    there = find(app_dir, ws_id)
+    if there is None:
+        return {"ok": False, "error": "That workspace isn't there any more."}
+    rows = []
+    for repo in there["repos"]:
         folder = Path(repo["path"])
         info = (codoh_git.info(folder) if folder.is_dir() else None) or {}
-        changed = int(info.get("changed") or 0)
-        total_changed += changed
-        details.append(
-            {
-                "name": repo["name"],
-                "path": repo["path"],
-                "exists": folder.is_dir(),
-                "is_repo": bool(info),
-                "branch": str(info.get("branch") or ""),
-                "changed": changed,
-            }
-        )
-    return {
-        "ok": True,
-        "workspace": ws,
-        "repos": details,
-        "total_changed": total_changed,
-    }
-
-
-def create_worktree_set(
-    app_dir: str | Path,
-    ws_id: str,
-    room: Path,
-    *,
-    make_copy=copies.make,
-    throw_away=copies.throw_away,
-) -> dict:
-    """Create coordinated isolated worktrees across every repo in ``ws_id``."""
-    ws = next((w for w in _load(app_dir) if w.get("id") == ws_id), None)
-    if ws is None:
-        return {"ok": False, "error": "Workspace not found."}
-    created: list[dict] = []
-    try:
-        for repo in ws.get("repos") or []:
-            copy, work_dir = make_copy(repo["path"], room)
-            created.append({"name": repo["name"], "copy": copy, "work_dir": str(work_dir)})
-    except Exception as exc:
-        for item in created:
-            try:
-                throw_away(item["copy"])
-            except Exception:
-                pass
-        return {"ok": False, "error": f"Coordinated worktree failed: {exc}"}
-    return {"ok": True, "workspace_id": ws_id, "worktrees": created}
+        rows.append({**repo, "exists": folder.is_dir(), "is_repo": bool(info),
+                     "branch": str(info.get("branch") or ""),
+                     "changed": int(info.get("changed") or 0)})  # fmt: skip
+    return {"ok": True, "workspace": there, "repos": rows}

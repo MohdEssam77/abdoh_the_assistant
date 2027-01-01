@@ -1,7 +1,7 @@
-"""Optional zero-config Cloudflare Quick Tunnel (``cloudflared``) & mobile preview port links.
-
-Provides a one-click HTTPS relay alternative to Tailscale for pairing Codoh's Phone PWA from
-anywhere without VPN setup, plus helpers listing live dev-server preview URLs for mobile access.
+"""A public address for the phone page, through a Cloudflare quick tunnel (`cloudflared`): for a
+phone that can't join your Tailscale network. Anyone with the address reaches the sign-in page;
+only a paired phone gets further (abdoh_core/phone: pairing codes, one token per phone). The
+address is another one each time, and a phone is paired with one address, so it's paired again.
 """
 
 from __future__ import annotations
@@ -11,128 +11,83 @@ import re
 import shutil
 import subprocess
 import threading
-import time
 
 from abdoh_core.proc import NO_WINDOW
 
 log = logging.getLogger(__name__)
 
-_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.I)
+SECONDS = 30
+PAGE = "https://developers.cloudflare.com/tunnel/downloads/"
+NOT_THERE = "cloudflared isn't installed. Get it from Cloudflare, then try again."
+NO_ADDRESS = "Cloudflare gave no address. Is the internet there? Try again in a moment."
+# api.trycloudflare.com is where it asks for one: in its errors
+_URL_RE = re.compile(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com", re.I)
 
 
 class QuickTunnel:
-    """Manages an optional ``cloudflared tunnel --url`` process lazily on demand."""
-
     def __init__(self, *, which=shutil.which, popen=subprocess.Popen) -> None:
-        self._which = which
-        self._popen = popen
+        self._which, self._popen = which, popen
         self._lock = threading.RLock()
+        self._starting = threading.Lock()
         self._proc = None
         self._url = ""
-        self._error = ""
-        self._port = 0
 
     def status(self) -> dict:
         with self._lock:
-            running = self._proc is not None and self._proc.poll() is None
-            return {
-                "installed": bool(self._which("cloudflared")),
-                "running": running,
-                "url": self._url if running else "",
-                "port": self._port if running else 0,
-                "error": self._error,
-            }
+            on = self._proc is not None and self._proc.poll() is None and bool(self._url)
+            return {"installed": bool(self._which("cloudflared")), "running": on,
+                    "url": self._url if on else "", "page": PAGE}  # fmt: skip
 
-    def start(self, local_port: int, *, wait_seconds: float = 10.0) -> dict:
-        exe = self._which("cloudflared")
-        if not exe:
-            return {
-                "ok": False,
-                "error": "cloudflared isn't installed. Install it from developers.cloudflare.com.",
-                "status": self.status(),
-            }
-        self.stop()
-        ready = threading.Event()
-        with self._lock:
-            self._port = int(local_port)
-            self._url = ""
-            self._error = ""
+    def start(self, port: int, *, wait_seconds: float = SECONDS) -> dict:
+        """{ok, url}. One that runs already is kept."""
+        with self._starting:
+            if (now := self.status())["running"]:
+                return {"ok": True, **now}
+            exe = self._which("cloudflared")
+            if not exe:
+                return {"ok": False, "error": NOT_THERE, **now}
+            self.stop()
             try:
                 proc = self._popen(
-                    [exe, "tunnel", "--url", f"http://127.0.0.1:{self._port}", "--no-autoupdate"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    creationflags=NO_WINDOW,
-                )
-            except OSError as exc:
-                self._error = str(exc)
-                return {"ok": False, "error": str(exc), "status": self.status()}
-            self._proc = proc
+                    [exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{int(port)}"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    encoding="utf-8", errors="replace", creationflags=NO_WINDOW)  # fmt: skip
+            except OSError as e:
+                return {"ok": False, "error": str(e), **now}
+            with self._lock:
+                self._proc = proc
+            said = threading.Event()
+            threading.Thread(target=self._read, args=(proc, said), name="codoh-tunnel",
+                             daemon=True).start()  # fmt: skip
+            said.wait(wait_seconds)
+            now = self.status()
+            if not now["running"]:
+                self.stop()
+                return {"ok": False, "error": NO_ADDRESS, **self.status()}
+            return {"ok": True, **now}
 
-        def _watch() -> None:
-            try:
-                assert proc.stdout is not None
-                for line in proc.stdout:
-                    m = _URL_RE.search(line)
-                    if m:
-                        with self._lock:
-                            self._url = m.group(0)
-                        ready.set()
-            except Exception:
-                log.debug("cloudflared reader stopped", exc_info=True)
-            finally:
-                ready.set()
-
-        threading.Thread(target=_watch, name="codoh-tunnel", daemon=True).start()
-        ready.wait(timeout=max(0.1, float(wait_seconds)))
-        st = self.status()
-        if not st["url"]:
-            return {
-                "ok": False,
-                "error": "Tunnel started, waiting for public URL (check network).",
-                "status": st,
-            }
-        return {"ok": True, "url": st["url"], "status": st}
+    def _read(self, proc, said: threading.Event) -> None:
+        """Its output to the end, or it stops when the pipe is full."""
+        try:
+            for line in proc.stdout:
+                found = _URL_RE.search(line)
+                with self._lock:
+                    if found and not self._url and proc is self._proc:
+                        self._url = found.group(0)
+                        said.set()
+        except (OSError, ValueError):
+            log.debug("Codoh: cloudflared's output ended", exc_info=True)
+        said.set()
 
     def stop(self) -> dict:
         with self._lock:
-            proc = self._proc
-            self._proc = None
-            self._url = ""
-            self._port = 0
-        if proc is not None:
+            proc, self._proc, self._url = self._proc, None, ""
+        if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
-                deadline = time.monotonic() + 2.0
-                while proc.poll() is None and time.monotonic() < deadline:
-                    time.sleep(0.05)
-                if proc.poll() is None:
-                    proc.kill()
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
             except OSError:
                 pass
-        return {"ok": True, "status": self.status()}
-
-
-def active_previews(manager) -> list[dict]:
-    """Collect running dev-server preview URLs across open Codoh terminals for mobile forwarding."""
-    found: list[dict] = []
-    seen: set[str] = set()
-    terms = getattr(manager, "terminals", None)
-    sessions = getattr(terms, "_sessions", {}) if terms is not None else {}
-    for chat_id, tabs in list(sessions.items()):
-        for tab in list(tabs.values()):
-            addr = str(getattr(tab, "address", "") or "").strip()
-            if addr and addr not in seen:
-                seen.add(addr)
-                found.append(
-                    {
-                        "chat_id": chat_id,
-                        "name": str(getattr(tab, "name", "") or "dev"),
-                        "url": addr,
-                        "running": bool(getattr(tab, "running", False)),
-                    }
-                )
-    return found
+        return {"ok": True, **self.status()}

@@ -27,6 +27,7 @@ from abdoh_core import proc_tree
 from abdoh_core.ai.agents import ACCOUNTS, AGENTS, HEALTH, NAMES, agent_for
 from abdoh_core.ai.agents import models as model_list
 from abdoh_core.ai.agents.context import tokens as context_tokens
+from abdoh_core.ai.agents.custom import GONE as OWN_AGENT_GONE
 from abdoh_core.ai.agents.opencode import NO_KEY as NO_OPENROUTER_KEY
 from abdoh_core.ai.runner import LOCAL, ExecutionTarget, LocalSessionRunner, SessionRunner
 from abdoh_core.awake import on_battery
@@ -46,6 +47,7 @@ from codoh.engine import (
     cloud,
     copies,
     git,
+    goals,
     reactions,
     replies,
     triage,
@@ -165,6 +167,7 @@ GEMINI_WHY = {
     "signing_in": "Finish signing in to Google in your browser…",
 }
 BUSY = "Codoh is still answering. Stop it first, or wait."
+NO_SECRETS_AWAY = "Secrets stay on this computer: pick that under “Where it runs” for this message."
 STEP_WORKS = "A step can't take it while it works: it goes when that step is done."
 # One task, several agents (codoh/steps.py)
 STEPS_GONE = "Those steps aren't waiting anymore."
@@ -269,6 +272,8 @@ def who(by: dict | None, plan: bool = True) -> str:
     """'Claude Code (opus, your Claude plan)' for an item's `by`; 'Claude Code (opus)' without
     the plan."""
     by = by or {}
+    if by.get("agent") == "custom":  # one of the user's own: its plan is its own affair
+        return by.get("name") or NAMES["custom"]
     agent = NAMES.get(by.get("agent", ""), "") or by.get("agent") or "Assistant"
     account = ACCOUNTS.get(by.get("account", ""), by.get("account", ""))
     parts = [by.get("model") or ""]
@@ -516,6 +521,7 @@ class Chat:
         self.soft = False
         self.turn_steers: list[str] = []
         self.user_stop = False
+        self.asked: dict[str, dict] = {}  # what an approval wants to run, with a secret in it
         self.side_lines: list[str] = []
         self.paused = bool(self.queue)
         self.failed = False  # paused by a reply that didn't work, not by Stop
@@ -562,13 +568,17 @@ class Chat:
     def by(self) -> dict:
         """Who works on the chat now: {agent, account, model}."""
         d = self.data
+        named = {"name": d["agent_name"]} if d.get("agent_name") else {}  # one of the user's own
         return {"agent": d.get("agent", ""), "account": d.get("account", ""),
-                "model": d.get("model", "")}  # fmt: skip
+                "model": d.get("model", ""), **named}  # fmt: skip
 
     @property
     def key(self) -> str:
-        """Its agent's session in `sessions`: "claude:claude"."""
-        return f"{self.data.get('agent', '')}:{self.data.get('account', '')}"
+        """Its agent's session in `sessions`: "claude:claude" ("custom:copilot" for the
+        user's own agents: each has its own)."""
+        d = self.data
+        which = d.get("model", "") if d.get("agent") == "custom" else d.get("account", "")
+        return f"{d.get('agent', '')}:{which}"
 
     def add(self, kind: str, **fields) -> dict:
         if kind not in ("user", "note") and "by" not in fields:
@@ -624,6 +634,8 @@ class Chat:
                                               "goes_on_at", "moved", "archived",
                                               "later_at", "muted", "project")}  # fmt: skip
         out["last"] = last_reply(self.items)  # for Ctrl+K's search (story 312)
+        for key in ("goal", "agent_name"):
+            out[key] = self.data.get(key)
         if self.data.get("where") == "cloud":  # which of the box's choices its cloud takes
             out["cloud_takes"] = list(cloud.TAKES.get(self.data.get("agent", ""), ()))
         task = self.data.get("cloud") or {}
@@ -719,6 +731,7 @@ class Codoh:
         runner: SessionRunner | None = None,
         orchestrator: OrchestratorBrain | None = None,
         make_cloud=None,
+        own_agents=None,
     ):
         from abdoh_core.ai import openrouter_api as openrouter
         from abdoh_core.ai.agents import agy_setup, codex_setup
@@ -727,6 +740,7 @@ class Codoh:
         from abdoh_core.ai.agents.claude import ClaudeChat
         from abdoh_core.ai.agents.claude import probe as probe_claude
         from abdoh_core.ai.agents.codex import CodexChat
+        from abdoh_core.ai.agents.custom import CustomAgents
         from abdoh_core.proc import find_claude_code
         from codoh.engine.terminal import TerminalManager
 
@@ -739,6 +753,7 @@ class Codoh:
         self._claude_found: tuple = (None, "", 0.0)  # Claude Code: (path, configured, when)
         self._make_claude = make_claude or ClaudeChat
         self._make_codex = make_codex or CodexChat
+        self.own_agents = own_agents or CustomAgents(cfg.app_dir)  # the ones the user added
         self.codex = codex or codex_setup.shared(cfg.app_dir)  # Codex for the ChatGPT plan
         self._make_agy = make_agy or AntigravityChat
         self._timer = threading.Timer  # the queue's edit hold lets go (tests swap it)
@@ -756,6 +771,7 @@ class Codoh:
             make_codex=lambda *a, **kw: self._make_codex(*a, **kw),
             make_agy=lambda *a, **kw: self._make_agy(*a, **kw),
             make_opencode=lambda *a, **kw: self._make_opencode(*a, **kw),
+            custom_agents=self.own_agents,
         )
         self._make_cloud = make_cloud or cloud.CloudAgent
         self._list_openrouter = openrouter_models or openrouter.models
@@ -808,15 +824,13 @@ class Codoh:
         self.reviews = ReviewStore()
         self._preview_proxy = None
         self._ptys: dict[str, dict[str, object]] = {}
-        from codoh.engine.fanout import FanOutManager
-        from codoh.engine.goals import DelegationGraph, GoalLoopManager
+        from codoh.engine.fanout import Together
         from codoh.engine.secrets import SecretVault
+        from codoh.phone.tunnel import QuickTunnel
 
-        self.fanout = FanOutManager(copies.room(cfg.app_dir))
-        self.goals = GoalLoopManager()
-        self.delegations = DelegationGraph()
+        self.together = Together(self, cfg.app_dir / "together.json")
         self.secrets = SecretVault(cfg.app_dir)
-        self._tunnel = None
+        self.tunnel = QuickTunnel()
         from codoh.engine.project_config import Trusted
 
         self.trusted = Trusted(cfg.app_dir / "trusted_setups.json")
@@ -940,6 +954,7 @@ class Codoh:
                 "why": "" if self.cfg.openrouter_api_key else NO_OPENROUTER_KEY,
                 "setup": self.opencode.status()["state"],
             },
+            **({"custom": {"ready": True, "plan": "", "why": ""}} if self.own_agents.all() else {}),
         }
 
     def default_account(self) -> str:
@@ -1368,6 +1383,10 @@ class Codoh:
              "ready": paid["ready"], "why": paid["why"], "error": "", "search": True,
              "models": self.openrouter_models if paid["ready"] else []},
         ]  # fmt: skip
+        if "custom" in ready:
+            groups.append({"account": "custom", "agent": "custom", "name": ACCOUNTS["custom"],
+                           "plan": "", "ready": True, "why": "", "error": "",
+                           "models": self.own_agents.models()})  # fmt: skip
         order = self._account_order()
         groups.sort(key=lambda g: order.index(g["account"]) if g["account"] in order else 99)
         return {"accounts": groups}
@@ -2005,6 +2024,8 @@ class Codoh:
         return workspace.read_file_preview(root, path, line=line, outside=outside)
 
     def _terminal_folder(self, chat_id: str) -> Path | None:
+        if str(chat_id).startswith("ssh:"):  # on another computer (ssh_terminal)
+            return Path.home()
         chat = self._chat(chat_id)
         if chat is None:
             return None
@@ -2192,6 +2213,9 @@ class Codoh:
             if note:  # the usual model may not have that effort
                 effort = _cfg_default_effort(self.cfg)
         account = account if account in ACCOUNTS else self.default_account()
+        mine = self.own_agents.get(model) if account == "custom" else None
+        if account == "custom" and mine is None:
+            return {"ok": False, "error": OWN_AGENT_GONE}
         mode = mode if mode in MODES else own.get("mode", _cfg_default_mode(self.cfg))
         now = self._now()
         data = {
@@ -2210,6 +2234,8 @@ class Codoh:
             "sessions": {},
             "items": [],
         }
+        if mine is not None:
+            data["agent_name"] = mine["name"]
         self.store.save(data)
         if exec_target.kind == LOCAL and Path(folder).is_dir():
             self.store.add_folder(Path(folder))
@@ -2837,6 +2863,7 @@ class Codoh:
         effort: str,
         session_id: str,
         on_event,
+        secrets: list[str] | None = None,
     ):
         """Start an agent session through `self.runner` for `target`, preserving friendly local
         setup hints before launching."""
@@ -2857,6 +2884,9 @@ class Codoh:
                         status["state"], status.get("error") or OPENCODE_WHY["missing"]
                     )
                     raise RuntimeError(why.format(percent=round(100 * status.get("progress", 0))))
+            elif agent == "custom":
+                if why := self.own_agents.why_not(model):
+                    raise RuntimeError(why)
             elif agent == "claude":
                 if not self.claude_exe():
                     raise RuntimeError(NO_CLAUDE)
@@ -2876,7 +2906,7 @@ class Codoh:
             mode=mode,
             effort=effort,
             session_id=session_id,
-            extra_env=None,
+            extra_env=self.secrets.env(secrets) if secrets else None,
             on_event=on_event,
         )
         if target.kind == LOCAL and hasattr(proc, "extra_dirs") and self.store.handoff_dir.is_dir():
@@ -3057,7 +3087,7 @@ class Codoh:
         """(local or cloud, what to tell the chat) for the message that goes now."""
         data = chat.data
         wanted = where.choice(data.get("where"))
-        if wanted == "local":
+        if wanted == "local" or goals.going(data.get("goal")):
             return where.LOCAL, ""
         why = ""
         if wanted == "auto" and not cloud.going(data.get("cloud"), data["agent"]):
@@ -3238,6 +3268,7 @@ class Codoh:
                 effort=data.get("effort", ""),
                 session_id=data["sessions"].get(chat.key, {}).get("session", ""),
                 on_event=on_event,
+                secrets=data.get("secrets"),
             )
         return chat.proc
 
@@ -3271,6 +3302,7 @@ class Codoh:
             effort=data.get("effort", ""),
             session_id=session,
             on_event=on_event,
+            secrets=data.get("secrets"),
         )
 
     def _credit_first(self, chat: Chat) -> str:
@@ -3347,6 +3379,7 @@ class Codoh:
             effort=chat.data.get("effort", "") if effort is None else effort,
             session_id="",
             on_event=on_event,
+            secrets=chat.data.get("secrets"),
         )
 
     @_stays
@@ -3361,13 +3394,15 @@ class Codoh:
         route: str = "",
         once: bool = False,
         by_itself: bool = False,
+        goal_turn: int = 0,
     ) -> dict:
         """A message for the chat: typed on the page, or told to Abdoh (`by_voice`: Abdoh then
         says when the chat needs the user and when it's done), or from the phone (`by_phone`:
         the phone is told instead). `attachments`: attached files/images; `target`: optional
         `account:model` for model-targeted queueing while the chat is busy. `route`: where a
         message written while it works goes (codoh/triage.py; "" or "auto": Codoh picks). `once`:
-        what `auto_once` allows is for this one. `by_itself`: Codoh sends it, not the user now."""
+        what `auto_once` allows is for this one. `by_itself`: Codoh sends it, not the user now
+        (`goal_turn`: for a goal, as which reply)."""
         from codoh.engine import attachments as codoh_attachments
 
         text = whole(str(text or "")).strip()
@@ -3383,6 +3418,16 @@ class Codoh:
             self.quiet.wrote(chat_id)
         if not text and attached:
             text = "Please inspect the attached file(s)."
+        try:
+            self.secrets.resolve(text)  # one that isn't there: said before anything is sent
+        except RuntimeError as e:
+            return {"ok": False, "error": str(e)}
+        goal = None if goal_turn else goals.parse(text)
+        if goal is not None:
+            if goal["objective"].lower() == "stop":
+                return self.goal_stop(chat_id)
+            if refused := self._goal_cant(chat, goal, by_voice, by_phone):
+                return {"ok": False, "error": refused}
         route = route if route in triage.ROUTES else ""
         if chat.data.get("mode_back") and not once:
             self._mode_back(chat)
@@ -3404,7 +3449,7 @@ class Codoh:
             def planner(prompt: str) -> str:
                 return ask(prompt, 18.0)
 
-        if planner is not None and not chat.running:
+        if planner is not None and not chat.running and goal is None and not goal_turn:
             with chat.lock:
                 groups = self._ready_groups()
                 groups.sort(key=lambda g: g["account"] != chat.data["account"])
@@ -3418,7 +3463,8 @@ class Codoh:
                         ai_decision = (mode, parsed_steps)
                 except Exception:
                     log.debug("Codoh AI planner fell back to local parser", exc_info=True)
-        self._judge_where(chat, text)
+        if goal is None and not goal_turn:
+            self._judge_where(chat, text)
         with chat.lock:
             if gone := chat.elsewhere():  # it began to move while we thought about it
                 return {"ok": False, "error": gone}
@@ -3434,13 +3480,17 @@ class Codoh:
                 self.copies.mend(chat)
             if not chat.running:
                 self._set_aside(chat)  # steps that wait (a plan, a failed step) are let go
-                planned = self._plan(
-                    chat,
-                    text,
-                    by_voice,
-                    by_phone,
-                    attachments=attached,
-                    ai_decision=ai_decision,
+                planned = (
+                    None
+                    if goal is not None or goal_turn
+                    else self._plan(
+                        chat,
+                        text,
+                        by_voice,
+                        by_phone,
+                        attachments=attached,
+                        ai_decision=ai_decision,
+                    )
                 )
                 if planned is not None:
                     return planned
@@ -3479,6 +3529,11 @@ class Codoh:
             if next_acc is not None:
                 self._move(chat, next_acc, "", note=self._moved_text(account, next_acc))
             user_fields = {"text": said}
+            if goal is not None:
+                chat.data["goal"] = goals.new(**goal)
+                text = goal["objective"] + goals.teach(chat.data["goal"])
+            elif goal_turn:
+                user_fields["goal_turn"] = goal_turn
             if attached:
                 user_fields["attachments"] = [
                     {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attached
@@ -3487,14 +3542,17 @@ class Codoh:
             if pointed:
                 user_fields["mentions"] = codoh_mentions.for_item(pointed, said)
             chat.add("user", **user_fields)
-            self._name_first(chat, text)
+            self._name_first(chat, goal["objective"] if goal is not None else text)
             self._save(chat)
             log.info(
                 "Codoh: a request in %s with %s",
                 Path(chat.data["folder"]).name,
                 chat.data.get("model") or chat.data["agent"],
             )
-            return self._run(chat, text, attachments=attached)
+            ran = self._run(chat, text, attachments=attached)
+            if goal is not None and not ran.get("ok"):
+                self._goal_ends(chat, "failed")
+            return ran
 
     # ----- talking to it while it works (story 240) -----
 
@@ -4340,6 +4398,10 @@ class Codoh:
         from codoh.engine import attachments as codoh_attachments
 
         chat.sent = (text, attachments)
+        try:
+            spoken, used = self.secrets.resolve(text)
+        except RuntimeError as e:  # deleted while the message waited
+            spoken, used = f"{text}\n\n(Codoh: {e})", []
         self._no_wait(chat)
         if chat.failed:  # the queue waited since the last one didn't work: it follows this one
             chat.failed = chat.paused = False
@@ -4355,7 +4417,7 @@ class Codoh:
         handoff = chat.data.pop("handoff", "") if join else ""
         if join and place == where.LOCAL and not chat.section:
             self._before_reply(chat)
-        prompt, images = codoh_attachments.prepare_prompt(text, attachments)
+        prompt, images = codoh_attachments.prepare_prompt(spoken, attachments)
         prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
         if join and place == where.LOCAL:
             prompt += self.copies.note(chat)  # that it works in a copy, once
@@ -4387,6 +4449,7 @@ class Codoh:
             refused = self._credit_first(chat)
             if refused:
                 raise RuntimeError(refused)
+            self._give_secrets(chat, used, place)
             agent = self._agent(chat, place)
             cut = chat.data["sessions"].get(chat.key, {}).pop("cut", None)
             if cut:  # Edit from here: the agent's own way to forget what was cut
@@ -5037,7 +5100,7 @@ class Codoh:
             if item is None or item.get("kind") != "approval" or item.get("state") != "waiting":
                 return {"ok": False, "error": "That was already answered."}
             allow = decision in ("allow", "always")
-            data = dict(item.get("input") or {})
+            data = dict(chat.asked.pop(item.get("request_id"), None) or item.get("input") or {})
             if item.get("tool") == QUESTION and allow:
                 answers = {str(k): str(v) for k, v in dict(answers or {}).items() if str(v)}
                 if not answers:
@@ -5426,6 +5489,11 @@ class Codoh:
                 errors.append((idx, msg))
                 continue
             prompt_raw = runs.handoff(run["goal"], run["steps"], idx, changes)
+            try:
+                prompt_raw, used = self.secrets.resolve(prompt_raw)
+                self._keep_secrets(chat, used)
+            except RuntimeError as e:
+                log.info("Codoh: a step's secret isn't there: %s", e)
             prompt_text, images = codoh_attachments.prepare_prompt(
                 prompt_raw, run.get("attachments")
             )
@@ -5539,12 +5607,13 @@ class Codoh:
                     chat.bump(header)
                     self._refresh_workers_status(chat)
                 return
+            event = self._no_secrets(chat, event)
             if kind == "text":
                 item = chat.by_id.get(worker["writing"] or "")
                 if item is None:
                     item = chat.add("assistant", text="", section=section_id, by=by)
                     worker["writing"] = item["id"]
-                item["text"] += event.get("delta", "")
+                item["text"] = self.secrets.redact(item["text"] + event.get("delta", ""))
                 header["worker_status"] = "Writing"
                 chat.bump(item)
                 chat.bump(header)
@@ -5598,7 +5667,7 @@ class Codoh:
                 refused = (event.get("id", ""), EXIT_PLAN)
                 proc_for_reply = worker["proc"]
             elif kind == "approval" and self._mode_allows(worker["mode"], event.get("tool", "")):
-                allowed = (event.get("id", ""), event.get("input") or {})
+                allowed = (event.get("id", ""), self._asked_input(chat, event))
                 proc_for_reply = worker["proc"]
             elif kind == "approval":
                 worker["writing"] = None
@@ -6384,10 +6453,15 @@ class Codoh:
                         )
                         model = raw_model
                     runner = agent_for(account, model)
-                    if account != data["account"] or runner != data["agent"]:
+                    other = account == "custom" and model != data.get("model")  # its model is it
+                    if account != data["account"] or runner != data["agent"] or other:
                         if chat.running:
                             return {"ok": False, "error": BUSY}
-                        ready = self.accounts()[account]
+                        if account == "custom":
+                            why = self.own_agents.why_not(model)
+                            ready = {"ready": not why, "why": why}
+                        else:
+                            ready = self.accounts()[account]
                         if not ready["ready"]:
                             return {"ok": False, "error": ready["why"]}
                         self._move(chat, account, model)
@@ -6501,7 +6575,9 @@ class Codoh:
 
     def _use(self, chat: Chat, match: dict) -> None:
         """The chat goes on with a model from the one list ({account, agent, model})."""
-        if match["account"] != chat.data["account"] or match["agent"] != chat.data["agent"]:
+        here = (chat.data["account"], chat.data["agent"])
+        other = match["account"] == "custom" and match["model"] != chat.data.get("model")
+        if (match["account"], match["agent"]) != here or other:
             self._move(chat, match["account"], match["model"], agent=match["agent"])
         elif match["model"] != chat.data.get("model", ""):
             chat.data["model"] = match["model"]
@@ -6528,6 +6604,9 @@ class Codoh:
         data["sessions"].setdefault(chat.key, {})["upto"] = len(chat.items)  # where it left
         data["agent"] = agent or agent_for(account, model)
         data["account"], data["model"] = account, model
+        data.pop("agent_name", None)
+        if account == "custom":
+            data["agent_name"] = (self.own_agents.get(model) or {}).get("name") or model
         session = data["sessions"].get(chat.key) or {}
         upto = int(session.get("upto", 0) or 0)
         fresh = int(data.get("fresh_at", 0) or 0)
@@ -6550,6 +6629,7 @@ class Codoh:
         name = ACCOUNTS.get(account, account)
         if account == "openrouter":
             name = f"{model or name} in {RUNNER_NAMES.get(data['agent'], data['agent'])}"
+        name = data.get("agent_name") or name
         joined = "It got a summary of this chat." if data.get("handoff") else ""
         chat.add("note", text=note or " ".join(f"Now with {name}. {joined}".split()))
         log.info("Codoh: a chat moved from %s to %s", before, account)
@@ -6579,6 +6659,8 @@ class Codoh:
         from abdoh_core.ai import health
 
         name = HEALTH.get(account, "")
+        if not name:
+            return
         problem = health.of(name, self._now)
         if problem is None or problem["at"] <= since:
             health.worked(name)
@@ -6606,6 +6688,8 @@ class Codoh:
         if kind == "tokens":
             self._count_tokens(chat, event, chat.data)
             return
+        event = self._no_secrets(chat, event)
+        goal_on = False  # this reply is over, and its goal goes on
         resend = None
         queued_send = None
         allowed = None  # an approval the chat's mode answers: (request id, input)
@@ -6678,7 +6762,7 @@ class Codoh:
                         return
                     item = chat.add("assistant", text="")  # with `by`: who writes it
                     chat.writing = item["id"]
-                item["text"] += words
+                item["text"] = self.secrets.redact(item["text"] + words)
                 chat.status = "Writing"
                 chat.bump(item)
                 return
@@ -6728,7 +6812,7 @@ class Codoh:
             elif kind == "approval" and self._mode_allows(
                 chat.data.get("mode", ""), event.get("tool", "")
             ):
-                allowed = (event.get("id", ""), event.get("input") or {})
+                allowed = (event.get("id", ""), self._asked_input(chat, event))
             elif kind == "approval":
                 chat.writing = None
                 if event.get("tool") == QUESTION:
@@ -6801,6 +6885,7 @@ class Codoh:
                     if event.get("uuid"):  # Claude Code: where this reply ended (story 309)
                         chat.data["sessions"].setdefault(chat.key, {})["at"] = event["uuid"]
                     self._turn_over(chat)
+                    self._goal_said(chat)
                     upto = len(chat.items)
                     resend = self._done(chat, event)
                     self._mark_done(chat, chat.items[upto:], event.get("uuid", ""))
@@ -6825,8 +6910,12 @@ class Codoh:
                         resend = self._next_queued(chat)
                     if queued_send is not None or resend is not None:
                         said = ""  # not done: the next message goes now
+                    elif goal_on := self._goal_over(chat, event):
+                        said = ""
                     elif self._speaks_up(chat) and not event.get("stopped"):
                         said = self._done_notice(chat, event)
+        if goal_on:
+            self._background(lambda: self._goal_next(chat))
         if allowed is not None and chat.proc is not None:
             chat.proc.answer(allowed[0], True, data=allowed[1])
         if refused is not None and chat.proc is not None:
@@ -7344,9 +7433,7 @@ class Codoh:
             self._preview_proxy = None
         for chat_id in list(self._ptys):
             self._close_ptys(chat_id)
-        if self._tunnel is not None:
-            self._tunnel.stop()
-            self._tunnel = None
+        self.tunnel.stop()
 
     # ----- High-priority workbench helpers (Design Mode, PTY/CLI, Issues) -----
 
@@ -7421,6 +7508,12 @@ class Codoh:
         agent = str(chat.data.get("agent") or "claude")
         if chat.running:  # two of them in one session would write over each other
             return {"ok": False, "error": BUSY}
+        if agent == "custom":  # its own program, without what makes it talk to Codoh
+            spec = self.own_agents.get(chat.data.get("model", ""))
+            exe = self.own_agents.exe(spec) if spec else None
+            if exe is None or not spec["args"]:
+                return {"ok": False, "error": "This agent has no program of its own to open."}
+            return self.pty_new(chat_id, spec["name"], argv=[str(exe)], cols=cols, rows=rows)
         find = {"claude": self.claude_exe, "codex": self.codex.exe, "antigravity": self.agy.exe,
                 "opencode": self.opencode.exe}.get(agent)  # fmt: skip
         exe = find() if find is not None else None
@@ -7516,30 +7609,193 @@ class Codoh:
             "sent": sent,
         }
 
-    # ----- Medium-priority helpers (Fan-out races, Goals/Delegation, Tunnel) -----
+    # ----- secrets in a chat (codoh/engine/secrets.py) -----
 
-    def race_start(self, folder: str, prompt: str, candidates: list[dict]) -> dict:
-        def _launch(race: dict, cand: dict) -> None:
-            created = self.new_chat(
-                folder=cand["folder"],
-                account=cand["account"],
-                model=cand["model"],
-            )
-            if created.get("ok") and created.get("chat", {}).get("id"):
-                cid = created["chat"]["id"]
-                self.rename(cid, f"Race ({cand['label']}): {prompt[:40]}")
-                self.fanout.update_candidate(race["id"], cand["id"], chat_id=cid)
-                self.send(cid, prompt)
+    def _keep_secrets(self, chat: Chat, names: list[str]) -> bool:
+        """The chat uses these; True when one is new."""
+        there = chat.data.setdefault("secrets", []) if names else chat.data.get("secrets") or []
+        new = [n for n in names if n not in there]
+        there.extend(new)
+        return bool(new)
 
-        return self.fanout.start(folder, prompt, candidates, on_candidate=_launch)
+    def _give_secrets(self, chat: Chat, names: list[str], place: str) -> None:
+        """What a message uses, for the agent's program: it starts anew when there's a new one
+        (and goes on in its session)."""
+        if names and place == where.CLOUD:
+            raise RuntimeError(NO_SECRETS_AWAY)
+        if self._keep_secrets(chat, names) and chat.proc is not None:
+            chat.proc.close()
+            chat.proc = None
 
-    def tunnel(self):
-        from codoh.phone.tunnel import QuickTunnel
+    def _no_secrets(self, chat: Chat, event: dict) -> dict:
+        """What an agent says, without the secrets' values. What it asks to run is kept as it
+        is, for the answer."""
+        clean = self.secrets.redact(event)
+        if event.get("type") == "approval" and clean.get("input") != event.get("input"):
+            chat.asked[event.get("id", "")] = event.get("input")
+        return clean
 
-        with self._lock:
-            if self._tunnel is None:
-                self._tunnel = QuickTunnel()
-            return self._tunnel
+    @staticmethod
+    def _asked_input(chat: Chat, event: dict) -> dict:
+        return chat.asked.pop(event.get("id", ""), None) or event.get("input") or {}
+
+    def secret_set(self, name: str, value: str, env_var: str = "") -> dict:
+        saved = self.secrets.set_secret(name, value, env_var=env_var)
+        if saved.get("ok"):  # an agent that has the old one starts anew with its next message
+            with self._lock:
+                using = [c for c in self._chats.values()
+                         if name in (c.data.get("secrets") or [])]  # fmt: skip
+            for chat in using:
+                with chat.lock:
+                    if chat.proc is not None and not chat.running:
+                        chat.proc.close()
+                        chat.proc = None
+        return saved
+
+    # ----- goals (codoh/engine/goals.py) -----
+
+    def _goal_cant(self, chat: Chat, goal: dict, by_voice: bool, by_phone: bool) -> str:
+        """Why this goal can't start ("": it can)."""
+        if not goal["objective"]:
+            return 'Say the goal: /goal make the tests pass --verify "pytest -q"'
+        if chat.running:
+            return BUSY
+        if where.choice(chat.data.get("where")) == where.CLOUD:
+            return "Goals run on this computer: pick that under “Where it runs” first."
+        typed = not by_voice and (not by_phone or getattr(self.cfg, "phone_terminal", False))
+        if goal["verify"] and not typed:
+            return "A check with --verify runs a command, so type it in Codoh's window."
+        return ""
+
+    def goal_stop(self, chat_id: str) -> dict:
+        """The goal is let go; a reply for it that runs is stopped."""
+        chat = self._chat(chat_id)
+        if chat is None or not goals.going(chat.data.get("goal")):
+            return {"ok": False, "error": "This chat has no goal now."}
+        with chat.lock:
+            self._goal_ends(chat, "stopped")
+            running = chat.running
+        return self.stop(chat_id) if running else {"ok": True}
+
+    def goal_go_on(self, chat_id: str) -> dict:
+        """A goal that stopped (you, an error, Codoh was closed, its replies were used up) goes
+        on, with as many replies again when they were."""
+        chat = self._chat(chat_id)
+        goal = chat.data.get("goal") if chat is not None else None
+        if not goal or goal["state"] == "done":
+            return {"ok": False, "error": "This chat has no goal now."}
+        with chat.lock:
+            if chat.running:
+                return {"ok": False, "error": BUSY}
+            if goal["turn"] >= goal["max_turns"]:
+                goal["max_turns"] = goal["turn"] + goals.USUAL_TURNS
+            goal.update(state="checking", said=False)
+            chat.bump()
+            self._save(chat)
+        self._background(lambda: self._goal_next(chat))
+        return {"ok": True, "goal": goal}
+
+    def _goal_ends(self, chat: Chat, state: str, note: str = "") -> None:
+        chat.data["goal"]["state"] = state
+        if note:
+            chat.add("note", text=note)
+        chat.bump()
+        self._save(chat)
+
+    def _goal_said(self, chat: Chat) -> None:
+        """The reply is over: whether it says the goal is reached (that mark isn't shown)."""
+        goal = chat.data.get("goal")
+        if not goals.going(goal) or chat.section:
+            return
+        goal["said"] = False
+        for item in reversed(chat.items):
+            if item.get("kind") == "user":
+                return
+            if item.get("kind") == "assistant":
+                said, text = goals.said_done(item.get("text") or "")
+                if said:
+                    goal["said"], item["text"] = True, text
+                    chat.bump(item)
+                    return
+
+    def _goal_over(self, chat: Chat, event: dict) -> bool:
+        """After a reply with nothing waiting to be sent: does its goal go on (`_goal_next`)?
+        It ends with a Stop or an error; a question waits for its answer first."""
+        goal = chat.data.get("goal")
+        if not goals.going(goal) or chat.section:
+            return False
+        if event.get("stopped"):
+            self._goal_ends(chat, "stopped")
+            return False
+        if event.get("error") or event.get("limit"):
+            if not chat.data.get("goes_on_at"):  # else it goes on when the limit resets
+                self._goal_ends(chat, "failed")
+            return False
+        if any(i.get("by_text") and i.get("state") == "waiting" for i in chat.items[-6:]):
+            return False
+        goal["state"] = "checking"
+        chat.bump()
+        return True
+
+    def _goal_next(self, chat: Chat) -> None:
+        """Run the goal's check, then: reached, over, or the next message."""
+        goal = chat.data["goal"]
+        worked, output = (None, "")
+        if goal["verify"]:
+            worked, output = goals.check(goal, chat.data["folder"])
+        output = self.secrets.redact(output)
+        with chat.lock:
+            if chat.gone or goal["state"] != "checking" or chat.data.get("goal") is not goal:
+                return
+            goal["check"] = "" if worked is None else "passed" if worked else "failed"
+            if chat.running:  # you wrote something meanwhile: after that reply
+                goal["state"] = "active"
+                return
+            turns = f"{goal['turn']} {'reply' if goal['turn'] == 1 else 'replies'}"
+            if goal.get("said") and worked is not False:
+                self._goal_ends(chat, "done", f"Goal reached after {turns}.")
+            elif goal["turn"] >= goal["max_turns"]:
+                why = f" `{goal['verify']}` still fails." if worked is False else ""
+                self._goal_ends(chat, "used_up", f"The goal isn't reached after {turns}.{why}")
+            else:
+                goal.update(state="active", turn=goal["turn"] + 1)
+            going, speaks = goal["state"] == "active", self._speaks_up(chat)
+            by_voice, by_phone = chat.voice, chat.phone
+            if not going and speaks:
+                said = self._done_notice(chat, {})
+        if going:
+            sent = self.send(chat.data["id"], goals.next_message(goal, worked, output),
+                             by_voice=by_voice, by_phone=by_phone, by_itself=True,
+                             goal_turn=goal["turn"])  # fmt: skip
+            if not sent.get("ok"):
+                with chat.lock:
+                    self._goal_ends(chat, "failed", str(sent.get("error") or ""))
+        elif speaks:
+            self._tell_done(said, chat)
+
+    # ----- several chats for one task, other computers, your own agents -----
+
+    def workspace_task(self, ws_id: str, prompt: str) -> dict:
+        from codoh.engine import workspaces
+
+        there = workspaces.find(self.cfg.app_dir, ws_id)
+        if there is None:
+            return {"ok": False, "error": "That workspace isn't there any more."}
+        return self.together.task(there, prompt)
+
+    def ssh_terminal(self, host_id: str, folder: str = "", cols: int = 100, rows: int = 28) -> dict:
+        """A terminal on another computer. It belongs to no chat: its place is "ssh:<host>"."""
+        from codoh.engine import ssh_remote
+
+        host = ssh_remote.find(self.cfg.app_dir, host_id)
+        if host is None:
+            return {"ok": False, "error": "That computer isn't in your list any more."}
+        try:
+            argv = ssh_remote.terminal_command(host, folder)
+        except OSError as e:
+            return {"ok": False, "error": str(e)}
+        opened = self.pty_new(f"ssh:{host_id}", host["name"], argv=argv, cols=cols, rows=rows)
+        return {**opened, "chat_id": f"ssh:{host_id}"}
 
 
 CodohManager = Codoh

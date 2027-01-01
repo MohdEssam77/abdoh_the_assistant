@@ -489,6 +489,9 @@ class CodohPhoneServer:
         if not self._running and self._http is None:
             return
         self._running = False
+        tunnel = getattr(self.manager, "tunnel", None)
+        if tunnel is not None:  # nothing answers at the public address now
+            tunnel.stop()
         self.hub.close()
         http, self._http = self._http, None
         if http is not None:
@@ -551,10 +554,11 @@ class CodohPhoneServer:
             "tailscale": ts,
         }
 
-    def pair_code(self) -> dict:
+    def pair_code(self, base: str = "") -> dict:
+        """`base`: the address the phone goes to (the tunnel's), else the Tailscale one."""
         code = self.phones.new_code()
-        ts = self.tailscale.state(self.port)
-        base = ts.get("address") if ts.get("running") and ts.get("address") else ""
+        ts = {} if base else self.tailscale.state(self.port)
+        base = base or (ts.get("address") if ts.get("running") else "")
         if not base:
             base = f"http://{self.host}:{self.port}"
         url = f"{base}/#pair={code}"

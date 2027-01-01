@@ -1,195 +1,164 @@
-"""SSH remote host & worktree execution for Codoh (uses system ``ssh``, zero extra deps).
-
-Lets developers connect to a Linux VPS or remote dev box over SSH, inspect repositories, create or
-remove remote Git worktrees, and run commands directly on the remote host without needing a full
-desktop installation there.
+"""Computers you reach over SSH, with Windows' own `ssh` and the keys it uses: look whether one
+answers, make a git worktree there, and open a terminal on it (your agents run in that, where
+they're installed). Codoh itself keeps no password: a key with a passphrase needs the ssh agent.
 """
 
 from __future__ import annotations
 
 import json
-import logging
 import re
 import shlex
 import shutil
 import subprocess
-import uuid
+import threading
 from pathlib import Path
 
-from abdoh_core.files import read_text, write_atomic
+from abdoh_core.files import read_saved, write_atomic
 from abdoh_core.proc import NO_WINDOW
+from codoh.engine.store import new_id
 
-log = logging.getLogger(__name__)
-
-SSH_TIMEOUT = 25
-_HOST_RE = re.compile(r"^[A-Za-z0-9._@:-]{1,120}$")
-_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,80}$")
-
-
-def _store_path(app_dir: str | Path) -> Path:
-    return Path(app_dir) / "ssh_hosts.json"
-
-
-def _load(app_dir: str | Path) -> list[dict]:
-    p = _store_path(app_dir)
-    if not p.is_file():
-        return []
-    try:
-        rows = json.loads(read_text(p))
-        return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-    except (OSError, ValueError):
-        return []
+FILE = "ssh_hosts.json"
+SECONDS = 30
+# neither may start with "-": ssh and git would take it for an option
+_TARGET_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._@:\[\]-]{0,119}$")
+_BRANCH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,79}$")
+NO_SSH = "Windows' OpenSSH client isn't installed (Settings, System, Optional features)."
+NEW_KEY = (
+    "This computer hasn't been on {target} before. Open its terminal once: ssh shows its key there "
+    "and asks whether you trust it."
+)
+NO_KEY = (
+    "{target} didn't let you in. Codoh can't type a password here: set up a key for it, or open "
+    "its terminal and sign in there."
+)
+_lock = threading.RLock()
 
 
-def _save(app_dir: str | Path, rows: list[dict]) -> None:
-    p = _store_path(app_dir)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(p, json.dumps(rows, indent=2) + "\n")
+def _write(app_dir: str | Path, rows: list[dict]) -> None:
+    write_atomic(Path(app_dir) / FILE, json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
 
 
 def list_hosts(app_dir: str | Path) -> list[dict]:
-    return _load(app_dir)
+    rows = read_saved(Path(app_dir) / FILE, [])
+    return [r for r in rows if isinstance(r, dict) and r.get("target")
+            ] if isinstance(rows, list) else []  # fmt: skip
 
 
-def save_host(
-    app_dir: str | Path,
-    *,
-    name: str,
-    target: str,
-    port: int = 22,
-    identity_file: str = "",
-    root_dir: str = "~",
-    host_id: str = "",
-) -> dict:
-    label = str(name or "").strip()[:50]
-    dest = str(target or "").strip()
-    if not label or not _HOST_RE.match(dest):
-        return {"ok": False, "error": "Provide a valid label and SSH target (e.g. user@host)."}
-    pnum = max(1, min(65535, int(port or 22)))
-    hid = str(host_id or "").strip() or f"ssh-{uuid.uuid4().hex[:6]}"
-    entry = {
-        "id": hid,
-        "name": label,
-        "target": dest,
-        "port": pnum,
-        "identity_file": str(identity_file or "").strip(),
-        "root_dir": str(root_dir or "~").strip(),
-    }
-    rows = [r for r in _load(app_dir) if r.get("id") != hid]
-    rows.append(entry)
-    _save(app_dir, rows)
-    return {"ok": True, "host": entry, "hosts": rows}
+def find(app_dir: str | Path, host_id: str) -> dict | None:
+    return next((h for h in list_hosts(app_dir) if h["id"] == host_id), None)
+
+
+def save_host(app_dir: str | Path, *, name: str = "", target: str, port: int | str = 22,
+              identity_file: str = "", root_dir: str = "~", host_id: str = "") -> dict:  # fmt: skip
+    """`target`: user@host, or a name from your ssh config. `root_dir`: where terminals start."""
+    target = str(target or "").strip()
+    if not _TARGET_RE.match(target):
+        return {"ok": False, "error": "Enter it like you@host, or its name in your ssh config."}
+    try:
+        port = int(port or 22)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        return {"ok": False, "error": "The port is a number up to 65535 (usually 22)."}
+    key = str(identity_file or "").strip().strip('"')
+    if key and not Path(key).expanduser().is_file():
+        return {"ok": False, "error": f"There's no key file {key}."}
+    host = {"id": host_id or new_id(), "name": " ".join(str(name or "").split())[:50] or target,
+            "target": target, "port": port, "identity_file": key,
+            "root_dir": str(root_dir or "").strip() or "~"}  # fmt: skip
+    with _lock:
+        rows = [r for r in list_hosts(app_dir) if r["id"] != host["id"]]
+        _write(app_dir, [*rows, host])
+    return {"ok": True, "host": host, "hosts": [*rows, host]}
 
 
 def delete_host(app_dir: str | Path, host_id: str) -> dict:
-    rows = _load(app_dir)
-    kept = [r for r in rows if r.get("id") != host_id]
-    _save(app_dir, kept)
-    return {"ok": True, "removed": len(kept) != len(rows), "hosts": kept}
+    with _lock:
+        kept = [r for r in list_hosts(app_dir) if r["id"] != host_id]
+        _write(app_dir, kept)
+    return {"ok": True, "hosts": kept}
 
 
-def _ssh_argv(host: dict, remote_cmd: str, *, which=shutil.which) -> list[str] | None:
+def _ssh(host: dict, *options: str, which=shutil.which) -> list[str]:
+    """Raises OSError when there's no ssh."""
     exe = which("ssh")
     if not exe:
-        return None
-    argv = [
-        exe,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "-p",
-        str(int(host.get("port") or 22)),
-    ]
+        raise OSError(NO_SSH)
+    argv = [exe, *options]
+    if int(host.get("port") or 22) != 22:  # else the ssh config's port for it stays
+        argv += ["-p", str(host["port"])]
     if host.get("identity_file"):
-        argv.extend(["-i", str(host["identity_file"])])
-    argv.extend([str(host["target"]), remote_cmd])
-    return argv
+        argv += ["-i", str(Path(host["identity_file"]).expanduser())]
+    return [*argv, host["target"]]
 
 
-def run_remote(
-    host: dict,
-    remote_cmd: str,
-    *,
-    timeout: int = SSH_TIMEOUT,
-    runner=subprocess.run,
-    which=shutil.which,
-) -> dict:
-    """Execute ``remote_cmd`` on ``host`` via system ``ssh``."""
-    argv = _ssh_argv(host, remote_cmd, which=which)
-    if argv is None:
-        return {"ok": False, "error": "OpenSSH client (`ssh`) isn't installed."}
+def there(path: str) -> str:
+    """A folder on that computer for its shell: quoted, but "~" still means your home there."""
+    path = str(path or "").strip() or "~"
+    if path == "~":
+        return "~"
+    return f"~/{shlex.quote(path[2:])}" if path.startswith("~/") else shlex.quote(path)
+
+
+def terminal_command(host: dict, folder: str = "", which=shutil.which) -> list[str]:
+    """What a terminal runs: your shell there, in `folder`. It may ask (a new key, a password)."""
+    start = f'cd {there(folder or host.get("root_dir") or "~")} && exec "$SHELL" -l'
+    return [*_ssh(host, "-t", which=which), start]
+
+
+def run_remote(host: dict, command: str, *, timeout: int = SECONDS, runner=subprocess.run,
+               which=shutil.which) -> dict:  # fmt: skip
+    """{ok, stdout} or {ok: False, error}. It never waits for something to be typed."""
     try:
-        done = runner(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            creationflags=NO_WINDOW,
-        )
-        return {
-            "ok": done.returncode == 0,
-            "exit_code": int(done.returncode),
-            "stdout": done.stdout or "",
-            "stderr": done.stderr or "",
-        }
+        argv = _ssh(host, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", which=which)
+        done = runner([*argv, command], capture_output=True, encoding="utf-8", errors="replace",
+                      stdin=subprocess.DEVNULL, timeout=timeout,
+                      creationflags=NO_WINDOW)  # fmt: skip
     except subprocess.TimeoutExpired:
-        return {"ok": False, "exit_code": -1, "stdout": "", "stderr": "SSH command timed out."}
-    except OSError as exc:
-        return {"ok": False, "exit_code": -1, "stdout": "", "stderr": str(exc)}
+        return {"ok": False, "error": f"{host['target']} didn't answer in time."}
+    except OSError as e:
+        return {"ok": False, "error": str(e)}
+    if done.returncode == 0:
+        return {"ok": True, "stdout": done.stdout or ""}
+    said = (done.stderr or "").strip()
+    if "host key verification failed" in said.lower():
+        return {"ok": False, "error": NEW_KEY.format(target=host["target"]), "ask": True}
+    if "permission denied" in said.lower() and done.returncode == 255:
+        return {"ok": False, "error": NO_KEY.format(target=host["target"]), "ask": True}
+    return {"ok": False, "error": said[-600:] or f"It ended with {done.returncode}."}
 
 
 def test_connection(host: dict, **kw) -> dict:
-    res = run_remote(host, "uname -s && hostname", **kw)
-    if not res.get("ok"):
-        return {"ok": False, "error": res.get("stderr") or res.get("error") or "SSH failed."}
-    lines = [line.strip() for line in res["stdout"].splitlines() if line.strip()]
-    return {
-        "ok": True,
-        "os": lines[0] if lines else "",
-        "hostname": lines[1] if len(lines) > 1 else "",
-    }
+    found = run_remote(host, "uname -sn", **kw)
+    if not found["ok"]:
+        return found
+    system, _, name = found["stdout"].strip().partition(" ")
+    return {"ok": True, "os": system, "hostname": name}
 
 
-def create_remote_worktree(
-    host: dict,
-    repo_path: str,
-    branch: str,
-    worktree_path: str = "",
-    **kw,
-) -> dict:
-    """Create an isolated Git worktree on a remote SSH machine."""
-    br = str(branch or "").strip()
-    if not _BRANCH_RE.match(br) or ".." in br:
-        return {"ok": False, "error": "Invalid branch name."}
-    repo_q = shlex.quote(str(repo_path or "").strip())
-    wt_dest = str(worktree_path or "").strip() or f"{repo_path.rstrip('/')}-{br.replace('/', '-')}"
-    wt_q = shlex.quote(wt_dest)
-    br_q = shlex.quote(br)
-    cmd = f"git -C {repo_q} worktree add -b {br_q} {wt_q}"
-    res = run_remote(host, cmd, **kw)
-    if not res.get("ok"):
-        return {
-            "ok": False,
-            "error": (res.get("stderr") or res.get("error") or "Worktree failed.").strip(),
-        }
-    return {"ok": True, "branch": br, "worktree_path": wt_dest, "output": res["stdout"].strip()}
+def create_remote_worktree(host: dict, repo_path: str, branch: str, **kw) -> dict:
+    """A new branch in a folder of its own next to the repository there."""
+    repo, branch = str(repo_path or "").strip().rstrip("/"), str(branch or "").strip()
+    if not repo or repo == "~":
+        return {"ok": False, "error": "Enter the repository's folder there, like ~/app."}
+    if not _BRANCH_RE.match(branch) or ".." in branch or branch.endswith(("/", ".lock")):
+        return {"ok": False, "error": "That's no name for a branch."}
+    path = f"{repo}-{branch.replace('/', '-')}"
+    made = run_remote(
+        host, f"git -C {there(repo)} worktree add -b {shlex.quote(branch)} {there(path)}", **kw
+    )
+    return {"ok": True, "branch": branch, "path": path} if made["ok"] else made
 
 
 def list_remote_worktrees(host: dict, repo_path: str, **kw) -> dict:
-    repo_q = shlex.quote(str(repo_path or "").strip())
-    res = run_remote(host, f"git -C {repo_q} worktree list --porcelain", **kw)
-    if not res.get("ok"):
-        return {"ok": False, "error": (res.get("stderr") or res.get("error") or "Failed.").strip()}
-    items: list[dict] = []
-    cur: dict = {}
-    for line in res["stdout"].splitlines():
-        if line.startswith("worktree "):
-            if cur:
-                items.append(cur)
-            cur = {"path": line.split(" ", 1)[1].strip(), "branch": ""}
-        elif line.startswith("branch "):
-            cur["branch"] = line.split(" ", 1)[1].strip().removeprefix("refs/heads/")
-    if cur:
-        items.append(cur)
-    return {"ok": True, "worktrees": items}
+    found = run_remote(host, f"git -C {there(repo_path)} worktree list --porcelain", **kw)
+    if not found["ok"]:
+        return found
+    rows: list[dict] = []
+    for line in found["stdout"].splitlines():
+        word, _, rest = line.partition(" ")
+        if word == "worktree":
+            rows.append({"path": rest.strip(), "branch": ""})
+        elif word == "branch" and rows:
+            rows[-1]["branch"] = rest.strip().removeprefix("refs/heads/")
+    return {"ok": True, "worktrees": rows}
