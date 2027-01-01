@@ -434,7 +434,10 @@ def _bundle(parcel: zipfile.ZipFile, room: Path) -> Path:
     return path
 
 
-_SAFE_ORIGIN_RE = re.compile(r"^(?:https?://|ssh://|git@[\w.-]+:)\S+$", re.I)
+_SAFE_ORIGIN_RE = re.compile(r"^(?:https?|ssh)://[^-\s]\S*$", re.I)
+# git's short form, "me@host:path" or an alias of ~/.ssh/config ("work:team/app"). Two letters or
+# more before the ":", as one is a Windows drive, and no "::" (ext:: runs a command).
+_SHORT_ORIGIN_RE = re.compile(r"^(?:[\w.+-]+@)?\w[\w.-]+:(?!:|//)[^-\s]\S*$")
 
 
 def _safe_origin(url: str) -> str:
@@ -443,9 +446,14 @@ def _safe_origin(url: str) -> str:
         return ""
     if _SAFE_ORIGIN_RE.fullmatch(raw):
         return raw
-    # Allow an existing local bare/git repository path (never file://, ext::, or flag strings).
-    if "://" in raw or raw.lower().startswith(("ext::", "fd::", "file:")):
+    # Allow an existing local bare/git repository path (never file://, ext::, a flag, or a folder
+    # on another computer: only looking at that one would sign in there).
+    if "://" in raw or "::" in raw or raw.lower().startswith("file:"):
         return ""
+    if raw.startswith(("\\\\", "//")):
+        return ""
+    if _SHORT_ORIGIN_RE.fullmatch(raw):
+        return raw
     p = Path(raw)
     if p.is_dir() and ((p / "HEAD").is_file() or (p / ".git").exists()):
         return raw
