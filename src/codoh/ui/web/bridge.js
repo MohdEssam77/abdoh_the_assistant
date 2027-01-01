@@ -1436,6 +1436,7 @@ function demoRoute(chat, text, route) {
         branch: "feat/hourly-chart",
         base: "main",
         gh_available: true,
+        remote: { provider: "github", url: "https://github.com/example/weather-app" },
         pr: {
           number: 42,
           title: "Add hourly temperature chart and empty-array guard",
@@ -1468,11 +1469,15 @@ function demoRoute(chat, text, route) {
     async codoh_pr_create(folder, repo, title) {
       return { ok: true, url: "https://github.com/example/weather-app/pull/43", title };
     },
+    async codoh_read_to_edit(folder, path) {
+      const read = await api.codoh_read_file(folder, path, 1, 5000);
+      return read && read.lines ? { ok: true, path, text: read.lines.join("\n"), stamp: "demo" } : { ok: false, error: "Couldn't open it." };
+    },
     async codoh_preview_proxy(url) {
       return { ok: true, url: url || "http://127.0.0.1:5173/", origin: "http://127.0.0.1:5173" };
     },
     async codoh_write_file(folder, path, content) {
-      return { ok: true, path, bytes: String(content || "").length, lines: String(content || "").split("\n").length };
+      return { ok: true, path, stamp: "demo", bytes: String(content || "").length, lines: String(content || "").split("\n").length };
     },
     async codoh_review_list(chatId) {
       const items = (codoh.reviews && codoh.reviews[chatId]) || [];
@@ -1500,8 +1505,8 @@ function demoRoute(chat, text, route) {
       return {
         ok: true, id: "pty1", name: name || "Interactive PTY", pty: true, backend: "conpty", running: true, last: 2,
         chunks: [
-          { n: 1, ansi: "\x1b[32mcodoh@weather-app\x1b[0m \x1b[36m~/weather-app\x1b[0m (feat/hourly-chart)\n", text: "codoh@weather-app ~/weather-app\n" },
-          { n: 2, ansi: "$ \x1b[1mpytest -q\x1b[0m\n\x1b[32m18 passed in 0.42s\x1b[0m\n$ ", text: "$ pytest -q\n18 passed in 0.42s\n$ " },
+          { n: 1, ansi: "\x1b[32mcodoh@weather-app\x1b[0m \x1b[36m~/weather-app\x1b[0m (feat/hourly-chart)\r\n", text: "codoh@weather-app ~/weather-app\r\n" },
+          { n: 2, ansi: "$ \x1b[1mpytest -q\x1b[0m\r\n\x1b[32m18 passed in 0.42s\x1b[0m\r\n$ ", text: "$ pytest -q\r\n18 passed in 0.42s\r\n$ " },
         ],
       };
     },
@@ -1510,8 +1515,8 @@ function demoRoute(chat, text, route) {
         ok: true, id: "pty-cli", name: "Claude Code CLI", pty: true, backend: "conpty", running: true, last: 2,
         cli: { agent: "claude", label: "Claude Code CLI", command: "claude --resume ses-demo-1", resumed: true },
         chunks: [
-          { n: 1, ansi: "\x1b[1m\x1b[35mClaude Code\x1b[0m — resumed session \x1b[36mses-demo-1\x1b[0m\n", text: "Claude Code — resumed session ses-demo-1\n" },
-          { n: 2, ansi: "\x1b[32m✓\x1b[0m Context loaded (weather-app · feat/hourly-chart)\n> ", text: "✓ Context loaded\n> " },
+          { n: 1, ansi: "\x1b[1m\x1b[35mClaude Code\x1b[0m — resumed session \x1b[36mses-demo-1\x1b[0m\r\n", text: "Claude Code — resumed session ses-demo-1\r\n" },
+          { n: 2, ansi: "\x1b[32m✓\x1b[0m Context loaded (weather-app · feat/hourly-chart)\r\n> ", text: "✓ Context loaded\r\n> " },
         ],
       };
     },
@@ -1520,28 +1525,30 @@ function demoRoute(chat, text, route) {
     async codoh_pty_poll(chatId, termId, since) { return { ok: true, id: termId, running: true, last: since || 2, chunks: [] }; },
     async codoh_pty_close() { return { ok: true, closed: true }; },
     async codoh_mcp_list() {
+      codoh.mcpScopes = [["project", "This project"], ["claude", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"], ["antigravity", "Antigravity"]].map(([scope, label]) => ({ scope, label, error: "" }));
       codoh.mcpServers = codoh.mcpServers || [
-        { name: "github", scope: "project", agent: "shared", transport: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], enabled: true },
-        { name: "postgres", scope: "claude", agent: "claude", transport: "stdio", command: "uvx", args: ["mcp-server-postgres"], enabled: true },
-        { name: "linear", scope: "codex", agent: "codex", transport: "http", url: "https://mcp.linear.app/sse", enabled: false },
+        { name: "github", scope: "project", agent: "shared", source: "This project", transport: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], enabled: true },
+        { name: "postgres", scope: "claude", agent: "claude", source: "Claude Code", transport: "stdio", command: "uvx", args: ["mcp-server-postgres"], enabled: true },
+        { name: "linear", scope: "codex", agent: "codex", source: "Codex", transport: "http", url: "https://mcp.linear.app/sse", enabled: false },
       ];
-      return { ok: true, servers: codoh.mcpServers, scopes: [] };
+      return { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes };
     },
     async codoh_mcp_save(folder, server) {
       codoh.mcpServers = codoh.mcpServers || [];
-      codoh.mcpServers = [...codoh.mcpServers.filter((s) => !(s.name === server.name && s.scope === server.scope)), { ...server, transport: server.url && !server.command ? "http" : "stdio", args: typeof server.args === "string" ? server.args.split(/\s+/).filter(Boolean) : (server.args || []) }];
-      return { ok: true, server: server.name, servers: { ok: true, servers: codoh.mcpServers } };
+      codoh.mcpServers = [...codoh.mcpServers.filter((s) => !(s.name === server.name && s.scope === server.scope)), { ...server, enabled: true, source: codoh.mcpScopes.find((s) => s.scope === server.scope).label, transport: server.url && !server.command ? "http" : "stdio", args: typeof server.args === "string" ? server.args.split(/\s+/).filter(Boolean) : (server.args || []) }];
+      return { ok: true, server: server.name, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
     },
     async codoh_mcp_toggle(folder, name, enabled, scope) {
       codoh.mcpServers = (codoh.mcpServers || []).map((s) => (s.name === name && s.scope === scope ? { ...s, enabled: Boolean(enabled) } : s));
-      return { ok: true, servers: { ok: true, servers: codoh.mcpServers } };
+      return { ok: true, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
     },
     async codoh_mcp_delete(folder, name, scope) {
       codoh.mcpServers = (codoh.mcpServers || []).filter((s) => !(s.name === name && s.scope === scope));
-      return { ok: true, servers: { ok: true, servers: codoh.mcpServers } };
+      return { ok: true, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
     },
     async codoh_mcp_endpoint() {
-      return { ok: true, http_url: "http://127.0.0.1:47890/mcp", stdio_command: "python -m codoh mcp-stdio", tools: ["codoh_list_projects", "codoh_list_chats", "codoh_read_chat", "codoh_new_chat", "codoh_send_message"] };
+      const args = ["mcp-stdio"], command = "C:\\Program Files\\Codoh\\Codoh.exe";
+      return { ok: true, command, args, typed: `"${command}" mcp-stdio`, tools: [] };
     },
     async codoh_issues_list(folder, provider) {
       const sample = {
@@ -1558,20 +1565,23 @@ function demoRoute(chat, text, route) {
           { provider: "jira", id: "WTH-88", title: "Support metric/imperial unit toggle in header", body: "Sync preference with localStorage.", labels: ["ux"] },
         ],
       };
+      if (provider === "jira" && !codoh.jira) return { ok: false, provider, needs: ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"], issues: [] };
       return { ok: true, provider, issues: sample[provider] || sample.github };
     },
+    async codoh_issue_keys() { codoh.jira = true; return { ok: true }; },
     async codoh_issue_start(folder, issue) {
       return { ok: true, chat_id: "demo-1", issue };
     },
     async codoh_project_config() {
       return {
-        ok: true, found: true, source: "codoh.json",
+        ok: true, found: true, source: "codoh.json", allowed: Boolean(codoh.setupAllowed),
         setup: ["pnpm install --frozen-lockfile", "cp .env.example .env.local"],
         runs: [{ name: "dev", command: "pnpm run dev", url: "http://localhost:5173" }, { name: "test", command: "pnpm test" }],
         copy_files: [".env.local"],
         conventions: { commit_style: "conventional", strip_co_author: false, default_base: "main" },
       };
     },
+    async codoh_project_config_allow(folder, on) { codoh.setupAllowed = Boolean(on); return { ok: true }; },
     async codoh_project_config_init() { return api.codoh_project_config(); },
   };
 

@@ -50,6 +50,7 @@
     palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2.1-.5-1.4.3-2.6 1.8-2.6H18a3 3 0 0 0 3-3C21 7.5 17 3 12 3z"/><path d="M7.5 12h.01M9.5 8h.01M14 7.2h.01M17.2 10h.01" stroke-width="2.6"/>',
     wand: '<path d="M4 20 15 9M13.5 7.5l3 3"/><path d="M18 3v4M16 5h4M20 12v3M18.5 13.5h3M9 3v3M7.5 4.5h3"/>',
     sparkle: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1-5.1-1.9 5.1-1.9z"/><path d="M19 15.5v4M17 17.5h4"/>',
+    wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.2 5.2L3.6 17.4a2.1 2.1 0 0 0 3 3l5.9-5.9a4 4 0 0 0 5.2-5.2l-2.5 2.5-2.9-.6-.6-2.9z"/>',
     minus: '<path d="M5 12h14"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     bubble: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H10l-4 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
@@ -2363,13 +2364,14 @@
 
   function appMenu(e) {
     C.nextMenu = "app"; C.nextMenuAt = Date.now();  // its name, for mods (story 325)
-    const link = App.abdohLink || {};
+    const button = e.currentTarget, link = App.abdohLink || {};
     const settings = (tab) => () => window.openCodohSettings(tab);
     const lines = {
       phone: { label: "Phone app", icon: "phone", run: settings("phone"), line: SAYS.phone(), says: "phone" },
       abdoh: link.installed && link.enabled ? { label: "Abdoh", icon: "link", run: settings("abdoh"), line: SAYS.abdoh(), says: "abdoh" } : null,
       alerts: { label: App.voiceOn ? "Mute spoken alerts" : "Turn on spoken alerts", icon: App.voiceOn ? "volume" : "mute", run: toggleVoice,
         line: App.voiceOn ? "Codoh says when it needs you or is done" : "Codoh stays quiet" },
+      tools: { label: "Tools", icon: "wrench", line: "Issues, MCP servers, project setup", run: () => popover(button, [{ options: window.CodohWorkbench.tools }], "down", "tools") },
       spending: { label: "Spending", icon: "coins", line: "What your AIs' tokens are worth", run: openSpending },
       themes: { label: "Themes", icon: "palette", line: CodohThemes.find(App.theme) ? CodohThemes.find(App.theme).name : "Follows Windows", run: settings("themes") },
       customize: { label: "Customize the window", icon: "arrange", line: "Move, name and hide what's in it", run: () => CL.open() },
@@ -2881,6 +2883,7 @@
       ...(chat.moved || (chat.offline && CM.idOf(chat.id)) ? [] : moveItems(chat)),
       CM.idOf(chat.id) ? null : { label: "Open folder in VS Code", icon: "code", run: () => openEditor(chat.folder) },
       CM.idOf(chat.id) ? null : { label: "Show folder in Explorer", icon: "folder", run: () => call("codoh_reveal", chat.folder) },
+      ...(isThemeChat(chat) ? [] : window.CodohWorkbench.chatItems(chat)),
       muteItem(chat),
       isThemeChat(chat) || (CM.idOf(chat.id) && !knows(chat.id, "export")) ? null
         : { label: "Save as a document…", icon: "file", run: () => need("save.js").then(() => SaveChat.open(chat)) },
@@ -4173,7 +4176,7 @@
   function webView(url) {
     const frame = el("iframe", { class: "cx-pv-web", src: url, title: url });
     const bar = el("div", { class: "cx-prev-bar" },
-      icon("web", "small"), el("span", { class: "cx-pv-url mono", title: url }, url),
+      icon("web", "small"), el("span", { class: "cx-pv-url mono", title: url }, url), window.CodohWorkbench.picker(frame, url),
       el("button", { class: "cx-icon-btn", type: "button", title: "Load it again", "aria-label": "Load it again", onclick: () => { frame.src = url; } }, icon("refresh", "small")),
       el("button", { class: "cx-icon-btn", type: "button", title: "Open in your browser", "aria-label": "Open in your browser", onclick: () => call("open_link", url) }, icon("external", "small")));
     return [bar, frame];
@@ -5334,6 +5337,7 @@
         el("div", { class: "cx-tree-list", id: "cx-tree-list" })),
       el("div", { class: "cx-insp-pane", id: "cx-pane-preview", hidden: C.inspectorTab !== "preview" }),
       el("div", { class: "cx-insp-pane", id: "cx-pane-changes", hidden: C.inspectorTab !== "changes" },
+        el("div", { id: "cx-pr" }), el("div", { id: "cx-notes" }),
         el("div", { class: "cx-repo-tree", id: "cx-changes-repos", hidden: true }),
         el("div", { class: "cx-scm", id: "cx-scm" }),
         el("div", { class: "cx-changes-list", id: "cx-changes-list" }),
@@ -5421,7 +5425,7 @@
       const tab = C.inspectorTab;
       if (tab === "files") await (C.treeFilter.trim() ? loadTreeSearch() : reloadTree());
       else if (tab === "preview") await reloadPreview();
-      else if (tab === "changes") await loadChanges();
+      else if (tab === "changes") { await loadChanges(); if (C.chat) window.CodohWorkbench.changes(C.chat.folder, C.activeRepo || "", true); }
       else if (tab === "history") await reloadHistory();
       else if (tab === "side") { await poll(true); drawSideTalk(); }
     } catch (e) {
@@ -6252,6 +6256,8 @@
       rendered ? el("button", { class: "cx-icon-btn", type: "button", title: "Outline", onclick: (e) => docOutline(e, rendered.blocks) }, icon("list", "small")) : null,
       el("button", { class: "cx-icon-btn", type: "button", title: "Copy relative path",
         onclick: () => copy(p.focus > 1 ? `${p.path}:${p.focus}` : p.path, "Path copied.") }, icon("copy", "small")),
+      p.external || picture || p.binary || p.truncated || away() ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Edit this file", "aria-label": "Edit this file",
+        onclick: () => window.CodohWorkbench.edit(C.chat.folder, p.path, () => pvRead(p.path).then(() => { if (C.pv && pvShown(p.path)) drawPreview(); })) }, icon("pencil", "small")),
       p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Attach to message",
         onclick: () => attachProjectFile(p.path) }, icon("plus", "small")),
       p.external ? null : el("button", { class: "cx-icon-btn", type: "button", title: "Point at this file in the message (@)",
@@ -6538,6 +6544,7 @@
     if (Array.isArray(result.repos)) C.repos = result.repos;
     if (typeof result.active_repo === "string") C.activeRepo = result.active_repo;
     drawRepoTree();
+    window.CodohWorkbench.changes(result.ok ? folder : "", C.activeRepo || "");
     if (!result.ok) {
       $("#cx-scm").replaceChildren();
       list.replaceChildren(el("p", { class: "cx-side-empty" }, result.error));
@@ -7164,6 +7171,7 @@
       staged ? el("button", { class: "btn small", type: "button", onclick: () => scmOp("unstage", { paths: [f.path] }) }, "Unstage file")
         : el("button", { class: "btn small", type: "button", onclick: () => scmOp("stage", { paths: [f.path] }) }, f.state === "conflict" ? "Mark resolved" : "Stage file"));
     const headRow = el("div", { class: "cx-diff-name mono" }, fileLink(full, 0), el("span", { class: "spacer" }), fileActs);
+    const put = (...nodes) => { box.replaceChildren(...nodes); window.CodohWorkbench.diffLines(box, full); };
     const pair = await pictureChange(f.path, { staged, orig: f.orig || "" }, C.activeRepo || "");
     const shown = (text) => {  // already there: it stays as it is, with your place and what you selected
       if (C.scmSel !== picked) return true;  // another file was clicked meanwhile
@@ -7174,7 +7182,7 @@
     if (f.state === "new" || f.state === "conflict" || f.state === "deleted") {  // whole-file diffs: no hunks to pick
       const result = await call("codoh_diff", C.chat.folder, f.path, C.activeRepo || "");
       const text = (result && result.diff) || "";
-      if (!shown(text)) box.replaceChildren(headRow, ...changeNodes(pair, text, full));
+      if (!shown(text)) put(headRow, ...changeNodes(pair, text, full));
       return;
     }
     const r = await gitDo("diff", { path: f.path, staged }, true);
@@ -7187,7 +7195,7 @@
       else if (hunks.length) hunks[hunks.length - 1].push(line);
     }
     if (!hunks.length) {
-      box.replaceChildren(headRow, ...changeNodes(pair, lines.join("\n"), full));
+      put(headRow, ...changeNodes(pair, lines.join("\n"), full));
       return;
     }
     const parts = hunks.map((h, i) => {
@@ -7204,7 +7212,7 @@
           staged ? btn("Unstage", "hunk_unstage") : [btn("Discard", "hunk_discard", true), btn("Stage", "hunk_stage")]),
         diffView(h.join("\n"), 800, full));
     });
-    box.replaceChildren(headRow, ...(pair ? [pair] : []), ...parts);
+    put(headRow, ...(pair ? [pair] : []), ...parts);
   }
 
   /* ---------- integrated project terminals (multi-tab) ---------- */
@@ -7372,6 +7380,7 @@
         el("span", { class: "cx-spin", id: "cx-term-spin", hidden: !C.termRunning }),
         el("span", { class: "spacer" }),
         el("button", { class: "cx-icon-btn", id: "cx-term-stop", type: "button", title: "Stop running command", hidden: !C.termRunning, onclick: stopTerminal }, icon("stop", "small")),
+        el("button", { class: "cx-icon-btn", type: "button", title: "Interactive terminal, for programs that ask things", "aria-label": "Interactive terminal", onclick: () => window.CodohWorkbench.terminal(C.chatId) }, icon("external", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Find in the terminal (Ctrl+F)", "aria-label": "Find in the terminal", onclick: () => openFind("term") }, icon("search", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Copy output", onclick: () => copy(termBuf().lines.map((l) => l.text).join("\n"), "Terminal output copied.") }, icon("copy", "small")),
         el("button", { class: "cx-icon-btn", type: "button", title: "Clear terminal", onclick: clearTerminal }, icon("trash", "small")),
@@ -8986,6 +8995,7 @@
     endDictation: () => finishDictation(false),
     parts: { openInspector, openPart, openFilePreview, openWebPreview, showRun, showInTree },
     icon,
+    actionToast,
     /* Your layout changed (arranging, by voice): the window shows it, with what you typed kept. */
     settingsChanged() { works.again(); },  // the ones the page goes by (PAGE)
     layoutChanged() {
