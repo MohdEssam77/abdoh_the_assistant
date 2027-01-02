@@ -3553,11 +3553,12 @@ window.PhoneCodoh = (() => {
         el("label", { class: "pc-searchbar" }, icon("search"), search), el("div", { class: "pc-scroll pc-hist", id: "pc-hist" }, skeleton(10)));
     }
     let r;
-    try { r = await call("GET", `/api/codoh/log?${q({ folder: P.chat.folder, repo: P.repo || "", skip: h.commits.length, limit: 60, search: h.search })}`); } catch (e) { r = null; }
+    try { r = await call("GET", `/api/codoh/log?${q({ folder: P.chat.folder, repo: P.repo || "", skip: h.commits.length, limit: 60, search: h.search, ...(known ? { known: 1 } : {}) })}`); } catch (e) { r = null; }
     h.loading = false;
     const list = document.getElementById("pc-hist");
     if (!list || !now()) return;
     if (r && Array.isArray(r.repos)) P.repos = r.repos;
+    const known = (more || h.search) && (P.repos || []).length;  // its repositories: no need to look for them again
     if (r && typeof r.active_repo === "string") P.repo = r.active_repo;
     const slot = document.getElementById("pc-hist-repo");
     if (slot) {
