@@ -914,6 +914,7 @@ function demoRoute(chat, text, route) {
       const card = codoh.chats[id].items.find((i) => i.kind === "steps");
       const step = card.run.steps[n];
       if (changes.task) step.task = changes.task;
+      if (changes.effort !== undefined) ((step.with || [])[changes.member] || step).effort = changes.effort;
       if (changes.kind) step.kind = changes.kind;
       if (changes.model) { const [account, model] = changes.model.split(":"); step.model = Object.values(M).find((m) => m.account === account && m.model === model) || { account, agent: account === "chatgpt" ? "codex" : "claude", model, name: model }; }
       if (changes.remove) card.run.steps.splice(n, 1);

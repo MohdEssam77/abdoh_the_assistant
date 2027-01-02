@@ -462,6 +462,36 @@ async def check_side_chat(browser, gate: asyncio.Semaphore, at: dict[str, str]) 
     return found
 
 
+async def check_step_effort(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Before steps run, each one's effort can be picked: only what its model has, and none of it
+    in the others."""
+    found: list[str] = []
+    async with gate:
+        url = f"{at['codoh']}?demo&chat=demo-4&steps=planned"
+        context, page = await fresh(browser, url, found, "Codoh", (1500, 1000))
+        pills = page.locator(".cx-run-step .cx-run-effort")
+        await pills.first.wait_for()
+        if (n := await pills.count()) != 3:
+            found.append(f"Codoh: {n} of 3 steps have an effort to pick")
+        await pills.nth(2).click()
+        menu = page.locator(".cx-menu-item")
+        if await menu.filter(has_text="Extra high").count():
+            found.append("Codoh: a step offers an effort its model doesn't have")
+        await menu.filter(has_text="Low").first.click()
+        await pills.nth(2).filter(has_text="Low").wait_for()
+        if "Low" in await pills.nth(0).inner_text():
+            found.append("Codoh: a step's effort is another step's too")
+        for width in (1500, 820, 620):
+            await page.set_viewport_size({"width": width, "height": 1000})
+            await page.wait_for_timeout(150)
+            if await page.evaluate("""() => { const r = document.querySelector(".cx-run");
+              return [...r.querySelectorAll(".cx-run-line > *")].some((n) =>
+                n.getBoundingClientRect().right > r.getBoundingClientRect().right); }"""):
+                found.append(f"Codoh: the steps card is too narrow for its pills at {width} px")
+        await context.close()
+    return found
+
+
 async def check_parts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """What only shows or doesn't (the time in the list, the end of a reply): each thing Customize
     has is there, gone once hidden, and shown again, faded, while you customize."""
@@ -690,6 +720,7 @@ CHECKS = [
     check_short_texts,
     check_side_talk,
     check_side_chat,
+    check_step_effort,
     check_every_button,
     check_abdohs_messages,
     check_parts,

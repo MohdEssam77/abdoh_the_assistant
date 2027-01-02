@@ -563,6 +563,8 @@ class Chat:
         run = self.run
         if run is not None and run.get("state") == "running":  # cut by a restart
             run["state"] = "stopped"
+            if "effort_before" in run:  # the chat's own again, not that step's
+                data["effort"] = run.pop("effort_before")
             for step in run.get("steps") or []:
                 if step.get("state") == "running":
                     step["state"] = "stopped"
@@ -4802,6 +4804,7 @@ class Codoh:
         now = self._now()
         same = ("folder", "target", "agent", "account", "model", "mode", "effort", "where")
         data = {key: copy.deepcopy(source.get(key)) for key in same}
+        data["effort"] = (chat.run or {}).get("effort_before", data["effort"])  # not a step's
         data.update({"id": new_id(), "title": f"Fork of {title}"[:120], "title_by": "fork",
                      "created": now, "updated": now, "sessions": sessions, "items": kept + aside,
                      "fork_of": chat_id})  # fmt: skip
@@ -5333,7 +5336,8 @@ class Codoh:
 
     def steps_edit(self, chat_id: str, n: int, changes: dict) -> dict:
         """A step of the plan card changed before it runs (or after it failed): its model
-        ("claude:opus"), task, kind, or `remove`."""
+        ("claude:opus"), effort ("": the model's own default), task, kind, or `remove`. `member`:
+        which of a discussion's models the model or effort is for."""
         chat = self._chat(chat_id)
         if chat is None:
             return {"ok": False, "error": "That chat is gone."}
@@ -5346,16 +5350,23 @@ class Codoh:
             if not 0 <= n < len(steps) or steps[n]["state"] in ("done", "running"):
                 return {"ok": False, "error": STEPS_GONE}
             step = steps[n]
+            member, talkers = changes.get("member"), step.get("with") or []
+            one = isinstance(member, int) and 0 <= member < len(talkers)  # a discussion's model
             if "model" in changes:
                 found = self._model_entry(str(changes["model"] or ""))
                 if found is None:
                     return {"ok": False, "error": NOT_READY}
-                member = changes.get("member")
-                if step.get("with") and isinstance(member, int) and 0 <= member < len(step["with"]):
-                    step["with"][member] = found  # one of a discussion's models
-                    step["model"] = step["with"][0]
+                if one:
+                    if "effort" in talkers[member]:
+                        found["effort"] = talkers[member]["effort"]
+                    talkers[member] = found
+                    step["model"] = talkers[0]
                 else:
                     step["model"], step["choices"] = found, []
+            if changes.get("effort") in ("", *EFFORTS):
+                (talkers[member] if one else step)["effort"] = changes["effort"]
+                if one:
+                    step["model"] = talkers[0]
             if "task" in changes:
                 task = " ".join(str(changes["task"] or "").split())[: runs.TASK_CHARS]
                 if not task:
@@ -5384,6 +5395,7 @@ class Codoh:
                             "error": "",
                             "started": 0.0,
                             "seconds": 0.0,
+                            **({"effort": m["effort"]} if "effort" in m else {}),
                         }
                         for m in talkers
                     ]
@@ -5543,7 +5555,7 @@ class Codoh:
                 if run.get("mode_override")
                 else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
             )
-            effort = step["effort"] if "effort" in step else chat.data.get("effort", "")
+            effort = self._step_effort(chat, run, step)
             header = chat.add(
                 "step",
                 n=idx + 1,
@@ -5977,7 +5989,7 @@ class Codoh:
             if run.get("mode_override")
             else ("plan" if step["kind"] in runs.READ_ONLY else run["mode"])
         )
-        effort = step["effort"] if "effort" in step else chat.data.get("effort", "")
+        effort = self._step_effort(chat, run, step, talkers[0] if talkers else None)
         header = chat.add("step", n=n + 1, of=len(run["steps"]), kind_of=step["kind"],
                           task=step["task"], state="running", started=now, seconds=0.0,
                           summary="", error="", name=name, mode=mode, effort=effort,
@@ -6001,8 +6013,7 @@ class Codoh:
             chat.data["mode"] = mode
             if chat.proc is not None:
                 chat.proc.set_mode(self._allowed(mode))
-        if chat.proc is not None and "effort" in step:
-            chat.proc.set_effort(effort)
+        self._use_effort(chat, run, effort)
         changes = self._changes_text(Path(chat.data["folder"])) if n else ""
         self._bump_card(chat)
         self._save(chat)
@@ -6031,13 +6042,14 @@ class Codoh:
             chat.data["mode"] = turn_mode
             if chat.proc is not None:
                 chat.proc.set_mode(self._allowed(turn_mode))
-        if chat.proc is not None and "effort" in step:
-            chat.proc.set_effort(step["effort"])
+        effort = self._step_effort(chat, run, step, model)
+        self._use_effort(chat, run, effort)
         step["turn_from"] = len(chat.items)
         header = chat.by_id.get(step.get("item", ""))
         if header is not None:
             header["round"] = min(step["turn"] // len(talkers) + 1, step["rounds"])
             header["speaker"] = "final" if step.get("phase") == "final" else model["name"]
+            header["effort"] = effort
             chat.bump(header)
         self._bump_card(chat)
         return runs.turn_text(run["goal"], run["steps"], n, speaker, step.get("changes", ""))
@@ -6241,8 +6253,32 @@ class Codoh:
         self._bump_card(chat)
         self._save(chat)
 
+    @staticmethod
+    def _step_effort(chat: Chat, run: dict, step: dict, talker: dict | None = None) -> str:
+        """How hard a step (or one of a discussion's models) thinks: as picked for it, else as
+        the chat does."""
+        for picked in (talker or {}, step):
+            if "effort" in picked:
+                return picked["effort"]
+        return run["effort_before"] if "effort_before" in run else chat.data.get("effort", "")
+
+    @staticmethod
+    def _use_effort(chat: Chat, run: dict | None, effort: str) -> None:
+        """This effort from now on, until the steps are over (_restore_mode). It's the chat's
+        meanwhile: an agent that only starts now takes it from there."""
+        own = chat.data.get("effort", "")
+        if effort == own:
+            return
+        if run is not None:
+            run.setdefault("effort_before", own)
+        chat.data["effort"] = effort
+        if chat.proc is not None:
+            chat.proc.set_effort(effort)
+
     def _restore_mode(self, chat: Chat, run: dict) -> None:
-        """The chat's own mode again (read-only steps ran in plan mode)."""
+        """The chat's own mode and effort again (read-only steps ran in plan mode)."""
+        if "effort_before" in run:
+            self._use_effort(chat, None, run.pop("effort_before"))
         mode = run.get("mode") or DEFAULT_MODE
         if chat.data.get("mode") != mode:
             chat.data["mode"] = mode
@@ -6517,14 +6553,14 @@ class Codoh:
                 if new_effort is not None:
                     if step is not None:
                         step["effort"] = new_effort
+                        for talker in step.get("with") or []:
+                            talker.pop("effort", None)
                     if worker is not None:
                         worker["effort"] = new_effort
                         if worker.get("proc") is not None:
                             worker["proc"].set_effort(new_effort)
                     elif header is not None and chat.section == header.get("id"):
-                        data["effort"] = new_effort
-                        if chat.proc is not None:
-                            chat.proc.set_effort(new_effort)
+                        self._use_effort(chat, chat.run, new_effort)
                     if header is not None:
                         header["effort"] = new_effort
                         chat.bump(header)
@@ -6607,6 +6643,7 @@ class Codoh:
                     if chat.proc is not None:
                         chat.proc.set_effort(new_effort)
                     if active_run:
+                        run.pop("effort_before", None)  # the chat's own is this one now
                         for sec_id, w in chat.workers.items():
                             w["effort"] = new_effort
                             if w.get("proc") is not None:
@@ -6622,6 +6659,9 @@ class Codoh:
                             if cur_header is not None:
                                 cur_header["effort"] = new_effort
                                 chat.bump(cur_header)
+                            now = run["steps"][run["current"]]
+                            for picked in (now, *(now.get("with") or [])):
+                                picked.pop("effort", None)
                 self._cloud_keeps(chat, changes)
                 chat.bump()
                 self._save(chat)

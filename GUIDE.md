@@ -1058,7 +1058,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   5.5, then review the plan with GPT-6.2, then implement it with Sonnet", or "@opus plan it then
   @gpt review it") and it becomes **steps**, run one after another in the same folder. A plan card
   shows them first: each step's model (pick another; a name Codoh doesn't know, or one that could
-  be several, asks), what it does (**Plan**, **Review** and **Discuss** only read; **Change**
+  be several, asks), its effort (the chat's until you pick one; in a discussion each model has its
+  own, and your chat keeps the effort it had), what it does (**Plan**, **Review** and **Discuss** only read; **Change**
   works as the chat's mode allows) and its task (edit it); **Run**, or **Cancel**. Tick **Next
   time, run steps without asking** to skip the card (`codoh_steps_at_once`); by voice and from
   the phone they run at once. Each step gets the whole goal, what the steps before it answered

@@ -196,3 +196,115 @@ def test_steps_side_by_side_start_together_after_a_skipped_one(world):
     run = world.codoh._chat(cid).run
     assert [s["state"] for s in run["steps"]] == ["skipped", "running", "running"]
     assert {e.agent for e in world.engines[1:]} == {"claude", "codex"}
+
+
+# ----- each step's own effort -----
+
+
+def ends(engine, text: str = "Fine.") -> None:
+    engine.on_event({"type": "text", "delta": text})
+    engine.on_event({"type": "done", "ok": True})
+
+
+def card(world, steps_: list[dict], effort: str = "high") -> str:
+    """The plan card of these steps, in a chat with this effort; nothing runs yet."""
+    world.chatgpt = True
+    world.codoh.plan_with_ai = lambda prompt: json.dumps({"mode": "steps", "steps": steps_})
+    cid = world.new_chat()
+    world.codoh.configure(cid, {"effort": effort})
+    assert world.codoh.send(cid, "Have Opus and Codex review it, then Opus fix it.")["ok"]
+    world.codoh.plan_with_ai = None
+    return cid
+
+
+def efforts(engine) -> list:
+    """What it was started with, and each change after that."""
+    return [engine.settings["effort"], *(v for what, v in engine.changes if what == "effort")]
+
+
+ONE_BY_ONE = [
+    {**CLAUDE, "kind": "review", "task": "Review the design", "stage": 1},
+    {**CODEX, "kind": "review", "task": "Review the tests", "stage": 2},
+    {**CODEX, "kind": "build", "task": "Fix what they found", "stage": 3},
+]
+
+
+def test_each_step_thinks_as_hard_as_picked_and_the_chat_as_before(world):
+    cid = card(world, ONE_BY_ONE)
+    assert world.codoh.steps_edit(cid, 0, {"effort": "max"})["ok"]
+    assert world.codoh.steps_edit(cid, 1, {"effort": "low"})["ok"]
+    world.codoh.steps_edit(cid, 2, {"effort": "enormous"})  # no such thing: as the chat
+    assert world.codoh.steps_action(cid, "run")["ok"]
+    data = world.codoh._chat(cid).data
+    ends(world.engines[0])
+    ends(world.engines[1])
+    assert efforts(world.engines[0]) == ["max"]
+    assert efforts(world.engines[1]) == ["low", "high"]  # another AI; then the third step's
+    ends(world.engines[1])
+    assert world.codoh._chat(cid).run["state"] == "done"
+    assert [i["effort"] for i in items_of(world.codoh, cid, "step")] == ["max", "low", "high"]
+    assert data["effort"] == "high" and "effort_before" not in world.codoh._chat(cid).run
+
+
+def test_auto_for_a_step_is_the_models_own(world):
+    cid = card(world, ONE_BY_ONE)
+    world.codoh.steps_edit(cid, 0, {"effort": ""})
+    world.codoh.steps_action(cid, "run")
+    assert efforts(world.engines[0]) == [""]
+
+
+def test_steps_side_by_side_have_their_own_effort(world):
+    cid = card(world, [
+        {**CLAUDE, "kind": "plan", "task": "Plan it", "stage": 1},
+        {**CLAUDE, "kind": "review", "task": "Review the design", "stage": 2},
+        {**CODEX, "kind": "review", "task": "Review the tests", "stage": 2},
+    ])  # fmt: skip
+    world.codoh.steps_edit(cid, 0, {"effort": "low"})
+    world.codoh.steps_edit(cid, 2, {"effort": "medium"})
+    world.codoh.steps_action(cid, "run")
+    ends(world.engines[0])
+    assert [e.settings["effort"] for e in world.engines[1:]] == ["high", "medium"]  # not "low"
+
+
+def test_a_stopped_or_cut_run_gives_the_chat_its_effort_back(world):
+    cid = card(world, ONE_BY_ONE)
+    world.codoh.steps_edit(cid, 0, {"effort": "max"})
+    world.codoh.steps_action(cid, "run")
+    assert world.codoh._chat(cid).data["effort"] == "max"
+    world.codoh._save(world.codoh._chat(cid))
+    assert world.make_manager()._chat(cid).data["effort"] == "high"  # Codoh was closed meanwhile
+
+    world.engines[0].on_event({"type": "done", "stopped": True})
+    chat = world.codoh._chat(cid)
+    assert chat.run["state"] == "stopped" and chat.data["effort"] == "high"
+    assert world.codoh.steps_action(cid, "retry")["ok"] and chat.data["effort"] == "max"
+
+
+def test_the_chats_effort_changed_meanwhile_stays(world):
+    cid = card(world, ONE_BY_ONE)
+    world.codoh.steps_edit(cid, 0, {"effort": "max"})
+    world.codoh.steps_action(cid, "run")
+    world.codoh.configure(cid, {"effort": "medium"})
+    assert efforts(world.engines[0]) == ["max", "medium"]
+    ends(world.engines[0])
+    assert efforts(world.engines[1]) == ["medium"]
+    world.engines[1].on_event({"type": "done", "stopped": True})
+    assert world.codoh._chat(cid).data["effort"] == "medium"
+
+
+def test_each_model_of_a_discussion_has_its_own(world):
+    cid = card(world, [
+        {"models": ["claude:opus", "chatgpt:gpt-6.2-codex"], "kind": "discuss",
+         "task": "Discuss the cache", "stage": 1},
+        {**CLAUDE, "kind": "build", "task": "Build it", "stage": 2},
+    ])  # fmt: skip
+    step = world.codoh._chat(cid).run["steps"][0]
+    assert len(step["with"]) == 2
+    assert world.codoh.steps_edit(cid, 0, {"effort": "max", "member": 0})["ok"]
+    assert world.codoh.steps_edit(cid, 0, {"effort": "low", "member": 1})["ok"]
+    assert world.codoh.steps_edit(cid, 0, {"model": "chatgpt:gpt-6.2-mini", "member": 1})["ok"]
+    world.codoh.steps_action(cid, "run")
+    ends(world.engines[0], "Cache it for ten minutes.")
+    assert efforts(world.engines[0]) == ["max"]
+    assert world.engines[1].settings["effort"] == "low"  # kept with the other model
+    assert items_of(world.codoh, cid, "step")[0]["effort"] == "low"
