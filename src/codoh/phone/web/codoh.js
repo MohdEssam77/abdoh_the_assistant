@@ -1216,9 +1216,10 @@ window.PhoneCodoh = (() => {
 
   async function branchOf() {
     if (!P.chat || !P.chat.folder) return;
+    const now = latest("branch");
     try {
       const info = await api("GET", `/api/codoh/folder?${q({ folder: P.chat.folder })}`);
-      if (info && info.git && info.git.branch) { P.branch = info.git.branch; drawChatHead(); }
+      if (now() && info && info.git && info.git.branch) { P.branch = info.git.branch; drawChatHead(); }
     } catch (e) { /* no branch */ }
   }
 
@@ -3141,8 +3142,10 @@ window.PhoneCodoh = (() => {
     const pane = document.getElementById("pc-pane-changes");
     if (!pane || !P.chat.folder) return;
     if (!pane.children.length) pane.replaceChildren(skeleton(6));
+    const now = latest("changes");
     let st;
-    try { st = await call("GET", `/api/codoh/changes?${q({ folder: P.chat.folder, repo: P.repo || "" })}`); } catch (e) { return pane.replaceChildren(empty("Can't reach Codoh right now.")); }
+    try { st = await call("GET", `/api/codoh/changes?${q({ folder: P.chat.folder, repo: P.repo || "" })}`); } catch (e) { return now() ? pane.replaceChildren(empty("Can't reach Codoh right now.")) : undefined; }
+    if (!now()) return;
     if (st && Array.isArray(st.repos)) P.repos = st.repos;
     if (st && typeof st.active_repo === "string") P.repo = st.active_repo;
     if (!st || !st.ok) return pane.replaceChildren(empty((st && st.error) || "This project isn't a git repository."));
@@ -3326,23 +3329,25 @@ window.PhoneCodoh = (() => {
     let timer = null;
     search.addEventListener("input", () => { P.fileQuery = search.value; clearTimeout(timer); timer = setTimeout(() => fill(), 220); });
     const fill = async () => {
-      const words = search.value.trim();
+      const words = search.value.trim(), now = latest("files");
       try {
         if (words) {
           const r = await call("GET", `/api/codoh/find?${q({ folder: P.chat.folder, q: words, limit: 60 })}`);
+          if (!now()) return;
           const found = (r && (r.files || r.results)) || [];
           list.replaceChildren(...(found.length ? found.map((f) => { const path = typeof f === "string" ? f : f.path; return entryRow({ name: short(path), path, kind: "file" }, path); }) : [empty("No file is called that.")]));
           if (words.length < window.CodohChatSearch.LEAST) return;
           const text = await call("GET", `/api/codoh/search_text?${q({ folder: P.chat.folder, q: words })}`);
-          if (search.value.trim() !== words || !list.isConnected || !text || !text.ok || !text.lines.length) return;
+          if (!now() || !text || !text.ok || !text.lines.length) return;
           list.append(el("h4", { class: "pc-section" }, "In the text"), ...text.lines.slice(0, 80).map((x) => el("button", { class: "pc-entry", type: "button", onclick: () => openFile(x.path, x.line) },
             icon("file"), el("span", {}, el("b", {}, `${short(x.path)}:${x.line}`), el("small", {}, x.text)))));
           return;
         }
         const r = await call("GET", `/api/codoh/tree?${q({ folder: P.chat.folder, rel })}`);
+        if (!now()) return;
         if (!r || !r.ok) return list.replaceChildren(empty((r && r.error) || "Couldn't read that folder."));
         list.replaceChildren(...(r.entries.length ? r.entries.map((e) => entryRow(e)) : [empty("This folder is empty.")]));
-      } catch (e) { list.replaceChildren(empty("Can't reach Codoh right now.")); }
+      } catch (e) { if (now()) list.replaceChildren(empty("Can't reach Codoh right now.")); }
     };
     fill();
   }
@@ -3536,6 +3541,9 @@ window.PhoneCodoh = (() => {
     if (!pane) return;
     if (!more) P.hist = { commits: [], more: false, search: (P.hist && P.hist.search) || "" };
     const h = P.hist;
+    if (more && h.loading) return;  // tapped twice: the same commits came twice
+    const now = latest("history");
+    h.loading = true;
     if (!more) {
       const search = el("input", { class: "pc-search", type: "search", placeholder: "Search message, author or hash", value: h.search, "aria-label": "Search commits" });
       let timer = null;
@@ -3546,8 +3554,9 @@ window.PhoneCodoh = (() => {
     }
     let r;
     try { r = await call("GET", `/api/codoh/log?${q({ folder: P.chat.folder, repo: P.repo || "", skip: h.commits.length, limit: 60, search: h.search })}`); } catch (e) { r = null; }
+    h.loading = false;
     const list = document.getElementById("pc-hist");
-    if (!list) return;
+    if (!list || !now()) return;
     if (r && Array.isArray(r.repos)) P.repos = r.repos;
     if (r && typeof r.active_repo === "string") P.repo = r.active_repo;
     const slot = document.getElementById("pc-hist-repo");

@@ -5555,7 +5555,9 @@
     }
     if (!rel && !C.treeCache.has("") && C.treeOpen.size) return reloadTree();  // keep the open folders
     if (!C.treeCache.has(rel)) {
-      const result = await call("codoh_tree", C.chat.folder, rel);
+      const { folder } = C.chat;
+      const result = await call("codoh_tree", folder, rel);
+      if (!C.chat || C.chat.folder !== folder) return;  // another chat's by now
       if (!result || !result.ok) {
         const list = $("#cx-tree-list");
         if (list && !rel) list.replaceChildren(el("p", { class: "cx-side-empty" }, (result && result.error) || "Couldn't read folder."));
@@ -5854,12 +5856,14 @@
     if (!C.chat) return { ok: false };
     if (isWeb(rel)) { const page = { ok: true, web: true, path: rel }; C.pvData.set(rel, page); return page; }
     const markdownFile = isMarkdownFile(rel), video = MN.isVideo(rel), picture = video || MN.isPicture(rel);
+    const id = C.chatId, { folder } = C.chat;
     C.pvLoading.add(rel);
     const [result, doc, seen] = await Promise.all([
-      picture && !isDrawing(rel) ? null : call("codoh_read_file", C.chat.folder, rel, 1),
-      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : null,
-      picture ? call("codoh_read_image", C.chat.folder, rel, true) : null,
+      picture && !isDrawing(rel) ? null : call("codoh_read_file", folder, rel, 1),
+      markdownFile ? call("codoh_read_doc", folder, rel) : null,
+      picture ? call("codoh_read_image", folder, rel, true) : null,
     ]);
+    if (id !== C.chatId) return { ok: false };  // another chat's file of that name isn't this one
     C.pvLoading.delete(rel);
     const main = result || seen;
     let data;
@@ -7179,8 +7183,8 @@
     drawHistRows(true);
     const box = $("#cx-hist-detail");
     if (!box) return;
-    const r = await gitDo("show", { ref: hash }, true);
-    if (!r || !r.ok || C.hist.sel !== hash) return;
+    const hist = C.hist, r = await gitDo("show", { ref: hash }, true);
+    if (!r || !r.ok || C.hist !== hist || hist.sel !== hash) return;
     const [subject, ...body] = r.message.split("\n");
     const files = el("div", { class: "cx-hist-files" }, r.files.map((f) => el("div", { class: "cx-scm-file", role: "button", tabindex: "0",
       onclick: async (e) => {
@@ -7188,7 +7192,7 @@
         $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
         const [pair, d] = await Promise.all([pictureChange(f.path, { ref: r.hash }, C.activeRepo || ""), gitDo("commit_diff", { ref: r.hash, path: f.path }, true)]);
         const slot = $("#cx-hist-diff");
-        if (slot && d && d.ok && row.classList.contains("on")) slot.replaceChildren(...changeNodes(pair, d.text, repoPath(f.path, r)));
+        if (slot && row.isConnected && d && d.ok && row.classList.contains("on")) slot.replaceChildren(...changeNodes(pair, d.text, repoPath(f.path, r)));
       } },
     el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
     el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
@@ -8078,7 +8082,7 @@
     }
     C.lost = false;
     C.chat = result.chat;
-    if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
+    if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.pvLoading.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
     if (prevFolder && prevFolder !== C.chat.folder) C.preview = null;
     const draft = drafts.get(id);
     C.attachments = draft.files;
