@@ -4,7 +4,7 @@
 "use strict";
 
 (() => {
-  const IDEAS = ["My to-do list", "My goals for this year, with how far I am", "Habits I want to build", "What I spend each month, with a chart", "Our trip to Lisbon in May", "Books to read, with stars",
+  const IDEAS = ["My to-do list", "My goals for this year, with how far I am", "Habits I want to build", "What I spend each month, with a chart", "Our trip to Trip to Lisbon", "Books to read, with stars",
     "My exams and what to study when", "Dinner ideas and the shopping list", "Workouts and my weights", "Birthdays and gift ideas", "A wheel that decides what's for dinner", "My job applications on a board", "The weather and the news each morning", "Words I'm learning in Spanish", "Watering my plants"];
   const SORTS = { mine: "My order", new: "Last changed", name: "By name" };
   const content = () => $("#pages-content");
@@ -252,15 +252,16 @@
       const name = String(sheet.href || "").split("/").pop().split("?")[0];
       if (name !== "pages.css" && name !== "app.css") continue;
       for (const rule of sheet.cssRules) {
+        if (name === "pages.css" && rule instanceof CSSSupportsRule) rules.push(rule.cssText);
         if (!(rule instanceof CSSStyleRule) || rule.selectorText.includes("data-theme")) continue;
         if (name === "pages.css" || rule.selectorText === ":root") rules.push(rule.cssText);
       }
     }
-    return rules.join("\n");
+    return `${rules.join("\n")}\nbody > header { display: none; }`;  // the page has its own title
   }
   async function pdf(c) {
     const sheet = view.node.querySelector(".pv-sheet").cloneNode(true);
-    sheet.querySelectorAll("button:not(.pp-chip):not(.pp-pill):not(.pp-tick):not(.pp-day):not(.pp-event):not(.pp-cell-date):not(.pp-until-face):not(.pp-habit-face):not(.pp-callout-face):not(.pv-icon):not(.pp-entry-day):not(.pp-mood), iframe, .pb-side, .pb-tools, .pv-end, .pp-hint, [data-ph]:empty").forEach((n) => n.remove());
+    sheet.querySelectorAll("button:not(.pp-date-n):not(.pp-count):not(.pp-chip):not(.pp-pill):not(.pp-tick):not(.pp-day):not(.pp-event):not(.pp-cell-date):not(.pp-until-face):not(.pp-habit-face):not(.pp-callout-face):not(.pv-icon):not(.pp-entry-day):not(.pp-mood), iframe, .pb-side, .pv-end, .pp-hint, [data-ph]:empty").forEach((n) => n.remove());
     sheet.querySelectorAll("button, textarea").forEach((n) => { const span = el("span", { class: n.className, style: n.getAttribute("style") || null }); span.append(...(n.value ? [n.value] : n.childNodes)); n.replaceWith(span); });
     sheet.querySelectorAll("[contenteditable]").forEach((n) => n.removeAttribute("contenteditable"));
     toast("Making the PDF…");

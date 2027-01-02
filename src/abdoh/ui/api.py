@@ -1628,7 +1628,7 @@ class AppApi:
                 path = save([str(c) for c in cards], told["title"], folder=folder, kind="Abdoh")
             else:
                 folder.mkdir(parents=True, exist_ok=True)
-                path = folder / file_name(told["title"]).replace(".pdf", ".md")
+                path = folder / (file_name(told["title"]).removesuffix(".pdf") + ".md")
                 path.write_text(f"# {told['title']}\n\n{told['text']}\n", encoding="utf-8")
         except BoardPdfError as e:
             return {"ok": False, "error": str(e), "print": "folder" not in str(e)}

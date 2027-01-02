@@ -168,7 +168,7 @@ async def check_page_together(browser, gate: asyncio.Semaphore, at: dict[str, st
         if len(done) != 5:
             found.append(f"My pages: of three quick ticks {len(done) - 2} were kept")
         title = await page.locator(".pv-title").inner_text()
-        if title != "Lisbon in May":
+        if title != "Trip to Lisbon":
             found.append(f"My pages: the other page isn't there, but “{title}”")
         # a page Abdoh was writing that couldn't be kept doesn't stay half-written
         await page.evaluate("""DemoPages.push("page_draft", { title: "Trip", show: true,
@@ -363,7 +363,7 @@ async def check_page_cards(browser, gate: asyncio.Semaphore, at: dict[str, str])
         await search.fill("alfama")
         await page.wait_for_timeout(350)
         names = await page.locator(".mp-card .mp-open b").all_inner_texts()
-        if names != ["Lisbon in May"]:
+        if names != ["Trip to Lisbon"]:
             found.append(f"My pages: “alfama” finds {names}")
         await search.fill("")
         await page.wait_for_timeout(350)
@@ -410,6 +410,13 @@ async def check_page_cards(browser, gate: asyncio.Semaphore, at: dict[str, str])
         await page.locator(".chat-page", has_text="Second plants").locator(
             ".chat-page-open").click()  # fmt: skip
         await page.locator(".pv-title", has_text="Second plants").wait_for()
+        # the PDF takes the styles as the browser writes them: a shorthand it can't write is lost
+        lost = await page.evaluate("""() => [...document.styleSheets]
+          .filter((s) => (s.href || "").includes("/pages.css"))
+          .flatMap((s) => [...s.cssRules]).filter((r) => r.selectorText && /: ;/.test(r.cssText))
+          .map((r) => r.selectorText)""")
+        if lost:
+            found.append(f"My pages: the PDF would lose the look of {lost}")
         await context.close()
     return found
 

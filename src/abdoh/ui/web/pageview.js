@@ -190,6 +190,7 @@ const PageView = (() => {
       small.replaceChildren(page.icon ? h("span", {}, page.icon) : "", page.title, page.private ? h("span", { class: "pv-lock", title: "Private: Abdoh doesn't read it", html: icon("lock") }) : "");
       drawCover(page);
       drawHead(page);
+      ask.private(Boolean(page.private) && !V.draft);
       const there = new Set(page.blocks.map((b) => b.id));
       for (const [id, one] of drawn) if (!there.has(id)) { if (one.gone) one.gone(); one.node.remove(); drawn.delete(id); }
       let at = null;
@@ -612,8 +613,8 @@ const PageView = (() => {
     }
     return {
       node, start, about: (part) => { on(part); box.focus(); },
+      private(on) { if (on !== node.hidden) { node.hidden = on; if (on && node.contains(document.activeElement)) document.activeElement.blur(); } },
       page(page, writing = false) {
-        node.hidden = Boolean(page.private) && !writing;
         node.classList.toggle("writing", writing);
         if (writing) { ideas.replaceChildren(); tell(page.title ? `Writing ${page.title}…` : "Writing your page…", "busy"); } else { offer(page); if (said.dataset.kind === "busy") tell(""); }
       },
