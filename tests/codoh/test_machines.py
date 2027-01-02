@@ -338,6 +338,8 @@ def test_a_chat_moves_with_its_code_and_comes_back(pair):
     here.reply(cid, "make it blue", sid, f"See {folder}\\app.py")
     memory(folder, sid).parent.mkdir(parents=True)
     memory(folder, sid).write_text('{"said": "blue"}\n')
+    said = "(The summary above trims long replies. It is saved at: C:\\x.md; an earlier detail.)"
+    here.codoh._chat(cid).data["handoff"] = f"What happened so far.\n\n{said}"
     look = here.links.move_look(cid, there.id)
     assert look["private"] == [".env"] and not look["running"] and look["to_name"] == "Desktop"
     job = moved(here, cid, there.id)
@@ -361,6 +363,7 @@ def test_a_chat_moves_with_its_code_and_comes_back(pair):
     assert here.desk.send(new, "now red")["ok"]
     eng = there.engines[-1]
     assert eng.fork and Path(eng.folder) == copy
+    assert "What happened so far." in eng.sent[-1] and "x.md" not in eng.sent[-1]  # a file here
     assert "moved to another computer" in eng.sent[-1] and eng.sent[-1].rstrip().endswith("now red")
     (copy / "app.py").write_text("red\n")
     there.end("It's red.")

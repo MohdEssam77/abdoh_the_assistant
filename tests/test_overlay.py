@@ -295,3 +295,22 @@ def test_a_pointers_label_goes_above_it_near_the_bottom():
     mark = Mark("point", [(900, 1060)], "Brave", start=(500, 500))
     label = ink.tiles(mark, 2.0, (1920, 1080))[-1]
     assert label.top + label.image.height < 1060  # above the spot, not over it
+
+
+def test_a_new_picture_at_an_old_ones_address_is_drawn(screen, monkeypatch):
+    """Python gives a picture's id to a later one once the first is gone: the end of a stroke was
+    taken for what's there already, now and then."""
+    overlay, backend, clock = screen
+    shown = []
+    monkeypatch.setattr("abdoh.overlay.id", lambda thing: 1, raising=False)
+    paint = overlay._paint
+    monkeypatch.setattr(overlay, "_paint", lambda *a: (shown.append(1), paint(*a)))
+    overlay.draw([Mark("box", [(200, 200), (900, 400)])])
+    overlay.tick()
+    clock.now += 0.12
+    overlay.tick()
+    clock.now += 1.0
+    overlay.tick()
+    assert len(shown) == 3
+    overlay.tick()
+    assert len(shown) == 3  # nothing changed: nothing to draw

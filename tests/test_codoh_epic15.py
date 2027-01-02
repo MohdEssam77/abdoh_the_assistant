@@ -118,7 +118,10 @@ def test_daemon_dictation_transcribes_without_calling_router(tmp_path):
 
         def read(self):
             time.sleep(0.01)
+            heard.append(1)
             return b"\x10\x00" * 1600
+
+    heard = []
 
     class FakeTranscriber:
         def transcribe(self, audio):
@@ -147,7 +150,9 @@ def test_daemon_dictation_transcribes_without_calling_router(tmp_path):
     mic = FakeMic()
     t = threading.Thread(target=d._record_capture, args=(mic,), daemon=True)
     t.start()
-    time.sleep(0.08)
+    deadline = time.monotonic() + 10
+    while len(heard) < 4 and time.monotonic() < deadline:  # (a busy computer takes its time)
+        time.sleep(0.01)
     res = d.stop_dictation(cancel=False)
     t.join(timeout=2)
     assert res == {"ok": True, "text": "refactor the parser helper"}

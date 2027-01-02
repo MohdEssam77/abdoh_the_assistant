@@ -535,7 +535,9 @@ def get(codoh, route: str, query: dict, terminal_allowed: bool) -> dict:
         active = repo
         repos: list = []
         finder = getattr(codoh, "changes", None)
-        if not active and callable(finder):
+        # Looking for the repositories takes a moment: the page says when it has them already
+        # (older commits, a search).
+        if not active and callable(finder) and q("known") != "1":
             found = finder(folder, "")
             if found.get("ok"):
                 repos = found.get("repos") or []

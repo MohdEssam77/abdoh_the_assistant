@@ -316,12 +316,20 @@ ANSWER_NOTE = (
 # Abdoh asked first ("Should I delete suii, today 10:15?") and the answer wasn't a plain yes or
 # no ("yes but quickly", "delete it"): Claude can't answer it for the user, only have Abdoh
 # ask again (story 211). Without this it saw only "yes" and started over.
+PLAIN_NO = ("no", "nope", "nah", "no thanks", "no cancel", "cancel", "cancel it", "dont",
+            "dont do it", "never mind", "لا", "لأ", "بلاش")  # fmt: skip
 ASKED_NOTE = (
     '(Abdoh just asked the user: "{question}" Only their own spoken yes does that, and what '
     "they say now wasn't a plain yes or no. If they mean yes, or answer it unclearly, don't "
     "look anything up or do it another way: write only the line ACTION ask_again: now, and "
     "Abdoh asks them once more. If they mean no, say in a few words that you left it. Otherwise "
     "handle it as a new request.)\n"
+)
+STILL_NOTE = (
+    '(Abdoh asked the user this a while ago, and it still waits: "{question}" Their words now may '
+    "answer that, or what you said last. If they plainly answer what you said last, go by that. "
+    "Otherwise write only the line ACTION ask_again: now, and Abdoh asks them once more; you "
+    "can't say yes for them.)\n"
 )
 # A board that stays (the phone's, a role's) and already has something on it: the AI asks
 # before mixing something else into it.
@@ -596,6 +604,8 @@ class Router:
         self._yes_asked: _Asked | None = None
         # ... and one whose answer wasn't a plain yes or no, for this request's AI (ASKED_NOTE)
         self._unanswered: _Asked | None = None
+        # ... and one that waits for its answer however long that takes (a browser task's OK)
+        self._still_asked: _Asked | None = None
         self.answer_words = ""  # what was said last, with its commas (WakeCalls' questions)
         self._unclear_at: float | None = None  # when Abdoh last heard you but got no words
         self.watch = None  # abdoh.watch.Watch, made when Claude first watches the screen
@@ -842,13 +852,56 @@ class Router:
         question: str = "",
         choices: tuple = (),
         on_no: Callable[[], str] | None = None,
+        waits: Callable[[], bool] | None = None,
     ) -> None:
         """Abdoh's reply asks a yes-or-no question; your yes (said, not written by Claude)
         runs `on_yes`, whose words are the reply. `question`: what was asked (an action's
         question is filled in from its words when it's said). `choices`: (does(answer),
         run) for a question with more answers than yes ("Only your contacts, or everyone?").
-        `on_no`: optional callback when the user says no."""
-        self._yes_asked = _Asked(time.monotonic(), on_yes, question, tuple(choices), on_no)
+        `on_no`: optional callback when the user says no. `waits()`: what was asked still waits
+        for the answer, also after a minute or when something else was talked about: a yes then
+        isn't taken for it at once, it's asked once more."""
+        asked = _Asked(time.monotonic(), on_yes, question, tuple(choices), on_no, waits)
+        self._yes_asked = asked
+        if waits is not None:
+            self._still_asked = asked
+
+    def _still_waiting(self) -> "_Asked | None":
+        """The question that waits however long it takes, if it still does."""
+        still = self._still_asked
+        if still is not None and not (still.waits is not None and still.waits()):
+            still = self._still_asked = None
+        return still
+
+    def asks_now(self, text: str) -> None:
+        """Abdoh says `text` now (a notice waits until Abdoh is free): when it's the question
+        that waits, its answer is expected from now on."""
+        still = self._still_waiting()
+        if still is not None and still.question == text:
+            self._ask_again(still)
+
+    def _ask_again(self, asked: "_Asked", question: str = "") -> str:
+        """The same question once more, with a minute for its answer. What to say."""
+        words = question or asked.question
+        again = replace(asked, at=time.monotonic(), question=words, late=False)
+        self._yes_asked = again
+        if again.waits is not None:
+            self._still_asked = again
+        return again.question
+
+    def _late_answer(self, asked: "_Asked | None", request: str) -> str | None:
+        """A yes or no to what still waits (a browser task), said after its minute or after
+        talking about something else. It may be meant for something else by now, and what waits
+        can buy or delete: so it's asked once more, never just done."""
+        from abdoh.system_skills import is_yes
+
+        still = self._still_waiting()
+        if still is None or not (is_yes(request) or request in PLAIN_NO):
+            return None
+        if asked is still:  # nothing else was asked since
+            return self._ask_again(still)
+        self._unanswered = replace(still, late=True)  # the AI knows what was said since
+        return None
 
     def _answer_to_asked(self, request: str) -> str | None:
         """Yes or no to Abdoh's own question (None: it wasn't an answer, and it's dropped;
@@ -857,7 +910,7 @@ class Router:
 
         asked, self._yes_asked = self._yes_asked, None
         if asked is None or time.monotonic() - asked.at > CONFIRM_SECONDS:
-            return None
+            return self._late_answer(asked, request)
         for does, run in asked.choices:  # "everyone", "just my contacts"
             if does(request):
                 return run()
@@ -1377,7 +1430,8 @@ class Router:
         unanswered, self._unanswered = self._unanswered, None
         if unanswered is not None:
             asked = unanswered.question or "a yes-or-no question"
-            prompt = ASKED_NOTE.format(question=asked) + prompt
+            note = STILL_NOTE if unanswered.late else ASKED_NOTE
+            prompt = note.format(question=asked) + prompt
         self.on_thinking()
         return self._stream(
             self.brain,
@@ -1779,8 +1833,7 @@ class Router:
                 if unanswered is not None:
                     log.info("Asking the question again: the answer wasn't a plain yes or no")
                     again = unanswered.question or "Should I go ahead?"
-                    self._yes_asked = replace(unanswered, at=time.monotonic(), question=again)
-                    problems.append(again)
+                    problems.append(self._ask_again(unanswered, again))
                 return
             if kind == ANSWER:
                 name = self.modes.asked_mode() if self.modes is not None else ""
@@ -3445,6 +3498,8 @@ class _Asked:
     question: str = ""
     choices: tuple = ()  # (does(answer), run): answers other than yes
     on_no: Callable[[], str] | None = None
+    waits: Callable[[], bool] | None = None  # it still waits for the answer, however long
+    late: bool = False  # something else was talked about since
 
 
 ASKS_SAID = 3  # more asks than this in one question: the rest are counted, and listed on the board

@@ -405,6 +405,63 @@ async def check_boxes_phone(browser, gate: asyncio.Semaphore, at: dict[str, str]
     return found
 
 
+async def check_side_chat(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Clear in the side chat: what you're writing stays, and the next words begin a new one. On
+    the phone: a message that wasn't sent leaves nothing behind, and the sheet goes with its
+    chat."""
+    found: list[str] = []
+    async with gate:
+        url = f"{at['codoh']}?demo&chat=demo-1"
+        context, page = await fresh(browser, url, found, "Codoh", (1500, 1000))
+        await page.evaluate("Codoh.parts.openInspector('side')")
+        box, talk = page.locator("#cx-side-input"), page.locator(".cx-side-msg")
+        await box.fill("Which port?")
+        await box.press("Enter")
+        await page.locator(".cx-side-actions button", has_text="Do this").wait_for()
+        await box.fill("And the second")
+        await page.click(".cx-side-clear")
+        await page.locator(".cx-side-intro").wait_for()
+        if (left := await box.input_value()) != "And the second":
+            found.append(f"Codoh: Clear in the side chat leaves {left!r} of what you were writing")
+        await box.press("Enter")
+        await page.locator(".cx-side-actions button", has_text="Do this").wait_for()
+        if (n := await talk.count()) != 2:
+            found.append(f"Codoh: after Clear the side chat shows {n} messages, not 2")
+        await context.close()
+
+        url = f"{at['codoh_phone']}?demo&chat=c1"
+        context, page = await fresh(browser, url, found, "Codoh's phone app", (390, 844))
+        await page.wait_for_selector("#pc-thread .pc-ai")
+        await page.evaluate("""() => { const api = CodohDemo.api; window.failing = true;
+          CodohDemo.api = (m, path, body) => path === "/api/codoh/box" && window.failing
+            ? Promise.resolve({ ok: false, error: "Not now." })
+            : api.call(CodohDemo, m, path, body); }""")
+        await page.fill("#pc-input", "/side")
+        await page.press("#pc-input", "Enter")
+        box, talk = page.locator(".pc-side-input"), page.locator(".pc-side-msg")
+        await box.fill("Which port?")
+        await box.press("Enter")
+        await page.locator(".pc-side-empty").wait_for()
+        if await box.input_value() != "Which port?" or await talk.count():
+            found.append("Codoh's phone app: a side message that wasn't sent isn't there again")
+        await page.evaluate("window.failing = false")
+        await box.press("Enter")
+        await page.locator(".pc-side-actions button", has_text="Do this").wait_for()
+        await page.locator(".pc-side-picks button", has_text="Clear").click()
+        await page.locator(".pc-side-empty").wait_for()
+        await box.fill("And now?")
+        await box.press("Enter")
+        await page.locator(".pc-side-actions button", has_text="Do this").wait_for()
+        if (n := await talk.count()) != 2:
+            found.append(f"Codoh's phone app: after Clear the side chat shows {n} messages, not 2")
+        await page.evaluate("PhoneCodoh.open('c3')")
+        await page.wait_for_timeout(500)
+        if await page.locator(".pc-side-sheet").count():
+            found.append("Codoh's phone app: the side chat stays open over another chat")
+        await context.close()
+    return found
+
+
 async def check_parts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """What only shows or doesn't (the time in the list, the end of a reply): each thing Customize
     has is there, gone once hidden, and shown again, faded, while you customize."""
@@ -632,6 +689,7 @@ async def check_short_texts(browser, gate: asyncio.Semaphore, at: dict[str, str]
 CHECKS = [
     check_short_texts,
     check_side_talk,
+    check_side_chat,
     check_every_button,
     check_abdohs_messages,
     check_parts,

@@ -1687,7 +1687,9 @@ class Daemon:
                 self.approve_browser_action(False)
                 return "Cancelled."
 
-            ask_first(_say_yes, question, on_no=_say_no)
+            ask_first(
+                _say_yes, question, on_no=_say_no, waits=lambda: self._browser_paused is paused
+            )
         return question
 
     def _clear_browser_asked(self, question: str = "") -> None:
@@ -2338,6 +2340,9 @@ class Daemon:
                 if sound:
                     self.earcons.play(sound)  # even when voice replies are off or paused
                     self.stop_event.wait(self.NOTICE_SECONDS)
+                asks_now = getattr(self.router, "asks_now", None)
+                if callable(asks_now):
+                    asks_now(text)
                 if not self.paused:
                     self._speak(text)
                     needs_answer = (
@@ -5119,10 +5124,10 @@ class Daemon:
         explicit_answer = False
         if kind in ("backchannel", "fragment", "stop") and self._waiting_for_ok():
             from abdoh.local_skills import normalize
-            from abdoh.system_skills import _LOOSE_YES, is_no
+            from abdoh.system_skills import is_no, is_yes
 
             norm = normalize(text)
-            if _LOOSE_YES.fullmatch(norm) or is_no(norm):
+            if is_yes(norm) or is_no(norm):
                 kind = "request"
                 explicit_answer = True
             elif norm and not self._own_words(text):

@@ -7,15 +7,19 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from abdoh_core import updates as core_updates
 from abdoh_core.ai.agents.claude import ClaudeChat
 from codoh import self_layout
 from codoh.config import CodohConfig
 from codoh.engine.manager import (
     HANDOFF_TOOL_CHARS,
+    TRANSCRIPT,
     Codoh,
     render_transcript,
     summary_trimmed,
+    without_transcript,
 )
 from codoh.phone import views as phone_views
 
@@ -154,6 +158,12 @@ def test_phone_changes_and_log_resolve_subfolder_repos(tmp_path):
     assert log_auto["active_repo"] == "apps/api"
     assert log_auto["commits"][0]["subject"] == "init api"
 
+    # older commits and a search: the page has the repositories already
+    look, codoh.changes = codoh.changes, lambda *a: pytest.fail("looked for them again")
+    asked = {"folder": str(parent), "known": "1"}
+    assert "repos" not in phone_views.get(codoh, "/api/codoh/log", asked, False)
+    codoh.changes = look
+
     log_web = phone_views.get(
         codoh, "/api/codoh/log", {"folder": str(parent), "repo": "apps/web"}, False
     )
@@ -266,6 +276,12 @@ def test_model_switch_writes_full_transcript_when_trimmed_and_cleans_up(tmp_path
     assert snap.is_file()
     handoff = chat.data["handoff"]
     assert str(snap) in handoff
+    # ... but on another computer that file isn't there (codoh/engine/moving.py)
+    elsewhere = without_transcript(handoff)
+    assert str(snap) not in elsewhere and "full chat transcript" not in elsewhere
+    assert elsewhere.replace("\n", "") in handoff.replace("\n", "").replace(
+        TRANSCRIPT.search(handoff).group(0).replace("\n", ""), ""
+    )
     md = snap.read_text(encoding="utf-8")
     assert "DECISION-XYZ:" in md
     assert long_reply.strip() in md

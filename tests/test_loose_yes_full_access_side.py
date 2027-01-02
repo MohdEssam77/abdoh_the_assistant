@@ -61,7 +61,6 @@ def test_loose_yes_accepts_natural_implied_phrases():
         "submit it",
         "works for me",
         "carry on",
-        "please",
         "موافق",
     ]
     for phrase in phrases:

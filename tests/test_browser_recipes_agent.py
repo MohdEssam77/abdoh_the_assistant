@@ -398,3 +398,27 @@ def test_chain_apart_raw_applies_to_lazy_fallback_and_strips_voice_prompt(tmp_pa
     with chain.apart(30.0, raw=True):
         out = "".join(chain.stream("test"))
     assert '"done"' in out and seen_raw == [True]
+
+
+def test_a_yes_goes_by_how_the_site_is_set_now(tmp_path):
+    """The Browser page may say something else by the time you answer."""
+    backend, mgr, site = agent_site(tmp_path)
+
+    def paused_task():
+        mgr.vault.set_trust(site.id, "ask_first")
+        brain = FakeBrain([GOTO_ML, '{"action": "click", "id": 1}'])
+        agent = BrowserAgent(mgr, brain)
+        return agent, brain, agent.run(mgr.vault.get(site.id), "Submit my solution")["paused"]
+
+    for trust, word in (("blocked", "blocked"), ("read_only", "read-only")):
+        agent, _, paused = paused_task()
+        mgr.vault.set_trust(site.id, trust)
+        done = agent.resume(paused, approved=True)
+        assert not done["ok"] and word in done["error"]
+        assert backend.acts == [] and backend.sessions == {}
+
+    agent, brain, paused = paused_task()
+    mgr.vault.set_trust(site.id, "full_access")
+    brain.replies = ['{"action": "click", "id": 1}', '{"action": "done", "summary": "Done."}']
+    assert agent.resume(paused, approved=True)["summary"] == "Done."  # not asked a second time
+    assert len(backend.acts) == 2 and any("Full access" in p for p in brain.prompts)

@@ -389,3 +389,22 @@ def test_without_files_an_older_codoh_is_asked_as_before(busy):
     busy.codoh.box_ask = lambda *args, **more: seen.update(more) or {"ok": True}
     views.post(busy.codoh, "/api/codoh/box", {"id": busy.cid, "box": ONE, "text": "Hi"}, False)
     assert "attachments" not in seen
+
+
+def test_a_fork_doesnt_wait_for_an_answer_that_goes_to_the_first_chat(busy):
+    busy.codoh._background = lambda work: None  # the answer is still being written
+    ask(busy)
+    assert busy.codoh.box_ask(busy.cid, TWO, "And on the side?")["ok"]
+    busy.agent.on_event({"type": "done", "ok": True})
+    fork = busy.codoh.fork(busy.cid)["chat"]["id"]
+    talks = [i["talk"][-1] for i in items_of(busy.codoh, fork, "thread")]
+    assert [t["state"] for t in talks] == ["failed", "failed"]
+    assert box_of(busy)["talk"][-1]["state"] == "thinking"  # the first chat's goes on
+
+
+def test_the_note_fits_the_side_panel_too(busy):
+    busy.codoh.box_ask(busy.cid, TWO, "Which port?")
+    busy.agent.on_event({"type": "done", "ok": True})
+    busy.codoh.send(busy.cid, "Go on")
+    assert "a copy of you on the side" in busy.agent.sent[-1]
+    assert "below your answers" not in busy.agent.sent[-1]
