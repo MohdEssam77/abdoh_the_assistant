@@ -477,7 +477,9 @@ class LocalAssetServer:
                         "font-src 'self' data:; "
                         "connect-src 'self' http://127.0.0.1:* https://127.0.0.1:* "
                         "ws://127.0.0.1:*; "
-                        "frame-src 'self'; object-src 'none'; base-uri 'self'",
+                        # Codoh's preview frames your own site (localhost, or any address) and PDFs.
+                        "frame-src 'self' http: https: data: blob:; "
+                        "object-src 'none'; base-uri 'self'",
                     )
                 self.end_headers()
                 if not head_only:

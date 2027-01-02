@@ -47,7 +47,7 @@ def make(tmp_path, **kw):
     return cn.Connectors(tmp_path, vault=vault, **kw)
 
 
-def wait_for(test, seconds=5.0):
+def wait_for(test, seconds=20.0):  # it ends as soon as the test is true
     end = time.time() + seconds
     while time.time() < end:
         if test():

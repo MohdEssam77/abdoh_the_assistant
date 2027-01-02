@@ -47,15 +47,21 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+HOME_NAMES = (".localhost", ".local", ".lan", ".home.arpa", ".internal")  # names at home
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")  # your own computers over Tailscale
+
+
 def _is_local_host(host: str) -> bool:
     h = (host or "").strip().lower().rstrip(".")
-    if h in ("localhost", "127.0.0.1", "::1") or h.endswith(".local"):
+    if h == "localhost" or h.endswith(HOME_NAMES):
         return True
     try:
         ip = ipaddress.ip_address(h)
-        return ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
     except ValueError:
-        return False
+        return bool(h) and "." not in h  # a computer's own name ("nas"): never on the internet
+    if ip.version == 4 and ip in TAILSCALE:
+        return True
+    return ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
 
 
 def _safe_url(raw: str, *, allow_local: bool = False) -> str:

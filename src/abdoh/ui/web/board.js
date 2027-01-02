@@ -332,7 +332,11 @@ const Board = (() => {
     }
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === 3) copy.append(document.createTextNode(child.nodeValue));
-      else if (child.nodeType === 1) {
+      else if (child.localName === "switch") {  // a journey's words: HTML, or the same as text
+        const text = Array.from(child.children).find((c) => c.localName === "text");
+        const kept = text && cleanSvg(text, trusted);
+        if (kept) { kept.removeAttribute("class"); copy.append(kept); }  // (its class fills it like the box)
+      } else if (child.nodeType === 1) {
         const kept = cleanSvg(child, trusted);
         if (kept) copy.append(kept);
       }

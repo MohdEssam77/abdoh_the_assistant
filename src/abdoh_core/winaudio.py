@@ -436,44 +436,37 @@ def _sessions():
     """(AppSession, ISimpleAudioVolume) for every app on every active output."""
     import comtypes
 
-    com_init = False
     try:
         comtypes.CoInitialize()
-        com_init = True
     except OSError:
         pass  # this thread already uses COM another way
-    try:
-        com = _com()
-        devices = comtypes.CoCreateInstance(com["clsid"], com["enumerator"], comtypes.CLSCTX_ALL)
-        outputs = devices.EnumAudioEndpoints(RENDER, ACTIVE)
-        for d in range(outputs.GetCount()):
-            manager = outputs.Item(d).Activate(com["sessions"]._iid_, comtypes.CLSCTX_ALL, None)
-            found = manager.QueryInterface(com["sessions"]).GetSessionEnumerator()
-            for i in range(found.GetCount()):
-                try:
-                    raw = found.GetSession(i)
-                    control = raw.QueryInterface(com["session"])
-                    volume = raw.QueryInterface(com["app_volume"])
-                    pid = control.GetProcessId()
-                    session = AppSession(
-                        id=_take_string(control.GetSessionInstanceIdentifier()),
-                        pid=pid,
-                        program=process_name(pid),
-                        name=_take_string(control.GetDisplayName()),
-                        volume=round(volume.GetMasterVolume() * 100),
-                        muted=bool(volume.GetMute()),
-                        playing=control.GetState() == ACTIVE_SESSION,
-                    )
-                except Exception:
-                    log.debug("Skipped an audio session", exc_info=True)
-                    continue
-                yield session, volume
-    finally:
-        if com_init:
+    # Not undone after: comtypes lets go of its objects later, when they're collected, and
+    # COM has to be there still. It's a count per thread, gone when the thread ends.
+    com = _com()
+    devices = comtypes.CoCreateInstance(com["clsid"], com["enumerator"], comtypes.CLSCTX_ALL)
+    outputs = devices.EnumAudioEndpoints(RENDER, ACTIVE)
+    for d in range(outputs.GetCount()):
+        manager = outputs.Item(d).Activate(com["sessions"]._iid_, comtypes.CLSCTX_ALL, None)
+        found = manager.QueryInterface(com["sessions"]).GetSessionEnumerator()
+        for i in range(found.GetCount()):
             try:
-                comtypes.CoUninitialize()
+                raw = found.GetSession(i)
+                control = raw.QueryInterface(com["session"])
+                volume = raw.QueryInterface(com["app_volume"])
+                pid = control.GetProcessId()
+                session = AppSession(
+                    id=_take_string(control.GetSessionInstanceIdentifier()),
+                    pid=pid,
+                    program=process_name(pid),
+                    name=_take_string(control.GetDisplayName()),
+                    volume=round(volume.GetMasterVolume() * 100),
+                    muted=bool(volume.GetMute()),
+                    playing=control.GetState() == ACTIVE_SESSION,
+                )
             except Exception:
-                pass
+                log.debug("Skipped an audio session", exc_info=True)
+                continue
+            yield session, volume
 
 
 def app_sessions() -> list[AppSession]:

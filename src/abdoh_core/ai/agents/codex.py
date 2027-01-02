@@ -120,6 +120,19 @@ def change_diff(change: dict, folder: Path) -> tuple[str, str, str]:
     return path, "Edit", f"--- a/{name}\n+++ b/{name}\n{text}" if text else ""
 
 
+def change_paths(changes: list[dict]) -> list[str]:
+    """Every file these changes touch, also where one moves to: an approval for several is only
+    within your folders when all of them are."""
+    found = []
+    for change in changes:
+        kind = change.get("kind")
+        kind = kind if isinstance(kind, dict) else {}
+        for path in (change.get("path"), kind.get("move_path"), kind.get("movePath")):
+            if path and str(path) not in found:
+                found.append(str(path))
+    return found
+
+
 class CodexChat:
     """One chat's Codex (started when the first message is sent)."""
 
@@ -596,6 +609,9 @@ class CodexChat:
             tool = found[0][1] if len(found) == 1 else "Edit"
             data = {"file_path": found[0][0] if found else "",
                     "diff": "\n".join(d for _, _, d in found if d)}  # fmt: skip
+            touched = change_paths(changes)
+            if len(touched) > 1:
+                data["paths"] = touched
             self._ask(
                 key,
                 request_id,
