@@ -426,7 +426,7 @@ const PageView = (() => {
       const draw = () => body.replaceChildren(
         h("b", {}, "Colour"), K.swatches(V.page.colour, (colour) => set("colour", colour), "Abdoh's green"),
         h("b", {}, "At the top"),
-        h("div", { class: "pm-covers" }, Object.entries(K.COVERS).map(([name, said]) => h("button", { type: "button", class: !V.page.picture && (V.page.cover || "glow") === name ? "on" : "", onclick: () => { act({ op: "page", set: { cover: name, picture: "" } }); draw(); } }, h("i", { class: "pv-cover", "data-cover": name }), said)),
+        h("div", { class: "pm-covers", style: K.paint(V.page.colour) }, Object.entries(K.COVERS).map(([name, said]) => h("button", { type: "button", class: !V.page.picture && (V.page.cover || "glow") === name ? "on" : "", onclick: () => { act({ op: "page", set: { cover: name, picture: "" } }); draw(); } }, h("i", { class: "pv-cover", "data-cover": name }), said)),
           h("button", { type: "button", class: V.page.picture ? "on" : "", onclick: () => own() }, h("i", { class: "pm-photo", html: icon("picture") }), "Photo")),
         choice("font", "Letters", [["", "Abdoh's"], ["serif", "Serif", "serif"], ["mono", "Mono", "mono"], ["hand", "Hand", "hand"]]),
         choice("text", "Size", [["small", "Small"], ["", "Normal"], ["big", "Big"]]),
