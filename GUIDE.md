@@ -1840,8 +1840,23 @@ asks Abdoh what you typed.
 **Customize → Cards** puts what you use every day on Home: the clock, timers and reminders, music and
 volume, your lamps, your modes, your commands, the next wake-up call, and a note of your own. None is
 there until you add one. Tap a card to add it or take it away, then drag it where you want it on the
-page, or click its name to give it another. They stand beside the conversation or above it; in a narrow window they're
-always above.
+page, or click its name to give it another. They stand beside the conversation or above it, normal
+or wide; in a narrow window they're always above.
+
+**Your own pages** can be cards, too: a whole page (the news, your to-dos) or only one part of it.
+There are three ways:
+
+- **My pages** → a page's menu → **Put it on Home**. For one part: its handle on the open page →
+  **Put it on Home**.
+- **Customize → Cards**: each of your pages is listed there.
+- **By asking**: "put my news on Home", "put only the headlines on Home", "make the news card on Home
+  taller", "take the news off Home".
+
+It's the page itself in small: tick, type and count right there. A click on its name opens the page,
+and **Back** brings you home again. Its menu (⋯) says how tall it is, and shows one part or the whole
+page. Live parts are brought up to date while you look at Home, each at most once an hour; while Home
+isn't open nothing is asked, so it costs nothing of your plan. Delete a page and its card goes too;
+bring the page back and so does the card.
 
 On the timers card, **+5** gives a timer five minutes more (a reminder due within the hour: **+10**).
 By voice: "put the timers card on Home", "put the cards above the conversation", "take the lamps card
@@ -1886,8 +1901,8 @@ adds waits for your click.
 **On your phone:** the menu → **My pages**. Tick, count, type and ask there too; the page on the
 computer changes at the same moment. Moving parts and the look are done on the computer.
 
-**Home, search and files:** a page can have a card on Home (Customize → Cards) and turns up in
-Ctrl+K. Save one as a PDF or a text file from its menu. Pages are files in the `pages` folder of
+**Home, search and files:** a page, or one part of it, can be a card on Home (its menu → **Put it on
+Home**, see [Cards on Home](#cards-on-home)), and every page turns up in Ctrl+K. Save one as a PDF or a text file from its menu. Pages are files in the `pages` folder of
 Abdoh's own folder, on this computer only, and they're in the backup.
 
 ### Your layout
