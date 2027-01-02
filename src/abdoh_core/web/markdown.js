@@ -8,6 +8,8 @@
 (() => {
   const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
   const FENCE = /^(\s*)(```+|~~~+)\s*([\w+#.-]*)/;
+  /* A code block ends with as many marks as it began with, or more: ```` can show a ``` block. */
+  const closes = (mark, line) => { const m = /^\s*(`{3,}|~{3,})\s*$/.exec(line); return Boolean(m) && m[1][0] === mark[0] && m[1].length >= mark.length; };
   const MAX_DEPTH = 32;
   const safeHref = (url) => {
     const clean = String(url || "").replace(/[\u0000-\u001f\u007f]+/g, "").trim();
@@ -47,12 +49,12 @@
       const contentIndent = indentOf(m[1]) + m[2].length + 1;
       const body = [m[3]];
       i++;
-      let inFence = false;
+      let inFence = null;  // the ``` or longer that began it
       while (i < lines.length) {
         const line = lines[i];
         if (inFence) {
           body.push(dedent(line, contentIndent));
-          if (FENCE.test(line)) inFence = false;
+          if (closes(inFence, line)) inFence = null;
           i++;
           continue;
         }
@@ -84,7 +86,8 @@
           if (body.length && !blank(body[body.length - 1]) && !/^\s*(#{1,6}\s|>|```|~~~|\|)/.test(line)) { body.push(line.trim()); i++; continue; }
           break;
         }
-        if (FENCE.test(line)) inFence = true;
+        const began = FENCE.exec(line);
+        if (began) inFence = began[2];
         body.push(dedent(line, Math.min(ind, contentIndent)));
         i++;
       }
@@ -108,11 +111,10 @@
       if (blank(line)) { i++; continue; }
       const fence = FENCE.exec(line);
       if (fence) {
-        const mark = fence[2][0];
         const body = [];
         const ind = indentOf(fence[1]);
         i++;
-        while (i < lines.length && !new RegExp(`^\\s*\\${mark}{3,}\\s*$`).test(lines[i])) body.push(dedent(lines[i++], ind));
+        while (i < lines.length && !closes(fence[2], lines[i])) body.push(dedent(lines[i++], ind));
         i++;
         blocks.push({ type: "code", lang: fence[3] || "", text: body.join("\n") });
         continue;
