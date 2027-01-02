@@ -25,6 +25,7 @@ from check_arranging import call_it, carry, frame, tool
 from check_easier import CHECKS as EASIER
 from check_keeps_up import check_keeps_up
 from check_lighter import CHECKS as LIGHTER
+from check_mypages import CHECKS as MY_PAGES
 from check_phone_copy import check_phone_copy
 from check_quotes import CHECKS as QUOTES
 from check_steady import CHECKS as KEEPS_STILL
@@ -33,7 +34,7 @@ from playwright.async_api import TimeoutError as PageTimeout
 from playwright.async_api import async_playwright
 from take_screenshots import SETTLED, find_edge, serve_pages
 
-PAGES = ["home", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
+PAGES = ["home", "pages", "modes", "lamps", "roles", "roles&picture", "memory", "commands",
          "permissions", "connectors", "connectors&connectors=none", "settings",
          "catalog", "connectors&chats=linking", "home&away", "connectors&away"]  # fmt: skip
 PHONE_VIEWS = ["", "show=screen", "open=settings", "show=controls", "away"]
@@ -2926,6 +2927,7 @@ async def check_all(edge: str, at: dict[str, str], names=(), part=0, parts=1) ->
             *EASIER,
             *LIGHTER,
             *YOURS,
+            *MY_PAGES,
             *QUOTES,
             *KEEPS_STILL,
         ]
