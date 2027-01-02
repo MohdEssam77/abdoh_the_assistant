@@ -762,15 +762,14 @@ class ClaudeCodeBrain(Brain):
         after), with `seconds` for each answer: checks Abdoh makes by itself (story 191) stay
         out of the user's conversation. All the questions inside go to that one conversation
         (one process: the steps of a browser task don't each start Claude Code)."""
-        self._apart.seconds = seconds
-        self._apart.raw = raw
-        self._apart.session = None
+        mine = self._apart
+        before = [getattr(mine, name, None) for name in ("seconds", "raw", "session")]
+        mine.seconds, mine.raw, mine.session = seconds, raw, None
         try:
             yield
         finally:
-            session, self._apart.session = getattr(self._apart, "session", None), None
-            self._apart.seconds = None
-            self._apart.raw = False
+            session = getattr(mine, "session", None)
+            mine.seconds, mine.raw, mine.session = before  # one inside another: the outer goes on
             if session is not None:
                 session.close()
 

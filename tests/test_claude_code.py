@@ -963,3 +963,18 @@ def test_it_says_when_the_next_request_starts_a_new_conversation(tmp_path):
     "".join(brain.stream("second"))
     assert brain.fresh  # full: the next one starts over
     brain.close()
+
+
+def test_a_side_question_inside_another_leaves_the_outer_one_as_it_was(tmp_path):
+    """Before: the outer one's next question went into the user's own conversation."""
+    popen = FakePopen(turn("One."), turn("Two."))  # each process says these, in turn
+    brain = make_brain(tmp_path, popen)
+    with brain.apart(5):
+        assert "".join(brain.stream("outer")) == "One."
+        with brain.apart(9, raw=True):
+            assert "".join(brain.stream("inner")) == "One."
+        assert "".join(brain.stream("outer again")) == "Two."  # the same conversation goes on
+    assert len(popen.calls) == 2
+    assert "".join(brain.stream("me")) == "One."  # the user's own one starts only now
+    assert len(popen.calls) == 3
+    brain.close()

@@ -131,6 +131,7 @@ class CallBrain:
         self._newer = None  # one that knows what the agent did since, for the next question
         self._no_agent: set = set()  # chats whose copy failed on this call
         self._starting = threading.Lock()
+        self._over = False  # hung up: no copy starts any more
         self._kept: tuple = ((), "")  # (its key, its context): built again when it changed
         if after:
             self.told(after)
@@ -173,6 +174,7 @@ class CallBrain:
     def close(self) -> None:
         """The call is over."""
         with self._starting:
+            self._over = True
             agents, self._agent, self._newer = (self._agent, self._newer), None, None
         for agent in agents:
             if agent is not None:
@@ -184,10 +186,13 @@ class CallBrain:
         if not chat_id or make is None or chat_id in self._no_agent:
             return None
         with self._starting:
+            if self._over:
+                return None
             old, new = self._agent, self._newer
             if new is not None and new.alive() and self._is_of(new, chat_id):
                 self._agent, self._newer = new, None
-                old.close()
+                if old is not None:
+                    old.close()
             elif old is None or not old.alive() or not self._is_of(old, chat_id):
                 if old is not None:
                     old.close()
@@ -216,8 +221,8 @@ class CallBrain:
     def _renew(self) -> None:
         """The agent did a lot since: a copy that knows it all is ready for the next question."""
         newer = self._start(self.chat())
-        with self._starting:
-            old, self._newer = self._newer, newer
+        with self._starting:  # hung up while it started: it goes again
+            old, self._newer = (newer, None) if self._over else (self._newer, newer)
         if old is not None:
             old.close()
 
@@ -235,6 +240,8 @@ class CallBrain:
             return None
 
     def _give_up(self, agent) -> None:
+        if agent is None:  # you hung up
+            return
         self._no_agent.add(agent.of[0])
         agent.close()
 

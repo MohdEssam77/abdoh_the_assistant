@@ -743,7 +743,8 @@
           el("b", {}, "Tailscale HTTPS share"),
           el("small", {}, ts.shared && ts.address
             ? `Live at ${ts.address}`
-            : ts.installed ? (ts.signed_in ? `Ready to share on :${phone.https_port || 8443}` : "Sign in to Tailscale first.") : "Tailscale not detected on this computer.")
+            : !ts.installed ? "Tailscale not detected on this computer." : !ts.signed_in ? "Sign in to Tailscale first."
+              : ts.running === false ? ts.error || "Tailscale is off. Turn it on in the Tailscale app." : `Ready to share on :${phone.https_port || 8443}`)
         ),
         statusTag(Boolean(ts.shared), "Shared", "Local only"),
         ts.shared
@@ -753,9 +754,10 @@
               await refreshData();
               renderTab();
             } }, "Stop sharing")
-          : el("button", { class: "btn small primary", type: "button", disabled: !ts.installed || !ts.signed_in, onclick: async () => {
+          : el("button", { class: "btn small primary", type: "button", disabled: !ts.installed || !ts.signed_in || ts.running === false, onclick: async () => {
               const r = await call("phone_tailscale_share");
-              if (!r || !r.ok) toast((r && r.error) || "Couldn't share via Tailscale.", true);
+              if (r && r.link) { call("open_link", r.link); toast("Allow HTTPS on the page that opens, then press Share again."); }
+              else if (!r || !r.ok) toast((r && r.error) || "Couldn't share via Tailscale.", true);
               await refreshData();
               renderTab();
             } }, "Share")

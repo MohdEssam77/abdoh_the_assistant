@@ -49,6 +49,7 @@
     M.renames = M.renames.filter((x) => x.mod !== mod);
     M.moves = M.moves.filter((x) => x.mod !== mod);
     for (const [sel, m] of [...M.hidden]) if (m === mod) M.hidden.delete(sel);
+    for (const link of document.querySelectorAll("link[data-mod]")) if (link.dataset.mod === mod.id) link.remove();
     writeStyle();
   }
 
@@ -161,7 +162,9 @@
       if (info.css) document.head.append(el("link", { rel: "stylesheet", href: `mods/${encodeURIComponent(info.id)}/mod.css?v=${info.stamp}`, "data-mod": info.id }));
       if (info.js) {
         try {
-          const text = await fetch(`mods/${encodeURIComponent(info.id)}/mod.js?v=${info.stamp}`).then((r) => r.text());
+          const file = await fetch(`mods/${encodeURIComponent(info.id)}/mod.js?v=${info.stamp}`);
+          if (!file.ok) { console.error(`Codoh mod "${info.name}": its mod.js isn't there`); continue; }  // being written: it stays on
+          const text = await file.text();
           new Function("CodohMods", `"use strict";\n${text}\n//# sourceURL=mod-${info.id}.js`)(apiFor(mod));
         } catch (error) { broke(mod, error); continue; }
       }
@@ -198,7 +201,8 @@
   });
 
   window.CodohModsLoader = { loaded: () => M.loaded.slice(), safe: () => M.safe, reload };
-  /* After the page is up (Codoh draws first), so a slow mod never holds it. */
-  const start = () => setTimeout(() => load().catch((e) => console.error("Codoh mods", e)), 0);
+  /* After the page is up (Codoh draws first), so a slow mod never holds it, and once Codoh
+     answers: asked before that, it said there are none. */
+  const start = () => (App.api ? setTimeout(() => load().catch((e) => console.error("Codoh mods", e)), 0) : setTimeout(start, 50));
   if (document.readyState === "complete") start(); else window.addEventListener("load", start);
 })();

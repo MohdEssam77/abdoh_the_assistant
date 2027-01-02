@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from abdoh_core.files import read_saved, write_atomic
@@ -265,13 +265,16 @@ class Watching:
             self._start(lambda w=w: self._run(w))
 
     def _run(self, watch: Watch) -> None:
+        with self._lock:  # this check judges what's there now; what comes meanwhile, the next one
+            news, watch.news = watch.news, ""
         try:
             try:
-                answer = self._check(watch)
+                answer = self._check(replace(watch, news=news))
             except Exception as e:  # a limit, no network: try again next time
                 log.warning("Checking %r failed: %s", watch.what, e)
+                with self._lock:
+                    watch.news = (news + "\n" + watch.news).strip()[-3000:]
                 return
-            watch.news = ""  # judged
             yes, sentence = verdict(answer)
             log.info("Checked %r: %s", watch.what, {True: "yes", False: "no"}.get(yes, "unclear"))
             with self._lock:
