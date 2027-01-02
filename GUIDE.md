@@ -1316,6 +1316,8 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   right below that part. You ask in it and the answer comes in it, while the agent's work goes on
   undisturbed; the chat doesn't get longer. The chat's own AI answers, on a copy of the
   conversation, and may read files but change nothing. As many boxes as you like, all at once.
+  Attach files or pictures with the paperclip, or paste or drop them; **Do this** hands them on too.
+  The **Side** panel (`/side`) takes them as well, also on the phone.
   **Do this** gives it to the agent as your message, **Move to the chat** puts what was said into
   your message box, **Copy**, **Delete** (with Undo). Esc or a click on its head folds it to one line.
   The agent hears of what was said in one short line with your next message. Boxes are in the

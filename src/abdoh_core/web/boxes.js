@@ -29,6 +29,18 @@ const ChatBoxes = (() => {
 .cb-talk { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
 .cb-talk:not(:empty) { padding-top: 2px; padding-bottom: 8px; }
 .cb-me { align-self: flex-end; max-width: 86%; padding: 6px 12px; border-radius: 14px 14px 4px 14px; background: var(--accent-soft, var(--panel-2)); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cb-me-atts { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.cb-att-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 190px; padding: 2px 7px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 11.5px; }
+.cb-att-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-att-chip button { display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.cb-att-chip button:hover { color: var(--text); background: var(--hover, var(--panel-2)); }
+.cb-att-chip.clickable { cursor: pointer; }
+.cb-att-chip.clickable:hover { border-color: var(--accent); }
+.cb-atts { display: flex; flex-wrap: wrap; gap: 5px; padding-bottom: 2px; }
+.cb-write.drag { background: color-mix(in srgb, var(--accent) 10%, var(--panel)); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cb-attach { display: grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
+.cb-attach:hover { background: var(--hover, var(--panel-2)); color: var(--text); }
+.cb-attach svg, .cb-att-chip svg { display: block; width: 14px; height: 14px; flex: none; }
 .cb-it { min-width: 0; overflow-wrap: anywhere; }
 .cb-it.failed { color: var(--muted); }
 .cb-wait { color: var(--muted); animation: cb-wait 1.4s ease-in-out infinite; }
@@ -51,7 +63,7 @@ const ChatBoxes = (() => {
 .cb-opt.on { background: var(--accent-soft, var(--panel-2)); color: var(--accent-text, var(--accent)); border-color: color-mix(in srgb, var(--accent) 28%, transparent); }
 .cb-send { display: grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 9px; background: var(--accent); color: var(--on-accent); cursor: pointer; }
 .cb-send:disabled { opacity: .35; cursor: default; }
-@media (pointer: coarse) { .cb { font-size: 14.5px; } .cb-write textarea { font-size: 16px; } .cb-send { width: 38px; height: 38px; } .cb-do button { min-height: 38px; } .cb-head-toggle { min-height: 38px; } .cb-close { width: 34px; height: 34px; } .cb-opt { height: 28px; font-size: 12px; } }
+@media (pointer: coarse) { .cb { font-size: 14.5px; } .cb-write textarea { font-size: 16px; } .cb-send, .cb-attach { width: 38px; height: 38px; } .cb-do button { min-height: 38px; } .cb-head-toggle { min-height: 38px; } .cb-close { width: 34px; height: 34px; } .cb-opt { height: 28px; font-size: 12px; } }
 @media (prefers-reduced-motion: reduce) { .cb, .cb-wait { animation: none; } }
 `;
 
@@ -168,26 +180,62 @@ const ChatBoxes = (() => {
     bar.replaceChildren(...btns);
   }
 
+  const MAX_FILES = 8;
+
   function make(box) {
     const { el, icon } = K;
-    const field = el("textarea", { rows: "1", placeholder: "Reply here…", "aria-label": "Reply here", oninput: () => { send.disabled = !field.value.trim(); } });
+    let pending = [];
+    const attsBar = el("div", { class: "cb-atts", hidden: true });
+    const syncSend = () => { send.disabled = !field.value.trim() && !pending.length; };
+    const drawAtts = () => {
+      attsBar.hidden = !pending.length;
+      attsBar.replaceChildren(...pending.map((a, idx) => {
+        const chip = el("span", { class: `cb-att-chip${K.openAttachment ? " clickable" : ""}`, title: a.name || "Attachment" },
+          icon(a.kind === "image" ? "image" : "file"),
+          el("span", {}, a.name || "file"),
+          el("button", { type: "button", title: `Remove ${a.name || "attachment"}`, "aria-label": `Remove ${a.name || "attachment"}`,
+            onclick: (e) => { e.stopPropagation(); pending.splice(idx, 1); drawAtts(); syncSend(); } }, icon("x")));
+        if (K.openAttachment) chip.addEventListener("click", () => K.openAttachment(a));
+        return chip;
+      }));
+    };
+    const addPending = (files) => {
+      if (!files || !files.length) return;
+      pending = [...pending, ...files].slice(0, MAX_FILES);
+      drawAtts();
+      syncSend();
+    };
+    const field = el("textarea", { rows: "1", placeholder: "Reply here…", "aria-label": "Reply here", oninput: syncSend });
+    const attachBtn = (K.pickFiles || K.uploadFiles) ? el("button", {
+      class: "cb-attach", type: "button", title: "Attach files or images", "aria-label": "Attach files or images",
+      onclick: async () => {
+        if (!K.pickFiles) return;
+        const got = await K.pickFiles();
+        addPending(got);
+        field.focus();
+      },
+    }, icon("clip")) : null;
     const send = el("button", { class: "cb-send", type: "button", title: "Send (Enter)", "aria-label": "Send", disabled: true, onclick: () => go() }, icon("send"));
+    const write = el("div", { class: "cb-write" }, attsBar, el("div", { class: "cb-write-row" }, attachBtn, field, send), el("div", { class: "cb-opts", hidden: true }));
     const node = el("section", { class: "cb", role: "group" },
       el("div", { class: "cb-head" },
         el("button", { class: "cb-head-toggle", type: "button", onclick: () => { if (node.box.talk.length) fold(node, node.classList.contains("open")); } }),
         el("button", { class: "cb-close", type: "button", title: "Close (Esc)", "aria-label": "Close", onclick: (e) => { e.stopPropagation(); drop(node); } }, icon("x"))),
       el("div", { class: "cb-talk", role: "log" }), el("div", { class: "cb-do", "data-place": "reply_box", hidden: true }),
-      el("div", { class: "cb-write" }, el("div", { class: "cb-write-row" }, field, send), el("div", { class: "cb-opts", hidden: true })));
+      write);
     const go = async () => {
       const text = field.value.trim();
-      if (!text) return;
-      field.value = ""; send.disabled = true;
+      const files = pending.slice();
+      if (!text && !files.length) return;
+      field.value = ""; pending = []; drawAtts(); syncSend();
       const { box: now } = node, was = now.talk;
-      show(node, { ...now, talk: [...was, { who: "user", text }, { who: "agent", text: "", state: "thinking" }] });  // at once
-      const r = await K.ask(now, text);
+      const shown = text || "Please inspect the attached file(s).";
+      const asked = files.length ? { who: "user", text: shown, attachments: files } : { who: "user", text: shown };
+      show(node, { ...now, talk: [...was, asked, { who: "agent", text: "", state: "thinking" }] });  // at once
+      const r = await K.ask(now, text, files);
       if (r && r.ok) return;
       show(node, { ...node.box, talk: was });
-      field.value = text; send.disabled = false;
+      field.value = text; pending = files; drawAtts(); syncSend();
     };
     field.addEventListener("keydown", (e) => {
       e.stopPropagation();
@@ -196,8 +244,28 @@ const ChatBoxes = (() => {
       e.preventDefault();
       if (node.box.talk.length) fold(node, true); else drop(node);
     });
+    if (K.uploadFiles) {
+      field.addEventListener("paste", async (e) => {
+        const items = [...((e.clipboardData && e.clipboardData.files) || [])];
+        if (!items.length) return;
+        e.preventDefault(); e.stopPropagation();
+        addPending(await K.uploadFiles(items));
+      });
+      write.addEventListener("dragover", (e) => {
+        if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); write.classList.add("drag"); }
+      });
+      write.addEventListener("dragleave", () => write.classList.remove("drag"));
+      write.addEventListener("drop", async (e) => {
+        const items = [...((e.dataTransfer && e.dataTransfer.files) || [])];
+        if (!items.length) return;
+        e.preventDefault(); e.stopPropagation();
+        write.classList.remove("drag");
+        addPending(await K.uploadFiles(items));
+      });
+    }
     node.box = box;
     node.field = field;
+    node.addPending = addPending;
     nodes.set(box.id, node);
     drawOpts(node);
     fold(node, box.talk.length > LONG);
@@ -267,10 +335,23 @@ const ChatBoxes = (() => {
     }
     node.box = box;
     box.talk.forEach((t, i) => {
-      const sig = `${t.who}|${t.state || ""}|${t.text}`, old = talk.children[i];
+      const attKey = (t.attachments || []).map((a) => a.id || a.name).join(",");
+      const sig = `${t.who}|${t.state || ""}|${t.text}|${attKey}`, old = talk.children[i];
       if (old && old.sig === sig) return;
-      const row = t.who === "user" ? el("div", { class: "cb-me" }, t.text)
-        : !t.text ? el("div", { class: "cb-wait" }, "Thinking…") : el("div", { class: `cb-it ${t.state || ""}` }, K.markdown(t.text));
+      let row;
+      if (t.who === "user") {
+        const atts = (t.attachments || []).length
+          ? el("div", { class: "cb-me-atts" }, t.attachments.map((a) => {
+            const chip = el("span", { class: `cb-att-chip${K.openAttachment ? " clickable" : ""}`, title: a.name || "Attachment" },
+              K.icon(a.kind === "image" ? "image" : "file"), el("span", {}, a.name || "file"));
+            if (K.openAttachment) chip.addEventListener("click", () => K.openAttachment(a));
+            return chip;
+          }))
+          : null;
+        row = el("div", { class: "cb-me" }, atts, t.text || "");
+      } else {
+        row = !t.text ? el("div", { class: "cb-wait" }, "Thinking…") : el("div", { class: `cb-it ${t.state || ""}` }, K.markdown(t.text));
+      }
       row.sig = sig;
       if (old) old.replaceWith(row); else talk.append(row);
     });

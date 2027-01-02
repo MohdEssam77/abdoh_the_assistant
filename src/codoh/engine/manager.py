@@ -3336,6 +3336,7 @@ class Codoh:
         attachments: list[dict] | None = None,
         target: str = "",
         route: str = "",
+        plan: bool = True,
         once: bool = False,
         by_itself: bool = False,
     ) -> dict:
@@ -3373,9 +3374,9 @@ class Codoh:
                     context = self._triage_context(chat)
                 decided = triage.decide(text, self.ask_ai, *context)[0]
         # Run AI orchestration planner OUTSIDE chat.lock so UI polling stays responsive
-        ai_decision: tuple[str, list[dict] | None] | None = None
-        planner = self.plan_with_ai
-        if planner is None and self.ask_ai is not None:
+        ai_decision: tuple[str, list[dict] | None] | None = None if plan else ("single", None)
+        planner = self.plan_with_ai if plan else None
+        if planner is None and self.ask_ai is not None and plan:
             ask = self.ask_ai
 
             def planner(prompt: str) -> str:
@@ -3848,14 +3849,25 @@ class Codoh:
         effort: str = "",
         account: str = "",
         model: str = "",
+        attachments: list | None = None,
     ) -> dict:
         """Something written in a box; the first makes it: `parent` the answer it's below,
         `quote` the part it's about, `spot` that part's paragraph. Optional `effort`, `account`,
-        `model` override the side copy for this box. The answer comes in the box."""
+        `model` override the side copy for this box; `attachments` go along with it. The answer
+        comes in the box."""
+        from codoh.engine import attachments as codoh_attachments
+
         chat = self._chat(chat_id)
         text = str(text or "").strip()
-        if chat is None or not text:
+        if chat is None:
             return {"ok": False, "error": "Write something first."}
+        attached = codoh_attachments.normalize(
+            codoh_attachments.located(self.store.root, chat_id, chat.data["folder"], attachments)
+        )
+        if not text and not attached:
+            return {"ok": False, "error": "Write something first."}
+        if not text and attached:
+            text = "Please inspect the attached file(s)."
         effort = str(effort or "").strip()
         if effort and effort not in EFFORTS:
             effort = ""
@@ -3888,7 +3900,12 @@ class Codoh:
             elif "opts" in box and (effort == "" and account == "" and model == ""):
                 box.pop("opts", None)
             now = self._now()
-            box["talk"].append({"who": "user", "text": text, "at": now})
+            asked = {"who": "user", "text": text, "at": now}
+            if attached:  # without their paths: the phone and your other computers see this too
+                asked["attachments"] = [
+                    {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attached
+                ]
+            box["talk"].append(asked)
             box["talk"].append({"who": "agent", "text": "", "at": now, "state": "thinking"})
             chat.boxes.append((box_id, len(box["talk"]) - 2))
             begin, chat.boxing = not chat.boxing, True
@@ -3909,7 +3926,7 @@ class Codoh:
             box = chat.by_id.get(box_id)
             if box is None or box.get("kind") != "thread" or op not in boxes.OPS:
                 return {"ok": False, "error": "That box is gone."}
-            words, running = boxes.task(box), chat.running
+            words, box_files, running = boxes.task(box), boxes.attachments_of(box), chat.running
             if op == "delete":
                 box["gone"] = True
             elif op == "undelete":
@@ -3918,8 +3935,17 @@ class Codoh:
                 box["told"] = boxes.answered(box)
             chat.bump(box)
             self._save(chat)
-        return self.send(chat_id, words, route="steer" if running else "") if op == "do" else {
-            "ok": True, "rev": chat.rev}  # fmt: skip
+        return (
+            self.send(
+                chat_id,
+                words,
+                attachments=box_files or None,
+                route="steer" if running else "",
+                plan=False,
+            )
+            if op == "do"
+            else {"ok": True, "rev": chat.rev}
+        )
 
     def _answer_boxes(self, chat: Chat) -> None:
         while True:
@@ -4651,7 +4677,8 @@ class Codoh:
             needed = {
                 str(att.get("id") or "")
                 for item in kept
-                for att in (item.get("attachments") or [])
+                for said in (item, *(item.get("talk") or []))  # a box's files too
+                for att in (said.get("attachments") or [])
                 if isinstance(att, dict) and att.get("id")
             }
             for att_id in needed:
