@@ -235,6 +235,116 @@ async def phone_notification(page, at, found) -> None:
         found.append("a chat deleted before the list was there has no Undo")
 
 
+async def find_wide_letters(page, at, found) -> None:
+    """A letter that gets longer in small letters doesn't move what's found after it."""
+    got = await page.evaluate("""async () => {
+      const p = document.createElement('p');
+      p.textContent = 'İİİ İSTANBUL qqtest'; document.querySelector('#cx-thread').append(p);
+      Find.bar({ label: 'Find', root: () => p, host: () => document.body, query: 'qqtest', closed: () => {} });
+      await new Promise((r) => setTimeout(r, 300));
+      return [...CSS.highlights.get('cx-find')].map((x) => x.toString());
+    }""")
+    if got != ["qqtest"]:
+        found.append(f"found {got} instead of qqtest")
+
+
+async def palette_stale(page, at, found) -> None:
+    """What was found for the words before isn't under Enter for the new ones."""
+    await page.keyboard.press("Control+k")
+    box = page.locator(".cx-palette-box")
+    await box.fill("forecast")
+    await page.wait_for_timeout(900)
+    messages = page.locator(".cx-palette-row", has_text="Message")
+    if not await messages.count():
+        found.append("no messages found for forecast")
+    await box.fill("forecast ")  # only a space: they stay
+    if not await messages.count():
+        found.append("a space took the messages away")
+    await box.fill("zzzz")
+    if await messages.count():
+        found.append("the messages of the last words are still there")
+
+
+async def wakeup_try(page, at, found) -> None:
+    await page.evaluate("""() => { window.tries = 0; const real = App.api.wakeup;
+      App.api.wakeup = async (what, ...a) => { if (what === 'try') { window.tries += 1; await new Promise((r) => setTimeout(r, 200)); } return real(what, ...a); };
+      openWakeUps(); }""")
+    await page.wait_for_timeout(300)
+    await page.get_by_role("button", name="Add a wake-up call").click()
+    await page.evaluate(
+        """() => { const b = [...document.querySelectorAll('.wk-btn')].find((x) => x.textContent === 'Try it'); b.click(); b.click(); }"""
+    )
+    await page.wait_for_timeout(500)
+    if (got := await page.evaluate("window.tries")) != 1:
+        found.append(f"Try it pressed twice rang {got} times")
+
+
+async def instructions(page, at, found) -> None:
+    """Changed somewhere else meanwhile: the page shows that, unless you type."""
+    await page.click('.nav button[data-page="permissions"]')
+    box = page.locator('[data-part="instructions"] textarea')
+    await box.wait_for(state="attached")
+    change = "(text) => { App.settings.claude = { ...App.settings.claude, instructions: text }; App.pages.permissions.settingsChanged(); }"
+    await page.evaluate(change, "Call me Mo.")
+    if (got := await box.input_value()) != "Call me Mo.":
+        found.append(f"still the old instructions: {got!r}")
+    await box.evaluate("(b) => { b.value = 'Mine'; b.dispatchEvent(new Event('input')); }")
+    await page.evaluate(change, "Another")
+    if await box.input_value() != "Mine":
+        found.append("what you were typing is gone")
+
+
+async def phone_settings_back(page, at, found) -> None:
+    """A change that fails goes back to the last one that was saved, not to the first."""
+    got = await page.evaluate("""async () => {
+      let works = true; const soon = () => new Promise((r) => setTimeout(r, 50)), seen = [];
+      window.AbdohDemo.api = async () => { if (works) return { ok: true, text: 'Saved' }; throw new TypeError('offline'); };
+      const rows = [settingRow({ key: 'a', kind: 'choice', label: 'A', value: '1', choices: [['1', 'One'], ['2', 'Two'], ['3', 'Three']] }),
+        settingRow({ key: 'b', kind: 'number', label: 'B', value: 1, low: 0, high: 9, step: 1 })];
+      for (const row of rows) {
+        const box = row.querySelector('select, input'), set = async (v) => { box.value = v; box.dispatchEvent(new Event('change')); await soon(); };
+        works = true; await set('2'); works = false; await set('3');
+        seen.push(box.value);
+      }
+      return seen;
+    }""")
+    if got != ["2", "2"]:
+        found.append(f"went back to {got}")
+
+
+async def phone_sideways(page, at, found) -> None:
+    got = await page.evaluate("""() => {
+      document.body.classList.add('camera-on');
+      for (const id of ['camera', 'away', 'offline']) document.getElementById(id).hidden = false;
+      const at = (s) => document.querySelector(s).getBoundingClientRect();
+      const parts = ['.top', '#away', '#offline', '#chat', '#composer'].map(at);
+      return [parts.every((p) => p.left >= at('#camera').right - 1), parts.every((p, i) => !i || p.top >= parts[i - 1].bottom - 1)];
+    }""")
+    if got != [True, True]:
+        found.append(f"beside the camera, below each other: {got}")
+
+
+async def codoh_phone_pairs_again(page, at, found) -> None:
+    """The last pairing's answer comes late: the new one stays."""
+    got = await page.evaluate("""async () => {
+      const real = window.CodohDemo.api, soon = () => new Promise((r) => setTimeout(r, 1200));
+      let started = 0; const start = PhoneBack.start; PhoneBack.start = (...a) => { started += 1; return start(...a); };
+      let refuse, asked = 0;
+      window.CodohDemo.api = (method, path, body) => {
+        if (!path.startsWith('/api/events')) return real(method, path, body);
+        asked += 1;
+        return asked === 1 ? new Promise((_, no) => { refuse = no; }) : new Promise(() => {});
+      };
+      await soon();
+      unpaired();
+      S.key = 'new'; await openApp();
+      refuse(new Unpaired()); await soon();
+      return [S.key, started, asked];
+    }""")
+    if got != ["new", 0, 2]:
+        found.append(f"the key, listeners and polls: {got}")
+
+
 WAYS = [
     ("Settings, left early", "abdoh", "?demo", (1200, 860), {}, settings_meter),
     ("Settings", "abdoh", "?demo", (1200, 860), {}, settings_words),
@@ -248,6 +358,13 @@ WAYS = [
     ("Abdoh's phone, paired again", "abdoh_phone", "?demo", PHONE, TOUCH, phone_pairs_again),
     ("Codoh, beside", "codoh", "?demo&chat=demo-1", (1400, 860), {}, codoh_beside),
     ("Codoh, Ctrl+Enter", "codoh", "?demo&chat=demo-1", (1400, 860), {}, codoh_commit),
+    ("Codoh, find", "codoh", "?demo&chat=demo-1", (1400, 860), {}, find_wide_letters),
+    ("Codoh, Ctrl+K", "codoh", "?demo&chat=demo-1", (1400, 860), {}, palette_stale),
+    ("Wake-up calls", "abdoh", "?demo", (1200, 860), {}, wakeup_try),
+    ("Permissions", "abdoh", "?demo", (1200, 860), {}, instructions),
+    ("Abdoh's phone, settings", "abdoh_phone", "?demo", PHONE, TOUCH, phone_settings_back),
+    ("Abdoh's phone, sideways", "abdoh_phone", "?demo", (844, 390), TOUCH, phone_sideways),
+    ("Codoh's phone, paired again", "codoh_phone", "?demo", PHONE, TOUCH, codoh_phone_pairs_again),
     ("Codoh's phone", "codoh_phone", "?demo&chat=c1", PHONE, TOUCH, phone_notification),
 ]
 
