@@ -255,10 +255,15 @@
     "layout.tsx", "route.ts", "styles.css", "package.json", "readme.md"]);
   const FILE_EXT_RE = /\.(py|pyw|js|mjs|cjs|jsx|ts|tsx|json|css|scss|less|html|htm|md|mdx|yaml|yml|toml|ini|cfg|env|sh|bash|ps1|bat|cmd|go|rs|java|kt|kts|c|h|cc|cpp|hpp|cs|rb|php|sql|dart|swift|vue|svelte|xml|svg|txt|log|lock|gradle|a?png|jpe?g|jfif|gif|webp|avif|bmp|ico|tiff?|psd|hei[cf])$/i;
 
+  /* %20 as a space; a name with a % of its own stays as it is. */
+  function unescaped(text) {
+    try { return decodeURIComponent(text); } catch (e) { return text; }
+  }
+
   function toRelPath(raw) {
     let p = String(raw || "").trim().replace(/^['"`]|['"`]$/g, "");
-    if (/^file:\/\/\//i.test(p)) p = decodeURIComponent(p.slice(8));
-    else if (/^file:\/\//i.test(p)) p = decodeURIComponent(p.slice(7));
+    if (/^file:\/\/\//i.test(p)) p = unescaped(p.slice(8));
+    else if (/^file:\/\//i.test(p)) p = unescaped(p.slice(7));
     p = p.replace(/\\/g, "/");
     if (C.chat && C.chat.folder) {
       const root = chatFolder().replace(/\\/g, "/").replace(/\/+$/, "");
@@ -6221,7 +6226,7 @@
   function scrollToHeading(hash) {
     if (!hash) return;
     const doc = $(".cx-doc");
-    const id = MD.slug(decodeURIComponent(hash).replace(/-/g, " ")).replace(/\s+/g, "-");
+    const id = MD.slug(unescaped(hash).replace(/-/g, " ")).replace(/\s+/g, "-");
     const target = doc && (doc.querySelector(`[id="${CSS.escape(hash)}"]`) || doc.querySelector(`[id="${CSS.escape(id)}"]`));
     if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
   }
