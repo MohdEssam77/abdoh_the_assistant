@@ -6280,7 +6280,9 @@
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Click any file link or file in the tree to preview it here."));
       return;
     }
-    if (!C.pvWatch && window.ResizeObserver) {  // side by side when there's room, tabs when not
+    if (C.pvPane !== pane && window.ResizeObserver) {  // side by side when there's room, tabs when not
+      if (C.pvWatch) C.pvWatch.disconnect();  // the last chat's
+      C.pvPane = pane;
       C.pvWatch = new ResizeObserver(() => {
         const wide = pane.clientWidth >= PV_SIDE_MIN;
         if (C.pv && C.pv.groups.length > 1 && wide !== C.pvWide && !pane.hidden) drawPreview();
