@@ -24,6 +24,7 @@ from check_arranging import CHECKS as ARRANGING
 from check_arranging import call_it, carry, frame, tool
 from check_easier import CHECKS as EASIER
 from check_keeps_up import check_keeps_up
+from check_kept import check_kept
 from check_lighter import CHECKS as LIGHTER
 from check_phone_copy import check_phone_copy
 from check_quotes import CHECKS as QUOTES
@@ -2922,6 +2923,7 @@ async def check_all(edge: str, at: dict[str, str], names=(), part=0, parts=1) ->
             check_answer_sign,
             check_phone_call_news,
             check_menu_status,
+            check_kept,
             *ARRANGING,
             *EASIER,
             *LIGHTER,
