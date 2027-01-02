@@ -2077,7 +2077,7 @@ function loadBoard() {
     });
     const last = board.cards[board.cards.length - 1];
     if (last) board.typist.set(last, false); // what was there before: whole
-  })();
+  })().catch((error) => { board.ready = null; throw error; }); // the next card, or opening it, tries again
   return board.ready;
 }
 
@@ -2143,9 +2143,10 @@ async function openBoard() {
   board.open = true;
   $("#board-view").hidden = false;
   dockCall(); // on a call: the call goes on as a bar on top, and you watch the board
+  const ready = loadBoard();
   renderBoard();
   try {
-    await loadBoard();
+    await ready;
   } catch (error) { /* said on the board */ }
   renderBoard();
 }
