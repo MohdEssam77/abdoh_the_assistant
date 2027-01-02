@@ -203,3 +203,15 @@ def test_learning_can_be_off(world, tmp_path):  # noqa: F811
     daemon.tick(121)
     assert "FACT:" not in brain.asked[0]
     assert Memory(tmp_path / "memory.yaml").load() == []
+
+
+def test_a_full_timetable_doesnt_push_the_next_days_out():
+    """Before: everything that repeats came first, and today's own things were cut off."""
+    weekly = [event(f"Lecture {n} in a room far away", DAY + timedelta(days=7 * w), series=f"s{n}")
+              for n in range(60) for w in range(5)]  # fmt: skip
+    weekly.sort(key=lambda e: e["start"])
+    said = compose([event("Dentist", DAY + timedelta(days=1)), *weekly,
+                    event("Flight", DAY + timedelta(days=30))], [], [], DAY)  # fmt: skip
+    assert said.startswith("Tue 5 Jan 2027: 10:00-11:00 Dentist | Again and again: ")
+    assert "Lecture 0 in" in said and len(said) < ahead.MAX_CHARS + 50
+    assert "Flight" in said
