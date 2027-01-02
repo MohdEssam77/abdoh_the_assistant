@@ -858,6 +858,16 @@ window.PhoneCodoh = (() => {
     input.click();
   }
 
+  /* Files that were read go to the chat's folder on the computer: what it calls them. */
+  async function sendUp(chatId, files) {
+    const out = [];
+    for (const f of (files || []).slice(0, RP.FILES)) {
+      const r = await tryCall("POST", "/api/codoh/attach", { id: chatId, ...f });
+      if (r && r.ok && r.attachment) out.push(r.attachment);
+    }
+    return out;
+  }
+
   async function readFile(file) {
     if (file.type.startsWith("image/") && file.type !== "image/gif") {
       const url = URL.createObjectURL(file);
@@ -1868,34 +1878,13 @@ window.PhoneCodoh = (() => {
             return tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, text, parent: box.parent, quote: box.quote, spot: box.spot, effort: opts.effort || "", account: opts.account || "", model: opts.model || "", attachments: files && files.length ? files : undefined });
           },
           act: (box, op) => tryCall("POST", "/api/codoh/box", { id: P.chatId, box: box.id, op }),
-          pickFiles: () => new Promise((resolve) => {
-            const chatId = P.chatId;
-            if (!chatId) { resolve([]); return; }
-            pickFiles(async (got) => {
-              const out = [];
-              for (const f of (got || []).slice(0, RP.FILES)) {
-                const r = await tryCall("POST", "/api/codoh/attach", { id: chatId, ...f });
-                if (r && r.ok && r.attachment) out.push(r.attachment);
-              }
-              resolve(out);
-            });
-          }),
-          uploadFiles: async (fileList) => {
-            const chatId = P.chatId;
-            if (!chatId || !fileList || !fileList.length) return [];
-            const out = [];
-            for (const file of [...fileList].slice(0, RP.FILES)) {
-              const data = await new Promise((resolve) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result || ""));
-                reader.onerror = () => resolve("");
-                reader.readAsDataURL(file);
-              });
-              if (!data) continue;
-              const r = await tryCall("POST", "/api/codoh/attach", { id: chatId, name: file.name || "pasted", data, mime: file.type || "" });
-              if (r && r.ok && r.attachment) out.push(r.attachment);
+          pickFiles: () => { const chatId = P.chatId; return new Promise((resolve) => pickFiles(async (got) => resolve(await sendUp(chatId, got)))); },
+          uploadFiles: async (files) => {
+            const chatId = P.chatId, got = [];
+            for (const file of [...files].slice(0, RP.FILES)) {
+              try { got.push(await readFile(file)); } catch (e) { toast(e.message || `Couldn't read ${file.name}.`); }
             }
-            return out;
+            return sendUp(chatId, got);
           },
           actions: (all) => ({ list: Arrange.list("reply_box", all), hidden: Arrange.hidden("reply_box") }),
           pickModel: async (box, _anchor, onPick) => {
@@ -1951,7 +1940,7 @@ window.PhoneCodoh = (() => {
     if (!P.chatId) return;
     const cid = P.chatId;
     let st = phoneSideState.get(cid);
-    if (!st) { st = { id: newPhoneSideId(), opts: {} }; phoneSideState.set(cid, st); }
+    if (!st) { st = { id: newPhoneSideId(), opts: {}, files: [] }; phoneSideState.set(cid, st); }
     const talkEl = el("div", { class: "pc-side-talk" });
     const actionsEl = el("div", { class: "pc-side-actions", hidden: true });
     const modelBtn = el("button", { class: "pc-chip pc-side-pill", type: "button" });
@@ -1959,24 +1948,41 @@ window.PhoneCodoh = (() => {
     const clearBtn = el("button", { class: "pc-chip pc-side-pill", type: "button", hidden: true }, icon("trash"), "Clear");
     const input = el("textarea", { class: "pc-input pc-side-input", rows: 2, placeholder: "Ask on the side… (/side or /btw)", "aria-label": "Side chat message" });
     const sendSide = async (raw) => {
-      const text = String(raw || "").trim();
-      if (!text) return;
+      const text = String(raw || "").trim(), files = st.files;
+      if (!text && !files.length) return;
       const cur = activePhoneSide();
       if (cur) st.id = cur.id;
-      input.value = "";
+      input.value = ""; st.files = []; drawFiles();
       const opts = st.opts || {};
       const existing = P.items.get(st.id) || { id: st.id, kind: "thread", parent: "", quote: "", spot: -1, talk: [] };
-      const talk = [...(existing.talk || []), { who: "user", text }, { who: "agent", text: "", state: "thinking" }];
+      const asked = { who: "user", text: text || "Please inspect the attached file(s).", ...(files.length ? { attachments: files } : {}) };
+      const talk = [...(existing.talk || []), asked, { who: "agent", text: "", state: "thinking" }];
       if (!P.items.has(st.id)) P.order.push(st.id);
       P.items.set(st.id, { ...existing, talk, gone: false });
       draw(true);
-      await tryCall("POST", "/api/codoh/box", {
+      const r = await tryCall("POST", "/api/codoh/box", {
         id: cid, box: st.id, text, parent: "", quote: "", spot: -1,
-        effort: opts.effort || "", account: opts.account || "", model: opts.model || "",
+        effort: opts.effort || "", account: opts.account || "", model: opts.model || "", ...(files.length ? { attachments: files } : {}),
       });
+      if (!r || !r.ok) {  // it's all there again, to send once more
+        P.items.set(st.id, existing);
+        if (!input.value) input.value = text;
+        st.files = [...files, ...st.files].slice(0, RP.FILES);
+        drawFiles();
+      }
       draw(true);
     };
     const sendBtn = el("button", { class: "pc-b primary", type: "button", onclick: () => sendSide(input.value) }, "Send");
+    const filesEl = el("div", { class: "pc-atts", hidden: true });
+    const drawFiles = () => {
+      filesEl.hidden = !st.files.length;
+      filesEl.replaceChildren(...st.files.map((a, n) => el("span", { class: "pc-att" }, icon("file"), a.name,
+        el("button", { type: "button", "aria-label": `Remove ${a.name}`, onclick: () => { st.files.splice(n, 1); drawFiles(); } }, icon("x")))));
+    };
+    const clip = el("button", { class: "pc-icon", type: "button", "aria-label": "Attach files or images", onclick: () => pickFiles(async (got) => {
+      st.files = [...st.files, ...await sendUp(cid, got)].slice(0, RP.FILES);
+      drawFiles();
+    }) }, icon("clip"));
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendSide(input.value); }
     });
@@ -1993,7 +1999,8 @@ window.PhoneCodoh = (() => {
         talkEl.replaceChildren(el("p", { class: "pc-muted pc-side-empty" }, "Ask a quick side question without cluttering the main thread. Shares this chat's context and stays read-only."));
       } else {
         talkEl.replaceChildren(...entries.map((entry) => {
-          if (entry.who === "user") return el("div", { class: "pc-side-msg user" }, el("div", { class: "pc-side-bubble" }, entry.text || ""));
+          if (entry.who === "user") return el("div", { class: "pc-side-msg user" }, el("div", { class: "pc-side-bubble" }, entry.text || "",
+            (entry.attachments || []).length ? el("div", { class: "pc-msg-atts" }, entry.attachments.map((a) => el("span", {}, icon("file"), a.name))) : null));
           const state = entry.state || "done";
           const b = el("div", { class: `pc-side-bubble${state === "failed" ? " failed" : ""}` });
           if (entry.text) b.append(markdown(entry.text));
@@ -2047,7 +2054,9 @@ window.PhoneCodoh = (() => {
       el("div", { class: "pc-side-picks" }, modelBtn, effortBtn, clearBtn),
       talkEl,
       actionsEl,
-      el("div", { class: "pc-side-compose" }, input, sendBtn));
+      filesEl,
+      el("div", { class: "pc-side-compose" }, clip, input, sendBtn));
+    drawFiles();
     const s = sheet("Side chat", body);
     P.sideSheet = { draw, shut: () => s.shut() };
     draw(true);

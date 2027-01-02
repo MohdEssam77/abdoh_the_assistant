@@ -347,7 +347,8 @@ export function useTheme() {
         if (body.op === "delete" || body.op === "undelete") change(body.id, { id: box.id, gone: body.op === "delete" });
         return { ok: true };
       }
-      const said = [...box.talk, { who: "user", text: body.text }];
+      const files = body.attachments || [];
+      const said = [...box.talk, { who: "user", text: body.text || "Please inspect the attached file(s).", ...(files.length ? { attachments: files } : {}) }];
       const opts = (body.effort || body.account || body.model) ? { effort: body.effort || "", account: body.account || "", model: body.model || "" } : box.opts;
       change(body.id, { ...box, opts, talk: [...said, { who: "agent", text: "", state: "thinking" }] });
       setTimeout(() => change(body.id, { id: box.id, talk: [...said, { who: "agent", text: "The theme file has the colours, so a **toggle** only sets one attribute.", state: "done" }] }), 900);

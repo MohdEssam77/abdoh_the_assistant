@@ -1138,24 +1138,7 @@
             if (!res.ok) { toast(res.error || "Couldn't attach files.", true); return []; }
             return res.attachments || [];
           },
-          uploadFiles: async (fileList) => {
-            const chatId = C.chatId;
-            if (!chatId || !fileList || !fileList.length) return [];
-            const out = [];
-            for (const file of [...fileList].slice(0, RP.FILES)) {
-              const dataUrl = await new Promise((resolve) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result || ""));
-                reader.onerror = () => resolve("");
-                reader.readAsDataURL(file);
-              });
-              if (!dataUrl) continue;
-              const res = await call("codoh_attach_data", chatId, file.name || "pasted", dataUrl, file.type || "");
-              if (res && res.ok && res.attachment) out.push(res.attachment);
-              else if (res && res.error) toast(res.error, true);
-            }
-            return out;
-          },
+          uploadFiles: async (fileList) => { const out = []; await sendFiles(C.chatId, fileList, (file) => out.push(file)); return out; },
           openAttachment: (att) => openAttachment(att),
           actions: (all) => ({ list: Arrange.list("reply_box", all, undefined, { all: CL.active() }), hidden: Arrange.hidden("reply_box") }),
           pickModel: async (box, anchor, onPick) => {
@@ -1258,8 +1241,20 @@
     const input = $("#cx-side-input");
     if (input) { input.value = ""; input.style.height = ""; }
     drawSideAtts();
-    await boxCall("codoh_box_ask", st.id, text, "", "", -1, opts, files.length ? files : null);
+    const r = await boxCall("codoh_box_ask", st.id, text, "", "", -1, opts, files.length ? files : null);
+    if (!r || !r.ok) {  // it's all there again, to send once more
+      if (!st.draft) st.draft = text;
+      st.files = [...files, ...st.files].slice(0, RP.FILES);
+      const now = $("#cx-side-input");
+      if (now && !now.value && sideState().st === st) now.value = st.draft;
+      drawSideAtts();
+    }
     drawSideTalk(true);
+  }
+
+  function addSideFiles(st, files) {
+    st.files = [...(st.files || []), ...files].slice(0, RP.FILES);
+    drawSideAtts();
   }
 
   function drawSideAtts() {
@@ -1418,30 +1413,21 @@
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendSideMessage(input.value); }
       });
-      input.addEventListener("paste", async (e) => {
+      input.addEventListener("paste", (e) => {
         const items = [...((e.clipboardData && e.clipboardData.files) || [])];
         if (!items.length || !C.chatId) return;
         e.preventDefault();
-        const chatId = C.chatId;
-        for (const file of items.slice(0, RP.FILES)) {
-          const dataUrl = await new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ""));
-            reader.onerror = () => resolve("");
-            reader.readAsDataURL(file);
-          });
-          if (!dataUrl) continue;
-          const res = await call("codoh_attach_data", chatId, file.name || "pasted", dataUrl, file.type || "");
-          if (res && res.ok && res.attachment) { sideState().st.files = [...sideState().st.files, res.attachment].slice(0, RP.FILES); drawSideAtts(); }
-        }
+        const { st } = sideState();
+        sendFiles(C.chatId, items, (file) => addSideFiles(st, [file]));
       });
       const attachSideBtn = el("button", { class: "cx-icon-btn", type: "button", title: "Attach files or images", "aria-label": "Attach files or images",
         onclick: async () => {
           if (!C.chatId) return;
+          const { st } = sideState();  // of the chat they're picked in, also when another is open by then
           const res = await call("codoh_pick_files", C.chatId);
-          if (!res || res.cancelled || !res.ok) return;
-          sideState().st.files = [...sideState().st.files, ...(res.attachments || [])].slice(0, RP.FILES);
-          drawSideAtts();
+          if (!res || res.cancelled) return;
+          if (!res.ok) { toast(res.error || "Couldn't attach files.", true); return; }
+          addSideFiles(st, res.attachments || []);
           input.focus();
         } }, icon("clip", "small"));
       const sendBtn = el("button", { class: "cx-side-send", type: "button", title: "Send side question (Enter)", "aria-label": "Send side question",
@@ -3344,11 +3330,12 @@
     addFiles(chatId, res.attachments || []);
   }
 
-  async function uploadBrowserFiles(fileList) {
-    const chatId = C.chatId;
-    if (!chatId || !fileList || !fileList.length) return;
-    for (const file of [...fileList]) {
-      if (C.chatId === chatId && C.attachments.length >= RP.FILES) { toast(`At most ${RP.FILES} attachments per message.`, true); break; }
+  /* Pasted or dropped files go to the chat's folder, one after another; `add` gets each. */
+  async function sendFiles(chatId, fileList, add, room = () => true) {
+    if (!chatId) return;
+    let sent = 0;
+    for (const file of [...(fileList || [])]) {
+      if (sent >= RP.FILES || !room()) { toast(`At most ${RP.FILES} attachments per message.`, true); break; }
       const dataUrl = await new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result || ""));
@@ -3357,9 +3344,14 @@
       });
       if (!dataUrl) continue;
       const res = await call("codoh_attach_data", chatId, file.name || "pasted", dataUrl, file.type || "");
-      if (res && res.ok && res.attachment) addFiles(chatId, [res.attachment]);
+      if (res && res.ok && res.attachment) { add(res.attachment); sent += 1; }
       else if (res && res.error) toast(res.error, true);
     }
+  }
+
+  function uploadBrowserFiles(fileList) {
+    const chatId = C.chatId;
+    return sendFiles(chatId, fileList, (file) => addFiles(chatId, [file]), () => C.chatId !== chatId || C.attachments.length < RP.FILES);
   }
 
   async function toggleDictation() {
