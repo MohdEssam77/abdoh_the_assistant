@@ -1410,7 +1410,7 @@ class CodohApi:
 
     def codoh_move_stay(self, chat_id: str) -> dict:
         """A chat that moved away is used here again, from where it was."""
-        return self._other(lambda all: all.moves.stay(str(chat_id or "")))
+        return self._other(lambda all: all.move_stay(str(chat_id or "")))
 
     # ----- Abdoh Link -----
 
