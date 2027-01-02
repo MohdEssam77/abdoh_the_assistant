@@ -6773,7 +6773,7 @@
     if (!form || form.dataset.place !== place) {
       const msg = el("textarea", { id: "cx-commit-msg", rows: 2, "aria-label": "Commit message" });
       msg.addEventListener("input", () => commitDrafts.set(place, msg.value));
-      msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
+      msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({ all: !(C.scm && C.scm.staged.length) }); } });
       const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
       form = el("div", { class: "cx-commit", "data-place": place }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }));
       box.replaceChildren(form);
