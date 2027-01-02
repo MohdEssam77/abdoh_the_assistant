@@ -211,7 +211,7 @@ def read(folder: str | Path, path: str) -> str:
         found = workspace.read_file_preview(git.top(base), name)
     if not found["ok"]:
         return f"There's no file {path} in the chat's folder."
-    if any(fnmatch(found["name"], pattern) for pattern in SECRETS):
+    if any(fnmatch(found["name"].lower(), pattern.lower()) for pattern in SECRETS):
         return f"{found['name']} holds keys: it isn't read on a call."
     if found["binary"]:
         return f"{found['path']} isn't a text."

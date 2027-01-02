@@ -197,3 +197,22 @@ def test_news_said_on_the_call_is_known_to_the_copy(world, call):
     says(copy, "Blue and green.")
     call.respond("And?")
     assert "has a new palette" not in copy.sent[2]  # told once
+
+
+def test_hanging_up_while_a_copy_starts_leaves_none_running(world, call):
+    """Before: a copy that was still starting when you hung up stayed there for good."""
+    made = []
+    start = call._start
+
+    def slow(chat_id):
+        agent = start(chat_id)
+        made.append(agent)
+        call.close()  # you hang up now
+        return agent
+
+    call._start = slow
+    call._renew()
+    assert made and not made[0].alive() and call._newer is None
+    call._start = start
+    before = len(world.engines)
+    assert call._ready() is None and len(world.engines) == before
