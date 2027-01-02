@@ -1,15 +1,12 @@
-"""Git attribution hygiene & enterprise managed policy controls for Codoh.
+"""What Codoh may not do here, and how commits are written.
 
-1. **Git Attribution & Commit Conventions**:
-   - Automatic stripping of ``Co-Authored-By:`` trailers from commit messages and PR bodies.
-   - Optional Conventional Commits validation (``feat|fix|chore|docs|refactor|test|perf|ci``).
-2. **Enterprise Managed Policy** (``policy.json`` & Windows Registry):
-   - Reads read-only admin policies from ``<app_dir>/policy.json``,
-     ``%PROGRAMDATA%/Codoh/policy.json`` (or ``/etc/codoh/policy.json``), and Windows Registry
-     ``HKLM\\Software\\Policies\\Codoh`` / ``HKCU\\Software\\Policies\\Codoh``.
-   - Locks high-privilege capabilities (``disallow_full_access``, ``disallow_cloud``,
-     ``disallow_phone_terminal``, ``disallow_mods``, ``force_strip_co_author``,
-     ``commit_convention``).
+The rules are for a team's computers: `policy.json` in %PROGRAMDATA%\\Codoh (on other systems
+/etc/codoh), the registry (Software\\Policies\\Codoh, which group policy fills), or Codoh's own
+folder. Codoh only reads them. They're looked up each time something they're about happens, so a
+new rule holds at once. They keep Codoh itself to them, not somebody who wants around them: on a
+computer you run as you like, you can change them too.
+
+How commits are written is the user's own choice, unless a rule says it.
 """
 
 from __future__ import annotations
@@ -22,121 +19,63 @@ import sys
 from pathlib import Path
 
 from abdoh_core.files import read_text, write_atomic
-from codoh.engine import prs
 
 log = logging.getLogger(__name__)
 
-_CONVENTIONAL_RE = re.compile(
-    r"^(feat|fix|chore|docs|refactor|test|perf|ci|build|style|revert)"
-    r"(\([a-zA-Z0-9._/-]+\))?!?: .+"
-)
-
+LOCKS = ("disallow_full_access", "disallow_cloud", "disallow_phone_terminal", "disallow_mods")
 POLICY_KEYS = {
-    "disallow_full_access": bool,
-    "disallow_cloud": bool,
-    "disallow_phone_terminal": bool,
-    "disallow_mods": bool,
+    **dict.fromkeys(LOCKS, bool),
     "force_strip_co_author": bool,
-    "commit_convention": str,  # "" | "none" | "conventional"
+    "commit_convention": str,  # "" (the user's choice), "none" or "conventional"
     "organization": str,
 }
+STYLES = ("none", "conventional")
+REGISTRY = r"Software\Policies\Codoh"
+UNREADABLE = "{path} can't be read, so everything it could forbid is off until it's put right."
+
+NO_FULL = "Full access is off on this computer: a rule of {who}."
+NO_CLOUD = "The cloud is off on this computer: a rule of {who}."
+NO_MODS = "Changing Codoh with mods is off on this computer: a rule of {who}."
+NO_TERMINAL = "The terminal on phones is off on this computer: a rule of {who}."
+
+_CONVENTIONAL = re.compile(
+    r"(feat|fix|chore|docs|refactor|test|perf|ci|build|style|revert)(\([^()\s]+\))?!?: \S"
+)
+_GITS_OWN = re.compile(r"(Merge |Revert \"|fixup! |squash! )")  # git writes these itself
+NOT_CONVENTIONAL = (
+    "This project's commits start with their kind, like “feat: add dark mode” or "
+    "“fix(ui): wrap long links”. Change the first line, or the rule under Tools, Commits and rules."
+)
 
 
-def _git_prefs_path(app_dir: str | Path) -> Path:
-    return Path(app_dir) / "git_conventions.json"
+# ----- the rules -----
 
 
-def load_git_conventions(app_dir: str | Path) -> dict:
-    """Load user-level git attribution & commit conventions (merged with managed policy)."""
-    base = {"strip_co_author": False, "commit_convention": "none"}
-    p = _git_prefs_path(app_dir)
-    if p.is_file():
-        try:
-            raw = json.loads(read_text(p))
-            if isinstance(raw, dict):
-                base["strip_co_author"] = bool(raw.get("strip_co_author", False))
-                conv = str(raw.get("commit_convention") or "none").strip().lower()
-                base["commit_convention"] = conv if conv in ("none", "conventional") else "none"
-        except (OSError, ValueError):
-            pass
-    pol = load_policy(app_dir)
-    if pol.get("force_strip_co_author"):
-        base["strip_co_author"] = True
-    if pol.get("commit_convention") in ("none", "conventional"):
-        base["commit_convention"] = pol["commit_convention"]
-    return base
+def _flag(value) -> bool:
+    """On or off, also as the registry or a hand-written file says it ("0", "false")."""
+    return str(value or "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
-def save_git_conventions(app_dir: str | Path, patch: dict) -> dict:
-    pol = load_policy(app_dir)
-    cur = load_git_conventions(app_dir)
-    locked = []
-    if "strip_co_author" in patch:
-        if pol.get("force_strip_co_author") and not patch["strip_co_author"]:
-            locked.append("strip_co_author")
-        else:
-            cur["strip_co_author"] = bool(patch["strip_co_author"])
-    if "commit_convention" in patch:
-        if pol.get("commit_convention"):
-            locked.append("commit_convention")
-        else:
-            val = str(patch["commit_convention"] or "none").strip().lower()
-            cur["commit_convention"] = val if val in ("none", "conventional") else "none"
-    p = _git_prefs_path(app_dir)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(p, json.dumps(cur, indent=2) + "\n")
-    return {"ok": True, "conventions": cur, "locked": locked}
+def _taken(raw: dict) -> dict:
+    found = {k: _flag(raw[k]) if kind is bool else str(raw[k] or "").strip()
+             for k, kind in POLICY_KEYS.items() if k in raw}  # fmt: skip
+    if found.get("commit_convention", "") not in ("", *STYLES):
+        found.pop("commit_convention")
+    return found
 
 
-def sanitize_commit_message(
-    message: str,
-    *,
-    strip_co_author: bool = False,
-    commit_convention: str = "none",
-) -> dict:
-    """Apply attribution stripping and optional Conventional Commit validation."""
-    text = prs.strip_co_authors(message) if strip_co_author else str(message or "").strip()
-    if not text:
-        return {"ok": False, "error": "Commit message cannot be empty.", "message": ""}
-    if commit_convention == "conventional":
-        first = text.splitlines()[0].strip()
-        if not _CONVENTIONAL_RE.match(first):
-            return {
-                "ok": False,
-                "error": (
-                    "Commit message must follow Conventional Commits "
-                    "(e.g. 'feat(ui): add dark mode')."
-                ),
-                "message": text,
-            }
-    return {"ok": True, "message": text}
-
-
-def _read_json_policy(path: Path) -> dict:
-    if not path.is_file():
-        return {}
-    try:
-        raw = json.loads(read_text(path))
-        return raw if isinstance(raw, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _read_windows_registry_policy() -> dict:
+def _registry() -> dict:
     if sys.platform != "win32":
         return {}
-    try:
-        import winreg
-    except ImportError:
-        return {}
+    import winreg
+
     found: dict = {}
-    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):  # the computer's wins
         try:
-            with winreg.OpenKey(hive, r"Software\Policies\Codoh") as key:
-                for name, kind in POLICY_KEYS.items():
+            with winreg.OpenKey(hive, REGISTRY) as key:
+                for name in POLICY_KEYS:
                     try:
-                        val, _ = winreg.QueryValueEx(key, name)
-                        found[name] = bool(val) if kind is bool else str(val)
+                        found[name] = winreg.QueryValueEx(key, name)[0]
                     except OSError:
                         continue
         except OSError:
@@ -144,72 +83,140 @@ def _read_windows_registry_policy() -> dict:
     return found
 
 
-def load_policy(
-    app_dir: str | Path,
-    *,
-    system_path: Path | None = None,
-    registry_reader=_read_windows_registry_policy,
-) -> dict:
-    """Load merged read-only enterprise policy (lowest -> highest precedence: app, system, reg)."""
-    merged: dict = {k: (False if t is bool else "") for k, t in POLICY_KEYS.items()}
+def system_file() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ.get("PROGRAMDATA") or r"C:\ProgramData") / "Codoh" / "policy.json"
+    return Path("/etc/codoh/policy.json")
+
+
+def load_policy(app_dir: str | Path, *, system_path: Path | None = None, registry=None) -> dict:
+    """The rules that hold now: {organization, disallow_..., sources, problems}. A later place
+    wins: Codoh's folder, the computer's file, the registry. A file that's there but can't be
+    read forbids everything: a typo mustn't quietly take the rules away."""
+    rules: dict = {k: False if kind is bool else "" for k, kind in POLICY_KEYS.items()}
     sources: list[str] = []
+    problems: list[str] = []
+    for path in (Path(app_dir) / "policy.json", Path(system_path or system_file())):
+        if not path.is_file():
+            continue
+        sources.append(str(path))
+        try:
+            raw = json.loads(read_text(path))
+            if not isinstance(raw, dict):
+                raise ValueError("not an object")
+        except (OSError, ValueError) as e:
+            log.warning("Codoh: the rules in %s can't be read: %s", path, e)
+            problems.append(UNREADABLE.format(path=path))
+            raw = dict.fromkeys(LOCKS, True)
+        rules.update(_taken(raw))
+    if raw := (_registry if registry is None else registry)():
+        sources.append(f"Registry: {REGISTRY}")
+        rules.update(_taken(raw))
+    return {**rules, "sources": sources, "problems": problems}
 
-    if system_path is None:
-        if sys.platform == "win32":
-            prog = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData"))
-            sys_file = prog / "Codoh" / "policy.json"
-        else:
-            sys_file = Path("/etc/codoh/policy.json")
-    else:
-        sys_file = Path(system_path)
 
-    candidates = [
-        ("app", Path(app_dir) / "policy.json"),
-        ("system", sys_file),
-    ]
-    for label, path in candidates:
-        data = _read_json_policy(path)
-        if data:
-            sources.append(f"{label}:{path}")
-            for key, kind in POLICY_KEYS.items():
-                if key in data:
-                    merged[key] = bool(data[key]) if kind is bool else str(data[key] or "").strip()
+def _by(words: str, rules: dict) -> str:
+    return words.format(who=rules.get("organization") or "whoever looks after it")
 
-    reg = registry_reader() if registry_reader is not None else {}
-    if reg:
-        sources.append("registry:Software\\Policies\\Codoh")
-        for key, kind in POLICY_KEYS.items():
-            if key in reg:
-                merged[key] = bool(reg[key]) if kind is bool else str(reg[key] or "").strip()
 
-    locked_fields = [k for k, v in merged.items() if k != "organization" and bool(v)]
+def mode_why_not(mode: str, rules: dict) -> str:
+    return _by(NO_FULL, rules) if mode == "full" and rules["disallow_full_access"] else ""
+
+
+def cloud_why_not(rules: dict) -> str:
+    return _by(NO_CLOUD, rules) if rules["disallow_cloud"] else ""
+
+
+def mods_why_not(app_dir: str | Path) -> str:
+    rules = load_policy(app_dir)
+    return _by(NO_MODS, rules) if rules["disallow_mods"] else ""
+
+
+def phone_terminal(cfg) -> bool:
+    """Phones may use a terminal here: switched on, and no rule against it."""
+    on = bool(getattr(cfg, "phone_terminal", False))
+    return on and not load_policy(cfg.app_dir)["disallow_phone_terminal"]
+
+
+def forbidden(app_dir: str | Path) -> list[str]:
+    """What the pages leave out: "full", "cloud", "terminal", "mods"."""
+    rules = load_policy(app_dir)
+    names = dict(zip(LOCKS, ("full", "cloud", "terminal", "mods"), strict=True))
+    return [name for key, name in names.items() if rules[key]]
+
+
+def refused_settings(patch: dict, app_dir: str | Path) -> dict[str, str]:
+    """Which changed settings the rules are against, and why."""
+    wanted = {
+        "default_mode": patch.get("default_mode") == "full",
+        "run_where": patch.get("run_where") in ("cloud", "auto"),
+        "phone_terminal": bool(patch.get("phone_terminal")),
+    }
+    if not any(wanted.values()):
+        return {}
+    rules = load_policy(app_dir)
+    why = {
+        "default_mode": mode_why_not("full", rules),
+        "run_where": cloud_why_not(rules),
+        "phone_terminal": _by(NO_TERMINAL, rules) if rules["disallow_phone_terminal"] else "",
+    }
+    return {key: why[key] for key, asked in wanted.items() if asked and why[key]}
+
+
+# ----- how commits are written -----
+
+
+def _own_file(app_dir: str | Path) -> Path:
+    return Path(app_dir) / "git_conventions.json"
+
+
+def _own(app_dir: str | Path) -> dict:
+    try:
+        raw = json.loads(read_text(_own_file(app_dir)))
+    except (OSError, ValueError):
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    style = raw.get("commit_convention")
     return {
-        "ok": True,
-        "managed": bool(sources),
-        "sources": sources,
-        "locked": locked_fields,
-        **merged,
+        "strip_co_author": raw.get("strip_co_author") is True,
+        "commit_convention": style if style in STYLES else "none",
     }
 
 
-def is_mode_allowed(mode: str, policy: dict) -> tuple[bool, str]:
-    """Check whether ``mode`` is permitted by the active managed policy."""
-    if str(mode or "").strip() == "full" and policy.get("disallow_full_access"):
-        return False, "Full access mode is disabled by organization policy."
-    return True, ""
+def conventions(app_dir: str | Path, rules: dict | None = None) -> dict:
+    """{strip_co_author, commit_convention}: the user's own, and what a rule says over them."""
+    own, rules = _own(app_dir), rules or load_policy(app_dir)
+    return {
+        "strip_co_author": own["strip_co_author"] or rules["force_strip_co_author"],
+        "commit_convention": rules["commit_convention"] or own["commit_convention"],
+    }
 
 
-def apply_policy_to_settings(patch: dict, policy: dict) -> tuple[dict, list[str]]:
-    """Strip any setting changes blocked by managed policy and report rejected keys."""
-    allowed = dict(patch or {})
-    blocked: list[str] = []
-    if policy.get("disallow_full_access") and allowed.get("default_mode") == "full":
-        allowed.pop("default_mode", None)
-        blocked.append("default_mode")
-    if policy.get("disallow_cloud") and allowed.get("run_where") in ("cloud", "auto"):
-        allowed["run_where"] = "local"
-        blocked.append("run_where")
-    if policy.get("disallow_phone_terminal") and allowed.get("phone_terminal"):
-        allowed["phone_terminal"] = False
-        blocked.append("phone_terminal")
-    return allowed, blocked
+def save_conventions(app_dir: str | Path, patch: dict) -> dict:
+    """Only the user's own choice is kept, never what a rule says just now."""
+    patch = patch if isinstance(patch, dict) else {}
+    own = _own(app_dir)
+    if "strip_co_author" in patch:
+        own["strip_co_author"] = bool(patch["strip_co_author"])
+    if patch.get("commit_convention") in STYLES:
+        own["commit_convention"] = patch["commit_convention"]
+    path = _own_file(app_dir)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(path, json.dumps(own, indent=2) + "\n")
+    except OSError as e:
+        return {"ok": False, "error": f"Couldn't keep it: {e}"}
+    return status(app_dir)
+
+
+def status(app_dir: str | Path) -> dict:
+    """For Tools, Commits and rules."""
+    rules = load_policy(app_dir)
+    return {"ok": True, "policy": rules, "conventions": conventions(app_dir, rules)}
+
+
+def style_why_not(message: str, style: str) -> str:
+    first = str(message or "").strip().split("\n")[0]
+    if style != "conventional" or _CONVENTIONAL.match(first) or _GITS_OWN.match(first):
+        return ""
+    return NOT_CONVENTIONAL

@@ -40,6 +40,22 @@ TOLD = (
 )
 
 
+def read_locked(path: Path) -> dict:
+    """What `write_locked` kept there ({}: nothing yet). OSError or ValueError: unreadable."""
+    if not path.exists():
+        return {}
+    found = json.loads(_unprotect(path.read_bytes()).decode("utf-8"))
+    return found if isinstance(found, dict) else {}
+
+
+def write_locked(path: Path, found: dict) -> None:
+    """A file only this Windows account can read."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_bytes(path, _protect(json.dumps(found).encode("utf-8")))
+    if sys.platform != "win32":
+        path.chmod(0o600)
+
+
 class SecretVault:
     def __init__(self, app_dir: str | Path) -> None:
         self.path = Path(app_dir) / FILE
@@ -50,20 +66,14 @@ class SecretVault:
         """{name: {env, value}}. Raises OSError when they can't be read."""
         with self._lock:
             if self._kept is None:
-                if not self.path.exists():
-                    return {}
                 try:
-                    found = json.loads(_unprotect(self.path.read_bytes()).decode("utf-8"))
+                    self._kept = read_locked(self.path)
                 except (OSError, ValueError) as e:
                     raise OSError(UNREADABLE) from e
-                self._kept = found if isinstance(found, dict) else {}
             return self._kept
 
     def _keep(self, found: dict[str, dict]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        write_bytes(self.path, _protect(json.dumps(found).encode("utf-8")))
-        if sys.platform != "win32":
-            self.path.chmod(0o600)
+        write_locked(self.path, found)
         self._kept = found
 
     def list_names(self) -> list[dict]:

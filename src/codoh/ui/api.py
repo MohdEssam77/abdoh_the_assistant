@@ -38,7 +38,7 @@ from abdoh_core.webview_util import open_emoji_panel, zoom_step
 from codoh import __version__, backup, custom_themes, explorer_menu
 from codoh.call import CodohCall
 from codoh.config import CodohConfig, for_page, save_config
-from codoh.engine import workspace
+from codoh.engine import policy, workspace
 from codoh.engine.manager import CodohManager, lean
 from codoh.engine.workspace import VIDEO_TYPES
 from codoh.machines import Machines, unmark
@@ -455,7 +455,10 @@ class CodohApi:
         return {"mods": mods.all(), "calls": list(CALLS), "folder": str(mods.folder)}
 
     def codoh_mod_set(self, mod_id: str, on) -> dict:
-        return {"ok": self._mods().set_on(str(mod_id or ""), bool(on))}
+        mods = self._mods()
+        if on and mods.why_not:
+            return {"ok": False, "error": mods.why_not}
+        return {"ok": mods.set_on(str(mod_id or ""), bool(on))}
 
     def codoh_mod_rename(self, mod_id: str, name: str) -> dict:
         return {"ok": self._mods().rename(str(mod_id or ""), str(name or ""))}
@@ -1067,6 +1070,11 @@ class CodohApi:
     def save_settings(self, patch) -> dict:
         if not isinstance(patch, dict):
             return {"ok": False, "error": "Invalid settings payload."}
+        if refused := policy.refused_settings(patch, self._cfg.app_dir):
+            patch = {k: v for k, v in patch.items() if k not in refused}
+            if not patch:
+                return {"ok": False, "error": next(iter(refused.values()))}
+            log.info("Codoh: a rule keeps these settings: %s", ", ".join(refused))
         before_theme = self._cfg.theme
         before_voice = self._cfg.voice_notify
         before_bridge = self._cfg.abdoh_bridge
@@ -1295,7 +1303,7 @@ class CodohApi:
             "running": bool(getattr(self._phone, "running", False)),
             "port": int(self._cfg.phone_port),
             "https_port": int(self._cfg.phone_https_port),
-            "phone_terminal": bool(self._cfg.phone_terminal),
+            "phone_terminal": policy.phone_terminal(self._cfg),
             "phones": [],
             "tailscale": tailscale,
         }
@@ -1573,7 +1581,8 @@ class CodohApi:
     def codoh_pr_draft(self, folder: str, repo: str = "", base: str = "") -> dict:
         from codoh.engine import prs
 
-        return prs.draft_pr(folder, repo, base=base)
+        strip = policy.conventions(self._cfg.app_dir)["strip_co_author"]
+        return prs.draft_pr(folder, repo, base=base, strip_co_author=strip)
 
     def codoh_pr_create(
         self,
@@ -1586,7 +1595,16 @@ class CodohApi:
     ) -> dict:
         from codoh.engine import prs
 
-        return prs.create(folder, repo, title=title, body=body, base=base, draft=bool(draft))
+        strip = policy.conventions(self._cfg.app_dir)["strip_co_author"]
+        return prs.create(
+            folder,
+            repo,
+            title=title,
+            body=body,
+            base=base,
+            draft=bool(draft),
+            strip_co_author=strip,
+        )
 
     def codoh_preview_proxy(self, url: str) -> dict:
         return self._manager.preview_proxy_url(url)
@@ -1847,38 +1865,30 @@ class CodohApi:
     def tunnel_stop(self) -> dict:
         return self._manager.tunnel.stop()
 
-    # ----- Low-priority Team API (Bots/Webhooks, Git Attribution & Enterprise Policy) -----
+    # ----- a team's chat, programs that start chats, and the rules (bots.py, policy.py) -----
 
-    def codoh_bots_get(self) -> dict:
-        from codoh.engine import bots
+    def bots_get(self) -> dict:
+        return {**self._manager.bots.shown(), "address": self._hook_address()}
 
-        return bots.public_config(self._cfg.app_dir)
+    def bots_save(self, patch: dict) -> dict:
+        return {**self._manager.bots.save(patch), "address": self._hook_address()}
 
-    def codoh_bots_save(self, patch: dict) -> dict:
-        from codoh.engine import bots
+    def bots_test(self) -> dict:
+        return self._manager.bots.test()
 
-        return bots.save_config(self._cfg.app_dir, patch)
+    def bots_find_telegram(self, token: str = "") -> dict:
+        return self._manager.bots.find_telegram(token)
 
-    def codoh_bots_test(self, channel: str = "all") -> dict:
-        from codoh.engine import bots
+    def _hook_address(self) -> str:
+        """Where programs reach Codoh now ("": the phone page is off)."""
+        from codoh.engine.bots import ROUTE
 
-        return bots.notify(
-            self._cfg.app_dir,
-            "Codoh Test Notification",
-            "Team bot notifications are connected and ready.",
-            channel=channel,
-        )
+        if self._phone is None or not self._phone.running:
+            return ""
+        return self._phone.base(self._manager.tunnel.status()["url"]) + ROUTE
 
-    def codoh_policy_status(self) -> dict:
-        from codoh.engine import policy
+    def rules_get(self) -> dict:
+        return policy.status(self._cfg.app_dir)
 
-        return {
-            "ok": True,
-            "policy": policy.load_policy(self._cfg.app_dir),
-            "conventions": policy.load_git_conventions(self._cfg.app_dir),
-        }
-
-    def codoh_git_conventions_save(self, patch: dict) -> dict:
-        from codoh.engine import policy
-
-        return policy.save_git_conventions(self._cfg.app_dir, patch)
+    def conventions_save(self, patch: dict) -> dict:
+        return policy.save_conventions(self._cfg.app_dir, patch)

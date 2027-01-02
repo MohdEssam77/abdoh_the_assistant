@@ -46,6 +46,8 @@ PERMISSION_MODES = {
 # before anything that could change something, also what the user's own rules allow (Claude Code
 # goes by "ask" before "allow"). Its tools stay the same, so the session's prompt cache does too.
 ASIDE = {"permissions": {"ask": ["Bash", "PowerShell", "Edit", "Write", "NotebookEdit"]}}
+# No "Co-Authored-By: Claude" in the commits and pull requests it makes.
+UNSIGNED = {"attribution": {"commit": "", "pr": ""}}
 # Claude's models when Claude Code hasn't said yet (its initialize answer replaces them).
 MODELS = [
     {"id": "default", "name": "Default", "line": "Your Claude Code default model"},
@@ -150,6 +152,7 @@ class ClaudeChat:
         self.fork = False  # Fork (story 310): go on in a copy of the session, not the session
         self.aside = False  # a copy that only talks (a voice call): see ASIDE
         self.extra_dirs: list[str] = []  # read-only extra dirs (e.g. handoff transcripts)
+        self.unsigned = False  # the commits and pull requests it makes don't name it
         self._last_uuid = ""
         self._forms: dict[str, dict] = {}  # what connectors ask, until you answer
 
@@ -190,6 +193,8 @@ class ClaudeChat:
             args += ["--add-dir", str(d)]
         if self.aside:
             args += ["--no-session-persistence", "--settings", json.dumps(ASIDE)]
+        elif self.unsigned:
+            args += ["--settings", json.dumps(UNSIGNED)]
         return args
 
     def alive(self) -> bool:

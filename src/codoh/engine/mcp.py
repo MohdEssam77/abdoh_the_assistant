@@ -508,14 +508,15 @@ class CodohMcpServer:
         if name not in [t["name"] for t in TOOLS]:
             return self._err(req_id, -32602, f"Unknown tool: {name}")
         try:
-            result = self._dispatch(name, args)
+            result = self.do(name, args)
             failed = result.get("ok") is False
         except Exception as exc:
             result, failed = {"ok": False, "error": str(exc)}, True
         text = json.dumps(result, indent=2, ensure_ascii=False)
         return self._ok(req_id, {"content": [{"type": "text", "text": text}], "isError": failed})
 
-    def _dispatch(self, name: str, args: dict) -> dict:
+    def do(self, name: str, args: dict) -> dict:
+        """One tool's work (also for programs outside: bots.py). ValueError: what's wrong."""
         m = self.manager
         cid, text = str(args.get("chat_id") or "").strip(), str(args.get("text") or "").strip()
         if name == "codoh_list_projects":
