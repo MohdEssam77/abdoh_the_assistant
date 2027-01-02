@@ -11,7 +11,7 @@ window.PhoneCodoh = (() => {
   const WAIT = 25;
   const CACHE = "codoh.phone.";
   const LANES = 5;
-  const AGENTS = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", chatgpt: "ChatGPT" };
+  const AGENTS = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", custom: "Your own agent", chatgpt: "ChatGPT" };
   const MODES = [
     ["ask", "Ask first", "It asks before it changes files or runs commands"],
     ["auto_edit", "Auto-edit", "It changes files by itself, asks before commands"],
@@ -124,7 +124,7 @@ window.PhoneCodoh = (() => {
   const machineName = (id) => (id ? (machines().find((m) => m.id === id) || {}).name || "your other computer" : (P.home && P.home.here) || "the first computer");
   const onTag = (name) => (name ? el("small", { class: "pc-on" }, icon("monitor"), el("span", {}, name)) : null);
   const agentName = (a) => AGENTS[a] || a || "Codoh";
-  const modelName = (c) => (c && c.model ? String(c.model).replace(/^claude-/, "").replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()).replace(/^Gpt /, "GPT-") : agentName(c && c.agent));
+  const modelName = (c) => (c && c.agent === "custom" ? c.agent_name || c.name || AGENTS.custom : c && c.model ? String(c.model).replace(/^claude-/, "").replace(/-/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()).replace(/^Gpt /, "GPT-") : agentName(c && c.agent));
   /* How long, as on the laptop (story 317): 42s, 38m 46s, 1h 03m, 2d 4h. */
   const clock = (s) => {
     s = Math.max(0, Math.round(s || 0));

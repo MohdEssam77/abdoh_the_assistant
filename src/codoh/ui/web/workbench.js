@@ -227,14 +227,15 @@
 
   const colour = (name, usual) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || usual;
 
-  /* `agent`: the chat's agent in its own program, going on from the same conversation. */
-  async function terminal(chat = ui().chatId(), agent = false) {
-    if (!chat) { toast("Open a chat first.", true); return; }
-    if (!here(chat)) { toast("This works for chats on this computer.", true); return; }
+  /* `agent`: the chat's agent in its own program, going on from the same conversation. `own`: one
+     that belongs to no chat: {title, start(cols, rows)}, whose answer says its chat_id. */
+  async function terminal(chat = ui().chatId(), agent = false, own = null) {
+    if (!chat && !own) { toast("Open a chat first.", true); return; }
+    if (!own && !here(chat)) { toast("This works for chats on this computer.", true); return; }
     try { await needXterm(); } catch (e) { toast("Couldn't load the terminal.", true); return; }
     const screen = el("div", { class: "cx-wb-screen" });
     let id = "", seq = 0, open = true, over = false, typed = Promise.resolve();
-    const dialog = openModal({ title: agent ? "The agent's own program" : "Interactive terminal", wide: true,
+    const dialog = openModal({ title: own ? own.title : agent ? "The agent's own program" : "Interactive terminal", wide: true,
       body: el("div", {}, screen, agent ? el("p", { class: "cx-use-note" }, "What you do here stays in the agent's conversation, not in this chat's messages.") : null),
       onClose: () => { open = false; watch.disconnect(); term.dispose(); if (id) call("codoh_pty_close", chat, id); } });
     dialog.modal.classList.add("cx-wb-terminal");
@@ -255,9 +256,10 @@
     });
     term.onData((data) => { if (id && !over) typed = typed.then(() => call("codoh_pty_input", chat, id, data)); });  // in order
     term.onResize(({ cols, rows }) => { if (id && !over) call("codoh_pty_resize", chat, id, cols, rows); });
-    const started = await (agent ? call("codoh_pty_agent_cli", chat, term.cols, term.rows) : call("codoh_pty_new", chat, "", term.cols, term.rows));
+    const started = await (own ? own.start(term.cols, term.rows) : agent ? call("codoh_pty_agent_cli", chat, term.cols, term.rows) : call("codoh_pty_new", chat, "", term.cols, term.rows));
     if (!started || !started.ok) { fail(started, "Couldn't start it."); if (open) dialog.close(); return; }
     id = started.id;
+    if (own) chat = started.chat_id;
     if (!open) { call("codoh_pty_close", chat, id); return; }
     if (agent && started.cli) dialog.modal.querySelector("h2").textContent = started.cli.label;
     term.focus();

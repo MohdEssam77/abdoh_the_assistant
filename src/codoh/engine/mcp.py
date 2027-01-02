@@ -23,6 +23,7 @@ from pathlib import Path
 from abdoh_core.files import read_text, write_atomic
 from abdoh_core.ipc import BridgeError
 from codoh import __version__
+from codoh.engine import goals
 
 log = logging.getLogger(__name__)
 
@@ -550,6 +551,10 @@ class CodohMcpServer:
                            "text": str(i.get("text") or i.get("title") or "")[:4000]}
                           for i in said[-limit:]],
             }  # fmt: skip
+        goal = goals.parse(text)
+        if "{{secret:" in text or "/secret " in text or (goal and goal["verify"]):
+            raise ValueError("Only the user, in Codoh's window, can use a secret or a goal's "
+                             "--verify command.")  # fmt: skip
         if name == "codoh_new_chat":
             return self._new_chat(args, text)
         if not cid or not text:

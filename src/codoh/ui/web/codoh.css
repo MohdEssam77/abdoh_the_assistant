@@ -76,6 +76,7 @@
 .cx-dot.codex { background: var(--cx-codex); }
 .cx-dot.antigravity { background: var(--cx-antigravity); }
 .cx-dot.opencode { background: var(--cx-opencode); }
+.cx-dot.custom { background: var(--muted); }
 /* the maker's logo beside a chat's name */
 .cx-chat-logo { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; }
 .cx-chat-logo svg, .cx-chat-logo img { width: 16px; height: 16px; }
@@ -2159,3 +2160,20 @@ button.cx-wb-badge:hover { border-color: currentColor; }
 .modal.cx-wb-terminal { width: min(1100px, 94vw); max-width: none; }
 .cx-wb-screen { height: min(62vh, 620px); padding: 8px; border-radius: 10px; background: #0d1017; overflow: hidden; }
 @media (max-width: 640px) { .cx-wb-two-up { grid-template-columns: 1fr; } }
+.cx-wb-good { color: var(--good); }
+.cx-wb-add { color: var(--good); }
+.cx-wb-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 14px; max-height: 240px; overflow-y: auto; }
+.cx-wb-pick .cx-wb-check { min-width: 0; }
+.cx-wb-pick .cx-chat-logo, .cx-wb-item > .cx-chat-logo { flex: none; }
+.cx-wb-card > .cx-wb-list { margin-top: 6px; }
+.cx-wb-card > details { margin-top: 10px; }
+.cx-wb-card > details > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.cx-wb-card > details[open] > summary { margin-bottom: 10px; }
+.cx-wb-stack .st-qr { width: 200px; margin: 10px auto 0; }
+/* the chat's goal, above the message box */
+.cx-goal > span:not(.cx-ico) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-goal-what { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.cx-goal > .btn { flex: none; }
+.cx-goal-turn { margin: 14px 0; color: var(--muted); font-size: 12.5px; }
+.cx-goal-turn > summary { cursor: pointer; }
+.cx-goal-turn > pre { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }

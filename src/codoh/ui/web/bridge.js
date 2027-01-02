@@ -10,6 +10,15 @@
   if (!params.has("demo") || (params.has("pane") && window.parent !== window)) return;
   const empty = params.get("demo") === "empty";
   const demoPay = { claude: 20 };
+  const demoTools = {  // workbench_mid.js
+    groups: null, tunnel: false, secrets: [{ name: "STRIPE_TEST_KEY", env_var: "STRIPE_TEST_KEY" }, { name: "open_meteo", env_var: "OPEN_METEO" }],
+    workspaces: [{ id: "ws-1", name: "Weather", repos: [{ name: "weather-app", path: "C:\\Users\\you\\Documents\\weather-app" }, { name: "weather-api", path: "C:\\Users\\you\\Documents\\weather-api" }] }],
+    hosts: [{ id: "ssh-1", name: "Build server", target: "dev@build.example", port: 22 }],
+    agents: [{ id: "copilot", name: "GitHub Copilot", command: "copilot", args: ["--acp"], logo: "copilot", installed: true }],
+    presets: [["cursor", "Cursor", "cursor-agent", ["acp"], "cursor", true], ["gemini-cli", "Gemini CLI", "gemini", ["--acp"], "gemini", false], ["grok", "Grok Build", "grok", ["agent", "stdio"], "grok", false],
+      ["kimi", "Kimi Code", "kimi", ["acp"], "kimi", false], ["vibe", "Mistral Vibe", "vibe-acp", [], "mistral", false], ["pi", "pi", "pi-acp", [], "pi", false]]
+      .map(([id, name, command, args, logo, installed]) => ({ id, name, command, args, logo, installed, page: "https://agentclientprotocol.com" })),
+  };
   // your layout (abdoh_core/layout.py): ?layout={"place": {...}} starts with one
   const demoKeys = { own: {}, everywhere: [] };
   const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
@@ -169,6 +178,7 @@
     codoh.chats[`demo-old${days}`] = { ...third, id: `demo-old${days}`, title: days === 40 ? "Compress the pictures" : "Set up the blog", folder: WEATHER, updated: now - 86400 * days, running: false, status: "", started: 0 };
   }
   for (const chat of [first, second, third]) codoh.chats[chat.id] = { ...chat, running: false, status: "", started: 0 };
+  if (params.get("wb") === "goal") codoh.chats["demo-1"].goal = { objective: "Fix the empty days in the forecast until every test passes", verify: "npm test", turn: 2, max_turns: 6, state: params.get("goal") || "active", check: "failed" };  // ?wb=goal&goal=used_up
   if (new URLSearchParams(location.search).has("late")) codoh.chats["demo-1"].later = [{ id: "late", at: now - 6 * 3600, text: "Then run the long tests", files: 0, missed: true }];  // ?late
   // Story 240: a chat that works while the user writes to it (?chat=demo-busy): what each
   // message did (added, answered on the side, noted, queued), and a note on an approval.
@@ -388,7 +398,7 @@
     return out;
   };
   const projectOf = (c) => c.project || c.folder;
-  const summaryOf = (c) => ({ muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, project: c.project || null, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
+  const summaryOf = (c) => ({ goal: c.goal || null, agent_name: c.agent_name || null, muted: Boolean(c.muted), later_at: Math.min(...(c.later || []).filter((m) => !m.missed).map((m) => m.at), 1e12) % 1e12, archived: c.archived, last: lastOf(c).replace(/\s+/g, " ").slice(0, 160), id: c.id, title: c.title, title_by: c.title_by, folder: c.folder, project: c.project || null, agent: c.agent, account: c.account, model: c.model, mode: c.mode, effort: c.effort, where: c.where || "local", created: c.created, updated: c.updated, running: c.running, waiting: c.running && c.status === "Waiting for you", unread: Boolean(c.unread), ...(c.folder.startsWith("~") ? { machine: c.folder.slice(1, 9), offline: !pcOn } : {}), ...(c.moved ? { moved: c.moved } : {}), goes_on_at: c.goes_on_at || 0, ...cloudOf(c) });
   const touch = (c, it) => { codoh.rev += 1; it.rev = codoh.rev; return it; };
   const byOf = (c) => ({ agent: c.agent, account: c.account, model: c.model });
   // Story 240 in the demo: where a message written while it works goes.
@@ -667,6 +677,7 @@ function demoRoute(chat, text, route) {
           { id: "z-ai/glm-5", name: "Z.ai: GLM 5", line: "$0.60 / $2.20 per million tokens", agent: "opencode" },
           { id: "moonshotai/kimi-k3", name: "MoonshotAI: Kimi K3", line: "$0.60 / $2.50 per million tokens", agent: "opencode" },
           { id: "deepseek/deepseek-v4", name: "DeepSeek: DeepSeek V4", line: "$0.27 / $1.10 per million tokens", agent: "opencode" }] : [] },
+      ...(params.get("wb") === "agents" ? [{ account: "custom", agent: "custom", name: "Your own agents", plan: "", ready: true, why: "", error: "", models: demoTools.agents.map((a) => ({ id: a.id, name: a.name, line: [a.command, ...a.args].join(" ") })) }] : []),
     ] }),
     codoh_open_folder: async () => ({ ok: true, folder: codoh.folders[0], git: { branch: "main", changed: 2 } }),
     codoh_folder: async (path) => ({ ok: true, git: path === WEATHER ? { branch: "fix/forecast-nan", changed: demoGit.changed } : null }),
@@ -1585,6 +1596,65 @@ function demoRoute(chat, text, route) {
     },
     async codoh_project_config_allow(folder, on) { codoh.setupAllowed = Boolean(on); return { ok: true }; },
     async codoh_project_config_init() { return api.codoh_project_config(); },
+    // one task for several chats, your own agents, secrets, other computers (workbench_mid.js)
+    async together_list() {
+      demoTools.groups = demoTools.groups || [{ id: "demo-r", kind: "race", where: WEATHER, prompt: "Show the next 24 hours as a small line chart, readable in dark mode too", taken: "", chats: [
+        { chat: "demo-1", label: "Opus 5.5", state: "done", by: { agent: "claude", account: "claude", model: "opus" }, files: 3, added: 118, removed: 14, copy: true },
+        { chat: "demo-2", label: "GPT-6.2", state: "working", doing: "Editing src/components/Hourly.tsx", by: { agent: "codex", account: "chatgpt", model: "gpt-6.2" }, files: 0, added: 0, removed: 0, copy: true }] }];
+      return { ok: true, groups: demoTools.groups };
+    },
+    async race_start(folder, prompt, models) {
+      if (!String(prompt).trim()) return { ok: false, error: "Say what should be done." };
+      if (models.length < 2) return { ok: false, error: "Pick 2 to 4 models." };
+      await api.together_list();
+      demoTools.groups.unshift({ id: `demo-r${demoTools.groups.length}`, kind: "race", where: folder, prompt, taken: "", chats: models.map((m, i) => ({ chat: `demo-${i + 1}`, label: m.name, state: "making", by: { agent: "", account: m.account, model: m.model }, files: 0, copy: true })) });
+      return { ok: true, groups: demoTools.groups };
+    },
+    async together_take(id, chat) { const g = demoTools.groups.find((x) => x.id === id); g.taken = chat; return { ok: true, left: [], groups: demoTools.groups }; },
+    async together_forget(id) { demoTools.groups = demoTools.groups.filter((g) => g.id !== id); return { ok: true, groups: demoTools.groups }; },
+    async workspaces_list() { return { ok: true, workspaces: demoTools.workspaces }; },
+    async workspace_save(name, folders) {
+      if (!name.trim()) return { ok: false, error: "Give the workspace a name." };
+      if (folders.length < 2) return { ok: false, error: "Pick 2 to 6 projects." };
+      demoTools.workspaces = [{ id: name, name, repos: folders.map((path) => ({ path, name: path.split("\\").pop() })) }, ...demoTools.workspaces];
+      return { ok: true, workspaces: demoTools.workspaces };
+    },
+    async workspace_delete(id) { demoTools.workspaces = demoTools.workspaces.filter((w) => w.id !== id); return { ok: true, workspaces: demoTools.workspaces }; },
+    async workspace_status(id) { const ws = demoTools.workspaces.find((w) => w.id === id); return { ok: true, workspace: ws, repos: ws.repos.map((r, i) => ({ ...r, exists: true, is_repo: true, branch: i ? "main" : "fix/forecast-nan", changed: i ? 0 : 2 })) }; },
+    async workspace_task(id, prompt) {
+      const ws = demoTools.workspaces.find((w) => w.id === id);
+      if (!String(prompt).trim()) return { ok: false, error: "Say what should be done." };
+      await api.together_list();
+      demoTools.groups.unshift({ id: `demo-w${demoTools.groups.length}`, kind: "workspace", where: ws.name, prompt, taken: "", chats: ws.repos.map((r, i) => ({ chat: `demo-${i + 1}`, label: r.name, state: "working", doing: "Reading the project", by: { agent: "claude", account: "claude", model: "opus" }, files: 0, copy: true })) });
+      return { ok: true, groups: demoTools.groups };
+    },
+    async goal_stop() { return { ok: true }; },
+    async goal_go_on() { return { ok: true }; },
+    async own_agents() { return { ok: true, agents: demoTools.agents, presets: demoTools.presets.filter((p) => !demoTools.agents.some((a) => a.id === p.id)) }; },
+    async own_agent_add(id) { demoTools.agents.push(demoTools.presets.find((p) => p.id === id)); return api.own_agents(); },
+    async own_agent_save(spec) {
+      if (!spec.name || !spec.command) return { ok: false, error: "Enter a name and the command that starts it." };
+      demoTools.agents.push({ id: spec.name, name: spec.name, command: spec.command, args: spec.args.split(" "), logo: "", installed: false });
+      return api.own_agents();
+    },
+    async own_agent_delete(id) { demoTools.agents = demoTools.agents.filter((a) => a.id !== id); return api.own_agents(); },
+    async secrets_list() { return { ok: true, secrets: demoTools.secrets }; },
+    async secret_save(name, value) {
+      if (!/^[A-Za-z]\w*$/.test(name)) return { ok: false, error: "A name has letters, digits and _, like STRIPE_KEY." };
+      if (!value) return { ok: false, error: "Enter the secret itself (8,192 characters at most)." };
+      demoTools.secrets = [...demoTools.secrets.filter((s) => s.name !== name), { name, env_var: name.toUpperCase() }];
+      return api.secrets_list();
+    },
+    async secret_delete(name) { demoTools.secrets = demoTools.secrets.filter((s) => s.name !== name); return api.secrets_list(); },
+    async ssh_list() { return { ok: true, hosts: demoTools.hosts }; },
+    async ssh_save(h) { if (!h.target) return { ok: false, error: "Enter it like you@host, or its name in your ssh config." }; demoTools.hosts = [...demoTools.hosts, { ...h, id: h.target, name: h.name || h.target, port: Number(h.port) || 22 }]; return api.ssh_list(); },
+    async ssh_delete(id) { demoTools.hosts = demoTools.hosts.filter((h) => h.id !== id); return api.ssh_list(); },
+    async ssh_test() { return { ok: true, os: "Linux", hostname: "build-01" }; },
+    async ssh_worktree(id, repo, branch) { return repo && branch ? { ok: true, branch, path: `${repo}-${branch.replace(/\//g, "-")}` } : { ok: false, error: "Enter the repository's folder there, like ~/app." }; },
+    async ssh_terminal(id) { return { ...(await api.codoh_pty_new("demo-1")), chat_id: `ssh:${id}` }; },
+    async tunnel_state() { return { ok: true, installed: true, running: demoTools.tunnel, url: demoTools.tunnel ? "https://swift-otter-42.trycloudflare.com" : "", page: "https://developers.cloudflare.com/tunnel/downloads/" }; },
+    async tunnel_start() { demoTools.tunnel = true; return { ...(await api.tunnel_state()), pair: await api.phone_pair_code() }; },
+    async tunnel_stop() { demoTools.tunnel = false; return api.tunnel_state(); },
   };
 
   window.pywebview = { api };

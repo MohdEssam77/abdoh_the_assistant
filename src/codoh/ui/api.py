@@ -1724,3 +1724,128 @@ class CodohApi:
 
         made = project_config.init_template(folder)
         return {**made, "config": self.codoh_project_config(folder)} if made.get("ok") else made
+
+    # ----- one task for several chats, goals, your own agents, secrets, other computers -----
+
+    def together_list(self) -> dict:
+        return {"ok": True, "groups": self._manager.together.list()}
+
+    def race_start(self, folder: str, prompt: str, models: list) -> dict:
+        return self._manager.together.race(folder, prompt, models)
+
+    def together_take(self, group_id: str, chat_id: str) -> dict:
+        return self._manager.together.take(group_id, chat_id)
+
+    def together_forget(self, group_id: str) -> dict:
+        return self._manager.together.forget(group_id)
+
+    def workspaces_list(self) -> dict:
+        from codoh.engine import workspaces
+
+        return {"ok": True, "workspaces": workspaces.list_workspaces(self._cfg.app_dir)}
+
+    def workspace_save(self, name: str, folders: list, ws_id: str = "") -> dict:
+        from codoh.engine import workspaces
+
+        return workspaces.save_workspace(self._cfg.app_dir, name, folders, ws_id=ws_id)
+
+    def workspace_delete(self, ws_id: str) -> dict:
+        from codoh.engine import workspaces
+
+        return workspaces.delete_workspace(self._cfg.app_dir, ws_id)
+
+    def workspace_status(self, ws_id: str) -> dict:
+        from codoh.engine import workspaces
+
+        return workspaces.workspace_status(self._cfg.app_dir, ws_id)
+
+    def workspace_task(self, ws_id: str, prompt: str) -> dict:
+        return self._manager.workspace_task(ws_id, prompt)
+
+    def goal_stop(self, chat_id: str) -> dict:
+        return self._manager.goal_stop(chat_id)
+
+    def goal_go_on(self, chat_id: str) -> dict:
+        return self._manager.goal_go_on(chat_id)
+
+    def own_agents(self) -> dict:
+        return self._manager.own_agents.listed()
+
+    def own_agent_add(self, preset_id: str) -> dict:
+        return self._manager.own_agents.add_preset(preset_id)
+
+    def own_agent_save(self, spec: dict) -> dict:
+        return self._manager.own_agents.save(spec)
+
+    def own_agent_delete(self, agent_id: str) -> dict:
+        return self._manager.own_agents.delete(agent_id)
+
+    def secrets_list(self) -> dict:
+        try:
+            return {"ok": True, "secrets": self._manager.secrets.list_names()}
+        except OSError as e:
+            return {"ok": False, "error": str(e), "secrets": []}
+
+    def secret_save(self, name: str, value: str, env_var: str = "") -> dict:
+        return self._manager.secret_set(name, value, env_var)
+
+    def secret_delete(self, name: str) -> dict:
+        return self._manager.secrets.delete_secret(name)
+
+    def ssh_list(self) -> dict:
+        from codoh.engine import ssh_remote
+
+        return {"ok": True, "hosts": ssh_remote.list_hosts(self._cfg.app_dir)}
+
+    def ssh_save(self, host: dict) -> dict:
+        from codoh.engine import ssh_remote
+
+        host = host if isinstance(host, dict) else {}
+        known = ("name", "target", "port", "identity_file", "root_dir", "host_id")
+        given = {k: host[k] for k in known if host.get(k)}
+        return ssh_remote.save_host(self._cfg.app_dir, **{"target": "", **given})
+
+    def ssh_delete(self, host_id: str) -> dict:
+        from codoh.engine import ssh_remote
+
+        return ssh_remote.delete_host(self._cfg.app_dir, host_id)
+
+    def _on_host(self, host_id: str, work) -> dict:
+        from codoh.engine import ssh_remote
+
+        host = ssh_remote.find(self._cfg.app_dir, host_id)
+        if host is None:
+            return {"ok": False, "error": "That computer isn't in your list any more."}
+        return work(ssh_remote, host)
+
+    def ssh_test(self, host_id: str) -> dict:
+        return self._on_host(host_id, lambda ssh, host: ssh.test_connection(host))
+
+    def ssh_worktree(self, host_id: str, repo: str, branch: str) -> dict:
+        return self._on_host(
+            host_id, lambda ssh, host: ssh.create_remote_worktree(host, repo, branch)
+        )
+
+    def ssh_worktrees(self, host_id: str, repo: str) -> dict:
+        return self._on_host(host_id, lambda ssh, host: ssh.list_remote_worktrees(host, repo))
+
+    def ssh_terminal(self, host_id: str, folder: str = "", cols: int = 100, rows: int = 28) -> dict:
+        return self._manager.ssh_terminal(host_id, folder, int(cols), int(rows))
+
+    def tunnel_state(self) -> dict:
+        return {"ok": True, **self._manager.tunnel.status()}
+
+    def tunnel_start(self) -> dict:
+        """The phone page at a public address, and the code that pairs a phone with it there."""
+        if self._phone is None:
+            return {"ok": False, "error": "The phone app isn't available right now."}
+        if not self._phone.running:
+            self.phone_toggle(True)
+            if not self._phone.running:
+                why = self._phone.error or "The phone app couldn't start."
+                return {"ok": False, "error": why}
+        found = self._manager.tunnel.start(self._phone.port)
+        return {**found, "pair": self._phone.pair_code(found["url"])} if found["ok"] else found
+
+    def tunnel_stop(self) -> dict:
+        return self._manager.tunnel.stop()

@@ -691,6 +691,33 @@ right-click it): rename, name it with AI, open its folder, delete. The open chat
 - **Project setup**: a `codoh.json` in the project (a `t3.json` is read too) with `setup` (commands for a fresh
   copy, like `npm ci`), `copyFiles` (ignored files that go along) and `runs` (for the Run menu). The setup
   only runs by itself once you press **Allow** there; when its commands change, Codoh asks again.
+- **Race models:** one task for 2 to 4 models at once, each in its own copy of the project. Compare
+  what they did, then **Take this one**: its changes go into your project, the other copies are
+  thrown away and their chats go to the archive. Nothing is thrown away when bringing it in fails.
+- **Workspaces:** projects that belong together (2 to 6). One task starts a chat in each, in its
+  own copy, told about the others.
+- **Your own agents:** any agent that speaks the Agent Client Protocol (ACP). GitHub Copilot,
+  Cursor, Gemini CLI, Grok Build, Kimi Code, Mistral Vibe and pi are known: install one, sign in
+  once in a terminal, then **Add**. You pick it where you pick a model. It uses its own sign-in and
+  model, and Codoh never switches a chat to one by itself.
+- **Secrets:** keys your agents may use without them standing in a chat. Write `{{secret:NAME}}` in
+  a message (or use **Put in the message**): the agent's program gets it as an environment variable
+  and the chat shows only its name, also when the agent prints it. They're kept encrypted for your
+  Windows account. The agent itself can read what you give it. Not for the cloud.
+- **Computers over SSH:** a terminal on your server, and a new branch in its own folder there, with
+  Windows' own `ssh` and your keys. Open its terminal once to accept a new computer's key.
+- **Phone without Tailscale:** a public address for the phone page through Cloudflare's
+  `cloudflared` (you install that). Only paired phones get past its sign-in page. The address is a
+  new one each time, so you pair the phone again then.
+
+**Goals:** `/goal make the tests pass --verify "pytest -q" --turns 8`. The agent goes on by itself
+until it says the goal is reached and the check works, at most 5 replies unless you say more (20
+at most). The bar above the message box shows how far it is, with **Stop** and **Go on**. A check is
+a command, so it's only taken from Codoh's window (or from a phone that may use the terminal).
+
+**Without a window:** `python -m codoh serve` runs Codoh for a browser: it prints its address and
+a link that pairs the browser. `--port` and `--host` change where it listens; without them only
+this computer reaches it.
 
 **Pull requests** (the Changes panel, or a chat's ⋯): the branch's pull request and its checks, and **Create pull
 request** when there's none. With `gh` it's made right away; without it, or on GitLab and Bitbucket, the branch is

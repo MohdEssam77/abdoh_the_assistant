@@ -94,7 +94,9 @@ class AntigravityChat:
         effort: str = "",
         session_id: str = "",
         popen=subprocess.Popen,
+        extra_env: dict | None = None,
     ):
+        self.extra_env = dict(extra_env or {})  # secrets this chat uses
         self.exe = Path(exe)
         self.folder = Path(folder)
         self.on_event = on_event
@@ -140,7 +142,8 @@ class AntigravityChat:
         run = self._run = object()
         try:
             self._agent = AcpAgent(
-                self.command(), self.folder, self.env(), self._on_update, self._on_permission,
+                self.command(), self.folder, {**self.env(), **self.extra_env},
+                self._on_update, self._on_permission,
                 lambda detail: self._on_exit(run, detail), popen=self._popen, name="antigravity",
             )  # fmt: skip
         except OSError as e:
@@ -206,6 +209,11 @@ class AntigravityChat:
             model_list.fold_efforts(models_of(session)), base, self.effort
         )
 
+    def wanted_mode(self, session: dict) -> str:
+        """The agent's own name for the chat's mode ("": it has none that fits)."""
+        offered = modes_of(session)
+        return next((m for m in MODES.get(self.mode, ()) if m in offered), "")
+
     def _apply(self, agent: AcpAgent) -> None:
         """The chat's model, mode and effort, when they changed (what it lacks is skipped)."""
         session = self._session
@@ -223,8 +231,7 @@ class AntigravityChat:
                 self._emit({"type": "note", "text": self.NO_MODEL.format(model=wanted)})
             self._applied["model"] = wanted
         if self.mode != self._applied.get("mode"):
-            offered = modes_of(session)
-            wanted = next((m for m in MODES.get(self.mode, ()) if m in offered), "")
+            wanted = self.wanted_mode(session)
             if wanted:
                 try:
                     option = config_option(session, "mode")
