@@ -1361,14 +1361,19 @@
       pane.dataset.chatId = C.chatId;
       const clearBtn = el("button", { class: "cx-side-clear", type: "button", hidden: true, title: "Clear side chat and start fresh",
         onclick: async () => {
-          const cur = activeSideThread();
+          const cur = activeSideThread(), cid = C.chatId;
           if (!cur) return;
-          const id = cur.id;
+          const id = cur.id, s = sideState().st;
           const r = await boxCall("codoh_box_do", id, "delete");
           if (r && r.ok) {
-            sideDrafts.set(C.chatId, { id: newSideId(), opts: { ...(st.opts || {}) }, draft: "" });
+            cur.gone = true;  // at once: until the page hears of it, the next words went to this one
+            s.id = newSideId();  // the model you picked, and what you're writing, stay
             drawSideTalk();
-            undoToast("Side chat cleared.", () => boxCall("codoh_box_do", id, "undelete"));
+            undoToast("Side chat cleared.", async () => {  // you may be in another chat by then
+              const back = await call("codoh_box_do", cid, id, "undelete");
+              if (!back || !back.ok) toast((back && back.error) || "That didn't work.", true);
+              poll(true);
+            });
             const inp = $("#cx-side-input");
             if (inp) inp.focus();
           }

@@ -1190,6 +1190,7 @@ window.PhoneCodoh = (() => {
   function openChat(id, item = "") {
     for (const left of root().querySelectorAll(".pc-out")) left.remove();  // still sliding away, with the same ids
     while (P.views.length > 1) { const v = P.views.pop(); if (v.gone) v.gone(); v.node.remove(); }
+    if (P.sideSheet) { P.sideSheet.shut(); P.sideSheet = null; }  // it's about the chat you leave
     P.chatId = id;
     P.chat = (P.home && (P.home.chats || []).find((c) => c.id === id)) || { id, title: "Codoh", agent: "claude" };
     P.chat = { ...P.chat };
@@ -1963,18 +1964,22 @@ window.PhoneCodoh = (() => {
       if (cur) st.id = cur.id;
       input.value = ""; st.files = []; drawFiles();
       const opts = st.opts || {};
-      const existing = P.items.get(st.id) || { id: st.id, kind: "thread", parent: "", quote: "", spot: -1, talk: [] };
+      const before = P.items.get(st.id), existing = before || { id: st.id, kind: "thread", parent: "", quote: "", spot: -1, talk: [] };
       const asked = { who: "user", text: text || "Please inspect the attached file(s).", ...(files.length ? { attachments: files } : {}) };
       const talk = [...(existing.talk || []), asked, { who: "agent", text: "", state: "thinking" }];
-      if (!P.items.has(st.id)) P.order.push(st.id);
-      P.items.set(st.id, { ...existing, talk, gone: false });
+      const shown = { ...existing, talk, gone: false }, { items } = P;
+      if (!before) P.order.push(st.id);
+      items.set(st.id, shown);
       draw(true);
       const r = await tryCall("POST", "/api/codoh/box", {
         id: cid, box: st.id, text, parent: "", quote: "", spot: -1,
         effort: opts.effort || "", account: opts.account || "", model: opts.model || "", ...(files.length ? { attachments: files } : {}),
       });
       if (!r || !r.ok) {  // it's all there again, to send once more
-        P.items.set(st.id, existing);
+        if (P.items === items && items.get(shown.id) === shown) {  // (not when it came after all)
+          if (before) items.set(shown.id, before);
+          else { items.delete(shown.id); P.order = P.order.filter((one) => one !== shown.id); }
+        }
         if (!input.value) input.value = text;
         st.files = [...files, ...st.files].slice(0, RP.FILES);
         drawFiles();
@@ -1996,7 +2001,7 @@ window.PhoneCodoh = (() => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendSide(input.value); }
     });
     const draw = (scrollEnd = false) => {
-      if (!talkEl.isConnected) { P.sideSheet = null; return; }
+      if (!talkEl.isConnected) { if (P.sideSheet && P.sideSheet.draw === draw) P.sideSheet = null; return; }
       const thread = activePhoneSide();
       if (thread) st.id = thread.id;
       const entries = (thread && thread.talk) || [];
@@ -2037,6 +2042,7 @@ window.PhoneCodoh = (() => {
       const id = cur.id;
       const r = await tryCall("POST", "/api/codoh/box", { id: cid, box: id, op: "delete" });
       if (r && r.ok) {
+        cur.gone = true;  // at once: until the page hears of it, the next words went to this one
         st.id = newPhoneSideId();
         draw();
         backBar("Side chat cleared", true, () => {}, () => tryCall("POST", "/api/codoh/box", { id: cid, box: id, op: "undelete" }));
@@ -3552,13 +3558,13 @@ window.PhoneCodoh = (() => {
       pane.replaceChildren(rbar ? el("div", { class: "pc-pane-hist-bar", id: "pc-hist-repo" }, rbar) : el("div", { id: "pc-hist-repo", hidden: true }),
         el("label", { class: "pc-searchbar" }, icon("search"), search), el("div", { class: "pc-scroll pc-hist", id: "pc-hist" }, skeleton(10)));
     }
+    const known = (more || h.search) && (P.repos || []).length;  // its repositories: no need to look for them again
     let r;
     try { r = await call("GET", `/api/codoh/log?${q({ folder: P.chat.folder, repo: P.repo || "", skip: h.commits.length, limit: 60, search: h.search, ...(known ? { known: 1 } : {}) })}`); } catch (e) { r = null; }
     h.loading = false;
     const list = document.getElementById("pc-hist");
     if (!list || !now()) return;
     if (r && Array.isArray(r.repos)) P.repos = r.repos;
-    const known = (more || h.search) && (P.repos || []).length;  // its repositories: no need to look for them again
     if (r && typeof r.active_repo === "string") P.repo = r.active_repo;
     const slot = document.getElementById("pc-hist-repo");
     if (slot) {
