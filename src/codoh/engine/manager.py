@@ -5893,7 +5893,8 @@ class Codoh:
             self._send_entry(chat, queued_send)
         if advance_to is not None:
             with chat.lock:
-                self._go(chat, chat.run, advance_to)
+                if chat.run is not None:  # stopped and put away in between
+                    self._go(chat, chat.run, advance_to)
 
     def _told(self, chat: Chat, section_id: str, event: dict) -> str:
         """What the user wrote for one of the agents side by side ("tell Astra to also check
