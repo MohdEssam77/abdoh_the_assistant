@@ -76,6 +76,7 @@ SAID_SECONDS = 120.0
 SAID_KEPT = 12
 # What you said over a reply on a call (local_skills.interruption_kind, or "echo") -> what the
 # phone does: the reply goes on, it stops, the call ends, or it stops and this is asked instead.
+PAGE_KINDS = ("page_changed", "pages_changed", "page_busy", "page_open", "page_draft", "page_did")
 OVER = {"stop": "stop", "stop_listening": "end", "request": "request"}
 KINDS = frozenset(
     {"history", "history_replace", "not_for_me", "chat_clear", "chat_back",
@@ -83,7 +84,8 @@ KINDS = frozenset(
      "phone_say", "phone_aside", "phone_question", "phone_call", "phone_done", "phone_step",
      "phone_image", "phone_note", "phone_file", "board", "board_picture", "phone_live",
      "setting_changed", "phone_alarm", "phone_remote", "phone_reminder", "phone_notify",
-     "phone_wake", "layout",
+     "phone_wake", "layout", "page_changed", "pages_changed", "page_busy", "page_open",
+     "page_draft", "page_did",
      "away"}
 )  # fmt: skip
 
@@ -229,6 +231,7 @@ class PhoneHub:
         # Today's conversation, also what was said before a restart (day_chat.py)
         self._history: deque[str] = deque(lines, maxlen=HISTORY)
         self._lines = len(self._history)  # so far: where a picture or file falls
+        self._newest: dict[str, int] = {}  # what only the newest event counts of -> its number
         self._shown: deque[dict] = deque(maxlen=SHOWN)  # pictures and files sent today
         self._file_keys: list[str] = []  # files sent from the computer, for the day
         self._board: list[dict] = []  # the board's cards: {id, text} (story 150)
@@ -420,6 +423,8 @@ class PhoneHub:
             self._show({"type": "image", "id": key, "caption": str(value.get("caption") or "")})
         elif kind == "layout":  # the window was arranged, maybe its look
             self._add({"type": "look", "look": self._look()})
+        elif kind in PAGE_KINDS:
+            self._take_page(kind, value if isinstance(value, dict) else {})
         elif kind == "setting_changed":  # {"key", "text", ...}: the phone's Settings refresh
             value = value if isinstance(value, dict) else {}
             key = str(value.get("key") or "")
@@ -580,6 +585,29 @@ class PhoneHub:
             log.exception("Couldn't list the phones")
             return []
 
+    def _take_page(self, kind: str, value: dict) -> None:
+        """Your pages (abdoh/pages): what changed, for everyone; one that Abdoh opens or writes,
+        for the phone that asked; which one it made or changed, in the conversation."""
+        if kind in ("page_open", "page_draft"):
+            if value.get("where") == "phone" and self._asker:
+                event = {**value, "type": kind, "for": self._asker}
+                # of a page that's being written only the newest look is kept
+                self._add(event, "" if kind == "page_open" or value.get("over") else kind)
+            return
+        if kind != "page_did":
+            self._add({**value, "type": kind}, f"{kind} {value.get('id', '')}")
+            return
+        self._new_day()
+        event = {**value, "type": "page", "for": ""}
+        with self._cond:
+            self._shown = deque(
+                (m for m in self._shown
+                 if (m["type"], m["id"], m["line"]) != ("page", value.get("id"), self._lines)),
+                maxlen=self._shown.maxlen,
+            )  # fmt: skip
+            self._shown.append({**event, "line": self._lines})
+        self._add(event)
+
     def _take_board(self, card) -> None:
         self._new_day()
         with self._cond:
@@ -632,9 +660,17 @@ class PhoneHub:
             self._shown.append({**event, "line": self._lines})
         self._add(event)
 
-    def _add(self, event: dict) -> None:
+    def _add(self, event: dict, newest: str = "") -> None:
+        """`newest`: what it's about, when only the newest event about it counts: a phone that
+        was away for a moment gets that one, not each step."""
         with self._cond:
             self._seq += 1
+            if newest:
+                was = self._newest.get(newest)
+                first = self._events[0][0] if self._events else 0
+                if was is not None and was >= first > 0:
+                    self._events[was - first] = (was, {"type": "none"})
+                self._newest[newest] = self._seq
             self._events.append((self._seq, event))
             self._cond.notify_all()
 
@@ -658,7 +694,7 @@ class PhoneHub:
                 "media": [
                     dict(m)
                     for m in self._shown
-                    if m["type"] == "board" or self.media.get(m["id"]) is not None
+                    if m["type"] in ("board", "page") or self.media.get(m["id"]) is not None
                 ],
                 "board": [dict(c) for c in self._board],
                 "pictures": dict(self._pictures),

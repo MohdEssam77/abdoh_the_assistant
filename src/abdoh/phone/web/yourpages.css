@@ -1,0 +1,50 @@
+/* Your pages on the phone (yourpages.js): what pages.css takes from the window's own styles, and
+   what's different on a small screen. Loaded with them, when they're first opened. */
+:root {
+  --hover: color-mix(in srgb, var(--text) 7%, transparent); --danger-soft: color-mix(in srgb, var(--danger) 12%, transparent);
+  --radius-lg: calc(24px * var(--round)); --shadow-sm: var(--shadow); --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+.pg-layer { z-index: 7; inset: auto 0 auto 0; top: var(--view-top, 0); height: var(--view-height, 100dvh); }
+.pm-shade { z-index: 8; background: rgba(2, 10, 7, .32); } .pm { z-index: 8; }
+.call-docked .pg-layer { padding-top: 58px; }
+
+/* the window's buttons and fields, inside the pages only */
+:is(.pg-layer, .pages-view, .pm) .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; padding: 0 17px; border: 0; border-radius: calc(14px * var(--round)); background: var(--field); color: var(--text); font: inherit; font-weight: 600; }
+:is(.pg-layer, .pages-view, .pm) .btn.primary { background: var(--accent); color: var(--on-accent); }
+:is(.pg-layer, .pages-view, .pm) .btn.ghost { background: none; color: var(--muted); } :is(.pg-layer, .pm) .btn.danger { color: var(--danger); }
+:is(.pg-layer, .pages-view, .pm) .btn.small { min-height: 38px; padding: 0 14px; font-size: 14px; } :is(.pg-layer, .pages-view, .pm) .btn:disabled { opacity: .45; }
+:is(.pg-layer, .pages-view, .pm) .btn svg { width: 16px; height: 16px; } .pg-layer .spacer, .pages-view .spacer, .pm .spacer { flex: 1; }
+/* under 16 px an iPhone zooms in on a field */
+.pages-view :is(textarea, input, button), .pg-layer button, .pm button { font-family: inherit; }
+.pg-layer :is(input, textarea, select), .pm :is(input, textarea, select), .pages-view :is(input, textarea) { font-size: max(16px, 1em); }
+
+/* a page */
+.pv.phone { font-size: 16px; } .pv.phone[data-text="small"] .pv-sheet { font-size: 14.5px; } .pv.phone[data-text="big"] .pv-sheet { font-size: 18.5px; }
+.pv.phone .pv-bar { padding-top: calc(8px + var(--safe-top)); } .pv.phone .pv-tool { width: 40px; height: 40px; }
+.call-docked .pv.phone .pv-bar { padding-top: 8px; }
+.pv.phone .pa { right: 0; padding: 20px 12px calc(12px + var(--safe-bottom)); } .pv.phone .pa-go, .pv.phone .pa-mic { width: 42px; height: 42px; }
+.pv.phone .pa-ideas { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; } .pv.phone .pa-ideas button { flex: none; padding: 8px 14px; font-size: 14px; }
+.pv.phone .pv-scroll { overscroll-behavior: contain; } .pv.phone .pv-back { width: 40px; height: 40px; padding: 0; } .pv.phone .pv-back > span:last-child { display: none; }
+.pv.phone .pb-plus { display: none; } .pv.phone .pb-side { top: 13px; right: 7px; background: none; box-shadow: none; } .pv.phone .pb-head { padding-right: 22px; } .pv.phone .pb.bare .pb-side { top: -3px; right: -12px; } .pv.phone .pb.quiet.untitled .pb-side { top: -3px; right: -12px; }
+.pg-layer :is(h1, h2, h3) { letter-spacing: -.015em; text-wrap: balance; }
+.pm.wide { width: auto; height: auto; font-weight: 400; } .pm { max-width: calc(100vw - 16px); max-height: calc(var(--view-height, 100dvh) - 24px); } .pm-row { min-height: 46px; font-size: 16px; } .pm-faces { grid-template-columns: repeat(7, 1fr); }
+
+/* their cards */
+.pages-view .codoh-body { gap: 0; padding-top: 6px; }
+.yp-ask { margin-bottom: 18px; } .pages-view .mp-box { padding: 7px; } .pages-view .mp-box .pa-go { width: 42px; height: 42px; --pc: var(--accent); --c-on: var(--on-accent); }
+.mp-mic.hears { background: var(--voice); color: #2b1a00; animation: pp-breathe 1.2s infinite; }
+.yp-ideas { display: flex; gap: 7px; margin: 11px -12px 0; padding: 0 14px; overflow-x: auto; scrollbar-width: none; } .yp-ideas::-webkit-scrollbar, .pa-ideas::-webkit-scrollbar { display: none; }
+.yp-ideas .mp-idea { flex: none; padding: 9px 15px; font-size: 14px; background: var(--panel); } .yp-ideas .mp-idea.more { background: var(--accent-soft); }
+.pages-view .mp-wait { margin: 0 0 18px; } .pages-view .mp-today { margin-bottom: 18px; } .pages-view .mp-today ul { columns: 1; } .pages-view .mp-today li { min-height: 42px; } .pages-view .mp-today-head h2 { margin: 0; font-size: 16px; }
+.yp-find { display: flex; align-items: center; gap: 4px; margin-bottom: 14px; } .yp-find[hidden] { display: none; } .yp-find input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border: 0; border-radius: calc(999px * var(--round)); outline: 0; background: var(--field); color: inherit; font: inherit; }
+.yp-find input:focus { box-shadow: 0 0 0 2px var(--accent); }
+.pages-view .mp-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); grid-auto-rows: auto; gap: 14px; } .pages-view .mp-card { max-height: 330px; } .pages-view .mp-card[data-size] { grid-column: auto; grid-row: auto; }
+.pages-view .mp-peek li { min-height: 34px; font-size: 15px; } .pages-view .mp-peek .pp-tick { width: 22px; height: 22px; } .pages-view .mp-peek .pp-tick svg { width: 14px; height: 14px; } .pages-view .mp-open b { font-size: 18px; } .pages-view .mp-card footer { font-size: 12.5px; min-height: 36px; }
+.pages-view .pp-key { width: 38px; height: 36px; }
+.yp-none { display: flex; flex-direction: column; gap: 10px; padding: 10px 2px; } .yp-none[hidden] { display: none; } .yp-none > span { color: var(--muted); }
+.yp-starter { --pc: var(--c-green); display: flex; align-items: center; gap: 13px; padding: 11px 14px 11px 11px; border: 0; border-radius: calc(20px * var(--round)); background: var(--panel); box-shadow: var(--shadow); text-align: left; } .yp-starter b, .yp-starter small { display: block; } .yp-starter small { color: var(--muted); font-size: 13.5px; } .yp-starter .mp-face { background: color-mix(in srgb, var(--pc) 14%, transparent); box-shadow: none; }
+
+.yp-notes { position: fixed; left: 12px; right: 12px; bottom: calc(86px + var(--safe-bottom)); z-index: 10; display: flex; flex-direction: column; align-items: center; gap: 7px; pointer-events: none; }
+.yp-note { display: flex; align-items: center; gap: 12px; max-width: 100%; padding: 11px 17px; border-radius: calc(20px * var(--round)); background: var(--text); color: var(--bg); font-size: 14.5px; font-weight: 550; box-shadow: var(--shadow); pointer-events: auto; animation: up .18s ease-out; } .yp-note.bad { background: var(--danger); color: var(--panel); }
+.yp-note button { padding: 4px 2px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; }
+.pm kbd { display: none; }

@@ -5430,7 +5430,8 @@ class Daemon:
                                more_time=self.more_time,
                                remote_allowed=lambda: self.cfg.phone_control,
                                lamps=self._lamps, commands=self._commands,
-                               wakeups=self.wake.do if self.wake else None)  # fmt: skip
+                               wakeups=self.wake.do if self.wake else None,
+                               pages=(self.pages, lambda: self.cfg.claude.allow_pages))  # fmt: skip
         try:
             service.start()
         except OSError as e:

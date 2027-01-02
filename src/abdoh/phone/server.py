@@ -9,6 +9,9 @@ paired phone (`Authorization: Bearer <key>`).
 import json
 import logging
 import re
+import secrets
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -60,7 +63,23 @@ UI_WEB_DIR = Path(__file__).resolve().parents[1] / "ui" / "web"
 SHARED_DIR = SHARED_WEB_DIR
 # the window's scripts, for the phone
 SHARED = ("board.js", "kept_page.js", "back.js", "arrange.js", "wakeup.js", "timerange.js",
-          "looks.js", "find.js")  # fmt: skip
+          "looks.js", "find.js", "need.js", "when.js", "markdown.js",
+          # your pages (ABDOH_EPIC_29.md), loaded when they're first opened
+          "pages.css", "pagebook.js", "pagekit.js", "pageparts.js", "pageview.js", "pagecards.js",
+          "demopages.js")  # fmt: skip
+_FRAME = re.compile(r"/page-app/([0-9a-f]{32})")
+MAX_FRAME = 1_000_000  # bytes of a little app on a page of yours
+FRAMES = 24  # of them, kept for the phone
+# It runs without the page around it, your data or the internet, as in the window.
+FRAME_SECURITY = {
+    "Content-Security-Policy": (
+        "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+        "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; "
+        "frame-ancestors 'self'"
+    ),
+    "X-Frame-Options": "SAMEORIGIN",
+    "Cache-Control": "no-store",
+}
 _MEDIA = re.compile(r"/media/([0-9a-f]{32})")
 # Siri and the share sheet (story 163): what a Shortcut's key may do, and what Siri says when
 # its key is gone.
@@ -101,6 +120,7 @@ class PhoneApp(PhoneHTTPBase):
         settings=None,
         remote=None,
         ui_web: Path = UI_WEB_DIR,
+        pages=None,
     ):
         super().__init__(
             phones,
@@ -116,6 +136,9 @@ class PhoneApp(PhoneHTTPBase):
         self.remote = remote  # the phone as a remote control (remote.py), or None
         self.settings = settings  # (view(), change(key, value)): Abdoh's own settings
         self.ui_web = Path(ui_web)
+        self.pages = pages  # (your pages, may the AI use them?), or None
+        self._frames: OrderedDict[str, bytes] = OrderedDict()
+        self._frames_lock = threading.Lock()
 
     def _push_store(self):
         return self.hub.push
@@ -126,6 +149,13 @@ class PhoneApp(PhoneHTTPBase):
         media = _MEDIA.fullmatch(route)
         if media:
             return self._media(method, media.group(1), query, headers)
+        frame = _FRAME.fullmatch(route)
+        if frame and method in ("GET", "HEAD"):
+            with self._frames_lock:
+                found = self._frames.get(frame.group(1))
+            if found is None:
+                return Response(404, b"Open the page again.", "text/plain; charset=utf-8")
+            return Response(200, found, "text/html; charset=utf-8", dict(FRAME_SECURITY))
         if method == "POST" and route == "/share":  # Android's share sheet, without the app's
             return Response(303, b"", "text/plain", {"Location": "/?shared=0"})  # service worker
         return None
@@ -239,6 +269,8 @@ class PhoneApp(PhoneHTTPBase):
             text = self.hub.ask(str(data.get("text") or ""), bool(data.get("speak")), phone["id"],
                                 files=files, camera=str(data.get("camera") or ""))  # fmt: skip
             return answer({"ok": True, "text": text, "quiet": self.hub.quiet})
+        if route == "/api/pages":  # your pages: {"do", "args", "speak"} (desk.PagesDesk)
+            return answer(self._pages(_json(body), phone))
         if route == "/api/clipboard":
             data = _json(body[: MAX_JSON + MAX_CLIPBOARD * 4])
             self.hub.put_clipboard(str(data.get("text") or ""))
@@ -348,6 +380,38 @@ class PhoneApp(PhoneHTTPBase):
             return self.forget_request(phone)
         return error(404, "Not found.")
 
+    def _pages(self, data: dict, phone: dict) -> dict:
+        """What the phone does with your pages; "frame": an app of one, to run in a frame."""
+        from abdoh.pages.desk import PagesDesk
+        from abdoh.pages.store import PHONE
+
+        if self.pages is None:
+            raise PhoneError("Your pages can't be opened from here.")
+        what, args = str(data.get("do") or ""), data.get("args")
+        args = args if isinstance(args, list) else []
+        if what == "frame":
+            return self._frame(str(args[0]) if args else "")
+        live, allowed = self.pages
+
+        def ask(text: str) -> None:
+            self.hub.ask(text, bool(data.get("speak")), phone["id"])
+
+        return PagesDesk(live, ask, by=PHONE, where="phone", allowed=allowed).run(what, args)
+
+    def _frame(self, html: str) -> dict:
+        raw = html.encode("utf-8", "replace")
+        if not raw or len(raw) > MAX_FRAME:
+            raise PhoneError("That app is too big for the phone. Open the page on your computer.")
+        with self._frames_lock:
+            key = next((k for k, v in self._frames.items() if v == raw), "") or secrets.token_hex(
+                16
+            )
+            self._frames[key] = raw
+            self._frames.move_to_end(key)
+            while len(self._frames) > FRAMES:
+                self._frames.popitem(last=False)
+        return {"ok": True, "src": f"/page-app/{key}"}
+
     def upload(self, headers: dict, path: str, reader, length: int) -> Response:
         """POST /api/upload?name=...: a file from the phone, its bytes read from `reader` a
         piece at a time (never all in memory). Checked before any of it is read."""
@@ -423,7 +487,7 @@ _ROUTES = {"/api/state", "/api/events", "/api/text", "/api/voice", "/api/stop", 
            "/api/settings", "/api/push", "/api/push/key", "/api/presence", "/api/input",
            "/api/lamps", "/api/lamp", "/api/commands", "/api/ask", "/api/share",
            "/api/shortcut", "/api/wake", "/api/camera", "/api/where", "/api/look",
-           "/api/sound"}  # fmt: skip
+           "/api/sound", "/api/pages"}  # fmt: skip
 
 
 def _handler(app: PhoneApp):
@@ -475,7 +539,7 @@ class PhoneService:
                  clipboard=None, set_clipboard=None, live=None, settings=None,
                  starts=None, alarms=None, cancel_alarm=None, more_time=None,
                  remote_allowed=None, lamps=None,
-                 commands=None, wakeups=None, server_class=None):  # fmt: skip
+                 commands=None, wakeups=None, server_class=None, pages=None):  # fmt: skip
         from abdoh.phone.files import upload_folder
         from abdoh_core.phone.push import KEYS_FILE, PushStore
 
@@ -497,7 +561,8 @@ class PhoneService:
         # The phone may use the mouse and keyboard: as the settings say now (they change)
         allowed = remote_allowed or (lambda: False)
         self.remote = Remote(live, bus, allowed) if live is not None else None
-        self.app = PhoneApp(self.hub, self.phones, settings=settings, remote=self.remote)
+        self.app = PhoneApp(self.hub, self.phones, settings=settings, remote=self.remote,
+                            pages=pages)  # fmt: skip
         self.server = (server_class or PhoneServer)(self.app, self.port)
 
     def _order(self, place: str, names: list[str]) -> list[str]:
