@@ -1,3 +1,3 @@
 """Codoh: standalone multi-agent coding desktop workbench and phone PWA."""
 
-__version__ = "0.27.0"
+__version__ = "0.28.0"
