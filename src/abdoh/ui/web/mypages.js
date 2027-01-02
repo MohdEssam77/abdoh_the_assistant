@@ -14,8 +14,10 @@
   let data = null;  // {cards, deleted, starters, allowed}
   let due = null, find = "", found = null, tag = "", away = false, view = null, layer = null, came = null;
   let waiting = null;  // what you asked a page for, until it comes: {text, said}
-  let asking = 0, ready = null;
-  const kit = () => (ready = ready || Promise.all([need("pagebook.js"), need("pagekit.js"), need("markdown.js")]).then(() => need("pageparts.js")).then(() => need("pageview.js")).catch((e) => { ready = null; throw e; }));
+  let asking = 0, ready = null, cards = null;
+  const kit = () => (ready = ready || Promise.all([need("pagebook.js"), need("pagekit.js"), need("markdown.js")]).then(() => need("pageparts.js")).then(() => Promise.all([need("pageview.js"), need("pagecards.js")])).then(() => {
+    cards = cards || PageCards({ call: P, toast, open, menu: menuOf, undo: undoNote });
+  }).catch((e) => { ready = null; throw e; }));
 
   /* ---------- what's there ---------- */
 
@@ -120,31 +122,10 @@
     if (!list.length) { box.replaceChildren(); return; }
     const folded = store("abdoh.pages.today") === "folded", most = 6, late = list.filter((d) => d.day.slice(0, 10) < now).length, today = list.filter((d) => d.day.slice(0, 10) === now).length;
     const sum = [late ? `${late} late` : "", today ? `${today} today` : "", list.length - late - today ? `${list.length - late - today} this week` : ""].filter(Boolean).join(" · ");
-    const row = (d) => {
-      const day = d.day.slice(0, 10), can = d.kind === "list" || d.kind === "board";
-      return el("li", { style: PageKit.paint(d.colour) },
-        can ? el("button", { class: "pp-tick", type: "button", role: "checkbox", "aria-checked": "false", "aria-label": `Done: ${d.text}`, html: PageKit.icon("check"), onclick: (e) => tickDue(d, e.currentTarget) }) : el("span", { class: "mp-today-dot", "aria-hidden": "true" }),
-        el("button", { class: "mp-today-text", type: "button", onclick: () => open(d.page) }, d.text, el("small", {}, `${d.icon || ""} ${d.title}`.trim())), el("span", { class: `pp-chip due${day < now ? " late" : day === now ? " today" : ""}` }, PageBook.sayDay(d.day)));
-    };
     const all = box.dataset.all === "1";
     box.replaceChildren(el("button", { class: "mp-today-head", type: "button", "aria-expanded": String(!folded), onclick: () => { store("abdoh.pages.today", folded ? "open" : "folded"); drawToday(); } }, el("h2", {}, "Due on your pages"), el("span", {}, sum), el("span", { class: "mp-fold", html: PageKit.icon("fold") })),
-      folded ? null : el("ul", {}, (all ? list : list.slice(0, most)).map(row)), !folded && list.length > most ? el("button", { class: "link-btn", type: "button", onclick: () => { box.dataset.all = all ? "" : "1"; drawToday(); } }, all ? "Fewer" : `${list.length - most} more`) : null);
+      folded ? null : el("ul", {}, (all ? list : list.slice(0, most)).map(cards.due)), !folded && list.length > most ? el("button", { class: "link-btn", type: "button", onclick: () => { box.dataset.all = all ? "" : "1"; drawToday(); } }, all ? "Fewer" : `${list.length - most} more`) : null);
   }
-  async function tickDue(d, button) {
-    button.classList.add("on");
-    button.disabled = true;
-    let op = { op: "item.set", block: d.block, item: d.item, set: { done: true } };
-    if (d.kind === "board") {
-      const got = await P("get", d.page), block = got && got.ok && PageBook.blockOf(got.page, d.block);
-      op = block ? { op: "item.move", block: d.block, item: d.item, column: PageBook.lastColumn(block), before: null } : null;
-    }
-    const done = op && await P("change", d.page, [op]);
-    if (done && done.ok) { undoNote("Done.", () => P("undo", d.page)); return; }  // the event draws it again
-    button.classList.remove("on");
-    button.disabled = false;
-    if (done) toast(done.error, true);
-  }
-
   /* ---------- the cards ---------- */
 
   function drawCards() {
@@ -190,19 +171,8 @@
     drawCards();
   }
 
-  const number = (n) => PageBook.sayNumber(n);
   function card(c, hit) {
-    const bits = [c.late ? [`${c.late} late`, "late"] : null, c.today ? [`${c.today} today`, "today"] : null, c.left || c.done ? [c.left ? `${c.left - (c.late || 0) - (c.today || 0) > 0 || !(c.late || c.today) ? `${c.left} to do` : ""}` : "All done", c.left ? "" : "good"] : null].filter((b) => b && b[0]);
-    const node = el("article", { class: `mp-card${c.pinned ? " pinned" : ""}${c.private ? " private" : ""}`, "data-id": c.id, "data-size": c.size || "", style: PageKit.paint(c.colour) },
-      el("div", { class: "pv-cover", "data-cover": c.picture ? "photo" : c.cover || "glow" }),
-      el("div", { class: "mp-top" }, el("span", { class: "mp-face" }, c.icon || [...c.title][0]), c.ring == null ? null : el("span", { class: "mp-ring", title: `${Math.round(c.ring * 100)}% done`, html: PageParts.ring(c.ring, 46) })),
-      el("button", { class: "mp-open", type: "button", onclick: () => open(c.id, node) }, el("b", {}, c.title), c.pinned ? el("i", { class: "mp-pin", title: "Pinned", html: PageKit.icon("pin") }) : null, c.private ? el("i", { class: "mp-pin", title: "Private", html: PageKit.icon("lock") }) : null),
-      bits.length ? el("p", { class: "mp-bits" }, bits.map(([text, cls]) => el("span", { class: cls }, text))) : null,
-      hit ? el("p", { class: "mp-hit" }, hit) : c.private ? el("p", { class: "mp-hit" }, "Private: open it to see it.") : c.peek.length ? el("ul", { class: "mp-peek" }, c.peek.map((p) => peek(c, p))) : el("p", { class: "mp-hit" }, c.about || ""),
-      el("footer", {}, (c.tags || []).slice(0, 3).map((t) => el("span", { class: "mp-chip" }, t)), el("span", { class: "spacer" }), el("span", { class: "mp-when" }, `${c.by === "abdoh" ? "Abdoh, " : c.by === "phone" ? "Phone, " : ""}${ago(c.updated)}`),
-        el("button", { class: "pp-key", type: "button", "data-k": "menu", title: "Its menu", "aria-label": `The menu of ${c.title}`, html: PageKit.icon("dots"), onclick: (e) => PageKit.menu(e.currentTarget, menuOf(c), { label: c.title }) })));
-    if (c.picture) PageKit.picture(P, c.picture).then((src) => { node.querySelector(".pv-cover").style.backgroundImage = `url("${src}")`; }, () => {});
-    node.addEventListener("click", (e) => { if (!e.target.closest("button, a, input")) open(c.id, node); });
+    const node = cards.card(c, hit);
     node.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "touch" || e.target.closest("button:not(.mp-open), input, a") || (store("abdoh.pages.sort") || "mine") !== "mine" || found || tag) return;
       PageKit.drag(e, node, { items: () => [...$(".mp-grid").children], zones: () => [$(".mp-grid")], grid: true, scroll: $("#page-pages .scroll"), drop: ({ before }) => {
@@ -219,30 +189,6 @@
     drawCards();
     const done = await P("arrange", ids);
     if (!done || !done.ok) { data.cards = was; drawCards(); if (done) toast(done.error, true); }
-  }
-
-  function peek(c, p) {
-    const change = async (op, e) => {
-      const button = e.currentTarget;
-      button.disabled = true;
-      const done = await P("change", c.id, [op]);
-      button.disabled = false;
-      if (done && !done.ok) toast(done.error, true);  // the event draws the card again
-    };
-    const key = `${p.block}/${p.item || ""}`, where = { block: p.block, item: p.item };
-    if (p.kind === "list" && !p.plain) return el("li", { class: p.done ? "done" : "" }, el("button", { class: `pp-tick${p.done ? " on" : ""}`, type: "button", role: "checkbox", "data-k": key, "aria-checked": String(Boolean(p.done)), "aria-label": p.text || "To-do", html: PageKit.icon("check"), onclick: (e) => change({ op: "item.set", ...where, set: { done: !p.done } }, e) }), el("span", {}, p.text || "…"),
-      p.due && !p.done ? el("small", { class: p.due.slice(0, 10) < PageBook.today() ? "late" : p.due.slice(0, 10) === PageBook.today() ? "today" : "" }, PageBook.sayDay(p.due)) : null);
-    if (p.kind === "goals") return el("li", { class: "goal" }, el("span", {}, p.text || "…"), p.target == null ? null : el("small", {}, `${number(p.now)} / ${number(p.target)} ${p.unit || ""}`), p.target == null ? null : el("i", { class: "pp-bar" }, el("i", { style: `width:${(p.share || 0) * 100}%` })));
-    if (p.kind === "habits") { const on = p.week[6]; return el("li", {}, el("button", { class: `pp-tick round${on ? " on" : ""}`, type: "button", role: "checkbox", "data-k": key, "aria-checked": String(on), "aria-label": `${p.text}, today`, html: PageKit.icon("check"), onclick: (e) => change({ op: "mark", ...where, day: PageBook.today(), on: !on }, e) }), el("span", {}, p.text || "…"), el("span", { class: "mp-week", "aria-hidden": "true" }, p.week.map((w) => el("i", { class: w ? "on" : "" })))); }
-    if (p.kind === "numbers") return el("li", {}, el("span", {}, p.text || "…"), el("b", {}, `${number(p.value)} ${p.unit || ""}`.trim()));
-    if (p.kind === "countdown") return el("li", {}, el("span", {}, p.text || "…"), el("b", {}, p.left === 0 ? "Today" : `${p.left} ${p.left === 1 ? "day" : "days"}`));
-    if (p.rows != null) return el("li", { class: "plain" }, el("span", {}, p.text), el("small", {}, `${p.rows} ${p.rows === 1 ? "row" : "rows"}`));
-    return el("li", { class: "plain" }, el("span", {}, p.text || "…"), p.due ? el("small", {}, PageBook.sayDay(p.due)) : null);
-  }
-  function ago(at) {
-    const minutes = (Date.now() - new Date(at)) / 60000;
-    if (!(minutes >= 0)) return "just now";
-    return minutes < 2 ? "just now" : minutes < 60 ? `${Math.round(minutes)} min ago` : minutes < 1440 && PageBook.iso(new Date(at)) === PageBook.today() ? `${String(at).slice(11, 16)}` : PageBook.sayDay(at.slice(0, 10)).toLowerCase() === "yesterday" ? "yesterday" : PageBook.sayDay(at.slice(0, 10));
   }
 
   /* ---------- what's done with a whole page ---------- */
@@ -292,7 +238,7 @@
     const got = await P("deleted");
     if (!got || !got.ok) { if (got) toast(got.error, true); return; }
     const body = el("div", { class: "mp-bin" });
-    const fill = (pages) => body.replaceChildren(...(pages.length ? pages.map((p) => el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, `${p.icon} ${p.title}`.trim()), el("small", {}, `Deleted ${ago(p.deleted)}`)),
+    const fill = (pages) => body.replaceChildren(...(pages.length ? pages.map((p) => el("div", { class: "row" }, el("div", { class: "label" }, el("b", {}, `${p.icon} ${p.title}`.trim()), el("small", {}, `Deleted ${cards.ago(p.deleted)}`)),
       el("button", { class: "btn small", type: "button", onclick: async () => { const done = await P("restore", p.id); if (done && done.ok) fill(pages.filter((x) => x !== p)); else if (done) toast(done.error, true); } }, "Bring back"),
       el("button", { class: "btn small ghost", type: "button", onclick: async () => { if (!(await confirmBox(`“${p.title}” goes for good.`, "Delete for good", true))) return; const done = await P("forget", p.id); if (done && done.ok) { fill(pages.filter((x) => x !== p)); soon(); } else if (done) toast(done.error, true); } }, "For good"))) : [el("p", { class: "muted" }, "Nothing here.")]));
     fill(got.pages);
@@ -396,7 +342,7 @@
   function chatNote(what) {
     const inner = $("#chat-inner"), id = `chat-page-${what.id}`, last = [...inner.querySelectorAll(".msg")].filter((m) => m.id !== "typing").slice(-2), old = last.find((m) => m.id === id);
     if (old && (old.dataset.what === "made" || what.what === "changed")) return;
-    const undo = what.what === "changed" ? el("button", { class: "link-btn", type: "button", onclick: async (e) => { const button = e.currentTarget; button.disabled = true; const done = await P("undo", what.id); if (done && done.ok) button.textContent = "Undone"; else { button.disabled = false; if (done) toast(done.error, true); } } }, "Undo") : null;
+    const undo = what.what === "changed" ? el("button", { class: "link-btn", type: "button", onclick: async (e) => { const button = e.currentTarget; button.disabled = true; const done = await P("undo", what.id, what.step); if (done && done.ok) button.textContent = "Undone"; else { button.disabled = false; if (done) toast(done.error, true); } } }, "Undo") : null;
     const paint = `--pc: ${/^#/.test(what.colour || "") ? what.colour : `var(--c-${what.colour || "green"})`}`;
     const node = el("div", { class: "msg abdoh chat-page", id, "data-what": what.what }, el("span", { class: "avatar-gap", "aria-hidden": "true" }), el("div", { class: "chat-page-in", style: paint }, el("button", { class: "chat-page-open", type: "button", onclick: () => open(what.id) }, el("span", { class: "mp-face" }, what.icon || [...what.title][0]), el("span", {}, el("b", {}, what.title), el("small", {}, what.what === "made" ? "Your new page" : "Changed"))), undo));
     inner.insertBefore(node, $("#typing") || null);
@@ -409,7 +355,7 @@
   let hushed = false, drafts = Promise.resolve();
   const drafted = (value) => { drafts = drafts.then(() => draft(value)).catch(() => {}); };
   async function draft(value) {
-    if (value.where !== "window" || !value.show) return;
+    if (value.where !== "window" || !(value.show || value.over)) return;
     if (waiting) { waiting = null; drawWaiting(); }
     if (value.over) {
       const watched = isOpen() && view.drafting();

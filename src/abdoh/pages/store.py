@@ -25,6 +25,8 @@ from abdoh_core.files import keep_aside, read_bytes, read_text, write_atomic, wr
 log = logging.getLogger(__name__)
 
 MAX_PAGES = 300
+# What comes to a part by itself, without being a step of yours: Undo leaves it alone.
+BY_ITSELF = {"app": ("state",), "live": ("text", "at", "error"), "picture": ("file",)}
 UNDO = 60  # steps of a page that can be taken back while Abdoh runs
 TOGETHER = 1.2  # seconds: a word typed letter by letter is one step
 VERSIONS = 25  # kept for each page
@@ -171,21 +173,32 @@ class Pages:
         self.changed("")
         return made
 
-    def change(self, page_id, ops: list, by: str = YOU) -> dict:
-        """These steps, all or none. {"rev", "made": what each made (ids)}."""
+    def change(self, page_id, ops: list, by: str = YOU, quiet: bool = False) -> dict:
+        """These steps, all or none. {"rev", "made": what each made (ids), "step": its name for
+        an Undo of it}. `quiet`: what came by itself (a live part's answer) is no step."""
         with self._lock:
             old = self._get(page_id)
             page = copy.deepcopy(old)
             now = self._now()
             made = [model.apply(page, op, now) for op in list(ops or [])[:500]]
             if not made:
-                return {"rev": old["rev"], "made": []}
+                return {"rev": old["rev"], "made": [], "step": self._step(old["id"])}
             self._put(old, page, by)
-            self._keep_step(old, page, ops, by)
+            if not quiet:
+                self._keep_step(old, page, ops, by)
             ids = [{k: v["id"] for k, v in m.items()} for m in made]
-            rev = page["rev"]
+            rev, step = page["rev"], self._step(page["id"])
         self.changed(page["id"])
-        return {"rev": rev, "made": ids}
+        return {"rev": rev, "made": ids, "step": step}
+
+    def _step(self, page_id: str) -> str:
+        steps = self._undo.get(page_id)
+        return steps[-1]["n"] if steps else ""
+
+    def step(self, page_id) -> str:
+        """The name of its last step, for an Undo of that one only."""
+        with self._lock:
+            return self._step(str(page_id))
 
     def put(self, page_id, content: dict, by: str = YOU) -> dict:
         """The whole page again (Abdoh wrote it anew, or an earlier version)."""
@@ -219,7 +232,7 @@ class Pages:
         if typing and last["by"] == by:
             last["at"] = at
         else:
-            steps.append({"page": old, "at": at, "by": by, "what": what})
+            steps.append({"page": old, "at": at, "by": by, "what": what, "n": model.new_id()})
         self._redo.pop(page["id"], None)
         self._keep_version(old, by)
 
@@ -230,12 +243,17 @@ class Pages:
 
     @staticmethod
     def _as_before(page: dict, before: dict) -> dict:
-        """`before` again, but the apps go on with what they keep now."""
+        """`before` again, but what came by itself since stays: what an app keeps, the answer
+        of a live part, the photo that was found."""
         before = copy.deepcopy(before)
-        states = {b["id"]: b.get("state") for b in page["blocks"] if b["type"] == "app"}
+        now = {b["id"]: b for b in page["blocks"]}
         for block in before["blocks"]:
-            if states.get(block["id"]) is not None:
-                block["state"] = states[block["id"]]
+            there = now.get(block["id"], {})
+            if there.get("type") != block["type"] or there.get("what") != block.get("what"):
+                continue
+            for name in BY_ITSELF.get(block["type"], ()):
+                if there.get(name) is not None:
+                    block[name] = there[name]
         return before
 
     @staticmethod
@@ -248,16 +266,19 @@ class Pages:
         return [op["op"], op.get("block"), op.get("item"), sorted(changes),
                 sorted(cells) if isinstance(cells, dict) else None]  # fmt: skip
 
-    def undo(self, page_id, by: str = YOU, only: str = "") -> dict:
-        """Take the last step back. `only`: one that `only` made (Abdoh's own)."""
+    def undo(self, page_id, by: str = YOU, only: str = "", step: str = "") -> dict:
+        """Take the last step back. `only`: one that `only` made (Abdoh's own); `step`: that one
+        and no newer one (the Undo of a note that's still there)."""
         with self._lock:
             page = self._get(page_id)
             steps = self._undo.get(page["id"])
             if not steps or (only and steps[-1]["by"] != only):
                 raise PageError("There's nothing to take back on this page.")
-            step = steps.pop()
-            self._redo.setdefault(page["id"], []).append({**step, "page": page})
-            self._put(page, self._as_before(page, step["page"]), by)
+            if step and steps[-1]["n"] != step:
+                raise PageError("The page changed since then. Open it, and take it back with Undo.")
+            last = steps.pop()
+            self._redo.setdefault(page["id"], []).append({**last, "page": page})
+            self._put(page, self._as_before(page, last["page"]), by)
             rev = self._pages[page["id"]]["rev"]
         self.changed(page["id"])
         return {"rev": rev}

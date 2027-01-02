@@ -72,7 +72,7 @@ const PageParts = (() => {
   function removeItem(block, item, V, said = "") {
     const items = block.items, n = items.indexOf(B.itemOf(block, item.id)), before = items[n - 1] || items[n + 1];
     V.act({ op: "item.remove", block: block.id, item: item.id }, { focus: before && !said ? at(block, before) : null });
-    if (said) V.env.undo(said, () => V.back("undo"));
+    if (said) V.canUndo(said);
   }
   const addLine = (label, V, onclick) => (V.draft ? null : h("button", { class: "pp-add", type: "button", onclick }, h("span", { html: icon("plus") }), label));
   /* The words of a row, edited in place: Enter makes the next one, Backspace in an empty one takes it away. */
@@ -286,7 +286,7 @@ const PageParts = (() => {
       null,
       { icon: "back", label: "Move left", off: n === 0, run: () => V.act({ op: "column.move", block: block.id, column: column.id, before: all[n - 1].id }) },
       { icon: "next", label: "Move right", off: n === all.length - 1, run: () => V.act({ op: "column.move", block: block.id, column: column.id, before: (all[n + 2] || {}).id || null }) },
-      { icon: "trash", label: "Delete the column", danger: true, off: all.length < 2, run: () => { V.act({ op: "column.remove", block: block.id, column: column.id }); V.env.undo(`“${column.name}” deleted.`, () => V.back("undo")); } },
+      { icon: "trash", label: "Delete the column", danger: true, off: all.length < 2, run: () => { V.act({ op: "column.remove", block: block.id, column: column.id }); V.canUndo(`“${column.name}” deleted.`); } },
     ].filter((l) => l !== undefined), { label: column.name });
   }
   function drawTable(block, V) {
@@ -334,7 +334,7 @@ const PageParts = (() => {
       const change = (e) => K.menu(e.currentTarget, [K.swatches(c.colour, (colour) => { K.closeMenu(); V.act({ op: "column.set", block: block.id, column: c.id, set: { colour } }); }, "No colour"),
         { icon: "back", label: "Move left", off: n === 0, run: () => V.act({ op: "column.move", block: block.id, column: c.id, before: block.columns[n - 1].id }) },
         { icon: "next", label: "Move right", off: n === block.columns.length - 1, run: () => V.act({ op: "column.move", block: block.id, column: c.id, before: (block.columns[n + 2] || {}).id || null }) },
-        { icon: "trash", label: "Delete the column", hint: cards.length ? "Its cards go to the first one" : "", danger: true, off: block.columns.length < 2, run: () => { V.act({ op: "column.remove", block: block.id, column: c.id }); V.env.undo(`“${c.name}” deleted.`, () => V.back("undo")); } }], { label: c.name });
+        { icon: "trash", label: "Delete the column", hint: cards.length ? "Its cards go to the first one" : "", danger: true, off: block.columns.length < 2, run: () => { V.act({ op: "column.remove", block: block.id, column: c.id }); V.canUndo(`“${c.name}” deleted.`); } }], { label: c.name });
       return h("div", { class: `pp-column-box${c.colour ? " coloured" : ""}`, style: K.paint(c.colour) },
         h("header", {}, V.edit({ tag: "h4", key: `n-${c.id}`, block: block.id, value: c.name, label: "The column's name", op: (name) => ({ op: "column.set", block: block.id, column: c.id, set: { name } }) }), h("span", { class: "pp-count" }, String(cards.length)), V.draft ? null : button("pp-key", "dots", `The column ${c.name}`, change)),
         h("div", { class: "pp-column-cards", "data-column": c.id }, cards.map(card)), addLine("Add a card", V, () => addItem(block, V, { column: c.id })));
@@ -502,7 +502,6 @@ addEventListener("error", (e) => parent.postMessage({ page: "error", words: Stri
     if (V.draft) return { nodes: [h("div", { class: "pp-nothing busy" }, h("p", {}, "Abdoh is building it…"))] };
     const edit = (e) => K.form(e.currentTarget || e, [{ name: "html", label: "Its HTML", value: block.html, kind: "long" }], ({ html }) => V.act({ op: "set", block: block.id, set: { html } }), { label: "The app" });
     if (!block.html) return { nodes: [h("div", { class: "pp-nothing" }, h("p", {}, "A little app of its own: a timer, a calculator, a game, a wheel that decides what's for dinner…"), h("div", { class: "pp-two" }, h("button", { class: "btn small primary", type: "button", onclick: () => V.askFor("Put a little app on this page: ") }, "Tell Abdoh what it does"), h("button", { class: "btn small", type: "button", onclick: edit }, "Write it myself")))] };
-    if (V.phone) return { nodes: [h("div", { class: "pp-nothing" }, h("p", {}, "This little app runs on your computer: open the page there."))] };
     const frame = h("iframe", { class: "pp-app", sandbox: "allow-scripts", title: block.title || "App", referrerpolicy: "no-referrer", style: `height:${block.height || 320}px`, loading: "lazy" });
     const wrong = h("p", { class: "pp-wrong", hidden: true });
     let timer = 0, kept;
@@ -519,7 +518,9 @@ addEventListener("error", (e) => parent.postMessage({ page: "error", words: Stri
       probe.remove();
       const place = frame.isConnected ? frame : V.node;
       if (place !== frame) place.dataset.ink = frame.dataset.ink;
-      frame.srcdoc = appDocument(block, place);
+      const html = appDocument(block, place), fail = (e) => { wrong.textContent = e.message; wrong.hidden = false; };
+      // the phone's page lets no script in a frame run, unless it comes from there with rules of its own
+      if (V.env.frame) V.env.frame(html).then((src) => { if (src) frame.src = src; else frame.srcdoc = html; }, fail); else frame.srcdoc = html;
     });
     return { nodes: [frame, wrong], gone: () => { keep(); removeEventListener("message", hear); } };
   }
@@ -531,14 +532,14 @@ addEventListener("error", (e) => parent.postMessage({ page: "error", words: Stri
     heading: { icon: "heading", label: "Heading", line: "A title between the parts", bare: true, turns: ["text", "callout"],
       menu: (b, V) => [{ icon: "heading", label: "How big", more: () => [[1, "Big"], [2, "Normal"], [3, "Small"]].map(([n, label]) => option(label, "level", n, (b.level || 2) === n, b, V)) }],
       draw: (b, V) => [V.edit({ tag: `h${(b.level || 2) + 1}`, cls: `pp-heading l${b.level || 2}`, key: "text", block: b.id, value: b.text || "", placeholder: "Heading", op: (text) => ({ op: "set", block: b.id, set: { text } }), show: line(V) })] },
-    text: { icon: "note", label: "Text", line: "Words, with **bold** and links", also: "note paragraph markdown", bare: true, turns: ["list", "callout", "heading", "board", "goals"], draw: (b, V) => [prose(b, V, { placeholder: "Write, or type / for anything else" })] },
+    text: { icon: "note", label: "Text", line: "Words, with bold, links and headings", also: "note paragraph markdown", bare: true, turns: ["list", "callout", "heading", "board", "goals"], draw: (b, V) => [prose(b, V, { placeholder: "Write, or type / for anything else" })] },
     callout: { icon: "quote", label: "Highlight", line: "Something that stands out", also: "callout note tip quote", bare: true, turns: ["text", "list", "heading"],
       draw: (b, V) => [h("button", { class: "pp-callout-face", type: "button", disabled: V.draft, "aria-label": "Its icon", onclick: (e) => K.pickFace(e.currentTarget, b.icon, (face) => V.act({ op: "set", block: b.id, set: { icon: face } })) }, b.icon || "💡"), prose(b, V, { placeholder: "What should stand out?" })] },
     divider: { icon: "line", label: "Line", line: "A line between two things", also: "divider separator", bare: true, draw: () => [h("hr")] },
     list: { icon: "list", label: "To-dos", line: "Tick them, with dates and repeats", also: "checklist tasks todo", turns: ["board", "table", "text", "goals", "habits"],
       menu: (b, V) => [b.style ? null : option(b.hide_done ? "Show the done ones" : "Hide the done ones", "hide_done", !b.hide_done, false, b, V, { icon: "eye" }), b.style ? null : { icon: "sort", label: "Order", more: () => [["", "Mine"], ["date", "By date"], ["priority", "By importance"], ["name", "By name"]].map(([v, label]) => option(label, "sort", v, (b.sort || "") === v, b, V)) },
         { icon: "bullets", label: "Shown as", more: () => [["", "To-dos"], ["bullets", "Dots"], ["numbers", "Numbers"]].map(([v, label]) => option(label, "style", v, (b.style || "") === v, b, V)) },
-        b.items.some((i) => i.done) ? { icon: "check", label: "Clear the done ones", run: () => { V.act({ op: "clear", block: b.id }); V.env.undo("The done ones are gone.", () => V.back("undo")); } } : null], draw: drawList },
+        b.items.some((i) => i.done) ? { icon: "check", label: "Clear the done ones", run: () => { V.act({ op: "clear", block: b.id }); V.canUndo("The done ones are gone."); } } : null], draw: drawList },
     goals: { icon: "target", label: "Goals", line: "How far you are, and if you're on track", also: "progress target", turns: ["list", "board", "habits"], menu: (b, V) => [option(b.style === "rings" ? "Show bars" : "Show rings", "style", b.style === "rings" ? "" : "rings", false, b, V, { icon: "target" })], draw: drawGoals },
     habits: { icon: "flame", label: "Habits", line: "A tick a day, and your streaks", also: "tracker daily routine", turns: ["list", "goals"], menu: (b, V) => [{ icon: "day", label: "Show", more: () => [["", "The last 7 days"], ["month", "A month"], ["year", "The year"]].map(([v, label]) => option(label, "view", v, (b.view || "") === v, b, V)) }], draw: drawHabits },
     table: { icon: "table", label: "Table", line: "Rows and columns, with sums", also: "spreadsheet budget database", turns: ["list", "board"], menu: (b, V) => [b.sort ? option("Back to your own order", "sort", null, false, b, V, { icon: "sort" }) : null], draw: drawTable },

@@ -171,7 +171,8 @@ class LivePages:
         except PageError:
             return
         looks = {name: page.get(name, "") for name in ("title", "icon", "colour")}
-        self._emit("page_did", {"id": page_id, "what": what, **looks})
+        step = self.store.step(page_id)
+        self._emit("page_did", {"id": page_id, "what": what, "step": step, **looks})
 
     def _hold(self, page_id: str) -> None:
         """Its live parts that were never filled in wait for your click."""
@@ -179,7 +180,7 @@ class LivePages:
                for b in self.store.get(page_id)["blocks"]
                if b["type"] == "live" and not b.get("at") and not b.get("error")]  # fmt: skip
         if ops:
-            self.store.change(page_id, ops, ABDOH)
+            self.store.change(page_id, ops, ABDOH, quiet=True)
 
     # ----- a page that's being written -----
 
@@ -315,8 +316,9 @@ class LivePages:
             try:
                 if changes:
                     self.store.change(
-                        page_id, [{"op": "set", "block": block_id, "set": changes}], ABDOH
-                    )
+                        page_id, [{"op": "set", "block": block_id, "set": changes}], ABDOH,
+                        quiet=True,
+                    )  # fmt: skip
             except (PageError, OSError):
                 log.info("A part of a page that was brought up to date is gone")
             self._emit("page_busy", {"id": page_id, "busy": self.busy(page_id)})

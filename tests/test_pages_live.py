@@ -12,7 +12,7 @@ from test_router import FakeAct
 from abdoh.ahead import compose
 from abdoh.commands.registry import CommandRegistry
 from abdoh.config import ClaudeConfig, Config
-from abdoh.pages.desk import PHONE, WINDOW, PagesDesk
+from abdoh.pages.desk import CALLS, PagesDesk
 from abdoh.pages.live import WAITS, LivePages
 from abdoh.pages.store import ABDOH, Pages
 from abdoh.router import Router
@@ -238,7 +238,33 @@ def test_the_desk_says_why_it_couldnt(world):
     assert not world.desk.ask("  ")["ok"]
     good = world.desk.add_picture("data:image/png;base64," + base64.b64encode(PNG).decode())
     assert good["ok"] and good["file"].endswith(".png")
-    assert "forget" not in PHONE and "add_file" not in WINDOW
+    assert not world.desk.run("add_file", ["C:/secret.png"])["ok"] and "add_file" not in CALLS
+    assert not world.desk.run("_about", ["p0000"])["ok"]
+    assert not world.desk.run("get", [])["ok"]
+
+
+def test_an_undo_thats_still_there_takes_back_only_its_own_step(world):
+    page = world.desk.make("todo")["page"]
+    first = world.desk.change(page["id"], [{"op": "page", "set": {"title": "One"}}])
+    world.desk.change(page["id"], [{"op": "page", "set": {"about": "Two"}}])
+    told = world.desk.undo(page["id"], first["step"])
+    assert not told["ok"] and "changed since" in told["error"]
+    assert world.store.get(page["id"])["about"] == "Two"
+    world.desk.undo(page["id"])
+    assert world.desk.undo(page["id"], first["step"])["ok"]  # it's the last one again
+    assert world.store.get(page["id"])["title"] == page["title"]
+
+
+def test_what_comes_by_itself_is_no_step(world):
+    """A live part's answer: Undo takes back what you did, and the answer stays."""
+    page = world.store.make({"title": "News", "blocks": [{"type": "live", "ask": "The news"}]})
+    part = page["blocks"][0]["id"]
+    did = world.desk.change(page["id"], [{"op": "page", "set": {"title": "My news"}}])
+    world.store.change(page["id"], [{"op": "set", "block": part, "set": {"text": "Rain."}}],
+                       "abdoh", quiet=True)  # fmt: skip
+    assert world.desk.undo(page["id"], did["step"])["ok"]
+    now = world.store.get(page["id"])
+    assert now["title"] == "News" and now["blocks"][0]["text"] == "Rain."
 
 
 def test_asking_on_a_page_and_for_a_new_one(world):
@@ -317,6 +343,7 @@ def test_the_ai_reads_and_changes_one(world, tmp_path):
     assert "Dune" in router.brain.prompts[0]  # it has to do with the page: it goes along
     assert world.store.get(page["id"])["blocks"][0]["items"][0]["done"]
     assert world.last("page_did") == {"id": page["id"], "what": "changed", "title": "Books",
+                                      "step": world.store.step(page["id"]),
                                       "icon": "", "colour": ""}  # fmt: skip
 
 

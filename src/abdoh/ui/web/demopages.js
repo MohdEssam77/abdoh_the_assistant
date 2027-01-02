@@ -66,7 +66,9 @@ const DemoPages = (() => {
     const can = (p) => ({ undo: past(p).back.length > 0, redo: past(p).on.length > 0 });
     const told = (p) => { p.rev += 1; p.updated = `${B.iso(new Date())}T${new Date().toTimeString().slice(0, 5)}`; push("page_changed", { id: p.id, rev: p.rev, card: B.card(copy(p)) }); };
     const put = (p, was) => { const rev = p.rev; for (const k of Object.keys(p)) delete p[k]; Object.assign(p, copy(was), { rev }); };
-    const remember = (p) => { past(p).back.push(copy(p)); past(p).on = []; };
+    const names = new WeakMap();  // what it was before a step -> the step's name
+    const remember = (p) => { const was = copy(p); names.set(was, id("s")); past(p).back.push(was); past(p).on = []; };
+    const step = (p) => { const back = past(p).back; return back.length ? names.get(back[back.length - 1]) || "first" : ""; };
     const hard = (p, op) => {  // what PageBook leaves to Abdoh
       const b = B.blockOf(p, op.block);
       if (!b) throw new Error("That part isn't there anymore.");
@@ -94,17 +96,17 @@ const DemoPages = (() => {
       push("history", `You: ${text}`); push("status", "Thinking...");
       await wait(900);
       const list = p.blocks.find((b) => b.type === "list");
-      if (/add|put/i.test(text) && list) { change(p, [{ op: "item.add", block: list.id, item: { id: B.newId(), text: text.replace(/.*?(?:add|put) /i, "").replace(/ (to|on) .*$/i, "").replace(/^./, (c) => c.toUpperCase()) } }], "abdoh"); push("page_did", { id: p.id, what: "changed", title: p.title, icon: p.icon, colour: p.colour }); push("history", "Abdoh: It's on the list."); } else push("history", "Abdoh: You have two things for today, and one that's late: the invoice for Lina. Shall I write to Lina?");
+      if (/add|put/i.test(text) && list) { change(p, [{ op: "item.add", block: list.id, item: { id: B.newId(), text: text.replace(/.*?(?:add|put) /i, "").replace(/ (to|on) .*$/i, "").replace(/^./, (c) => c.toUpperCase()) } }], "abdoh"); push("page_did", { id: p.id, what: "changed", step: step(p), title: p.title, icon: p.icon, colour: p.colour }); push("history", "Abdoh: It's on the list."); } else push("history", "Abdoh: You have two things for today, and one that's late: the invoice for Lina. Shall I write to Lina?");
       push("status", "Waiting for 'Hey Abdoh'");
     };
     const due = () => pages.filter((p) => !p.put_away).flatMap((p) => Object.entries(B.dated(p)).flatMap(([on, list]) => list.filter((w) => !w.done && !w.more && on <= day(14) && (on >= day(0) || w.type === "list")).map((w) => ({ day: on + (w.time ? `T${w.time}` : ""), text: p.private ? "Something private" : w.text, kind: w.type, page: p.id, block: w.block, item: w.item, title: p.title, icon: p.icon, colour: p.colour })))).sort((a, b) => (a.day < b.day ? -1 : 1));
     const does = {
       all: () => ({ cards: pages.map((p) => B.card(copy(p))), deleted: gone.length, starters: STARTERS, allowed: true }),
       get: (which) => ({ page: copy(of(which)), can: can(of(which)), busy: [] }),
-      change: (which, ops) => { const p = of(which); change(p, copy(ops)); return { rev: p.rev, made: [], can: can(p) }; },
+      change: (which, ops) => { const p = of(which); change(p, copy(ops)); return { rev: p.rev, made: [], can: can(p), step: step(p) }; },
       make: (what) => { const s = STARTERS.find((x) => x.id === what), made = page(s ? s.title : "New page", s ? { icon: s.icon, colour: s.colour, cover: s.cover, rev: 1 } : { icon: "📄", rev: 1 }, s ? [block("list", { title: "To start with", items: [todo("The first one")] })] : []); pages.unshift(made); push("pages_changed", null); return { page: copy(made), can: can(made), busy: [] }; },
       paste: (text, title) => { const made = page(title || "From text", { icon: "📄", rev: 1 }, [block("text", { text })]); pages.unshift(made); push("pages_changed", null); return { page: copy(made), can: can(made), busy: [] }; },
-      undo: (which) => { const p = of(which), h = past(p); if (!h.back.length) throw new Error("Nothing to undo."); h.on.push(copy(p)); put(p, h.back.pop()); told(p); return { rev: p.rev, can: can(p) }; },
+      undo: (which, only) => { const p = of(which), h = past(p); if (!h.back.length) throw new Error("Nothing to undo."); if (only && only !== step(p)) throw new Error("The page changed since then. Open it, and take it back with Undo."); h.on.push(copy(p)); put(p, h.back.pop()); told(p); return { rev: p.rev, can: can(p) }; },
       redo: (which) => { const p = of(which), h = past(p); if (!h.on.length) throw new Error("Nothing to do again."); h.back.push(copy(p)); put(p, h.on.pop()); told(p); return { rev: p.rev, can: can(p) }; },
       copy: (which) => { const twin = { ...copy(of(which)), id: id("p"), pinned: false }; twin.title += " (copy)"; pages.splice(pages.indexOf(of(which)) + 1, 0, twin); push("pages_changed", null); return { page: copy(twin) }; },
       arrange: (order) => { pages.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)); push("pages_changed", null); return {}; },
@@ -113,7 +115,7 @@ const DemoPages = (() => {
       restore: (which) => { const at = gone.findIndex((p) => p.id === which), [p] = gone.splice(at, 1); pages.unshift(p); push("pages_changed", null); return { page: copy(p) }; },
       forget: (which) => { gone.splice(gone.findIndex((p) => p.id === which), 1); return {}; },
       versions: (which) => ({ versions: past(of(which)).back.slice(-6).reverse().map((p, n) => ({ rev: n, at: p.updated, by: p.by, title: p.title, parts: p.blocks.length })) }),
-      back_to: (which, rev) => { const p = of(which), h = past(p), was = h.back.slice(-6).reverse()[rev]; remember(p); put(p, was); told(p); return { page: copy(p), can: can(p), busy: [] }; },
+      back_to: (which, rev) => { const p = of(which), h = past(p), was = h.back.slice(-6).reverse()[rev]; remember(p); put(p, was); told(p); return { page: copy(p), can: can(p), busy: [], step: step(p) }; },
       picture: () => { throw new Error("The demo has no pictures."); }, add_picture: () => { throw new Error("The demo keeps no pictures."); },
       refresh: () => ({ busy: [] }), seen: () => ({}), coming: () => ({ items: due() }),
       find: (text) => { const words = text.toLowerCase().split(/\s+/); return { pages: pages.filter((p) => words.every((w) => JSON.stringify(p).toLowerCase().includes(w))).map((p) => { const line = p.blocks.flatMap((b) => [b.title || "", ...(b.items || []).map((i) => i.text || Object.values(i.cells || {}).join(" · ")), ...(b.text || "").split("\n")]).find((l) => l.toLowerCase().includes(words[0])); return { id: p.id, line: p.private || p.title.toLowerCase().includes(words[0]) ? "" : line || "" }; }) }; },
@@ -121,6 +123,7 @@ const DemoPages = (() => {
       ask: (text, which) => { if (which) answer(text, of(which)); else write(text); return {}; },
     };
     // for scripts/check_mypages.py: Abdoh changes a page; the disk is full
+    start.push = push;
     start.outside = (title, ops) => change(pages.find((p) => p.title === title), ops, "abdoh");
     start.page = (title) => copy(pages.find((p) => p.title === title) || null);
     return async (what, ...args) => { if (start.slow) await wait(start.slow); if (start.broken && ["change", "ask"].includes(what)) return { ok: false, error: "That couldn't be saved. Is the disk full?" }; try { return { ok: true, ...does[what](...args) }; } catch (e) { return { ok: false, error: e.message }; } };

@@ -1605,11 +1605,7 @@ class AppApi:
 
     def pages(self, what, *args) -> dict:
         """One of pages/desk.PagesDesk's calls: pages("get", id), pages("change", id, ops)..."""
-        from abdoh.pages.desk import WINDOW
-
-        if what not in WINDOW:
-            return {"ok": False, "error": "Abdoh doesn't know that."}
-        return getattr(self._pages_desk(), what)(*args)
+        return self._pages_desk().run(what, args)
 
     def pages_pick_picture(self) -> dict:
         """A picture of yours for a page, from Windows' file picker. {"ok": False}: closed."""

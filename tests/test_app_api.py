@@ -521,7 +521,7 @@ def test_webview2_detection():
 
 
 # these ask the pages' desk (abdoh/pages/desk.py), in the window and on the phone
-PAGE_FILES = ("pagekit.js", "pageparts.js", "pageview.js")
+PAGE_FILES = ("pagekit.js", "pageparts.js", "pageview.js", "pagecards.js")
 
 
 def called_api_methods() -> set[str]:
@@ -551,7 +551,7 @@ def test_the_demo_has_every_method_the_page_calls():
 
 
 def test_what_a_page_asks_the_desk_exists_and_the_demo_has_it():
-    from abdoh.pages.desk import WINDOW, PagesDesk
+    from abdoh.pages.desk import CALLS, PagesDesk
 
     asked = set()
     for name in PAGE_FILES:
@@ -561,7 +561,7 @@ def test_what_a_page_asks_the_desk_exists_and_the_demo_has_it():
     assert {"get", "change", "undo", "picture", "refresh", "ask", "find", "arrange"} <= asked | {
         "undo"
     }
-    assert asked <= set(WINDOW) and all(callable(getattr(PagesDesk, n)) for n in WINDOW)
+    assert asked <= set(CALLS) and all(callable(getattr(PagesDesk, n)) for n in CALLS)
     demo = (WEB_DIR / "demopages.js").read_text(encoding="utf-8")
     assert sorted(n for n in asked if not re.search(rf"\b{n}: \(", demo)) == []
 

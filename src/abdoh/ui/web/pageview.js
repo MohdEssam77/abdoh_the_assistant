@@ -18,6 +18,7 @@ const PageView = (() => {
 
   function open(env) {
     const V = { env, page: null, rev: 0, can: {}, busy: new Set(), phone: !!env.phone, draft: false };
+    let going = [], noted = [];  // the notes with an Undo whose step isn't there yet
     let queue = [], sending = false, stale = false, turn = 0;  // turn: another page was opened meanwhile
     const typing = new Map();  // what's being typed: "block/item/field" -> its step
     let typingTimer = 0;
@@ -87,12 +88,13 @@ const PageView = (() => {
 
     async function send() {
       if (sending || !queue.length || !V.page) return;
-      const id = V.page.id, mine = turn, ops = queue;
-      queue = [];
+      const id = V.page.id, mine = turn, ops = queue, notes = going = noted;
+      queue = []; noted = [];
       sending = true;
       say("…");
       const done = await env.call("change", id, ops);
       sending = false;
+      if (done && done.ok) for (const note of notes) note.step = done.step;
       if (mine !== turn) { send(); return; }
       if (!done || !done.ok) {
         if (done) env.toast(done.error, true);
@@ -146,6 +148,18 @@ const PageView = (() => {
       reload();
     }
     V.back = back;
+
+    /* What you just did, with an Undo that takes back that step and no newer one. */
+    function canUndo(text) {
+      const id = V.page && V.page.id, note = { step: "" };
+      if (!id) return;
+      (sending && !queue.length ? going : noted).push(note);  // its step went off just now, or waits
+      env.undo(text, async () => {
+        for (let n = 0; !note.step && n < 200; n += 1) await new Promise((next) => setTimeout(next, 25));  // it's still on its way
+        return note.step ? env.call("undo", id, note.step) : { ok: false, error: "That wasn't saved, so there's nothing to take back." };
+      });
+    }
+    V.canUndo = canUndo;
 
     let saidTimer = 0;
     function say(text) {
@@ -385,6 +399,7 @@ const PageView = (() => {
       const own = (kind.menu ? kind.menu(block, V, anchor) : []).filter(Boolean);
       K.menu(anchor, [
         ...own, own.length ? null : undefined,
+        V.phone ? { icon: "plus", label: "Add a part under this", run: () => addMenu(anchor, id) } : undefined,
         { icon: "spark", label: "Ask Abdoh about it", off: V.page.private, run: () => ask.about(block.title || kind.label) },
         kind.turns ? { icon: "turn", label: "Turn into", more: () => kind.turns.map((t) => ({ icon: PageParts.KINDS[t].icon, label: PageParts.KINDS[t].label, run: () => act({ op: "turn", block: id, type: t }) })) } : undefined,
         { icon: "table", label: "How wide", more: () => [["", "As wide as the page"], ["half", "Half"], ["third", "A third"]].map(([width, label]) => ({ label, on: (block.width || "") === width, run: set({ width }) })) },
@@ -395,7 +410,7 @@ const PageView = (() => {
         { icon: "up", label: "Move up", off: at === 0, keys: "Alt+Shift+↑", run: () => nudge(id, -1) },
         { icon: "fold", label: "Move down", off: at === all.length - 1, keys: "Alt+Shift+↓", run: () => nudge(id, 1) },
         { icon: "copy", label: "Duplicate", run: () => act({ op: "copy", block: id }) },
-        { icon: "trash", label: "Delete", danger: true, run: () => { act({ op: "remove", block: id }); env.undo(`${block.title || kind.label} deleted.`, () => back("undo")); } },
+        { icon: "trash", label: "Delete", danger: true, run: () => { act({ op: "remove", block: id }); canUndo(`${block.title || kind.label} deleted.`); } },
       ].filter((l) => l !== undefined), { label: block.title || kind.label });
     }
 
@@ -453,7 +468,7 @@ const PageView = (() => {
         if (!back.ok) { env.toast(back.error, true); return; }
         take(back);
         redraw();
-        env.undo("This is how it was then.", () => V.back("undo"));
+        env.undo("This is how it was then.", () => env.call("undo", id, back.step));
       } })), { label: "Earlier versions", wide: true });
     }
 
@@ -475,8 +490,10 @@ const PageView = (() => {
     function leave() {  // what isn't sent yet is sent; nothing of this page goes on
       if (V.page && !V.draft) {
         flush(false);
-        if (queue.length) env.call("change", V.page.id, queue).then((done) => { if (done && !done.ok) env.toast(done.error, true); });
+        const notes = noted;
+        if (queue.length) env.call("change", V.page.id, queue).then((done) => { if (done && done.ok) for (const note of notes) note.step = done.step; if (done && !done.ok) env.toast(done.error, true); });
       }
+      noted = [];
       clear();
       ask.leave();
     }
@@ -538,10 +555,12 @@ const PageView = (() => {
       back(e.key.toLowerCase() === "y" || e.shiftKey ? "redo" : "undo");
     });
     const keep = () => flush();
+    const hidden = () => { if (document.hidden) flush(); };  // a phone may end the app then
     addEventListener("pagehide", keep);
+    document.addEventListener("visibilitychange", hidden);
 
     return { node, show, draft, event, leave: () => { showing += 1; leave(); }, id: () => (V.page && V.page.id) || "", drafting: () => V.draft, busy: () => Boolean(sending || queue.length || typing.size),
-      close: () => { leave(); removeEventListener("pagehide", keep); node.remove(); } };
+      close: () => { leave(); removeEventListener("pagehide", keep); document.removeEventListener("visibilitychange", hidden); node.remove(); } };
   }
 
   /* ---------- asking Abdoh, at the bottom of the page ---------- */
@@ -549,7 +568,7 @@ const PageView = (() => {
   function PageAsk(V) {
     const { env } = V;
     let about = "", waiting = false;
-    const box = h("textarea", { rows: 1, placeholder: "Ask Abdoh, or tell it what to change…", "aria-label": "Ask Abdoh about this page" });
+    const box = h("textarea", { rows: 1, placeholder: V.phone ? "Ask, or say what to change…" : "Ask Abdoh, or tell it what to change…", "aria-label": "Ask Abdoh about this page" });
     const chip = h("span", { class: "pa-about", hidden: true });
     const said = h("div", { class: "pa-said", role: "status", "aria-live": "polite", hidden: true });
     const ideas = h("div", { class: "pa-ideas" });

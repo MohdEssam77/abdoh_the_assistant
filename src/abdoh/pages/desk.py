@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import functools
+import inspect
 import logging
 import re
 from collections.abc import Callable
@@ -23,11 +24,11 @@ log = logging.getLogger(__name__)
 MAX_ASK = 4000  # characters of what you ask for
 NOT_SAVED = "That couldn't be saved. Is the disk full, or Abdoh's folder locked?"
 NOT_ALLOWED = "Abdoh may not read or change your pages. Turn it on in Permissions."
-# What a phone may ask for (phone/server.py): everything but files of this computer.
-PHONE = ("all", "get", "change", "make", "undo", "redo", "copy", "arrange", "delete", "deleted",
+# What the window and a phone may ask for (ui/api.py, phone/server.py). Never `add_file`: it
+# takes a place on this computer.
+CALLS = ("all", "get", "change", "make", "undo", "redo", "copy", "arrange", "delete", "deleted",
          "restore", "picture", "add_picture", "refresh", "seen", "ask", "coming",
-         "find")  # fmt: skip
-WINDOW = (*PHONE, "forget", "versions", "version", "back_to", "text", "paste")
+         "find", "forget", "versions", "version", "back_to", "text", "paste")  # fmt: skip
 
 
 def answers(do: Callable) -> Callable:
@@ -60,6 +61,17 @@ class PagesDesk:
         self.live, self.store = live, live.store
         self._send, self._by, self._where, self._allowed = send, by, where, allowed
 
+    def run(self, what, args) -> dict:
+        """One of CALLS by its name."""
+        if what not in CALLS:
+            return {"ok": False, "error": "Your pages can't do that."}
+        do = getattr(self, what)
+        try:
+            inspect.signature(do).bind(*args)
+        except TypeError:
+            return {"ok": False, "error": "Something's missing in that."}
+        return do(*args)
+
     # ----- looking -----
 
     @answers
@@ -74,7 +86,8 @@ class PagesDesk:
         return {"page": page, **self._about(page["id"])}
 
     def _about(self, page_id: str) -> dict:
-        return {"can": self.store.can(page_id), "busy": self.live.busy(page_id)}
+        return {"can": self.store.can(page_id), "busy": self.live.busy(page_id),
+                "step": self.store.step(page_id)}  # fmt: skip
 
     @answers
     def seen(self, page_id="") -> dict:
@@ -112,8 +125,10 @@ class PagesDesk:
         return {"page": page, **self._about(page["id"])}
 
     @answers
-    def undo(self, page_id) -> dict:
-        return {**self.store.undo(page_id, self._by), "can": self.store.can(str(page_id))}
+    def undo(self, page_id, step="") -> dict:
+        """The last step back. `step`: only when it's still that one (change gives its name)."""
+        done = self.store.undo(page_id, self._by, step=str(step or ""))
+        return {**done, "can": self.store.can(str(page_id))}
 
     @answers
     def redo(self, page_id) -> dict:
