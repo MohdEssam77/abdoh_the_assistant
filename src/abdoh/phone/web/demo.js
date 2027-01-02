@@ -181,6 +181,22 @@
   const SAID = ["help me plan dinner tonight", "yes, the quick steps please", "turn off the desk lamp"];
   let said = 0;
 
+  // Your pages: the window's own demo of them (demopages.js), its events as the phone gets them.
+  let demoPages = null;
+  async function pages(what, args) {
+    if (!demoPages) {
+      await need("pagebook.js");
+      await need("demopages.js");
+      demoPages = demoPages || DemoPages((kind, value) => {
+        if (kind === "history") push({ type: "history", line: value.replace(/^You: /, "You (phone): ") });
+        else if (kind === "status") { const over = /^Waiting/.test(value); push({ type: "status", text: over ? "Listening" : value }); if (over) push({ type: "done", for: "demo-phone" }); }
+        else if (kind === "page_did") push({ ...value, type: "page", for: "" });
+        else push({ ...(value || {}), type: kind, for: "demo-phone" });
+      }, { empty: kind === "empty" });
+    }
+    return demoPages(what, ...args);
+  }
+
   window.AbdohDemo = {
     key: () => (kind === "pair" || kind === "install" ? null : "demo-key"),
     picture,
@@ -216,6 +232,7 @@
       }
       if (path === "/api/screen") return { ok: true, id: "demo" };
       if (path === "/api/camera") return { ok: true, id: "demo-camera" };
+      if (path === "/api/pages") return pages(body.do, body.args);
       if (path === "/api/commands") return { ok: true, commands: COMMANDS };
       if (path === "/api/lamps") return { ok: true, lamps: LAMPS, options: LAMP_OPTIONS };
       if (path === "/api/lamp") return { ok: true };

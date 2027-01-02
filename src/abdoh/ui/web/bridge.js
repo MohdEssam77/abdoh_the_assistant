@@ -28,6 +28,7 @@ const Bridge = (() => {
       };
     })();
     let demoTimers = [{ id: "t1", kind: "timer", text: "Pasta", at: Date.now() / 1000 + 512 }, { id: "r1", kind: "reminder", text: "Call Lina", at: Date.now() / 1000 + 5400 }];
+    let demoPages = null;  // your pages (demopages.js)
     const demoKeys = { own: {}, everywhere: [{ id: "talk", group: "In every app", label: "Talk to Abdoh, or stop it", keys: ["ctrl+alt+space"], usual: ["ctrl+alt+space"] },
       { id: "quick", group: "In every app", label: "Type to Abdoh, over any app", keys: [], usual: [], suggest: "ctrl+shift+space" }] };
     const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
@@ -57,7 +58,7 @@ const Bridge = (() => {
       has_api_key: false,
       claude: {
         backend: "auto", code_path: "", code_model: "", model: "claude-opus-5-5", max_tokens: 4000,
-        effort: "low", allow_web: true, allow_files: true, allow_screen: true, allow_control: true, allow_self_edit: true, allow_logs: true,
+        effort: "low", allow_web: true, allow_files: true, allow_screen: true, allow_control: true, allow_self_edit: true, allow_pages: true, allow_logs: true,
         actions: ["open_url", "open_app", "play_youtube", "media", "timer", "volume", "brightness", "app_volume", "remind", "note", "mode", "displays", "audio_output", "dark_mode", "lamp", "window"], folders: [], connectors: ["Gmail", "Google Calendar"],
         instructions: "", timeout_seconds: 120, followup_seconds: 60, listen_after_question: true,
         translate_target: "English", voice_reply_max_sentences: 4, chatgpt_model: "", gemini_model: "", gemini_key_model: "gemini-flash-latest", fallback: true,
@@ -449,6 +450,7 @@ const Bridge = (() => {
         { id: "commands", title: "Commands", count: 8, ticked: true, note: "", secrets: ["Sign in to the router"] },
         { id: "modes", title: "Modes", count: 4, ticked: true, note: "", secrets: [] },
         { id: "layout", title: "Layout and look", count: 3, ticked: true, note: "", secrets: [] },
+        { id: "pages", title: "My pages", count: 8, ticked: false, note: "What you wrote on them: private.", secrets: [] },
         { id: "memory", title: "Memory", count: 12, ticked: false, note: "What Abdoh remembers about you: private.", secrets: [] },
       ],
       backup_save: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Abdoh backup 2026-12-25.zip" }),
@@ -518,6 +520,8 @@ const Bridge = (() => {
       },
       start_try: async (id) => { const s = starts.find((x) => x.id === id); push("started", { id, text: `${s.name}${s.kind === "mode" ? " mode" : ""} started by itself: ${s.when.app} opened.` }); return { ok: true }; },
       start_stop: async (id, forGood) => { if (forGood) starts = starts.map((s) => (s.id === id ? { ...s, on: false } : s)); push("modes"); return { ok: true }; },
+      pages: async (what, ...args) => { if (!demoPages) { await need("pagebook.js"); await need("demopages.js"); demoPages = demoPages || DemoPages(push, { empty: params.get("demo") === "empty" }); } return demoPages(what, ...args); },
+      pages_pick_picture: async () => ({ ok: false, error: "The demo has no pictures." }), pages_save: async () => ({ ok: true }),
       everything: async () => ({ commands: commands.map((c) => ({ name: c.name, trigger: c.triggers[0] })), modes: modes.map((m) => m.name), mode: currentMode,
         roles: roles.map((r) => r.name), role: currentRole || "", lamps: ["Desk lamp", "Shelf"], settings: [
           { label: "Speed", section: "Voice", help: "How fast Abdoh talks.", page: "settings" }, { label: "Quiet hours", section: "General", help: "Routine news waits until they're over.", page: "settings" },

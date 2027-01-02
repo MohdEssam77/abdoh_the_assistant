@@ -47,7 +47,8 @@ TRUST = (
     "allow_run", "allow_power", "mail_send_without_asking", "browser_without_asking",
     "claude.backend", "claude.allow_web",
     "claude.allow_files", "claude.allow_screen", "claude.allow_control", "claude.allow_self_edit",
-    "claude.allow_logs", "claude.allow_browser", "claude.actions", "claude.instructions",
+    "claude.allow_logs", "claude.allow_pages",
+    "claude.allow_browser", "claude.actions", "claude.instructions",
     "claude.connectors",
 )  # fmt: skip
 # This PC's own: folders, files, the microphone, the phone. The hotkey goes with the shortcuts.
@@ -190,10 +191,38 @@ def parts(app_dir: Path, book, routines: Callable[[], object] | None = None) -> 
     ]  # fmt: skip
     if routines is not None:
         found.append(_routines_part(routines, app_dir))
+    found.append(_pages_part(app_dir))
     found.append(Part("memory", "Memory", lambda: [e.as_item() for e in memory.load()], load_memory,
                       kept_files(memory.path), save_ticked=False, load_ticked=False,
                       note="What Abdoh remembers about you: private."))  # fmt: skip
     return found
+
+
+def _pages_part(app_dir: Path) -> Part:
+    """Your pages (abdoh/pages), without their photos."""
+    from abdoh.pages.store import Pages
+
+    store = Pages.of(app_dir)
+
+    def keep():
+        before = {p["id"]: p for p in store.backup()}
+
+        def done():
+            def back() -> None:
+                for page in store.backup():
+                    if page["id"] not in before:
+                        store.delete(page["id"])
+                    elif page["blocks"] != before[page["id"]]["blocks"]:
+                        store.put(page["id"], before[page["id"]])
+
+            return back
+
+        return done
+
+    note = "What's written on them is private. Photos stay on this computer."
+    return Part(
+        "pages", "My pages", store.backup, store.put_back, keep, save_ticked=False, note=note
+    )
 
 
 def _starts_part(app_dir: Path) -> Part:

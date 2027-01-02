@@ -1840,13 +1840,70 @@ asks Abdoh what you typed.
 **Customize → Cards** puts what you use every day on Home: the clock, timers and reminders, music and
 volume, your lamps, your modes, your commands, the next wake-up call, and a note of your own. None is
 there until you add one. Tap a card to add it or take it away, then drag it where you want it on the
-page, or click its name to give it another. They stand beside the conversation or above it; in a narrow window they're
-always above.
+page, or click its name to give it another. They stand beside the conversation or above it, normal
+or wide; in a narrow window they're always above.
+
+**Your own pages** can be cards, too: a whole page (the news, your to-dos) or only one part of it.
+There are three ways:
+
+- **My pages** → a page's menu → **Put it on Home**. For one part: its handle on the open page →
+  **Put it on Home**.
+- **Customize → Cards**: each of your pages is listed there.
+- **By asking**: "put my news on Home", "put only the headlines on Home", "make the news card on Home
+  taller", "take the news off Home".
+
+It's the page itself in small: tick, type and count right there. A click on its name opens the page,
+and **Back** brings you home again. Its menu (⋯) says how tall it is, and shows one part or the whole
+page. Live parts are brought up to date while you look at Home, each at most once an hour; while Home
+isn't open nothing is asked, so it costs nothing of your plan. Delete a page and its card goes too;
+bring the page back and so does the card.
 
 On the timers card, **+5** gives a timer five minutes more (a reminder due within the hour: **+10**).
 By voice: "put the timers card on Home", "put the cards above the conversation", "take the lamps card
 away". The music card presses the same keys as your keyboard's play and volume keys. The cards are on
 the computer only, not on the phone.
+
+### My pages
+
+**My pages** (in the sidebar) is where you keep things your own way. Say or type what a page should
+be ("a page for my goals this year", "my move in March: to-dos, costs with a chart and a countdown")
+and Abdoh writes it while you watch. Or take a ready-made one (to-do, goals, habits, a week, a
+budget, a trip, a project, studying, a journal, books and films, meals), or paste text or a table
+you already have. Each page is a card that shows how it stands; above the cards is what's due on all
+of them. Open one and it fills the window.
+
+**What a page can hold:** text, headings and notes, to-dos, goals, habits with streaks, tables with
+totals, boards, numbers, charts that follow a table or your goals, countdowns, a calendar with everything on
+the page that has a date, links, a journal, photos, **live parts** (a question Abdoh answers again
+every hour, day or week: the weather, your mail, the news) and **small apps** (a timer, a
+calculator, a counter; they have no internet and can't reach anything outside their own frame).
+
+**Changing it yourself:** click any words to change them. **Enter** starts the next line, **/** adds
+a part, the handle on the left drags one or opens its menu (width, colour, turn into, duplicate).
+To-dos take dates as you type: "call Sam @tomorrow 9 !high every week". The palette changes the page's
+look: colour, cover (or your own photo), icon, font, paper, width and text size. **Ctrl+Z** and
+**Ctrl+Y** undo and redo, and **Earlier versions** has older ones. A deleted page can come back for
+30 days.
+
+**Changing it by asking:** use the box at the bottom of an open page, or just talk as usual: "I
+finished that book", "the movers cost 640", "what's still open for the trip?", "put the table and
+the chart side by side", "open my goals". Abdoh always knows which pages there are; what's on one
+goes along only when your message has to do with it or the page is open, so a request stays quick
+and cheap. In the conversation each change shows as a small card with **Undo**.
+
+**Times:** a to-do or an entry with a time reminds you, and repeating ones move on when you tick them.
+
+**Private pages:** a page's menu → **Private** keeps it from the AI: it knows the title only. Only
+you can switch that. Permissions → **Read and change your pages** (`claude.allow_pages`) turns it off
+for all of them. Right after Abdoh has read other people's words (a mail, a website), a live part it
+adds waits for your click.
+
+**On your phone:** the menu → **My pages**. Tick, count, type and ask there too; the page on the
+computer changes at the same moment. Moving parts and the look are done on the computer.
+
+**Home, search and files:** a page, or one part of it, can be a card on Home (its menu → **Put it on
+Home**, see [Cards on Home](#cards-on-home)), and every page turns up in Ctrl+K. Save one as a PDF or a text file from its menu. Pages are files in the `pages` folder of
+Abdoh's own folder, on this computer only, and they're in the backup.
 
 ### Your layout
 

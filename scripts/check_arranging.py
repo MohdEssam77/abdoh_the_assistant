@@ -3,6 +3,7 @@ keyboard and the buttons, what's hidden is gone but never lost, and Reset brings
 
 import asyncio
 
+from playwright.async_api import TimeoutError as TooLate
 from take_screenshots import SETTLED, find_edge
 
 ROWS = "[...document.querySelectorAll('.arr-row')].map((r) => r.dataset.name)"
@@ -47,8 +48,14 @@ def frame(place: str, name: str) -> str:
 async def tool(page, place: str, name: str, what: str) -> None:
     """The pencil ("rename") or the eye on something's line."""
     scroll = "(f) => f.item.node.scrollIntoView({ block: 'center' })"
-    await page.locator(frame(place, name)).evaluate(scroll)
-    await page.hover(frame(place, name), position={"x": 12, "y": 10})  # not what lies in it
+    for last in (False, False, True):
+        await page.locator(frame(place, name)).evaluate(scroll)
+        try:  # not what lies in it. What was just moved may still scroll the page away from it
+            await page.hover(frame(place, name), position={"x": 12, "y": 10}, timeout=2000)
+            break
+        except TooLate:
+            if last:
+                raise
     await page.click(f'{frame(place, name)} [data-do="{what}"]')
     await page.wait_for_timeout(60)
 
@@ -98,7 +105,7 @@ async def check_sidebar(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
         if (shown := await page.evaluate(NAV)) != usual:
             wrong("customizing itself changed it", shown)
         await carry(page, "sidebar", "memory", "browser", after=False)
-        if (rows := await page.evaluate(NAV))[:3] != ["home", "memory", "browser"]:
+        if (rows := await page.evaluate(NAV))[:4] != ["home", "pages", "memory", "browser"]:
             wrong("dragged Memory above Browser", rows)
         await carry(page, "sidebar", "home", "lamps")
         if (rows := await page.evaluate(NAV)).index("home") != rows.index("lamps") + 1:
@@ -138,7 +145,7 @@ async def check_sidebar(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
         await page.click(frame("sidebar", "modes"))
         await page.keyboard.press("Escape")
         shown = await page.evaluate(NAV)
-        if "modes" in shown or "lamps" in shown or shown[:2] != ["home", "memory"]:
+        if "modes" in shown or "lamps" in shown or shown[:3] != ["home", "pages", "memory"]:
             wrong("after arranging", shown)
         if await page.evaluate("App.current") != "home":
             wrong("the page you're on was hidden, and it stays", await page.evaluate("App.current"))
@@ -165,7 +172,8 @@ async def check_sidebar(browser, gate: asyncio.Semaphore, at: dict[str, str]) ->
         url = f"{at['abdoh']}?demo&ai=none&layout={saved}"
         context, page = await fresh(browser, url, found, "Abdoh")
         shown = await page.evaluate(NAV)
-        if shown[:3] != ["settings", "home", "browser"] or len(shown) != len(usual) - 1:
+        first = ["settings", "home", "pages", "browser"]
+        if shown[:4] != first or len(shown) != len(usual) - 1:
             wrong("with an older layout", shown)
         if not await page.locator(".nav button.trouble").count():
             wrong("no AI is connected", "no dot on Settings")

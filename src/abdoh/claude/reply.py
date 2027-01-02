@@ -155,6 +155,9 @@ SHORTCUT = "shortcut"
 START = "start"
 # A wake-up call: Abdoh calls again and again until the user answers (abdoh/wakeup_calls.py).
 WAKE_UP = "wake_up"
+# ... and your pages (abdoh/pages): a line for each change, and a whole one between [page: title]
+# and [/page]. PAGE_LOOK: the AI asks to be told what's on one, or how one is written.
+PAGE, PAGE_LOOK = "page", "page_look"
 SELF_EDIT_ACTIONS = (SAVE_ITEM, DELETE_ITEM, UNDO_CHANGE)
 # "Remember that" after Claude did something: those steps become one of the user's commands.
 SAVE_STEPS = "save_steps"
@@ -169,6 +172,9 @@ SAVE_PICTURE = "save_picture"
 _ACTION = re.compile(r"^ACTION\s+([A-Za-z_]+)\s*:\s*(.+)$")
 # What a role shows instead of saying (code, equations, steps): between these, never spoken.
 BOARD_START, BOARD_END = "[board]", "[/board]"
+# A page of yours the AI writes: shown while it comes, never spoken.
+_PAGE_START = re.compile(r"^\s*[`*]*\[page:\s*([^\]]+?)\s*\][`*]*\s*$", re.I)
+_PAGE_END = re.compile(r"^\s*[`*]*\[/page\][`*]*\s*", re.I)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _URL = re.compile(r"https?://\S+")
 
@@ -194,18 +200,31 @@ def speakable(
     allowed: Iterable[str] = tuple(ACTION_HELP),
     on_board: Callable[[str], None] | None = None,
     on_refused: Callable[[str, str], None] | None = None,
+    on_page: Callable[[str, str, bool], None] | None = None,
 ) -> Iterator[str]:
     """Yield sentences to speak from streamed text; call on_action(kind, arg) for action lines.
 
     What's between [board] and [/board] is shown, never spoken: on_board(text) gets this reply's
     board so far each time a line is added, so it fills in live. The text is read only as fast
     as the sentences before it are spoken, so a part written just before Claude talks about it
-    shows up just as Abdoh starts saying it. All the parts of one reply make one board."""
+    shows up just as Abdoh starts saying it. All the parts of one reply make one board.
+
+    A page the AI writes ([page: title] ... [/page]) goes to on_page(title, text so far, whole)."""
     allowed = set(allowed)
     board: list[str] | None = None  # the open part's lines, while on the board
     parts: list[str] = []  # this reply's finished parts
     shown = ""  # what on_board was last given
+    page: list[str] | None = None  # the lines of the page that's being written
+    title = ""
     buffer = ""
+
+    def end_page() -> None:
+        nonlocal page
+        text, page = "\n".join(page or []), None
+        if on_page is not None:
+            on_page(title, text, True)
+        else:
+            log.info("The AI wrote a page, but there are none here: not kept")
 
     def show() -> None:
         nonlocal shown
@@ -230,7 +249,20 @@ def speakable(
         show()
 
     def out(line: str) -> Iterator[str]:
-        nonlocal board
+        nonlocal board, page, title
+        if page is not None:
+            over = _PAGE_END.match(line)
+            if over:
+                end_page()
+                yield from out(line[over.end() :])
+                return
+            page.append(line)
+            if on_page is not None:
+                on_page(title, "\n".join(page), False)
+            return
+        if board is None and (begins := _PAGE_START.match(line)):
+            title, page = begins[1], []
+            return
         if board is None:
             at = line.lower().find(BOARD_START)
             if at < 0:
@@ -254,12 +286,20 @@ def speakable(
             yield from out(line)
         # Speak finished sentences of an unfinished line, unless it may still become an action
         # line or a board marker ("[" is rare in speech: wait for the whole line).
-        if buffer and board is None and "[" not in buffer and not _maybe_action(buffer):
+        if (
+            buffer
+            and board is None
+            and page is None
+            and "[" not in buffer
+            and not _maybe_action(buffer)
+        ):
             *done, buffer = _SENTENCE_END.split(buffer)
             for sentence in done:
                 yield from _speech(sentence)
     if buffer.strip():
         yield from out(buffer)
+    if page is not None:
+        end_page()  # never closed: still a page
     if board is not None:
         close()  # never closed: still shown, never spoken
 

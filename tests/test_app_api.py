@@ -520,9 +520,15 @@ def test_webview2_detection():
 # ----- the page and the Python side agree -----
 
 
+# these ask the pages' desk (abdoh/pages/desk.py), in the window and on the phone
+PAGE_FILES = ("pagekit.js", "pageparts.js", "pageview.js", "pagecards.js")
+
+
 def called_api_methods() -> set[str]:
     names = set()
     for path in JS_FILES:
+        if path.name in PAGE_FILES:
+            continue
         text = path.read_text(encoding="utf-8")
         names |= set(re.findall(r'call\((?:[^"()]*\?\s*)?"(\w+)"', text))
         names |= set(re.findall(r'call\([^"()]*\?\s*"\w+"\s*:\s*"(\w+)"', text))
@@ -542,6 +548,22 @@ def test_the_demo_has_every_method_the_page_calls():
     demo = (WEB_DIR / "bridge.js").read_text(encoding="utf-8")
     has = set(re.findall(r"\b(\w+): async", demo))
     assert sorted(called_api_methods() - has) == []
+
+
+def test_what_a_page_asks_the_desk_exists_and_the_demo_has_it():
+    from abdoh.pages.desk import CALLS, PagesDesk
+
+    asked = set()
+    for name in PAGE_FILES:
+        asked |= set(re.findall(r'call\("(\w+)"', (WEB_DIR / name).read_text(encoding="utf-8")))
+    page = (WEB_DIR / "mypages.js").read_text(encoding="utf-8")
+    asked |= set(re.findall(r'\bP\("(\w+)"', page))
+    assert {"get", "change", "undo", "picture", "refresh", "ask", "find", "arrange"} <= asked | {
+        "undo"
+    }
+    assert asked <= set(CALLS) and all(callable(getattr(PagesDesk, n)) for n in CALLS)
+    demo = (WEB_DIR / "demopages.js").read_text(encoding="utf-8")
+    assert sorted(n for n in asked if not re.search(rf"\b{n}: \(", demo)) == []
 
 
 def test_the_demo_has_the_lamp_choices_abdoh_has():
@@ -716,6 +738,37 @@ def test_test_voice_waits_for_the_sample_and_plays_one_at_a_time(app_dir, bus):
     assert said == ["ar"]
     assert api.test_voice("de") and said == ["ar", "de"]
     assert api.test_voice("xx") and said[-1] == ""  # no such sample: English
+
+
+# ----- your pages (ABDOH_EPIC_29.md) -----
+
+
+def test_the_window_has_your_pages_before_abdoh_is_there(app_dir):
+    bus = Bus()
+    api = AppApi(bus, UiState(), load_config(app_dir))
+    made = api.pages("make", "todo")
+    assert made["ok"]
+    page_id = made["page"]["id"]
+    assert api.pages("change", page_id, [{"op": "page", "set": {"title": "Mine"}}])["ok"]
+    assert api.pages("all")["cards"][0]["title"] == "Mine"
+    assert not api.pages("add_file", "C:/secret.txt")["ok"]  # only what the page may ask for
+    assert not api.pages("_send", "x")["ok"]
+    assert api.pages_pick_picture() == {"ok": False}
+
+
+def test_a_page_is_saved_as_a_file(app_dir, tmp_path, monkeypatch):
+    from abdoh import board_pdf
+
+    monkeypatch.setattr(board_pdf, "boards_folder", lambda: tmp_path / "Abdoh" / "Boards")
+    opened = []
+    api = AppApi(Bus(), UiState(), load_config(app_dir), open_path=opened.append)
+    page_id = api.pages("paste", "- [ ] Milk", "Shop: now?")["page"]["id"]
+    saved = api.pages_save(page_id)
+    assert saved["ok"] and opened == [saved["path"]]
+    with open(saved["path"], encoding="utf-8") as f:
+        text = f.read()
+    assert text.startswith("# Shop: now?") and "- [ ] Milk" in text
+    assert not api.pages_save("p00")["ok"]
 
 
 def test_pages_opened_while_abdoh_starts_wait_for_it(api, monkeypatch):

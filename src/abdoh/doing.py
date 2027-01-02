@@ -105,6 +105,10 @@ MEDIA = {"play_pause": "play or pause", "next": "next", "previous": "previous",
          "volume_up": "louder", "volume_down": "quieter", "mute": "mute"}  # fmt: skip
 
 
+PAGE_DONE = {"write": "Wrote the page", "open": "Opened the page", "close": "Closed the page",
+             "add": "Added to", "tick": "Ticked on", "done": "Ticked on", "check": "Ticked on",
+             "untick": "Unticked on", "remove": "Removed from", "delete": "Deleted the page",
+             "copy": "Copied the page", "undo": "Took back on"}  # fmt: skip
 _CODOH_DONE = {
     "new": "started a Codoh chat",
     "create": "made the folder and a Codoh chat",
@@ -146,6 +150,11 @@ def action_step(kind: str, arg: str) -> str:
     if kind in ("timer", "remind") and arg.lower().startswith("cancel"):
         what = arg[len("cancel") :].strip(" |") or "all"
         return _cut(f"{'Timer' if kind == 'timer' else 'Reminder'} cancelled: {what}", 90)
+    if kind == "page":
+        verb, _, rest = (p.strip() for p in arg.partition("|"))
+        said = PAGE_DONE.get(verb.lower(), "Changed the page")
+        bits = [p.strip() for p in rest.split("|") if p.strip()]
+        return _cut(": ".join([said, " · ".join(bits[:3])]) if bits else said, 90)
     form = ACTIONS.get(kind)
     if form is None:
         return _cut(f"{kind.replace('_', ' ').capitalize()}: {arg}" if arg else kind)

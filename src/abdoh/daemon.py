@@ -121,7 +121,7 @@ CALL_CHECK_SECONDS = 2.0
 CALL_OVER_SECONDS = 5.0
 AFTER_CALL = "While you were in a call, {n} things came up. They're in the chat."
 # What Claude's action is called in "Done: ...", where its own words would read badly.
-DONE_WORDS = {"board_pdf": "saving the board as a PDF"}
+DONE_WORDS = {"board_pdf": "saving the board as a PDF", "layout": "arranged the window"}
 # The window was asked to save the board and didn't answer in this long (the save itself takes
 # a few seconds: drawings, then Edge).
 BOARD_PDF_SECONDS = 90.0  # Abdoh's AI names it first (up to 15 s), then Edge prints (60 s seen)
@@ -187,14 +187,14 @@ def _folder_in(notes: str) -> str:
 def _what_was_done(actions: list[tuple[str, str]]) -> str:
     """For the window, when Claude did something without a word: "Done: open app Spotify."."""
     from abdoh.codoh_bridge import done_words
+    from abdoh.pages.words import done_words as page_words
 
+    own = {"codoh": done_words, "page": page_words}
     parts = [
-        done_words(arg)
-        if kind == "codoh"
-        else DONE_WORDS.get(kind) or f"{kind.replace('_', ' ')} {arg}"
+        own[kind](arg) if kind in own else DONE_WORDS.get(kind) or f"{kind.replace('_', ' ')} {arg}"
         for kind, arg in actions
     ]
-    return "Done: " + "; ".join(parts) + "."
+    return "Done: " + "; ".join(dict.fromkeys(parts)) + "."  # three to-dos, one page: once
 
 
 class Daemon:
@@ -262,8 +262,9 @@ class Daemon:
 
         self.ahead = Ahead(  # what's ahead for you, for the AI
             self.cfg.app_dir, self._calendar_or_none, self._reminders_set,
-            lambda: self.cfg.memory and self.cfg.think_ahead,
+            lambda: self.cfg.memory and self.cfg.think_ahead, pages=self._pages_ahead,
         )  # fmt: skip
+        self.pages = self._make_pages()  # your pages (ABDOH_EPIC_29.md)
         self.watching = Watching(  # things Abdoh keeps an eye on (story 191)
             self.cfg.app_dir, self._check_watch, self._watch_turned_yes,
             on_change=lambda items: self.bus.emit("watching", items),
@@ -403,6 +404,7 @@ class Daemon:
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
         router.on_watch_for = self._watch_for
+        router.pages = self.pages
         self._browser = None  # Abdoh's own browser (ABDOH_EPIC_16.md), made when first needed
         self._browser_paused = None  # a browser task waiting for the user's OK
         self._browser_job = None  # ... and its job
@@ -1988,8 +1990,15 @@ class Daemon:
             "list.commands": lambda: [(c.name, c.name) for c in self._commands()],
             "list.roles": lambda: [(r["name"], r["name"]) for r in self._role_items()],
             "list.lamps": lambda: [(x.mac, x.name) for x in self._lamps_all()],
+            "home.pages": self._pages_for_home,
         }
         return SelfLayout(self.cfg.app_dir, lists, self.router.ask_first).do(arg)
+
+    def _pages_for_home(self) -> list[tuple[str, str]]:
+        from abdoh.pages import home
+
+        pages = self.router.pages if self.cfg.claude.allow_pages else None
+        return home.cards(self.cfg.app_dir, pages.store if pages is not None else None)
 
     def _claude_shortcut(self, arg: str) -> tuple[bool, str]:
         """Claude: ACTION shortcut: other keys for something (abdoh/shortcuts.py). (done, what to
@@ -3831,6 +3840,7 @@ class Daemon:
             ("the routines", lambda: self._tick_routines(slept=slept)),
             ("the sites' sign-ins", lambda: self._keep_sites_signed_in(wall)),
             ("the connectors", lambda: self._recheck_connectors(wall)),
+            ("your pages", lambda: self.pages.tick()),
         ):
             try:
                 do()
@@ -3843,6 +3853,10 @@ class Daemon:
             self._last_prune = now
             from abdoh.audio.unclear import prune
 
+            try:
+                self.pages.store.tidy()
+            except (OSError, ValueError):
+                log.warning("Couldn't tidy the pages' photos", exc_info=True)
             if prune(self._clips_folder()):
                 log.info("Deleted unclear recordings older than a day")
             try:
@@ -4820,6 +4834,64 @@ class Daemon:
                                                    name="abdoh-keep-signed-in")  # fmt: skip
         self._keep_alive_thread.start()
 
+    # ----- your pages (ABDOH_EPIC_29.md) -----
+
+    def _make_pages(self):
+        from abdoh.pages.live import LivePages
+
+        pages = LivePages.of(self.cfg.app_dir)
+        pages.connect(
+            self._page_event, self._ask_for_page, self._photo_for_page, self._page_reminds,
+            self._watch_lookup,
+        )  # fmt: skip
+        return pages
+
+    def _pages_ahead(self, today: date) -> list[tuple[date, str]]:
+        """What's due on your pages, for the AI's line about the days ahead."""
+        if not self.cfg.claude.allow_pages:
+            return []
+        from abdoh.pages.digest import coming
+
+        return coming(self.pages.store.all(), today)
+
+    def _page_event(self, kind: str, value) -> None:
+        """Something happened with your pages: the window and the phone hear it. One that Abdoh
+        opens or writes comes up where you asked."""
+        phone = bool(self._phone_turn) and getattr(self._job_local, "job", None) is None
+        if kind == "page_open":
+            value = {"id": value, "where": "phone" if phone else "window"}
+            if value["id"] and not phone:
+                self.bus.emit("show")
+        elif kind == "page_draft":
+            value = {**value, "where": "phone" if phone else "window"}
+        self.bus.emit(kind, value)
+
+    def _ask_for_page(self, prompt: str) -> str:
+        """A live part of a page: the AI answers in a conversation of its own, read-only."""
+        from abdoh.claude.brain import SEEK, enter_apart
+        from abdoh.watching import CHECK_SECONDS
+
+        brain = self.router.brain
+        if brain is None:
+            raise RuntimeError("No AI is connected.")
+        with enter_apart(brain, CHECK_SECONDS, raw=SEEK):
+            return "".join(brain.stream(prompt))
+
+    def _photo_for_page(self, what: str) -> bytes | None:
+        from abdoh.pictures import PictureError
+
+        try:
+            return self._picture_store().find(what).path.read_bytes()
+        except (PictureError, OSError) as e:
+            log.info("No photo for a page: %s", e)
+            return None
+
+    def _page_reminds(self, text: str, title: str) -> None:
+        """Something on a page has its time now."""
+        said = f"Reminder from {title}: {text}"
+        self.to_phones(said, title, "page")
+        self.say_later(said, sound="notice")
+
     def _check_watch(self, watch) -> str:
         """One check, in a conversation of its own, with a few minutes to do it."""
         from abdoh.claude.brain import SEEK, enter_apart
@@ -5365,7 +5437,8 @@ class Daemon:
                                more_time=self.more_time,
                                remote_allowed=lambda: self.cfg.phone_control,
                                lamps=self._lamps, commands=self._commands,
-                               wakeups=self.wake.do if self.wake else None)  # fmt: skip
+                               wakeups=self.wake.do if self.wake else None,
+                               pages=(self.pages, lambda: self.cfg.claude.allow_pages))  # fmt: skip
         try:
             service.start()
         except OSError as e:

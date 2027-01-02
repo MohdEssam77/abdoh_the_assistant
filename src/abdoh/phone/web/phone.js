@@ -239,6 +239,7 @@ const LAYERS = { menu: "menu-close", wakeups: "wakeups-close", controls: "contro
 const layers = () => Object.entries(LAYERS).map(([id, button]) => ({ node: $(`#${id}`), button }))
   .filter(({ node }) => !node.hidden && !node.classList.contains("docked"))
   .map(({ node, button }) => ({ node, close: button ? () => $(`#${button}`).click() : null }))
+  .concat(YourPages.layers())
   .concat(findBar ? [{ node: document.querySelector(".cx-findbar"), close: () => findBar.close() }] : []);
 
 let opened = false; // once for a page, also when this phone is paired again in it
@@ -281,6 +282,8 @@ function openFrom(data) {
   if (live.open) closeLive();
   if (board.open) closeBoard();
   if (prefs.open) closeSettings();
+  if (data.open === "pages") YourPages.show(); // the app's own shortcut
+  else YourPages.shut();
   scrollDown(true);
 }
 
@@ -288,7 +291,7 @@ function openFrom(data) {
    way or being said, or anything open over the conversation. */
 function occupied() {
   return Boolean($("#text").value.trim() || S.attached || S.pending.length || S.answered < S.asked
-    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || wake.call || alarm.again || !$("#alarm").hidden
+    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || wake.call || alarm.again || !$("#alarm").hidden || YourPages.over()
     || document.querySelector(".sheet-back:not([hidden]), .viewer:not([hidden]), .codoh-view:not([hidden]), .board-view:not([hidden]), #question:not([hidden])"));
 }
 
@@ -369,6 +372,7 @@ async function poll() {
       if (data.reset || data.boot !== S.boot) {  // missed some, or Abdoh restarted
         if (data.boot !== S.boot && !DEMO) KeptPage.check(); // maybe a newer one
         await load();
+        YourPages.again();
         continue;
       }
       for (const event of data.events || []) {
@@ -396,6 +400,7 @@ function rest(ms) {
 }
 
 function take(event) {
+  YourPages.event(event);
   switch (event.type) {
     case "history": addLine(event.line, true); keepToday([...today.lines, event.line]); break;
     case "history_replace": {
@@ -427,6 +432,7 @@ function take(event) {
     case "file": if (event.for === S.me || !event.for) {  // (no phone named: asked for at the computer)
       addMedia(event); scrollDown(true); boardPdfCame(event); } break;
     case "board": takeBoard(event.card || null); break;
+    case "page": YourPages.chip(event); scrollDown(); break;
     case "setting":
       if (event.key === "theme" && event.value) applyPhoneTheme(event.value);
       if (prefs.open) showSettings();
@@ -1872,7 +1878,7 @@ function setupRemote() {
 /* A call while the screen is live or the board is up: the call is a bar on top
    (it goes on), and comes back when they close (or with a tap on the bar). */
 function dockCall() {
-  const docked = call.on && (call.minimized || live.open || board.open || prefs.open || !$("#siri-view").hidden || camera.on);
+  const docked = call.on && (call.minimized || live.open || board.open || prefs.open || !$("#siri-view").hidden || camera.on || YourPages.over());
   $("#call").classList.toggle("docked", docked);
   $("#call-bar").hidden = !docked;
   document.body.classList.toggle("call-docked", docked);
@@ -1900,6 +1906,7 @@ function mediaSrc(event) {
 function addMedia(event) {
   if (event.type === "file") return place(fileCard(event), "msg abdoh media");
   if (event.type === "board") return boardChip(event.id);
+  if (event.type === "page") return YourPages.chip(event);
   const src = mediaSrc(event);
   const figure = el("figure", { class: "shot", onclick: () => openViewer(src, event.caption || "") });
   const img = el("img", { src, alt: event.caption || "The computer's screen", loading: "lazy" });
@@ -2527,6 +2534,7 @@ function place(content, classes) {
 
 function note(text) {
   if (!text || !text.trim()) return null;
+  if (YourPages.over()) YourPages.tell(text); // the conversation is under it
   const items = [...document.querySelectorAll("#messages > .msg:not(#typing)")];
   const prev = items[items.length - 1];
   if (prev && prev.classList.contains("abdoh")) {
@@ -2930,6 +2938,7 @@ async function startRecording() {
     rec.node.connect(ctx.destination); // silent: it only runs while connected
   }
   rec.on = true;
+  YourPages.hears(true);
   rec.started = Date.now();
   rec.timer = setInterval(showRecording, 100);
   showRecording();
@@ -2950,6 +2959,7 @@ function showRecording() {
 function stopRecording(sendIt) {
   if (!rec.on) return;
   rec.on = false;
+  YourPages.hears(false, sendIt);
   clearInterval(rec.timer);
   if (rec.node) { rec.node.disconnect(); rec.node.onaudioprocess = null; }
   if (rec.source) rec.source.disconnect();
@@ -3707,6 +3717,8 @@ function setupMenu() {
   $("#notify").addEventListener("change", switchPush);
   $("#locate").addEventListener("change", switchPlace);
   $("#open-settings").addEventListener("click", openSettings);
+  $("#open-pages").addEventListener("click", YourPages.show);
+  $("#pages-close").addEventListener("click", YourPages.hide);
   $("#open-camera").addEventListener("click", openCamera);
   $("#call-camera").addEventListener("click", openCamera);
   $("#call-min").addEventListener("click", () => { call.minimized = true; dockCall(); });
@@ -3738,6 +3750,8 @@ function fitToScreen() {
     const app = $("#app");
     app.style.setProperty("--app-height", `${view ? view.height : window.innerHeight}px`);
     app.style.top = view ? `${view.offsetTop}px` : "0px";
+    document.documentElement.style.setProperty("--view-height", app.style.getPropertyValue("--app-height")); // a page that's open
+    document.documentElement.style.setProperty("--view-top", app.style.top);
   };
   fit();
   if (view) {
@@ -3822,6 +3836,7 @@ function setupSwipeDismiss() {
   enableSwipeClose($("#message .sheet"), $("#message .sheet-head"), $("#message .sheet"), shutMessage);
   enableSwipeClose($("#clip .sheet"), $("#clip .sheet-head"), $("#clip .sheet"), () => { $("#clip").hidden = true; });
   enableSwipeClose($("#settings-view"), $("#settings-head"), $("#settings-body"), closeSettings);
+  enableSwipeClose($("#pages-view"), $("#pages-head"), $("#pages-body"), YourPages.hide);
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     if (!$("#menu").hidden) $("#menu").hidden = true;

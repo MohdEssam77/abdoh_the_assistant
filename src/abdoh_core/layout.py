@@ -26,6 +26,7 @@ FILE = "layout.json"
 VERSION = 1
 MOST_NAMES = 500  # in one place
 MOST_PLACES = 100
+MOST_OPTIONS = 100  # of one place
 LONGEST = 300  # letters of a name (a project's is its folder)
 LONGEST_OWN = 60  # letters of a name you gave something
 UNDOS = 50
@@ -68,7 +69,7 @@ def clean(value) -> dict:
     if isinstance(options, dict):
         plain = {
             str(k)[:40]: v if isinstance(v, bool) else str(v)[:LONGEST]
-            for k, v in list(options.items())[:20]
+            for k, v in list(options.items())[:MOST_OPTIONS]
             if isinstance(v, bool | str)
         }
         if plain:
@@ -209,6 +210,11 @@ class LayoutStore:
             places = {k: v for k, v in places.items() if k != place}
             self._write({**places, **({place: new} if new else {})})
             return new
+
+    def change(self, place: str, how: Callable[[dict], dict]) -> dict:
+        """A place as `how` makes it of what it is now, with nothing else in between."""
+        with self._lock:
+            return self.save(place, how(self.place(place)))
 
     def reset(self, place: str = "") -> bool:
         """The usual layout again, of one place or of all. False: it was already."""

@@ -964,6 +964,7 @@ def _prompt_cache_key(
     codoh: bool,
     chats: str,
     ahead: str,
+    pages: str = "",
 ) -> tuple:
     app = cfg.app_dir
     files = (
@@ -997,6 +998,7 @@ def _prompt_cache_key(
         bool(codoh),
         chats,
         ahead,
+        pages,
     )
 
 
@@ -1022,6 +1024,22 @@ def _recall(cfg: Config) -> str:
             instead="\n",
         ),
     )
+
+
+def _pages(cfg: Config) -> str:
+    """The user's pages (abdoh/pages): what they are, and which there are."""
+    if not cfg.claude.allow_pages:
+        return ""
+    from abdoh.pages import home
+    from abdoh.pages.store import Pages
+    from abdoh.pages.words import guide, index
+
+    try:
+        there = index(Pages.of(cfg.app_dir).all(), home.shown(cfg.app_dir))
+    except OSError:
+        log.warning("The pages couldn't be read", exc_info=True)
+        return ""
+    return guide(changing("Their pages", there))
 
 
 def _ahead(cfg: Config) -> str:
@@ -1084,9 +1102,9 @@ def marked_prompt(
     now_key = "" if stamped else f"{_date(now)}|{_time(now)}"
     include_codoh = _codoh_available() if codoh is None else bool(codoh)
     chats = _chat_apps()  # (in memory: an app linked, or its permission changed, while it runs)
-    ahead = _ahead(cfg)
+    ahead, pages = _ahead(cfg), _pages(cfg)
     cache_key = _prompt_cache_key(cfg, web, now_key, home, folders, only, stamped, connectors,
-                                  about, work, include_codoh, chats, ahead)  # fmt: skip
+                                  about, work, include_codoh, chats, ahead, pages)  # fmt: skip
     with _PROMPT_CACHE_LOCK:
         cached = _PROMPT_CACHE.get(cache_key)
         if cached is not None:
@@ -1138,7 +1156,7 @@ def marked_prompt(
         pictures=PICTURES,
         roles=ROLES.format(names=_role_names(cfg), lamps=_role_lamps(cfg)),
         memory=_memory(cfg),
-        recall=_recall(cfg) + ahead,
+        recall=_recall(cfg) + ahead + pages,
         save_steps=_save_steps(cfg),
         self_edit=_self_edit(cfg),
         files=files,

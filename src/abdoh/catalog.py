@@ -54,6 +54,12 @@ SECTIONS = [
         "line": "Set the scene with one phrase",
     },
     {
+        "id": "pages",
+        "title": "My pages",
+        "icon": "list",
+        "line": "Lists, goals and anything else you keep",
+    },
+    {
         "id": "memory",
         "title": "Memory",
         "icon": "memory",
@@ -921,6 +927,56 @@ FEATURES: list[dict] = [
         "needs": "lamps",
         "tips": ["Newer lamps: allow all controls in the WiZ app (Settings → Security)."],
     },
+    # ----- pages of your own -----
+    {
+        "id": "pages",
+        "section": "pages",
+        "title": "My pages",
+        "icon": "list",
+        "line": "Say what you want to keep, and Abdoh makes a page of it.",
+        "what": "A to-do list, goals, habits, a budget, a trip, a little app: ask for it, and "
+        "the page is written while you watch. It has lists, tables, boards, charts, calendars, "
+        "countdowns and more, in the look you like. Abdoh knows your pages in every "
+        "conversation, and changes them when you ask.",
+        "say": [
+            "Make me a page for my goals this year",
+            "Add milk to my shopping list",
+            "What's still open on my to-do page?",
+            "I read two more books",
+            "Put my news on Home",
+        ],
+        "steps": [
+            "Open My pages and say or type what the page should be, or take a ready-made one."
+        ],
+        "where": {"page": "pages", "label": "My pages"},
+        "tips": [
+            "Click anything on a page to change it. Ctrl+Z takes it back.",
+            "A private page isn't read by your AI.",
+            "A page, or one part of it, can be a card on Home: it's in its menu.",
+            "To-dos take dates as you type: “call Sam @tomorrow 9 !high every week”.",
+        ],
+    },
+    {
+        "id": "pages_change",
+        "section": "pages",
+        "title": "Abdoh and your pages",
+        "icon": "sparkles",
+        "line": "Your AI reads and changes your pages, and reminds you of what's due on them.",
+        "what": "A page that fits what you say goes along with your message, so Abdoh can talk "
+        "about it, tick things off, count a goal up or write something new. A to-do with a time "
+        "reminds you. A part can answer a question again and again: the weather, your mail, the "
+        "news. Everything has Undo and earlier versions.",
+        "say": [
+            "I'm done with the invoice",
+            "Make my trip page prettier",
+            "Put the weather of every morning on my page",
+        ],
+        "steps": ["Talk about what's on a page, or open it and use the box at the bottom."],
+        "where": {"page": "permissions", "label": "Permissions"},
+        "setting": "claude.allow_pages",
+        "needs": "claude",
+        "tips": ["With the switch off, your pages stay yours alone."],
+    },
     # ----- memory -----
     {
         "id": "memory",
@@ -1028,9 +1084,9 @@ FEATURES: list[dict] = [
         "title": "Cards on Home",
         "icon": "board",
         "line": "Your timers, music, lamps, modes and more beside the conversation.",
-        "what": "Eight small cards for what you use every day: the clock, timers and reminders, "
-        "music and volume, your lamps, your modes, your commands, the next wake-up call, and a "
-        "note. None is there until you add one. They stand beside the conversation or above it, "
+        "what": "Small cards for what you use every day: the clock, timers and reminders, "
+        "music and volume, your lamps, your modes, your commands, the next wake-up call, a note, "
+        "and your own pages. None is there until you add one. They stand beside the conversation or above it, "
         "and in the order you drag them to.",
         "say": [
             "Put the timers card on Home",

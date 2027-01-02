@@ -328,7 +328,12 @@ class LocalAssetServer:
         port: int = 0,
         mounts: dict[str, Path] | None = None,
         port_file: Path | None = None,
+        frames: str = "http: https:",
     ) -> None:
+        # Where a frame on the page may come from, besides the page itself: Codoh's preview
+        # frames your own site. "" for a page that frames only what it wrote: a small app there
+        # can't go to a website and take something along.
+        self.frames = frames
         self.app_web_dir = Path(app_web_dir)
         # /<name>/... served from another folder (Codoh's mods: its app folder's mods/)
         self.mounts = {str(k): Path(v) for k, v in (mounts or {}).items()}
@@ -477,8 +482,7 @@ class LocalAssetServer:
                         "font-src 'self' data:; "
                         "connect-src 'self' http://127.0.0.1:* https://127.0.0.1:* "
                         "ws://127.0.0.1:*; "
-                        # Codoh's preview frames your own site (localhost, or any address) and PDFs.
-                        "frame-src 'self' http: https: data: blob:; "
+                        f"frame-src 'self' {owner.frames} data: blob:; "
                         "object-src 'none'; base-uri 'self'",
                     )
                 self.end_headers()

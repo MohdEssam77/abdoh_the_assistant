@@ -87,7 +87,7 @@ class WebWindow:
         self._app_dir = Path(cfg.app_dir)
         self._frame = self._usual_frame()
         self._assets = LocalAssetServer(
-            WEB_DIR, SHARED_WEB_DIR, port_file=Path(cfg.app_dir) / "page_port.txt"
+            WEB_DIR, SHARED_WEB_DIR, port_file=Path(cfg.app_dir) / "page_port.txt", frames=""
         )
         page_url = self._assets.url("index.html")
         self.window = webview.create_window(

@@ -155,12 +155,14 @@ def test_a_damaged_file_means_the_usual(tmp_path):
 
 def test_the_apps_tables_have_no_two_with_the_same_keys(tmp_path):
     from abdoh.shortcuts import SHORTCUTS as ABDOHS
+    from abdoh_core.shortcuts import PLACES
     from codoh.shortcuts import SHORTCUTS as CODOHS
 
     for table in (ABDOHS, CODOHS):
         assert len({s.id for s in table}) == len(table)
-        for group in (True, False):
-            keys = [k for s in table if (s.group == "Settings") is group for k in s.keys]
+        for place in (*PLACES, ""):
+            where = lambda s: s.group if s.group in PLACES else ""  # noqa: E731
+            keys = [k for s in table if where(s) == place for k in s.keys]
             assert len(set(keys)) == len(keys)
         for s in table:
             assert s.fixed or not any(why_not(k, s.everywhere) for k in s.keys)
