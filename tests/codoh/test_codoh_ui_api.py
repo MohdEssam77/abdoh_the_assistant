@@ -520,3 +520,15 @@ def test_codoh_only_looks_for_updates_by_itself_while_thats_on(tmp_path):
         assert asked == [False, True]
     finally:
         voice.close()
+
+
+def test_an_e_mail_address_in_a_document_opens_your_mail():
+    opened = []
+    api = CodohApi.__new__(CodohApi)
+    api._open_url = opened.append
+    good = ["mailto:sam@example.com", "MAILTO:a.b+c@mail.example.org?subject=Hi%20there"]
+    bad = ["mailto:", "mailto:sam", "mailto:sam@example.com?attach=C:/secret.txt",
+           "mailto:sam@example.com?subject=a&attachment=x", 'mailto:sam@example.com" /x',
+           "ms-settings:", "file:///C:/Windows"]  # fmt: skip
+    assert [api.open_link(x) for x in good] == [True, True] and opened == good
+    assert not any(api.open_link(x) for x in bad) and opened == good

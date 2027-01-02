@@ -132,7 +132,7 @@ class ClaudeChat:
         self.on_event = on_event
         self.model = model
         self.mode = mode
-        self.effort = effort
+        self.effort = self._effort = effort  # the chat's, and the one the process started with
         self.session_id = session_id
         self._popen = popen
         self._proc = None
@@ -206,6 +206,7 @@ class ClaudeChat:
 
     def _start(self) -> None:
         self._tasks = 0
+        self._effort = self.effort
         self._stderr = tempfile.TemporaryFile()
         try:
             self._proc = self._popen(
@@ -256,6 +257,8 @@ class ClaudeChat:
 
     def send(self, text: str, images: list[dict] | None = None) -> None:
         """A message from the user: starts the process if needed. Raises RuntimeError."""
+        if self.effort != self._effort and not self.in_use():
+            self.close()
         with self._lock:
             if not self.alive():
                 self._start()
@@ -346,9 +349,9 @@ class ClaudeChat:
 
     def set_effort(self, effort: str) -> None:
         """Claude Code takes the effort when it starts: the next message starts it afresh
-        (the chat goes on with --resume)."""
+        (the chat goes on with --resume), once nothing it left running would end with it."""
         self.effort = effort
-        if not self.busy:
+        if not self.in_use():
             self.close()
 
     def _change(self, request: dict) -> None:

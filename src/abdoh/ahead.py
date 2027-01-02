@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 
 FILE = "ahead.json"
 DAYS = 45  # of the calendar
+SOON = 7  # the first of them come before everything else
 READ_EVERY = 900.0  # seconds
 LOOKS = 3  # a full calendar comes in parts
 MAX_CHARS = 3_000  # of the line (about 800 tokens; a usual calendar needs far less)
@@ -154,8 +155,17 @@ def compose(events: list[dict], reminders: list[dict], notes: list[dict], today:
     parts = []
     for (_, said), on in repeats.items():
         parts.append(f"{said}, on " + ", ".join(_day(d) for d in sorted(set(on))))
-    parts = [f"Again and again: {'; '.join(parts)}"] if parts else []
-    parts += [f"{_day(day)}: {'; '.join(days[day])}" for day in sorted(days)]
+    # the next days first: a full timetable used to push today's own appointments out
+    soon = today + timedelta(days=SOON)
+    while len("; ".join(parts)) > MAX_CHARS // 2:  # the soonest of them stay
+        parts.pop()
+    often = [f"Again and again: {'; '.join(parts)}"] if parts else []
+    said = {day: f"{_day(day)}: {'; '.join(days[day])}" for day in sorted(days)}
+    parts = [
+        *(line for day, line in said.items() if day < soon),
+        *often,
+        *(line for day, line in said.items() if day >= soon),
+    ]
     if not parts:
         return ""
     kept, size = [], 0

@@ -620,7 +620,7 @@ window.PhoneCodoh = (() => {
       const draft = setTimeout(() => drafts.keep(c.id), 8500);  // what was typed goes when Undo does
       if (P.chatId === c.id) pop();
       store.drop(`chat.${c.id}`);
-      P.home.chats = (P.home.chats || []).filter((x) => x.id !== c.id);
+      if (P.home) P.home.chats = (P.home.chats || []).filter((x) => x.id !== c.id);  // not there yet when a notification opened the chat
       drawHome();
       backBar(`“${c.title}” is deleted`, r.undo, () => clearTimeout(draft));
     };
@@ -3607,7 +3607,7 @@ window.PhoneCodoh = (() => {
       el("div", { class: "pc-card" }, el("pre", { class: "pc-message" }, r.message || c.subject),
         el("small", { class: "pc-muted" }, `${r.author || c.author} · ${new Date((r.time || c.time) * 1000).toLocaleString()}`),
         el("div", { class: "pc-row" }, el("button", { class: "pc-b small", type: "button", onclick: () => copyText(r.hash) }, icon("copy"), "Copy hash"),
-          el("button", { class: "pc-b small", type: "button", onclick: () => { pop(); mention(""); const box = document.getElementById("pc-input"); if (box) { box.value += `commit ${r.short || r.hash.slice(0, 7)} `; box.dispatchEvent(new Event("input")); } } }, icon("at"), "Ask about it"))),
+          el("button", { class: "pc-b small", type: "button", onclick: () => { pop(); showTab("chat"); const box = document.getElementById("pc-input"); if (box) { box.value = `${box.value.trimEnd()}${box.value.trim() ? " " : ""}commit ${r.short || r.hash.slice(0, 7)} `; box.dispatchEvent(new Event("input")); box.focus(); } } }, icon("at"), "Ask about it"))),
       el("h4", { class: "pc-section" }, plural((r.files || []).length, "file")),
       ...(r.files || []).map((f) => el("button", { class: "pc-file", type: "button", onclick: () => commitFile(r, f) },
         el("span", { class: `pc-st s-${(f.state || "M")[0]}` }, (f.state || "M")[0]), el("span", { class: "pc-file-main" }, el("b", {}, short(f.path)), el("small", {}, f.path)),

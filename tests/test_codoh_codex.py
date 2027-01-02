@@ -1178,3 +1178,13 @@ def test_a_check_that_gets_no_answer_doesnt_sign_you_out(tmp_path):
     assert setup.status()["plan"] == "plus" and len(asked) == 3
     setup.refresh()  # it answered that nobody is signed in
     assert setup.status()["state"] == "signed_out" and setup.models() == []
+
+
+def test_an_unexpected_error_ends_the_turn(folder, monkeypatch):
+    run = Run(folder, FakeCodex())
+
+    def broken(text, images=None):
+        raise TypeError("no such setting")
+
+    monkeypatch.setattr(run.chat, "_turn_params", broken)
+    assert not run.turn()["ok"] and not run.chat.busy

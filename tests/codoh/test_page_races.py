@@ -182,3 +182,29 @@ def test_sharing_says_when_tailscale_wants_something(monkeypatch):
 def test_the_preview_follows_its_width_in_every_chat():
     drawn = re.search(r"^  function drawPreview\(.*?^  \}\n", DESKTOP, re.S | re.M).group()
     assert "C.pvPane !== pane" in drawn and "C.pvWatch.disconnect()" in drawn
+
+
+def test_stopping_to_share_says_when_it_didnt_work(monkeypatch):
+    class Stays:
+        def __init__(self, **_):
+            pass
+
+        def unshare(self):
+            return False
+
+    monkeypatch.setattr("abdoh_core.phone.tailscale.Tailscale", Stays)
+    monkeypatch.setattr(CodohApi, "phone_state", lambda self: {})
+    api = CodohApi.__new__(CodohApi)
+    api._phone, api._cfg = None, type("Cfg", (), {"phone_https_port": 1})()
+    assert api.phone_tailscale_unshare()["ok"] is False
+
+
+@node
+def test_a_percent_sign_in_a_name_is_only_that():
+    """Before: a link to "100%.md" stopped the page from drawing."""
+    assert run(
+        """const C = { chat: { folder: "C:/w" } }, chatFolder = () => "C:/w";""",
+        functions(DESKTOP, "unescaped", "toRelPath"),
+        """
+        console.log(toRelPath("file:///C:/w/100%.md"), toRelPath("file:///C:/w/my%20notes.md"));""",
+    ) == ["100%.md my notes.md"]

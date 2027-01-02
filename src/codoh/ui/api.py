@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -125,6 +126,10 @@ class CodohUiState(PageFeed):
                 "update": dict(self._update),
                 "download": dict(self._download),
             }
+
+
+# An e-mail address in a document, with a subject at most: nothing else Windows could open
+MAIL_TO = re.compile(r"mailto:[\w.+-]+@[\w-]+(\.[\w-]+)+(\?subject=[^&\s\"'<>]*)?", re.I)
 
 
 class CodohApi:
@@ -1357,7 +1362,9 @@ class CodohApi:
             from abdoh_core.phone.tailscale import Tailscale
 
             ts = Tailscale(https_port=self._cfg.phone_https_port)
-            ts.unshare()
+            if not ts.unshare():
+                return {"ok": False, "error": "Couldn't stop sharing Codoh on Tailscale.",
+                        "phone": self.phone_state()}  # fmt: skip
             return {"ok": True, "phone": self.phone_state()}
         except Exception as e:
             return {"ok": False, "error": str(e)}
@@ -1410,7 +1417,7 @@ class CodohApi:
 
     def codoh_move_stay(self, chat_id: str) -> dict:
         """A chat that moved away is used here again, from where it was."""
-        return self._other(lambda all: all.moves.stay(str(chat_id or "")))
+        return self._other(lambda all: all.move_stay(str(chat_id or "")))
 
     # ----- Abdoh Link -----
 
@@ -1568,7 +1575,8 @@ class CodohApi:
 
     def open_link(self, url: str) -> bool:
         target = str(url or "").strip()
-        if not target.lower().startswith(("https://", "http://")):
+        web = target.lower().startswith(("https://", "http://"))
+        if not web and not MAIL_TO.fullmatch(target):
             return False
         self._open_url(target)
         return True

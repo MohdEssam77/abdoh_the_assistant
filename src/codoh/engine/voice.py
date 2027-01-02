@@ -400,9 +400,21 @@ def place_in(said: str) -> str | None:
     return next((p for p, pattern in WHERE_WORDS.items() if re.search(pattern, said)), None)
 
 
+def _works(codoh, chat: str, name: str) -> bool:
+    """Is one of this chat's agents, of a plan that goes on, called that?"""
+    from codoh.engine import steps as runs
+
+    found = codoh._chat(chat)
+    run = found.run if found is not None else None
+    live = run is not None and run.get("state") in ("planned", "running", "failed", "stopped")
+    return live and runs.find(run, name) is not None
+
+
 def _set(codoh, chat: str, words: str, agent_hint: str = "") -> Result:
     if not chat:
         return Result(NO_CHAT)
+    if agent_hint and not _works(codoh, chat, agent_hint):  # "set | opus | high": the chat's own
+        words, agent_hint = f"{agent_hint} {words}", ""
     said = " ".join(words.lower().replace("-", " ").split())
     effort, said = effort_in(said)
     found = {"effort": effort, "mode": mode_in(said), "where": place_in(said)}

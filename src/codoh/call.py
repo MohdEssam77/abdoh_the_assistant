@@ -25,7 +25,7 @@ from abdoh_core.audio.mic import Microphone
 from abdoh_core.audio.vad import load_vad
 from abdoh_core.speech.earcons import Earcons
 from codoh.engine.calls import CallBrain
-from codoh.voice_service import MIC_LEASE_RENEW
+from codoh.voice_service import HANDOFF_TIMEOUT, MIC_LEASE_RENEW
 
 log = logging.getLogger(__name__)
 
@@ -296,9 +296,10 @@ class CodohCall:
     def _run(self, mic, leased: bool, brain: CallBrain) -> None:
         done = threading.Event()
         if leased:  # Abdoh takes the microphone back if nobody says it is still in use
-            threading.Thread(
+            lease = threading.Thread(
                 target=self._renew, args=(done,), name="codoh-call-lease", daemon=True
-            ).start()
+            )
+            lease.start()
         if not self.short:  # (a notice pauses it itself)
             music = threading.Thread(target=self._quiet_music, args=(done,), daemon=True,
                                      name="codoh-call-music")  # fmt: skip
@@ -323,6 +324,7 @@ class CodohCall:
                 log.debug("Couldn't stop the call's voice", exc_info=True)
             self._quiet_watch()
             if leased:
+                lease.join(timeout=2 * HANDOFF_TIMEOUT)  # a late "busy" would undo this
                 self.voice._notify_abdoh_mic(False)
             if not self.short:
                 for text, still in self._engine.left():  # news the call had no time for

@@ -312,3 +312,15 @@ def test_what_isnt_a_way_to_wake_you():
     assert read_way("queen", answer=True) == {"how": "music", "music": "queen"}
     assert read_line("07:00 | wake by: sing | full volume: yes", EVENING) == {
         "at": SEVEN, "how": "sing", "loud": True}  # fmt: skip
+
+
+def test_another_time_keeps_its_days(world):
+    """Before: "make it 6:30" was refused (past today), or a weekday call rang on Saturday."""
+    item = world.store.add(at=SEVEN, days=[0, 1, 2, 3, 4])
+    world.now = datetime(2026, 12, 25, 12, 0)  # Friday noon
+    world.store.change(item.id, at=datetime(2026, 12, 25, 6, 30))
+    (item,) = world.store.all()
+    assert datetime.fromisoformat(str(item.at)) == datetime(2026, 12, 28, 6, 30)  # Monday
+    assert item.days == [0, 1, 2, 3, 4]
+    world.store.change(item.id, days=[], at=datetime(2026, 12, 26, 9, 0))  # said: it's once now
+    assert world.store.all()[0].days == []

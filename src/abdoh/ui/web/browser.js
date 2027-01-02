@@ -64,8 +64,25 @@
   const sites = () => Arrange.list("list.sites", state.sites, (s) => s.id, { newLast: true });
   const routines = () => Arrange.list("list.routines", state.routines, (r) => r.id, { newLast: true });
 
+  /* What you're typing stays when the page is drawn again: an address, a site's new name. */
+  function typing() {
+    const url = root.querySelector("#br-url"), name = root.querySelector(".browser-site-rename:not([data-done])");
+    const at = document.activeElement, from = at && root.contains(at) && "selectionStart" in at ? [at.selectionStart, at.selectionEnd] : null;
+    return () => {
+      const box = root.querySelector("#br-url");
+      if (box && url && url.value) box.value = url.value;
+      const row = name && [...root.querySelectorAll(".br-rename")].find((b) => b.dataset.id === name.dataset.id);
+      if (row) row.replaceWith(name);  // the box itself: it keeps what it does
+      const focus = at === url ? box : at === name && row ? name : null;
+      if (focus) { focus.focus(); if (from) focus.setSelectionRange(...from); }
+    };
+  }
+
+  let drawing = false;
   function render() {
     if (!root) return;
+    const typed = typing();
+    drawing = true;
     const st = state.status || {};
     const waiting = state.routines.filter((r) => r.status === "needs_login");
     const ap = state.approval;
@@ -172,7 +189,9 @@
             </table>
           </div>` : ""}
       </section>`;
+    drawing = false;
     bind();
+    typed();
     listSearch("browser", "Search your routines", () => [...root.querySelectorAll(".browser-routine-list > *")], { place: (box) => root.querySelector(".browser-find").append(box) });
   }
 
@@ -567,7 +586,9 @@
     };
   }
 
+  let asked = 0;
   async function refresh() {
+    const turn = asked += 1;
     root = document.getElementById("browser-content");
     if (!root) return;
     if (!schedules) schedules = (await call("routine_schedules")) || [];
@@ -576,6 +597,7 @@
       call("browser_status"), call("browser_sites"), call("routines_list"),
       call("browser_deadlines", 14), call("browser_pending_approval"), call("connectors_state"),
     ]);
+    if (turn !== asked) return;  // asked again meanwhile: that one knows more
     state = { status: status || {}, sites: sites || [], routines: routines || [], deadlines: deadlines || [], approval: approval || null,
       connectors: ((conns && conns.connected) || []).filter((c) => c.on) };
     render();
@@ -646,6 +668,7 @@
     on(".br-rename", (b) => {  // the name becomes a box: Enter (or leaving it) keeps, Esc doesn't
       const box = document.createElement("input");
       box.className = "browser-site-rename";
+      box.dataset.id = b.dataset.id;
       box.value = b.dataset.name;
       box.maxLength = 40;
       box.setAttribute("aria-label", "The site's name");
@@ -656,6 +679,7 @@
       const keep = async () => {
         if (done) return;
         done = true;
+        box.dataset.done = "1";
         const name = box.value.trim();
         if (name && name !== b.dataset.name) {
           const res = await call("browser_rename_site", b.dataset.id, name);
@@ -665,9 +689,9 @@
       };
       box.onkeydown = (e) => {
         if (e.key === "Enter") keep();
-        else if (e.key === "Escape") { done = true; refresh(); }
+        else if (e.key === "Escape") { done = true; box.dataset.done = "1"; refresh(); }
       };
-      box.onblur = keep;
+      box.onblur = () => { if (!drawing) keep(); };  // not when the page is only drawn again
     });
     on("#br-add", () => routineDialog(null));
     on("#br-task", () => taskDialog(null));

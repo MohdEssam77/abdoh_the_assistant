@@ -276,3 +276,24 @@ def test_a_call_or_dictation_takes_over_from_a_notice(world):
     call.hush()  # only ends the waiting for an answer
     assert call.on
     call.stop()
+
+
+def test_a_late_still_busy_never_comes_after_the_call_gave_it_back(monkeypatch):
+    """Before: it could, and Abdoh didn't hear its name for three minutes."""
+    monkeypatch.setattr("codoh.call.MIC_LEASE_RENEW", 0.01)
+    voice = Voice()
+    sending, tell = threading.Event(), voice._notify_abdoh_mic
+
+    def slow(busy):
+        if busy and voice.leases:  # a renewal
+            sending.set()
+            time.sleep(0.2)
+        return tell(busy)
+
+    voice._notify_abdoh_mic = slow
+    call, _ = make(voice)
+    call.start()
+    assert sending.wait(5)
+    call.stop()
+    time.sleep(0.3)
+    assert voice.leases[-1] is False and voice.leases.count(False) == 1

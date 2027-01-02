@@ -171,3 +171,21 @@ def test_side_by_side_without_another_plan_the_step_fails_and_says_so(world):
     run = items_of(world.codoh, cid, "steps")[-1]["run"]
     assert [s["state"] for s in run["steps"]] == ["failed", "done"] and run["state"] == "failed"
     assert "limit is used up" in run["steps"][0]["error"] and len(world.engines) == 2
+
+
+def test_a_run_put_away_just_as_a_step_ends_breaks_nothing(world, monkeypatch):
+    """Before: an error in the background, when you stopped it in that moment."""
+    cid = running(world, BOTH)
+    chat = world.codoh._chat(cid)
+    chat.run["steps"].append({**chat.run["steps"][0], "state": "waiting"})  # one more after them
+    first, engine = world.engines
+    ends(first)
+
+    def put_away():
+        chat.data["run"] = ""
+
+    monkeypatch.setattr(engine, "close", put_away)
+    went = []
+    monkeypatch.setattr(world.codoh, "_go", lambda *a: went.append(a))
+    ends(engine)
+    assert went == [] and chat.run is None

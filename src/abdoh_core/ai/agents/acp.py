@@ -35,9 +35,11 @@ _LIMIT = ("quota", "resource_exhausted", "resource exhausted", "rate limit", "ra
 
 
 def needs_sign_in(error: Exception) -> bool:
-    """The agent said it isn't signed in."""
+    """The agent said it isn't signed in (a used-up plan may name the account too)."""
+    if getattr(error, "code", None) == AUTH_REQUIRED:
+        return True
     text = str(error).lower()
-    return getattr(error, "code", None) == AUTH_REQUIRED or any(w in text for w in _SIGN_IN)
+    return any(w in text for w in _SIGN_IN) and not used_up(error)
 
 
 def used_up(error: Exception | str) -> bool:

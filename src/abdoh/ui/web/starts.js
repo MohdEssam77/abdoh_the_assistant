@@ -41,7 +41,7 @@ const Starts = (() => {
   /* `starts`: the ones it has, from Python; `blocked()`: why it can't start by itself, or "".
      {box, now(), keep(name)}: kept with Save, like the keys. */
   function field({ kind, starts, blocked = () => "" }) {
-    let list = starts.map((s) => ({ ...s })), changed = false;
+    let list = starts.map((s) => ({ ...s, when: { ...s.when } })), changed = false;
     const rows = el("div", { class: "starts-rows" }), adding = el("div", { class: "starts-add" });
     const said = el("small", { class: "keys-said bad", role: "status" });
     const box = el("div", { class: "starts" }, rows, adding, said);

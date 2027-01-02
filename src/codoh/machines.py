@@ -69,7 +69,7 @@ FOLDER_CALLS = frozenset(
     read_file git_op paths find_files search_text""".split()
 )
 OTHER_CALLS = frozenset({"models", "search_chats", "archived", "load"})
-MOVE_CALLS = frozenset(f"move_{step}" for step in STEPS)
+MOVE_CALLS = frozenset(f"move_{step}" for step in (*STEPS, "stay"))
 # Asked again when the connection broke: they change nothing.
 LOOKS = frozenset(
     """chat output step_title commands context skills attachment_view where_info where_preview
@@ -629,6 +629,11 @@ class Machines:
             return {"ok": False, "error": "It's on that computer already."}
         return {**self._do(source, "look", chat), "to_name": self._name(to)}
 
+    def move_stay(self, chat_id: str) -> dict:
+        """A chat that moved away is used again where it was, here or on another computer."""
+        machine, chat = unmark(chat_id)
+        return self.call(machine, "move_stay", chat) if machine else self.moves.stay(chat)
+
     def _name(self, machine_id: str) -> str:
         machine = self.all.get(machine_id)
         return machine.name if machine else self.me["name"]
@@ -982,7 +987,7 @@ class Desk:
         return self._machines.move_cancel(move)
 
     def move_stay(self, chat_id: str) -> dict:
-        return self._machines.moves.stay(chat_id)
+        return self._machines.move_stay(chat_id)
 
     def attachment_open(self, chat_id: str, att_id: str) -> dict:
         return self._here_only(chat_id) or self._manager.attachment_open(chat_id, att_id)

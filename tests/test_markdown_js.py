@@ -161,3 +161,16 @@ def test_a_readme_renders_as_a_document_with_its_links_images_and_outline():
     ]
     h1 = got["tree"][0]
     assert h1[0] == "h1" and h1[1]["id"] == "weather-app"  # headings get ids in a document
+
+
+def test_a_code_block_can_show_a_code_block():
+    """Before: the inner ``` ended the outer ````, and the rest of the reply became code."""
+    inner = "Write it so:\n```py\nx = 1\n```"
+    blocks = parse(f"````md\n{inner}\n````\n\nDone.")
+    assert blocks[0] == {"type": "code", "lang": "md", "text": inner}
+    assert len(blocks) == 2 and blocks[1] == {"type": "para", "text": "Done."}
+    indented = "\n".join(f"   {line}" for line in ["````md", *inner.split("\n"), "````"])
+    blocks = parse(f"1. First\n\n{indented}\n2. Second")
+    assert len(blocks) == 1 and len(blocks[0]["items"]) == 2
+    assert blocks[0]["items"][0]["blocks"][1] == {"type": "code", "lang": "md", "text": inner}
+    assert parse("~~~\n```\n~~~\nafter")[0]["text"] == "```"  # other marks don't end it

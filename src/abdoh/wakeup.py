@@ -222,6 +222,8 @@ class WakeUps:
             item = self._get(key)
             if "days" in given and "at" not in given:
                 given["at"] = item.at
+            elif "at" in given:  # a new time keeps its days
+                given = {"days": item.days, **given}
             for name, value in checked(given, self._now()).items():
                 setattr(item, name, value)
             was_calling = item.state != SET

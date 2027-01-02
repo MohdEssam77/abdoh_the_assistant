@@ -141,7 +141,18 @@ LOOKERS = {
 }  # fmt: skip
 GIT_LOOKS = {"status", "log", "show", "diff", "ls-files", "rev-parse", "blame", "grep"}
 WRITERS = {"--output", "-o", "--pre", "--hostname-bin", "--ext-diff", "--textconv"}
+GIT_RUNS = ("--output", "--open-files-in-pager", "--ext-diff", "--textconv")
 UNSAFE = re.compile(r">|`|\$\(|::|\.\w+\(|\binvoke-|\biex\b|-delete\b|-exec\b", re.I)
+
+
+def _git_runs(word: str, verb: str) -> bool:
+    """An option of git that writes a file or starts a program, also cut short (git takes "--op"
+    for --open-files-in-pager) or among others ("grep -nOless")."""
+    word = re.sub(r"['\"\\^]", "", word)
+    if word.startswith("--"):
+        name = word.partition("=")[0]
+        return len(name) > 2 and any(flag.startswith(name) for flag in GIT_RUNS)
+    return verb == "grep" and word.startswith("-") and "O" in word
 
 
 def looks_only(command: str) -> bool:
@@ -162,6 +173,8 @@ def looks_only(command: str) -> bool:
         first = words[0].lower().strip("'\"")
         if first == "git":
             if len(words) < 2 or words[1].lower() not in GIT_LOOKS:
+                return False
+            if any(_git_runs(w, words[1].lower()) for w in words[2:]):
                 return False
         elif first not in LOOKERS:
             return False

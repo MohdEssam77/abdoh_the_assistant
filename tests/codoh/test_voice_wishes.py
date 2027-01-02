@@ -164,3 +164,9 @@ def test_the_open_chat_gets_a_new_name(world):
     assert done.done == 'It\'s called "Pay by card" now.'
     assert world.codoh._chat(cid).data["title"] == "Pay by card"
     assert voice.act(world.codoh, "rename | ", chat=cid).said
+
+
+def test_a_model_and_an_effort_are_the_chats_own(world, chat):
+    """Before: "opus isn't active in this chat", when no plan with agents runs."""
+    assert voice.act(world.codoh, "set | opus | high").said == ""
+    assert chat.data["model"] == "opus" and chat.data["effort"] == "high"

@@ -763,3 +763,22 @@ def test_each_reply_says_its_tokens_and_what_it_cost(folder):
     kinds = [e["type"] for e in run.events]
     assert kinds.index("tokens") < kinds.index("done")
     run.chat.close()
+
+
+def test_an_unexpected_error_ends_the_turn(folder, monkeypatch):
+    """Before: the chat worked on for ever, and only closing Codoh helped."""
+    run = Run(folder, FakeAgy())
+
+    def broken(agent):
+        raise KeyError("modelId")
+
+    monkeypatch.setattr(run.chat, "_apply", broken)
+    done = run.turn()
+    assert not done["ok"] and not run.chat.busy
+    monkeypatch.undo()
+    assert run.turn("again")["ok"]
+
+
+def test_a_used_up_plan_isnt_a_sign_in():
+    limit = AppServerError("Quota exceeded for this authenticated account")
+    assert acp.used_up(limit) and not acp.needs_sign_in(limit)

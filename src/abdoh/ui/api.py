@@ -270,6 +270,9 @@ AI_PICTURE_GONE = "That picture isn't in Pictures › Abdoh any more."
 PRINT_INSTEAD = " I opened the print dialog instead: pick Microsoft Print to PDF."
 
 
+STARTING_SECONDS = 30.0  # what a page asks while Abdoh starts waits this long for it
+
+
 class AppApi:
     def __init__(
         self,
@@ -296,6 +299,7 @@ class AppApi:
         self._sent: dict[str, Path] = {}  # files sent from the window, by the name shown
         self._window = window  # WebWindow: hide, pick a folder, restart
         self._daemon = None  # set once the daemon is running (for the mic level)
+        self._attached = threading.Event()
         self._open_url = open_url
         self._open_path = open_path
         self._autostart = autostart
@@ -314,6 +318,14 @@ class AppApi:
 
     def _attach(self, daemon) -> None:
         self._daemon = daemon
+        self._attached.set()
+
+    def _running(self, seconds: float = STARTING_SECONDS):
+        """Abdoh itself. The window is there before it's ready (it loads its models first): what
+        the pages ask meanwhile waits for it."""
+        if self._daemon is None and not self._attached.wait(seconds):
+            raise RuntimeError("Abdoh is still starting.")
+        return self._daemon
 
     def _config(self) -> Config:
         """The settings as saved now (the file may have changed since Abdoh started)."""
@@ -1585,10 +1597,10 @@ class AppApi:
     # ----- Abdoh's own browser and the routines (ABDOH_EPIC_16.md) -----
 
     def _browser(self):
-        return self._daemon.browser_manager()
+        return self._running().browser_manager()
 
     def _routines(self):
-        return self._daemon.routines_store()
+        return self._running().routines_store()
 
     def browser_status(self) -> dict:
         st = self._browser().status()
@@ -1598,7 +1610,7 @@ class AppApi:
 
     def browser_open(self, url="") -> dict:
         """Open Abdoh's window (at `url`); the first time also turns the browser on."""
-        res = self._daemon.open_browser(str(url or "").strip())
+        res = self._running().open_browser(str(url or "").strip())
         out = {k: v for k, v in res.items() if k in ("ok", "error", "needs_download", "site")}
         out["status"] = self.browser_status()
         return out
@@ -1639,13 +1651,13 @@ class AppApi:
         )
 
     def browser_rename_site(self, site_id, name) -> dict:
-        return self._daemon.rename_site(str(site_id or ""), str(name or ""))
+        return self._running().rename_site(str(site_id or ""), str(name or ""))
 
     def browser_clear_session(self, site_id) -> dict:
         return {"ok": self._browser().clear_session(str(site_id or ""))}
 
     def browser_remove_site(self, site_id) -> dict:
-        return {"ok": self._daemon.remove_site(str(site_id or ""))}
+        return {"ok": self._running().remove_site(str(site_id or ""))}
 
     def routines_list(self) -> list[dict]:
         from abdoh.routines import describe_schedule
@@ -1656,7 +1668,7 @@ class AppApi:
             if r.kind == "task":  # its last report, and what waits for the user (story 331)
                 reports = self._routines().load_state(r.id).reports
                 row["last_report"] = reports[-1] if reports else None
-                row["held"] = self._daemon.held_for(r.id)
+                row["held"] = self._running().held_for(r.id)
             out.append(row)
         return out
 
@@ -1667,7 +1679,7 @@ class AppApi:
         if self._routines().get(rid) is None:
             return {"ok": False, "said": "No such routine."}
         numbers = [int(n) for n in which or [] if str(n).isdigit()]
-        return {"ok": True, "said": self._daemon.decide_held(rid, bool(approve), numbers)}
+        return {"ok": True, "said": self._running().decide_held(rid, bool(approve), numbers)}
 
     def routine_open_report(self, routine_id) -> dict:
         """Open a task routine's last report (a Markdown file)."""
@@ -1698,7 +1710,7 @@ class AppApi:
 
     def routine_edit(self, routine_id, changes=None) -> dict:
         """Change a routine's name, what it watches, schedule, notes or downloads folder."""
-        return self._daemon.edit_routine(str(routine_id or ""), dict(changes or {}))
+        return self._running().edit_routine(str(routine_id or ""), dict(changes or {}))
 
     def routine_pick_folder(self) -> str:
         return self.pick_folder() or ""
@@ -1712,20 +1724,20 @@ class AppApi:
         vault = self._browser().vault
         if any(s.startswith("browser:") and vault.get(s[8:]) is None for s in sources):
             return {"ok": False, "error": "That site isn't in Abdoh's browser any more."}
-        return self._daemon.add_routine(what, sources, dict(fields or {}))
+        return self._running().add_routine(what, sources, dict(fields or {}))
 
     def routine_run(self, routine_id) -> dict:
         rid = str(routine_id or "")
         if self._routines().get(rid) is None:
             return {"ok": False, "error": "No such routine."}
-        self._daemon.run_routine_now(rid)
+        self._running().run_routine_now(rid)
         return {"ok": True}
 
     def _routine_status(self, routine_id, status: str) -> dict:
         r = self._routines().set_status(str(routine_id or ""), status)
         if r is None:
             return {"ok": False, "error": "No such routine."}
-        self._daemon._routines_changed()
+        self._running()._routines_changed()
         return {"ok": True, "routine": r.to_dict()}
 
     def routine_pause(self, routine_id) -> dict:
@@ -1735,18 +1747,18 @@ class AppApi:
         return self._routine_status(routine_id, "active")
 
     def routine_delete(self, routine_id) -> dict:
-        ok = self._daemon.delete_routine(str(routine_id or ""))
-        self._daemon._routines_changed()
+        ok = self._running().delete_routine(str(routine_id or ""))
+        self._running()._routines_changed()
         return {"ok": ok}
 
     def browser_deadlines(self, days=14) -> list[dict]:
         return self._routines().all_upcoming_deadlines(days=int(days or 14))
 
     def browser_pending_approval(self) -> dict | None:
-        return self._daemon.browser_waiting()
+        return self._running().browser_waiting()
 
     def browser_approve(self, approve=True) -> dict:
-        return self._daemon.approve_browser_action(bool(approve))
+        return self._running().approve_browser_action(bool(approve))
 
     # ----- Abdoh's log (Settings → Advanced → Log) -----
 
@@ -1934,7 +1946,7 @@ class AppApi:
         have = self.everything()
         screens = [f"{d['number']} ({d.get('nickname') or d['label']})"
                    for d in self._display_list()]  # fmt: skip
-        apps = getattr(getattr(self._daemon.router, "computer", None), "apps", None)
+        apps = getattr(getattr(self._running().router, "computer", None), "apps", None)
         return {
             "lamps": have["lamps"], "modes": have["modes"], "roles": have["roles"],
             "screens": screens, "speakers": self._output_names(),
