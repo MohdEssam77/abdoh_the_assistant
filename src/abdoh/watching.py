@@ -105,6 +105,11 @@ def verdict(answer: str) -> tuple[bool | None, str]:
     return None, " ".join(lines)
 
 
+def find_lookups(answer: str) -> list[tuple[str, str]]:
+    """What a check wants looked up in the mail, calendar or chats: [(kind, what)]."""
+    return [(kind.lower(), arg.strip()) for kind, arg in _LOOKUP.findall(answer)[:LOOKUPS]]
+
+
 def _now() -> str:
     return time.strftime("%A %Y-%m-%d %H:%M")
 
@@ -118,10 +123,10 @@ def run_check(ask: Callable[[str], str], lookup: Callable[[str, str], str], what
         question += "\n" + NEWS.format(news=news)
     answer = ask(question)
     for _ in range(LOOKUPS):
-        wanted = _LOOKUP.findall(answer)[:LOOKUPS]
+        wanted = find_lookups(answer)
         if not wanted or verdict(answer)[0] is not None:
             break
-        found = "\n\n".join(lookup(kind.lower(), arg.strip()) for kind, arg in wanted)
+        found = "\n\n".join(lookup(kind, arg) for kind, arg in wanted)
         answer = ask(question + "\n" + FOUND.format(found=found))
     return answer
 

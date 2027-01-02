@@ -160,6 +160,7 @@ LABELS = {
     "claude.allow_screen": "Look at your screen",
     "claude.allow_control": "Use your mouse and keyboard",
     "claude.allow_self_edit": "Change its own commands, modes, roles and settings",
+    "claude.allow_pages": "Read and change your pages",
     "claude.allow_logs": "Read its own log",
     "claude.connectors": "Connectors Claude may use",
     "claude.code_path": "Where Claude Code is",

@@ -131,8 +131,10 @@ def _start_day(event: dict, today: date) -> date:
     return max(start.date() if isinstance(start, datetime) else start, today)
 
 
-def compose(events: list[dict], reminders: list[dict], notes: list[dict], today: date) -> str:
-    """The line ("" when nothing is ahead). `reminders`: desk.Reminders.items()."""
+def compose(events: list[dict], reminders: list[dict], notes: list[dict], today: date,
+            pages: list[tuple[date, str]] = ()) -> str:  # fmt: skip
+    """The line ("" when nothing is ahead). `reminders`: desk.Reminders.items(); `pages`: what's
+    due on your pages (pages/digest.coming)."""
     days: dict[date, list[str]] = {}
     often: dict[tuple[str, str], list[date]] = {}
     events = [e for e in events if not e.get("declined")]
@@ -151,6 +153,8 @@ def compose(events: list[dict], reminders: list[dict], notes: list[dict], today:
             )
     for n in notes:
         days.setdefault(date.fromisoformat(n["date"]), []).append(f"{n['text']} (they told you)")
+    for day, said in pages:
+        days.setdefault(day, []).append(_short(said, 2 * TITLE))
     parts = []
     for (_, said), on in repeats.items():
         parts.append(f"{said}, on " + ", ".join(_day(d) for d in sorted(set(on))))
@@ -179,8 +183,9 @@ class Ahead:
         reminders: Callable[[], list[dict]],
         on: Callable[[], bool],
         today: Callable[[], date] = date.today,
+        pages: Callable[[date], list[tuple[date, str]]] = lambda today: [],
     ):
-        self.app_dir = Path(app_dir)
+        self.app_dir, self._pages = Path(app_dir), pages
         self.notes = Notes(app_dir, today)
         self._calendar, self._reminders = calendar, reminders
         self._on, self._today = on, today
@@ -241,7 +246,12 @@ class Ahead:
             reminders = []
         today = self._today()
         events = [e for e in self._events if _last_day(e) >= today]
-        _lines[self.app_dir] = compose(events, reminders, self.notes.all(), today)
+        try:
+            pages = self._pages(today)
+        except Exception:
+            log.debug("No pages for what's ahead", exc_info=True)
+            pages = []
+        _lines[self.app_dir] = compose(events, reminders, self.notes.all(), today, pages)
 
 
 def _last_day(event: dict) -> date:

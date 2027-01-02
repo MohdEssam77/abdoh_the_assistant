@@ -205,7 +205,7 @@ TRUSTED = {
     "mail_send_without_asking", "browser_without_asking", "wake_word_model", "claude.backend",
     "claude.code_path", "claude.allow_web", "claude.allow_files", "claude.allow_browser",
     "claude.allow_screen", "claude.allow_control", "claude.allow_self_edit",
-    "claude.allow_logs", "claude.actions", "claude.folders",
+    "claude.allow_logs", "claude.allow_pages", "claude.actions", "claude.folders",
     "claude.instructions", "claude.connectors",
 }  # fmt: skip
 # Where the window shows the others: (its page, its card).

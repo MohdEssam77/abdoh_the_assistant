@@ -149,6 +149,7 @@ class ClaudeConfig:
     allow_files: bool = True  # Claude Code may work with your files and run commands
     allow_screen: bool = True  # Claude may look at the screen you're using when you ask about it
     allow_self_edit: bool = True  # Claude may change your commands, modes and roles when you ask
+    allow_pages: bool = True  # Claude may read and change your pages (abdoh/pages)
     allow_logs: bool = True  # Claude may read Abdoh's log to explain what happened (ACTION logs)
     allow_browser: bool = False  # Abdoh's own private browser (Epic 16; enabled on first open)
     actions: list[str] = field(default_factory=lambda: list(CLAUDE_ACTIONS))  # it may do these

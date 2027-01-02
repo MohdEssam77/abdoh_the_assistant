@@ -262,8 +262,9 @@ class Daemon:
 
         self.ahead = Ahead(  # what's ahead for you, for the AI
             self.cfg.app_dir, self._calendar_or_none, self._reminders_set,
-            lambda: self.cfg.memory and self.cfg.think_ahead,
+            lambda: self.cfg.memory and self.cfg.think_ahead, pages=self._pages_ahead,
         )  # fmt: skip
+        self.pages = self._make_pages()  # your pages (ABDOH_EPIC_29.md)
         self.watching = Watching(  # things Abdoh keeps an eye on (story 191)
             self.cfg.app_dir, self._check_watch, self._watch_turned_yes,
             on_change=lambda items: self.bus.emit("watching", items),
@@ -403,6 +404,7 @@ class Daemon:
         router.on_board = self._on_board
         router.on_mail_view = self._on_mail_view
         router.on_watch_for = self._watch_for
+        router.pages = self.pages
         self._browser = None  # Abdoh's own browser (ABDOH_EPIC_16.md), made when first needed
         self._browser_paused = None  # a browser task waiting for the user's OK
         self._browser_job = None  # ... and its job
@@ -3831,6 +3833,7 @@ class Daemon:
             ("the routines", lambda: self._tick_routines(slept=slept)),
             ("the sites' sign-ins", lambda: self._keep_sites_signed_in(wall)),
             ("the connectors", lambda: self._recheck_connectors(wall)),
+            ("your pages", lambda: self.pages.tick()),
         ):
             try:
                 do()
@@ -3843,6 +3846,10 @@ class Daemon:
             self._last_prune = now
             from abdoh.audio.unclear import prune
 
+            try:
+                self.pages.store.tidy()
+            except (OSError, ValueError):
+                log.warning("Couldn't tidy the pages' photos", exc_info=True)
             if prune(self._clips_folder()):
                 log.info("Deleted unclear recordings older than a day")
             try:
@@ -4819,6 +4826,64 @@ class Daemon:
         self._keep_alive_thread = threading.Thread(target=run, daemon=True,
                                                    name="abdoh-keep-signed-in")  # fmt: skip
         self._keep_alive_thread.start()
+
+    # ----- your pages (ABDOH_EPIC_29.md) -----
+
+    def _make_pages(self):
+        from abdoh.pages.live import LivePages
+
+        pages = LivePages.of(self.cfg.app_dir)
+        pages.connect(
+            self._page_event, self._ask_for_page, self._photo_for_page, self._page_reminds,
+            self._watch_lookup,
+        )  # fmt: skip
+        return pages
+
+    def _pages_ahead(self, today: date) -> list[tuple[date, str]]:
+        """What's due on your pages, for the AI's line about the days ahead."""
+        if not self.cfg.claude.allow_pages:
+            return []
+        from abdoh.pages.digest import coming
+
+        return coming(self.pages.store.all(), today)
+
+    def _page_event(self, kind: str, value) -> None:
+        """Something happened with your pages: the window and the phone hear it. One that Abdoh
+        opens or writes comes up where you asked."""
+        phone = bool(self._phone_turn) and getattr(self._job_local, "job", None) is None
+        if kind == "page_open":
+            value = {"id": value, "where": "phone" if phone else "window"}
+            if value["id"] and not phone:
+                self.bus.emit("show")
+        elif kind == "page_draft":
+            value = {**value, "where": "phone" if phone else "window"}
+        self.bus.emit(kind, value)
+
+    def _ask_for_page(self, prompt: str) -> str:
+        """A live part of a page: the AI answers in a conversation of its own, read-only."""
+        from abdoh.claude.brain import SEEK, enter_apart
+        from abdoh.watching import CHECK_SECONDS
+
+        brain = self.router.brain
+        if brain is None:
+            raise RuntimeError("No AI is connected.")
+        with enter_apart(brain, CHECK_SECONDS, raw=SEEK):
+            return "".join(brain.stream(prompt))
+
+    def _photo_for_page(self, what: str) -> bytes | None:
+        from abdoh.pictures import PictureError
+
+        try:
+            return self._picture_store().find(what).path.read_bytes()
+        except (PictureError, OSError) as e:
+            log.info("No photo for a page: %s", e)
+            return None
+
+    def _page_reminds(self, text: str, title: str) -> None:
+        """Something on a page has its time now."""
+        said = f"Reminder from {title}: {text}"
+        self.to_phones(said, title, "page")
+        self.say_later(said, sound="notice")
 
     def _check_watch(self, watch) -> str:
         """One check, in a conversation of its own, with a few minutes to do it."""
