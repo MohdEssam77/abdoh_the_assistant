@@ -438,3 +438,49 @@ def test_when_nothing_loads_voice_input_is_off_and_said():
     daemon.load_speech(fails)
     assert daemon.listen_error == SPEECH_MODEL_FAILED
     assert ("status", f"Error: {SPEECH_MODEL_FAILED}") in daemon.bus.pending_events()
+
+
+def test_switched_off_and_on_again_it_never_downloads_twice_at_once(tmp_path):
+    """Before: two downloads wrote into the same files."""
+    now, most, calls = [0], [0], []
+    began, go = threading.Event(), threading.Event()
+
+    def download(folder, compact, on_progress, stop):
+        now[0] += 1
+        most[0] = max(most[0], now[0])
+        calls.append(stop)
+        on_progress(0, 0)  # its size isn't known yet
+        began.set()
+        go.wait(5)
+        now[0] -= 1
+        if stop.is_set():
+            raise gpu_model.Stopped()
+        ready_model(tmp_path)
+
+    job, stt, _ = background(tmp_path, download=download)
+    job.start()
+    assert began.wait(5)
+    job.cfg.use_gpu = False
+    job.apply()
+    job.cfg.use_gpu = True
+    job.apply()
+    go.set()
+    job._thread.join(5)
+    assert most[0] == 1 and len(calls) == 2 and stt.on_gpu
+
+
+def test_switched_off_while_it_moves_it_goes_back(tmp_path):
+    """Before: the card stayed in use, though you had switched it off."""
+    ready_model(tmp_path)
+    job, stt, statuses = background(tmp_path)
+    move = stt.use_gpu
+
+    def slow(folder):
+        if folder is not None:
+            job.cfg.use_gpu = False
+            job.apply()  # the switch, in the middle of it
+        return move(folder)
+
+    stt.use_gpu = slow
+    finish(job)
+    assert not stt.on_gpu and statuses[-1] == gpu_speech.OFF

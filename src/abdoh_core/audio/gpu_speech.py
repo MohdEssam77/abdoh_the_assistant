@@ -84,8 +84,10 @@ class GpuSpeech:
             return
         if self._thread is not None and self._thread.is_alive() and not self._stop.is_set():
             return
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, name="abdoh-gpu-speech", daemon=True)
+        self._stop, before = threading.Event(), self._thread
+        self._thread = threading.Thread(
+            target=self._run, args=(self._stop, before), name="abdoh-gpu-speech", daemon=True
+        )
         self._thread.start()
 
     def stop(self) -> None:
@@ -106,14 +108,18 @@ class GpuSpeech:
                 target=self.transcriber.use_gpu, args=(None,), name="abdoh-cpu-speech", daemon=True
             ).start()
 
-    def _run(self) -> None:
+    def _run(self, stop: threading.Event, before: threading.Thread | None = None) -> None:
+        if before is not None:
+            before.join()  # switched off and on again: never two downloads into one folder
+        if stop.is_set():
+            return
         try:
-            self._move()
+            self._move(stop)
         except Exception:
             log.exception("Couldn't set up speech recognition on the graphics card")
             self._say(FAILED)
 
-    def _move(self) -> None:
+    def _move(self, stop: threading.Event) -> None:
         stt = self.transcriber
         stt.warm_up()  # the model started with first (it may still be loading): never two
         if stt.gpu_failed:
@@ -133,26 +139,30 @@ class GpuSpeech:
         target = self.folder
         if not gpu_model.ready(target):
             self._say(DOWNLOADING.format(card=name, percent=0))
-            if self._stop.wait(self._wait):
+            if stop.wait(self._wait):
                 return
             shown = [-1]
 
             def progress(done: int, total: int) -> None:
-                percent = int(done * 100 / total)
+                percent = int(done * 100 / total) if total else 0
                 if percent != shown[0]:
                     shown[0] = percent
                     self._say(DOWNLOADING.format(card=name, percent=percent))
 
             try:
-                self._download(target, stt.model_dir, on_progress=progress, stop=self._stop)
+                self._download(target, stt.model_dir, on_progress=progress, stop=stop)
             except gpu_model.Stopped:
                 return
             except gpu_model.DownloadError as e:
                 log.warning("Couldn't download the model for the graphics card: %s", e)
                 self._say(NOT_DOWNLOADED.format(why=e))
                 return
-        if self._stop.is_set() or not self.cfg.use_gpu:
+        if stop.is_set() or not self.cfg.use_gpu:
             return
         if not stt.on_gpu:
             self._say(MOVING.format(card=name))
-        self._say(ON.format(card=name) if stt.use_gpu(target) else FAILED)
+        moved = stt.use_gpu(target)
+        if stop.is_set() or not self.cfg.use_gpu:  # switched off while it moved
+            stt.use_gpu(None)
+            return
+        self._say(ON.format(card=name) if moved else FAILED)
