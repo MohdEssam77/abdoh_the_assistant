@@ -75,6 +75,7 @@ def test_a_task_runs_in_the_background_and_waits_for_the_ok(tmp_path):
     assert until(lambda: daemon.browser_waiting() is not None)
     assert daemon.browser_waiting()["summary"].startswith("click “Submit solution”")
     assert any(kind == "browser_approval" and value for kind, value in events)
+    assert until(lambda: said)  # said right after it waits
     assert "I need your OK" in said[-1] and "Waiting for your OK" in str(daemon.jobs.items())
     assert "waits for the user's OK" in daemon._routines_note()
     assert backend.acts == []
