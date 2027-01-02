@@ -217,3 +217,23 @@ def test_at_most_two_checks_at_once(tmp_path):
         run()
     found.tick()
     assert len(started) == 4
+
+
+def test_news_that_comes_during_a_check_waits_for_the_next_one(tmp_path):
+    seen = []
+
+    def check(watch):
+        seen.append(watch.news)
+        if len(seen) == 1:
+            w.nudge("Anna: I'm late", ["Anna"])  # while the AI thinks
+        if len(seen) == 2:
+            raise RuntimeError("no network")
+        return "NO\nNothing yet."
+
+    w = Watching(tmp_path, check, lambda *a: None, start=lambda fn: fn())
+    w.add("a message from Anna")
+    w.nudge("Anna: hi", ["Anna"])
+    assert seen == ["Anna: hi"]
+    w.tick()
+    w.nudge("Anna: hello?", ["Anna"])  # the failed check's news is still there
+    assert seen[1:] == ["Anna: I'm late", "Anna: I'm late\nAnna: hello?"]
