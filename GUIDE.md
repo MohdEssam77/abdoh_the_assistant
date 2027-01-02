@@ -1880,7 +1880,7 @@ calculator, a counter; they have no internet and can't reach anything outside th
 
 **Changing it yourself:** click any words to change them. **Enter** starts the next line, **/** adds
 a part, the handle on the left drags one or opens its menu (width, colour, turn into, duplicate).
-To-dos take dates as you type: "call Sam @tomorrow 9 !high every week". The pencil changes the page's
+To-dos take dates as you type: "call Sam @tomorrow 9 !high every week". The palette changes the page's
 look: colour, cover (or your own photo), icon, font, paper, width and text size. **Ctrl+Z** and
 **Ctrl+Y** undo and redo, and **Earlier versions** has older ones. A deleted page can come back for
 30 days.

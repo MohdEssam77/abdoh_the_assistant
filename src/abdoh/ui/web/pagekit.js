@@ -22,9 +22,9 @@ const PageKit = (() => {
   const LINES = {
     grip: '<circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/>',
     plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', check: '<path d="m5 12.5 4.500 4.500L19 7.500"/>',
-    dots: '<circle cx="5" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="19" cy="12" r="1.500"/>', back: '<path d="M15 5l-7 7 7 7"/>', next: '<path d="M9 5l7 7-7 7"/>',
-    undo: '<path d="M4 9h10a6 6 0 0 1 0 12h-3M4 9l5-5M4 9l5 5"/>', redo: '<path d="M20 9H10a6 6 0 0 0 0 12h3M20 9l-5-5M20 9l-5 5"/>',
-    brush: '<path d="M14 4l6 6-8.500 8.500a3 3 0 0 1-2.100.9H4v-5.400a3 3 0 0 1 .9-2.100z"/><path d="M11 7l6 6"/>', lock: '<rect x="5" y="11" width="14" height="9" rx="2.500"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    dots: '<g fill="currentColor" stroke="none"><circle cx="5.500" cy="12" r="1.900"/><circle cx="12" cy="12" r="1.900"/><circle cx="18.500" cy="12" r="1.900"/></g>', back: '<path d="M15 5l-7 7 7 7"/>', next: '<path d="M9 5l7 7-7 7"/>',
+    undo: '<path d="M8.500 5 4 9.500 8.500 14"/><path d="M4.500 9.500H15a5 5 0 0 1 0 10h-3.500"/>', redo: '<path d="M15.500 5 20 9.500 15.500 14"/><path d="M19.500 9.500H9a5 5 0 0 0 0 10h3.500"/>',
+    palette: '<path d="M12 3a9 9 0 1 0 0 18c.9 0 1.500-.700 1.500-1.500 0-.400-.150-.750-.400-1-.250-.300-.400-.650-.400-1 0-.850.700-1.500 1.500-1.500H16a5 5 0 0 0 5-5c0-4.400-4-8-9-8z"/><g fill="currentColor" stroke="none"><circle cx="7.300" cy="12" r="1.350"/><circle cx="9.500" cy="7.900" r="1.350"/><circle cx="14.300" cy="7.700" r="1.350"/><circle cx="17" cy="11.300" r="1.350"/></g>', lock: '<rect x="5" y="11" width="14" height="9" rx="2.500"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
     mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>', up: '<path d="M12 19V5M5 12l7-7 7 7"/>', stop: '<rect x="6.500" y="6.500" width="11" height="11" rx="2.500"/>',
     spark: '<path d="M12 3l1.900 5.100L19 10l-5.100 1.900L12 17l-1.900-5.100L5 10l5.100-1.900z"/><path d="M19 16v4M17 18h4"/>', again: '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>',
     day: '<rect x="4" y="5" width="16" height="15" rx="2.500"/><path d="M4 10h16M8.500 3v4M15.500 3v4"/>', flag: '<path d="M6 21V4h11l-2 4 2 4H6"/>', note: '<path d="M5 6h14M5 11h14M5 16h8"/>', fold: '<path d="m7 10 5 5 5-5"/>',

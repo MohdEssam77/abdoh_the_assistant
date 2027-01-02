@@ -66,16 +66,21 @@
 .pv-bar { position: absolute; inset: 0 12px auto 0; z-index: 3; display: flex; align-items: center; gap: 4px; padding: 10px 6px 10px 14px; transition: background .2s, box-shadow .2s; }
 .pv-bar::before { content: ""; position: absolute; inset: 0 -12px 0 0; z-index: -1; background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(14px); opacity: 0; transition: opacity .2s; border-bottom: 1px solid var(--border); }
 .pv-bar.low::before { opacity: 1; }
-.pv-back, .pv-tool { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 34px; border: 0; border-radius: calc(11px * var(--round)); background: color-mix(in srgb, var(--panel) 84%, transparent); color: var(--text); cursor: pointer; font: inherit; font-size: 13px; font-weight: 550; transition: background .15s, transform .15s; }
-.pv-back { padding: 0 14px 0 8px; } .pv-tool { width: 34px; padding: 0; }
-.pv-back:hover, .pv-tool:hover:not(:disabled) { background: var(--panel); }
-.pv-back:active, .pv-tool:active:not(:disabled) { transform: scale(.95); }
-.pv-tool:disabled { opacity: .45; cursor: default; }
-.pv-back svg, .pv-tool svg { width: 17px; height: 17px; display: block; }
+/* one light bar over the cover, whatever is on it */
+.pv-back, .pv-tools, .pv-state { background: color-mix(in srgb, var(--panel) 78%, transparent); backdrop-filter: blur(16px) saturate(1.5); box-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 4px 14px rgba(0, 0, 0, .09); }
+.pv-back, .pv-tool { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; color: var(--text); cursor: pointer; font: inherit; font-size: 13px; font-weight: 550; transition: background .15s, color .15s, transform .15s; }
+.pv-back, .pv-tools { flex: none; } .pv-back { height: 38px; padding: 0 16px 0 10px; border-radius: calc(19px * var(--round)); }
+.pv-tools { display: flex; align-items: center; gap: 1px; padding: 3px; border-radius: calc(19px * var(--round)); } .pv-tools > i { width: 1px; height: 17px; margin: 0 4px; background: color-mix(in srgb, var(--text) 17%, transparent); }
+.pv-tool { width: 34px; height: 32px; padding: 0; border-radius: calc(16px * var(--round)); background: none; }
+.pv-back:hover { background: var(--panel); } .pv-tool:hover:not(:disabled) { background: color-mix(in srgb, var(--pc) 16%, transparent); color: color-mix(in srgb, var(--pc) 70%, var(--text)); }
+.pv-back:active, .pv-tool:active:not(:disabled) { transform: scale(.94); }
+.pv-tool:disabled { color: color-mix(in srgb, var(--text) 36%, transparent); cursor: default; }
+.pv-back svg { width: 17px; height: 17px; display: block; } .pv-tool svg { width: 19px; height: 19px; display: block; }
+.pv-bar.low :is(.pv-back, .pv-tools, .pv-state) { background: var(--field); box-shadow: none; backdrop-filter: none; } .pv-bar.low .pv-back:hover { background: var(--panel-2); }
 .pv-small { display: flex; align-items: center; gap: 7px; min-width: 0; margin-left: 10px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateY(5px); transition: opacity .2s, transform .2s; }
-.pv-bar.low .pv-small { opacity: 1; transform: none; }
+.pv-bar.low .pv-small { opacity: 1; transform: none; } .pv-small b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .pv-lock svg { width: 14px; height: 14px; display: block; color: var(--muted); }
-.pv-state { font-size: 12px; color: var(--text); padding: 4px 10px; border-radius: 20px; background: color-mix(in srgb, var(--panel) 84%, transparent); opacity: 0; transition: opacity .3s; margin-right: 4px; }
+.pv-state { font-size: 12px; color: var(--text); padding: 4px 10px; border-radius: 20px; opacity: 0; transition: opacity .3s; margin-right: 4px; }
 .pv-state.on { opacity: 1; }
 .pv-sheet > .pv-cover { height: 196px; }
 .pv[data-cover="none"] .pv-sheet > .pv-cover { height: 92px; background: none; }
@@ -126,7 +131,7 @@
 .pv-empty { padding: 30px 28px; border-radius: var(--radius-lg, 20px); background: var(--panel); box-shadow: var(--shadow-sm); color: var(--muted); } .pv-empty p { margin: 0 0 16px; }
 .pv-quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 9px; }
 .pv-quick-one { display: flex; align-items: center; gap: 9px; padding: 11px 13px; border: 0; border-radius: calc(13px * var(--round)); background: var(--field); color: var(--text); font: inherit; font-weight: 550; cursor: pointer; transition: transform .15s, background .15s; } .pv-quick-one:hover { transform: translateY(-2px); background: var(--pc-soft); } .pv-quick-one svg { width: 19px; height: 19px; display: block; color: var(--pc); }
-.pv.writing .pv-tool { display: none; } .pa.writing .pa-box { opacity: .5; pointer-events: none; }
+.pv.writing .pv-tools { display: none; } .pa.writing .pa-box { opacity: .5; pointer-events: none; }
 .pv.writing .pv-parts > :last-child { animation: pv-in .4s ease-out; }
 @keyframes pv-in { from { opacity: 0; transform: translateY(10px); } }
 

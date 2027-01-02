@@ -461,7 +461,13 @@ async def check_page_app(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         if asked:
             found.append("My pages: a little app reached the web")
         await page.locator(".pv-back").click()
+        await page.evaluate(OPEN, "This week")
+        await page.evaluate("document.querySelector('.pg-layer .pv-scroll').scrollTop = 400")
+        await page.locator(".pv-bar.low").wait_for()
+        await page.locator(".pv-back").click()
         await page.evaluate(OPEN, "What's for dinner?")
+        if await page.locator(".pv-bar.low").count():
+            found.append("My pages: a page begins with the bar of the one before, scrolled")
         if (said := await page.frame_locator(".pp-app").locator("#n").inner_text()) != "2":
             found.append(f"My pages: a little app starts again at {said}")
         await context.close()

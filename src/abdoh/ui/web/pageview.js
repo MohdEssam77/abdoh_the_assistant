@@ -43,10 +43,10 @@ const PageView = (() => {
     const small = h("span", { class: "pv-small" });
     const undoButton = button("pv-tool", "undo", "Undo (Ctrl+Z)", () => back("undo"));
     const redoButton = button("pv-tool", "redo", "Redo (Ctrl+Shift+Z)", () => back("redo"));
-    const looksButton = button("pv-tool", "brush", "How this page looks", () => looks());
+    const looksButton = button("pv-tool", "palette", "How this page looks", () => looks());
     const moreButton = button("pv-tool", "dots", "More", () => more());
     const bar = h("div", { class: "pv-bar" }, h("button", { class: "pv-back", type: "button", title: "Back to My pages (Esc)", onclick: () => env.back() }, h("span", { html: icon("back") }), h("span", {}, "My pages")),
-      small, h("span", { class: "spacer" }), state, undoButton, redoButton, looksButton, moreButton);
+      small, h("span", { class: "spacer" }), state, h("div", { class: "pv-tools", role: "group", "aria-label": "This page" }, undoButton, redoButton, h("i"), looksButton, moreButton));
     const ask = glance ? { node: null, start: () => glance.open(""), about: () => glance.open(""), private() {}, page() {}, leave() {}, event() {} } : PageAsk(V);
     const node = h("div", { class: `pv${V.phone ? " phone" : ""}${glance ? ` glance${glance.only ? " one" : ""}` : ""}` }, glance ? null : bar, scroll, ask.node);
     if (glance) { for (const one of [cover, head, end]) one.remove(); scroll.removeAttribute("tabindex"); }
@@ -195,7 +195,7 @@ const PageView = (() => {
       node.dataset.cover = page.picture ? "photo" : page.cover || "glow";
       for (const name of ["width", "font", "paper", "text"]) { if (page[name]) node.dataset[name] = page[name]; else delete node.dataset[name]; }
       node.style.cssText = K.paint(page.colour);
-      small.replaceChildren(page.icon ? h("span", {}, page.icon) : "", page.title, page.private ? h("span", { class: "pv-lock", title: "Private: Abdoh doesn't read it", html: icon("lock") }) : "");
+      small.replaceChildren(page.icon ? h("span", {}, page.icon) : "", h("b", {}, page.title), page.private ? h("span", { class: "pv-lock", title: "Private: Abdoh doesn't read it", html: icon("lock") }) : "");
       if (!glance) { drawCover(page); drawHead(page); }
       ask.private(Boolean(page.private) && !V.draft);
       const blocks = !glance ? page.blocks : glance.only ? page.blocks.filter((b) => b.id === glance.only) : page.blocks.slice(0, SOME);
@@ -507,6 +507,7 @@ const PageView = (() => {
       K.closeMenu(false);
       V.page = null; V.draft = false; V.view = {};
       node.classList.remove("writing");
+      bar.classList.remove("low");  // the next one begins at its top
       say("");
     }
     function leave() {  // what isn't sent yet is sent; nothing of this page goes on
