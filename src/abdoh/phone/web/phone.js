@@ -278,7 +278,7 @@ function openFrom(data) {
    way or being said, or anything open over the conversation. */
 function occupied() {
   return Boolean($("#text").value.trim() || S.attached || S.pending.length || S.answered < S.asked
-    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || wake.call || alarm.stop
+    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || wake.call || alarm.again || !$("#alarm").hidden
     || document.querySelector(".sheet-back:not([hidden]), .viewer:not([hidden]), .codoh-view:not([hidden]), .board-view:not([hidden]), #question:not([hidden])"));
 }
 
@@ -635,7 +635,7 @@ function tellPresence() {
    it's closed. The computer only shows it in its conversation. */
 
 const ALARM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M4.5 5.5l2-2M19.5 5.5l-2-2"/></svg>';
-const alarm = { tones: [], stop: null, again: null };
+const alarm = { tones: [], again: null };
 const PHONE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2M2.5 8.5a6 6 0 0 0 0 7M21.5 8.5a6 6 0 0 1 0 7"/></svg>';
 
 function ringAlarm(text) {
