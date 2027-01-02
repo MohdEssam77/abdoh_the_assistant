@@ -24,18 +24,23 @@ window.CodohBeside = (() => {
     return [(B.one ? [at] : [chat, id()]).filter(Boolean), at];
   }
 
+  function address(chat) {
+    const at = new URLSearchParams({ pane: chat, theme: App.wanted || "system" });
+    if (new URLSearchParams(location.search).has("safe")) at.set("safe", "1");
+    return `index.html?${at}`;
+  }
+
   function open(chat) {
     if (!chat || chat === main()) return;
     if (!main()) { me.open(chat); return; }
     B.last = B.id = chat;
     if (B.box) {
-      if (page() && !has(chat)) page().show(chat);
+      if (!page() || !page().known().state) B.frame.src = address(chat);  // it's still loading the last one
+      else if (!has(chat)) page().show(chat);
       use("beside", true);
       return;
     }
-    const at = new URLSearchParams({ pane: chat, theme: App.wanted || "system" });
-    if (new URLSearchParams(location.search).has("safe")) at.set("safe", "1");
-    B.frame = el("iframe", { class: "cx-beside-frame", title: "The chat beside", src: `index.html?${at}` });
+    B.frame = el("iframe", { class: "cx-beside-frame", title: "The chat beside", src: address(chat) });
     const grip = Split.attach(el("div", { class: "cx-split cx-split-beside" }), {
       axis: "x", grows: -1, label: "Resize the two chats", min: LEAST, max: () => room().most,
       get: () => B.wide, set: widen,
