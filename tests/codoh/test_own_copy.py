@@ -87,7 +87,8 @@ def test_the_list_still_shows_it_under_its_project(own):
     other = own.new_chat()
     row = next(c for c in own.codoh.state()["chats"] if c["id"] == cid)
     assert row["project"] == str(own.project) and row["folder"] == str(folder)
-    assert [f["path"] for f in own.codoh.state()["folders"]] == [str(own.project)]
+    shown = [f["path"] for f in own.codoh.state()["folders"] if not f.get("general")]
+    assert shown == [str(own.project)]
     own.codoh.run_save(cid, {"name": "Dev", "command": "npm run dev"})
     assert [r["name"] for r in own.codoh.runs(other)["own"]] == ["Dev"]
     own.reply(cid)

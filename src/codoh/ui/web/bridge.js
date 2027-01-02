@@ -120,10 +120,12 @@
   let trash = [];  // chats deleted here
   const undos = {};
   const undoable = (put) => { const id = String(Object.keys(undos).length + 1); undos[id] = put; return id; };
+  const NO_PROJECT = { path: "C:\\Users\\you\\Documents\\Codoh\\No project", name: "No project", opened: 0, exists: true, general: true, made: false };
   const codoh = {
     folders: [
       { path: WEATHER, name: "weather-app", opened: now - 60, exists: true },
       { path: "C:\\Users\\you\\code\\portfolio", name: "portfolio", opened: now - 86400 * 2, exists: true },
+      NO_PROJECT,
     ],
     chats: {},
     rev: 0,
@@ -559,7 +561,7 @@ function demoRoute(chat, text, route) {
     there("demo-pc2", "Speed up the export", 90000, { items: [] });
     codoh.chats["demo-moved"] = { ...codoh.chats["demo-1"], id: "demo-moved", title: "Weekly summary mail", updated: now - 50000, moved: { to: "77c0d2e4", name: "Travel laptop", chat: "demo-lap" } };
   }
-  if (empty) { codoh.folders = []; codoh.chats = {}; }
+  if (empty) { codoh.folders = [NO_PROJECT]; codoh.chats = {}; }
 
   const phoneState = {
     available: true,
@@ -694,7 +696,7 @@ function demoRoute(chat, text, route) {
       const folders = codoh.folders;
       const gone = Object.values(codoh.chats).filter((c) => projectOf(c) === path);
       for (const c of gone) delete codoh.chats[c.id];
-      codoh.folders = codoh.folders.filter((f) => f.path !== path);
+      codoh.folders = codoh.folders.filter((f) => f.path !== path || f.general);
       return { ok: true, chats: gone.length, stopped: gone.filter((c) => c.running).length, undo: undoable(() => { codoh.folders = folders; for (const c of gone) codoh.chats[c.id] = c; }) };
     },
     codoh_project_defaults: async (path, chosen) => {

@@ -80,7 +80,7 @@
   async function workspaces() {
     const body = el("div", { class: "cx-wb-stack" }, note("Looking…"));
     const dialog = openModal({ title: "Workspaces", wide: true, body });
-    const folders = ((ui().known().state || {}).folders || []).map((f) => f.path).filter(here);
+    const folders = ((ui().known().state || {}).folders || []).filter((f) => !f.general).map((f) => f.path).filter(here);
     const draw = (all) => {
       const name = line({ placeholder: "Shop" }), picked = new Set(), at = ui().folder();
       const boxes = folders.map((path) => { const box = el("input", { type: "checkbox", checked: path === at, onchange: () => (box.checked ? picked.add(path) : picked.delete(path)) }); if (path === at) picked.add(path);

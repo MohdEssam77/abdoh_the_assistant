@@ -33,7 +33,7 @@ def test_a_new_chat_takes_them_but_what_it_was_told_counts_more(world):  # noqa:
     voice.act(world.codoh, f"new | {folder}")
     latest = max(world.codoh.store.chats(), key=lambda c: c["created"])
     assert latest["mode"] == "plan"
-    folder_row = views.home(world.codoh)["folders"][0]
+    folder_row = next(f for f in views.home(world.codoh)["folders"] if f["path"] == folder)
     assert folder_row["defaults"]["name"] == "GPT-6.2 Mini"
     assert views.new_chat(world.codoh, folder, "")["note"] == ""
     # again as usual

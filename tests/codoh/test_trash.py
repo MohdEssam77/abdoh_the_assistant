@@ -118,6 +118,7 @@ def test_a_removed_project_is_back_with_all_its_chats(world):
     ids = {talked(world, f"nr {n}") for n in range(23)}  # more than Undo remembers one by one
     before = files(root)
     gone = codoh.remove_project(str(world.project))
-    assert gone["chats"] == 23 and codoh.state()["folders"] == [] == codoh.state()["chats"]
+    assert gone["chats"] == 23 and codoh.state()["chats"] == []
+    assert [f["name"] for f in codoh.state()["folders"]] == ["No project"]  # always there
     assert codoh.undelete(gone["undo"]) == {"ok": True}
     assert files(root) == before and {c["id"] for c in codoh.state()["chats"]} == ids

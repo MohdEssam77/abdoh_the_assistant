@@ -273,7 +273,8 @@ def test_the_prompt_has_codoh():
     from abdoh.config import Config
 
     text = system_prompt(Config())
-    assert "ACTION codoh: new | <folder> |" in text and "ACTION codoh: allow" in text
+    assert 'ACTION codoh: new | <folder, or "no project" for general things> |' in text
+    assert "ACTION codoh: allow" in text
 
 
 def test_the_window_and_the_voice_share_one_codoh(tmp_path):

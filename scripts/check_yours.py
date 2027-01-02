@@ -492,6 +492,44 @@ async def check_step_effort(browser, gate: asyncio.Semaphore, at: dict[str, str]
     return found
 
 
+async def check_no_project(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """Chats without a project: their line is on top of the projects, a chat begins there from the
+    start page, Ctrl+K and the phone, and its page speaks of anything, not of code."""
+    found: list[str] = []
+    async with gate:
+        context, page = await fresh(browser, f"{at['codoh']}?demo=empty", found, "Codoh")
+        await page.locator("#cx-hero-general").click()
+        await page.locator("#cx-start h2", has_text="A chat without a project").wait_for()
+        if "code" in (said := await page.locator("#cx-start").inner_text()):
+            found.append(f"Codoh: a chat without a project speaks of code: {said}")
+        await context.close()
+
+        context, page = await fresh(browser, f"{at['codoh']}?demo&chat=demo-1", found, "Codoh")
+        names = page.locator(".cx-project-name")
+        if (first := await names.first.inner_text()) != "No project":
+            found.append(f"Codoh: {first} is above the chats without a project")
+        head = page.locator(".cx-project-head", has_text="No project")
+        await head.hover()
+        await head.locator(".cx-project-more").click()
+        menu = await page.locator(".cx-menu-item").all_inner_texts()
+        if any("Remove project" in line or "Explorer" in line for line in menu):
+            found.append(f"Codoh: the menu of “No project” offers what can't be: {menu}")
+        await page.keyboard.press("Escape")
+        await page.keyboard.press("Control+k")
+        await page.locator(".cx-palette-box").fill("without a project")
+        await page.locator(".cx-palette-row", has_text="New chat without a project").first.click()
+        await page.locator("#cx-start h2", has_text="A chat without a project").wait_for()
+        await context.close()
+
+        context, page = await fresh(
+            browser, f"{at['codoh_phone']}?demo", found, "Phone", (390, 844)
+        )
+        await page.locator(".pc-new-in", has_text="New chat without a project").click()
+        await page.locator(".pc-chip", has_text="No project").wait_for()
+        await context.close()
+    return found
+
+
 async def check_parts(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """What only shows or doesn't (the time in the list, the end of a reply): each thing Customize
     has is there, gone once hidden, and shown again, faded, while you customize."""
@@ -721,6 +759,7 @@ CHECKS = [
     check_side_talk,
     check_side_chat,
     check_step_effort,
+    check_no_project,
     check_every_button,
     check_abdohs_messages,
     check_parts,

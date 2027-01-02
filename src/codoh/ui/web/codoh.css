@@ -309,7 +309,9 @@ button.cx-chip:not(.warn):hover { background: var(--panel-2); color: var(--text)
 .btn.primary.cx-hero-open:hover { background: var(--cx-brand); }
 .cx-hero-open .cx-ico svg { width: 19px; height: 19px; }
 .cx-hero-note { margin-top: 18px; color: var(--warn); font-size: 13px; }
-.cx-hero-open + .cx-plans { margin-top: 44px; }
+.cx-hero-ways { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; }
+.btn.cx-hero-open:not(.primary) { height: 52px; padding: 0 22px; font-size: 15px; border-radius: 18px; gap: 10px; }
+.cx-hero-ways + .cx-plans { margin-top: 44px; }
 .cx-recent { width: 100%; max-width: 780px; margin-top: 44px; text-align: left; }
 .cx-recent h3, .cx-plans-title { margin: 0 0 10px 6px; font-size: 13.5px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
 .cx-recent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }

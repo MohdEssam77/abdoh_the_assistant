@@ -647,7 +647,8 @@ async def check_row(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
     return found
 
 
-LIST = """[...document.querySelectorAll('.cx-project')].map((p) =>
+LIST = """[...document.querySelectorAll('.cx-project')]
+  .filter((p) => p.querySelector('.cx-project-name').textContent !== 'No project').map((p) =>
   [p.querySelector('.cx-project-name').textContent,
    ...[...p.querySelectorAll('.cx-chat-title')].map((c) => c.textContent)])"""
 
@@ -664,34 +665,35 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     async with gate:
         context, page = await fresh(browser, f"{at['codoh']}{CHAT}", found, "Codoh", (1300, 860))
         paths = "[...document.querySelectorAll('.cx-project-fold')].map((b) => b.dataset.project)"
-        first, second = await page.evaluate(paths)
+        # "No project" is always there, on top: it stays where it is while the others move
+        none, first, second = await page.evaluate(paths)
         await page.evaluate("CodohLayout.open()")
         css = {p: p.replace("\\", "\\\\") for p in (first, second)}
         await page.wait_for_selector(frame("projects", css[first]))
         await carry(page, "projects", css[second], css[first], after=False)
-        if (now := await page.evaluate(paths)) != [second, first]:
+        if (now := await page.evaluate(paths)) != [none, second, first]:
             wrong("dragged", now)
         await tool(page, "projects", css[first], "eye")
-        if (now := await page.evaluate(paths)) != [second]:
+        if (now := await page.evaluate(paths)) != [none, second]:
             wrong("hidden", now)
         await page.click('[data-tool="undo"]')
-        if (now := await page.evaluate(paths)) != [second, first]:
+        if (now := await page.evaluate(paths)) != [none, second, first]:
             wrong("Undo", now)
         # the hidden ones' card: open while customizing, also when empty; its rows bring them back
         cards = """[...document.querySelectorAll('.cx-projects > .cx-project')]
           .map((n) => n.classList.contains('cx-hidden-card') ? 'hidden' : 'project')"""
         await tool(page, "projects", css[first], "eye")
         await tool(page, "projects", css[first], "eye")  # its row in the card
-        if (now := await page.evaluate(paths)) != [second, first]:
+        if (now := await page.evaluate(paths)) != [none, second, first]:
             wrong("back from the card", now)
         await carry(page, "projects", ":hidden", css[second], after=False)
-        if (now := await page.evaluate(cards)) != ["hidden", "project", "project"]:
+        if (now := await page.evaluate(cards)) != ["project", "hidden", "project", "project"]:
             wrong("the card dragged up", now)
-        if (now := await page.evaluate(paths)) != [second, first]:
+        if (now := await page.evaluate(paths)) != [none, second, first]:
             wrong("dragging the card changed the projects' order", now)
         await tool(page, "projects", ":hidden", "always")
         await page.click('[data-tool="done"]')
-        if (now := await page.evaluate(cards)) != ["hidden", "project", "project"]:
+        if (now := await page.evaluate(cards)) != ["project", "hidden", "project", "project"]:
             wrong("always there", now)
         if await page.get_by_role("button", name="Hidden projects (0)").count() != 1:
             wrong("always there", "it doesn't say it's empty")
@@ -700,7 +702,7 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await tool(page, "projects", ":hidden", "eye")
         await tool(page, "projects", css[first], "eye")
         await page.click('[data-tool="done"]')
-        if (now := await page.evaluate(cards)) != ["project"]:
+        if (now := await page.evaluate(cards)) != ["project", "project"]:
             wrong("never there", now)
         await page.evaluate("CodohLayout.open()")
         await page.wait_for_selector(frame("projects", ":hidden"))
@@ -712,7 +714,7 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         await tool(page, "head", "run", "eye")
         await page.click('[data-tool="reset"]')
         await page.click('[data-tool="done"]')
-        if (now := await page.evaluate(paths)) != [second, first]:
+        if (now := await page.evaluate(paths)) != [none, second, first]:
             wrong("after Reset", now)
         if "run" not in await page.evaluate(HEAD):
             wrong("Reset", "the header is not as usual")
@@ -739,9 +741,9 @@ async def check_pins(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> li
         if (now := await page.evaluate(LIST))[0][:2] != [usual[0][0], chat]:
             wrong("a pinned chat", now)
         await page.click("#cx-list-arrange")
-        first, last = await page.evaluate(ROWS)
+        none, first, last = await page.evaluate(ROWS)
         await page.locator(".arr-row").last.locator('[data-arr="up"]').click()
-        if (rows := await page.evaluate(ROWS)) != [last, first]:
+        if (rows := await page.evaluate(ROWS)) != [none, last, first]:
             wrong("My order", rows)
         if await page.input_value(".cx-list-sort select") != "mine":
             wrong("the order's name", await page.input_value(".cx-list-sort select"))
@@ -755,7 +757,7 @@ async def check_pins(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> li
             wrong("after arranging", await names())
         await page.click("#cx-list-arrange")
         await page.select_option(".cx-list-sort select", "")
-        for _ in range(2):  # over the other one, then over "Projects"
+        for _ in range(3):  # over the other one and "No project", then over "Projects"
             row = page.locator(".arr-row").filter(has_text=usual[1][0])
             await row.locator('[data-arr="up"]').click()
         await page.click('[data-arr="done"]')

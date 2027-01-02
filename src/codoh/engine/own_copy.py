@@ -18,7 +18,7 @@ import threading
 from pathlib import Path
 
 from abdoh_core.files import read_saved
-from codoh.engine import checkpoints, copies, project_config
+from codoh.engine import checkpoints, copies, no_project, project_config
 from codoh.engine.copies import CopyError
 from codoh.engine.store import _write, project_of
 
@@ -87,6 +87,8 @@ class OwnCopies:
             return "This chat has its own copy already."
         if data.get("theme"):
             return "A theme's chat works in the themes folder."
+        if self.m.no_project.only_here(data.get("folder") or ""):
+            return no_project.ONLY_HERE
         return copies.why_not(data.get("folder") or "")
 
     def waits(self, data: dict) -> str:
