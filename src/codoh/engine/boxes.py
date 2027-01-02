@@ -102,8 +102,8 @@ def note(found: list[dict]) -> str:
         return ""
     lines = "\n".join(line(box) for box in found)
     return (
-        "\n\n(Meanwhile the user talked with a copy of you in boxes below your answers; just so "
-        f"you know:\n{lines})"
+        "\n\n(Meanwhile the user talked with a copy of you on the side; just so you know:\n"
+        f"{lines})"
     )
 
 
