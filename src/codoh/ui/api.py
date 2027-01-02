@@ -1343,8 +1343,7 @@ class CodohApi:
             from abdoh_core.phone.tailscale import Tailscale
 
             ts = Tailscale(https_port=self._cfg.phone_https_port)
-            address = ts.share(self._cfg.phone_port)
-            return {"ok": True, "address": address, "phone": self.phone_state()}
+            return {**ts.share(self._cfg.phone_port), "phone": self.phone_state()}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
