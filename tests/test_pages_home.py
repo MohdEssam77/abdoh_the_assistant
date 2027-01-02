@@ -56,9 +56,16 @@ def test_taking_a_page_off_home_leaves_the_others(world, tmp_path):
     SelfLayout(tmp_path).do("show | home.cards | Clock")
     page = news(world)
     other = world.store.make({"title": "Goals"})
-    for line in ("News", "News | headlines", "Goals"):
+    for line in ("News | whole page | tall", "News | headlines", "News | to read", "Goals | all"):
         assert world.live.act(f"home | {line}")[0]
-    assert world.live.act("home | News | off")[0]
+    told = world.live.index()
+    assert "- News [live, list] (on Home: the whole page, Headlines, To read)" in told
+    assert world.live.act("home | News | off")[0]  # only that card
+    assert "(on Home: Headlines, To read)" in world.live.index()
+    assert world.live.act("home | News | whole page | off")[0]  # now those are meant
+    assert shown(tmp_path) == ["clock", f"page:{other['id']}"]
+    assert world.live.act("home | News")[0] and world.live.act("home | News | to read")[0]
+    assert world.live.act("home | News | everything | off")[0]
     assert shown(tmp_path) == ["clock", f"page:{other['id']}"]
     assert world.store.has(page["id"])
 
@@ -75,11 +82,24 @@ def test_your_pages_are_found_among_the_cards_by_voice(world, tmp_path):
     assert mine.do("move | home.cards | Headlines | first") == (True, "")
     assert mine.do("rename | home.cards | Headlines | What's new") == (True, "")
     assert mine.do("width | home.cards | wide") == (True, "")
+    assert mine.do("hide | home.cards | Clock") == (True, "")
+    assert mine.do("move | home.cards | Clock | first") == (True, "")  # it's shown there then
+    assert shown(tmp_path)[0] == "clock"
+    assert mine.do("move | home.cards | Clock | after What's new") == (True, "")
     assert shown(tmp_path) == [part, "clock", f"page:{page['id']}"]
     world.store.delete(page["id"])  # its cards wait for it to come back
     assert mine.do("hide | home.cards | Clock") == (True, "")
     assert shown(tmp_path) == [part, f"page:{page['id']}"]
     assert mine.do("hidden") == (True, "Nothing is hidden.")
+
+
+def test_your_cards_stay_when_abdoh_may_not_read_your_pages(world, tmp_path):
+    page = news(world)
+    assert world.live.act("home | News")[0]
+    mine = SelfLayout(tmp_path, {"home.pages": lambda: home.cards(tmp_path, None)})
+    assert mine.do("show | home.cards | Clock") == (True, "")
+    assert shown(tmp_path) == [f"page:{page['id']}", "clock"]
+    assert mine.do("hide | home.cards | News")[0] is False  # it doesn't know what that is
 
 
 def test_a_page_put_away_isnt_put_on_home(world, tmp_path):
@@ -91,7 +111,11 @@ def test_a_page_put_away_isnt_put_on_home(world, tmp_path):
 
 def test_done_words_for_home():
     assert words.done_words("home | News | | on") == "put “News” on Home"
-    assert words.done_words("home | News | headlines | off") == "took “News” off Home"
+    assert words.done_words("home | News | headlines | off") == "took “headlines” off Home"
+    assert words.done_words("home | News | off") == "took “News” off Home"
+    assert words.done_words("home | News | whole page | tall") == (
+        "changed how tall “News” is on Home"
+    )
 
 
 def test_two_at_once_keep_both_cards(world, tmp_path):

@@ -121,7 +121,7 @@ CALL_CHECK_SECONDS = 2.0
 CALL_OVER_SECONDS = 5.0
 AFTER_CALL = "While you were in a call, {n} things came up. They're in the chat."
 # What Claude's action is called in "Done: ...", where its own words would read badly.
-DONE_WORDS = {"board_pdf": "saving the board as a PDF"}
+DONE_WORDS = {"board_pdf": "saving the board as a PDF", "layout": "arranged the window"}
 # The window was asked to save the board and didn't answer in this long (the save itself takes
 # a few seconds: drawings, then Edge).
 BOARD_PDF_SECONDS = 90.0  # Abdoh's AI names it first (up to 15 s), then Edge prints (60 s seen)
@@ -1997,10 +1997,8 @@ class Daemon:
     def _pages_for_home(self) -> list[tuple[str, str]]:
         from abdoh.pages import home
 
-        pages = self.router.pages
-        if pages is None or not self.cfg.claude.allow_pages:
-            return []
-        return home.cards(self.cfg.app_dir, pages.store)
+        pages = self.router.pages if self.cfg.claude.allow_pages else None
+        return home.cards(self.cfg.app_dir, pages.store if pages is not None else None)
 
     def _claude_shortcut(self, arg: str) -> tuple[bool, str]:
         """Claude: ACTION shortcut: other keys for something (abdoh/shortcuts.py). (done, what to

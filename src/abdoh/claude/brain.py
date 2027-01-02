@@ -1030,11 +1030,12 @@ def _pages(cfg: Config) -> str:
     """The user's pages (abdoh/pages): what they are, and which there are."""
     if not cfg.claude.allow_pages:
         return ""
+    from abdoh.pages import home
     from abdoh.pages.store import Pages
     from abdoh.pages.words import guide, index
 
     try:
-        there = index(Pages.of(cfg.app_dir).all())
+        there = index(Pages.of(cfg.app_dir).all(), home.shown(cfg.app_dir))
     except OSError:
         log.warning("The pages couldn't be read", exc_info=True)
         return ""

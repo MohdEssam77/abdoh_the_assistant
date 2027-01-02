@@ -7,12 +7,15 @@ get the words the layout finds them by."""
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
 from abdoh.pages.model import PageError
 from abdoh.pages.store import Pages
 from abdoh_core.layout import LayoutStore
+
+log = logging.getLogger(__name__)
 
 PLACE = "home.cards"
 SIZES = ("short", "normal", "tall", "all")
@@ -24,6 +27,10 @@ HOW = {
     "medium": "normal", "usual": "normal", "tall": "tall", "big": "tall", "bigger": "tall",
     "large": "tall", "all": "all", "full": "all", "whole": "all",
 }  # fmt: skip
+# What's said for the whole page where a part could be named.
+EVERY = frozenset(("all", "everything"))  # ... with "off": its parts, too
+WHOLE = EVERY | frozenset(("page", "the page", "whole", "whole page",
+                           "the whole page", "entire page"))  # fmt: skip
 _NAME = re.compile(r"page:(p[a-z0-9]+)(?:/([a-z0-9]+))?")
 
 
@@ -38,17 +45,19 @@ def read(name: str) -> tuple[str, str] | None:
 
 
 def put(app_dir: Path, page: dict, block: dict | None, how: str) -> None:
-    """A page (or one part of it) on Home, as tall as you like, or off it again. Taking a page off
-    takes its parts off too."""
-    if page.get("put_away") and how != "off":
+    """A page (or one part of it) on Home, as tall as you like, or off it again. Only parts of it
+    are there: taking the page off means those. "all off": the page and its parts."""
+    if page.get("put_away") and "off" not in how:
         raise PageError(f"{page['title']} is put away. Take it back in My pages first.")
     card = name_of(page["id"], block["id"] if block else "")
 
     def change(value: dict) -> dict:
         zones, options = dict(value.get("zones") or {}), dict(value.get("options") or {})
         shown = list(zones.get("shown") or [])
-        if how == "off":
-            gone = [n for n in shown if n == card or (not block and n.startswith(f"{card}/"))]
+        if "off" in how:
+            gone = [n for n in shown if n == card]
+            if how == "all off" or (not gone and not block):
+                gone += [n for n in shown if n.startswith(f"{card}/")]
             if not gone:
                 raise PageError(f"{(block or {}).get('title') or page['title']} isn't on Home.")
             shown = [n for n in shown if n not in gone]
@@ -67,9 +76,24 @@ def put(app_dir: Path, page: dict, block: dict | None, how: str) -> None:
     LayoutStore.of(app_dir).change(PLACE, change)
 
 
-def cards(app_dir: Path, pages: Pages) -> list[tuple[str, str]]:
-    """(card, what it's called) for each of your pages, and for the parts that are on Home."""
-    there = pages.all()
+def shown(app_dir: Path) -> dict[str, list[str]]:
+    """What's on Home of your pages: {page: [its parts, "" for the whole page]}."""
+    found: dict[str, list[str]] = {}
+    for name in (LayoutStore.of(app_dir).place(PLACE).get("zones") or {}).get("shown") or []:
+        if which := read(name):
+            found.setdefault(which[0], []).append(which[1])
+    return found
+
+
+def cards(app_dir: Path, pages: Pages | None) -> list[tuple[str, str]]:
+    """(card, what it's called) for each of your pages, and for the parts that are on Home. `pages`:
+    None when the AI may not read them. What's on Home is always among them, if only by its card's
+    name: the layout forgets what it doesn't know."""
+    try:
+        there = pages.all() if pages is not None else []
+    except OSError:
+        log.warning("The pages couldn't be read", exc_info=True)
+        there = []
     found = {name_of(p["id"]): p["title"] for p in there if not p.get("put_away")}
     by_id = {p["id"]: p for p in there}
     for name in (LayoutStore.of(app_dir).place(PLACE).get("zones") or {}).get("shown") or []:

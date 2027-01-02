@@ -15,7 +15,7 @@ from datetime import date
 from rapidfuzz import fuzz
 
 from abdoh.pages import digest, markup, model
-from abdoh.pages.home import HOW
+from abdoh.pages.home import EVERY, HOW, WHOLE
 from abdoh.pages.model import PageError
 from abdoh.pages.store import ABDOH, Pages
 
@@ -49,8 +49,9 @@ ACTION page: move | <page> | <item or part> | <before which one, a heading or co
 ACTION page: style | <page> | <key: value; ...>   (title, icon: an emoji, colour: {colours} or \
 #rrggbb, cover: {covers}, about, tags, pinned, width: narrow or wide, font: serif, mono or hand, \
 paper: dots, lines, grid or tint, text: small or big)
-ACTION page: home | <page> | <one part of it, or empty for the whole page> | <on or off, or short, \
-normal, tall or all: how tall>   (a card on Home that shows it: "put my news on Home")
+ACTION page: home | <page> | <one part, or "whole page"> | <on or off, or short, normal, tall or \
+all: how tall>   (a card on Home that shows it: "put my news on Home". What's there now is below \
+as "on Home"; the page and each part are cards of their own. everything | off: all its cards)
 ACTION page: copy | <page> | <new title>, ACTION page: delete | <page> (it can be brought back \
 for 30 days: don't ask first), ACTION page: undo | <page>
 Name pages and items by their words. Times on a page remind the user by themselves then. What's \
@@ -150,8 +151,16 @@ def _q(pages: list[dict], readable: bool = True) -> list[dict]:
     return [p for p in pages if not (readable and p.get("private"))]
 
 
-def index(pages: list[dict]) -> str:
-    """The pages there are: what stays the same most of the time, so it costs next to nothing."""
+def _at_home(page: dict, parts: list[str]) -> str:
+    """ " (on Home)", or which parts of it are."""
+    names = [b.get("title") or b["type"] for b in page["blocks"] if b["id"] in parts]
+    found = (["the whole page"] if "" in parts else []) + names
+    return f" (on Home: {', '.join(found)})" if found else ""
+
+
+def index(pages: list[dict], home: dict[str, list[str]] | None = None) -> str:
+    """The pages there are: what stays the same most of the time, so it costs next to nothing.
+    `home`: what of them is on Home (home.shown)."""
     lines = []
     for page in pages[:80]:
         if page.get("private"):
@@ -162,7 +171,8 @@ def index(pages: list[dict]) -> str:
             b["type"] for b in page["blocks"]
             if b["type"] not in ("heading", "text", "divider", "callout")))  # fmt: skip
         lines.append(f"- {page['title']}" + (f": {about[:200]}" if about else "")
-                     + (f" [{kinds}]" if kinds else ""))  # fmt: skip
+                     + (f" [{kinds}]" if kinds else "")
+                     + _at_home(page, (home or {}).get(page["id"], [])))  # fmt: skip
     if len(pages) > 80:
         lines.append(f"- and {len(pages) - 80} more")
     return "Their pages now:\n" + "\n".join(lines) if lines else "They have no page yet."
@@ -644,8 +654,15 @@ def done_words(arg: str) -> str:
     did = _DONE.get(bits[0].lower(), "changed")
     name = bits[1] if len(bits) > 1 else ""
     if bits[0].lower() == "home":
-        off = HOW.get((bits[3:] or bits[2:] or [""])[0].lower()) == "off"
-        return f"took “{name}” off Home" if off else f"put “{name}” on Home"
+        part, how = (bits[2:] + ["", ""])[:2]
+        if not how and part.lower() in HOW:
+            part, how = "", part
+        if part and part.lower() not in WHOLE:
+            name = part
+        how = HOW.get(how.lower(), "on")
+        if how in ("on", "off"):
+            return f"took “{name}” off Home" if how == "off" else f"put “{name}” on Home"
+        return f"changed how tall “{name}” is on Home"
     return f"{did} your page “{name}”" if name else f"{did} your page"
 
 
@@ -672,6 +689,10 @@ def _for_home(page: dict, rest: list[str]) -> tuple[dict | None, str]:
     part, how = (rest + ["", ""])[:2]
     if not how and part.lower() in HOW:  # the empty part was left out
         part, how = "", part
+    if part.lower() in EVERY and HOW.get(how.lower()) == "off":
+        return None, "all off"
+    if part.lower() in WHOLE:
+        part = ""
     if how.lower() not in HOW:
         raise PageError(f"A card on Home can't be {how}.")
     block = part_named(page, part, items=False) if part else None

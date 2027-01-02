@@ -298,6 +298,8 @@ def test_done_says_saving_the_board_in_words():
 
     assert _what_was_done([("board_pdf", "now")]) == "Done: saving the board as a PDF."
     assert _what_was_done([("open_app", "Spotify")]) == "Done: open app Spotify."
+    arranged = [("layout", "show | home.cards | Clock"), ("page", "home | News | | on")]
+    assert _what_was_done(arranged) == "Done: arranged the window; put “News” on Home."
 
 
 # ----- Edge returning before the PDF is written (the owner's Abdoh, 2026-11-27 00:31) -----

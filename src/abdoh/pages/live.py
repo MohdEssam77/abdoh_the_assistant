@@ -122,7 +122,7 @@ class LivePages:
     # ----- the AI -----
 
     def index(self) -> str:
-        return words.index(self.store.all())
+        return words.index(self.store.all(), home.shown(self.store.folder.parent))
 
     def note(self, request: str, where: str = "window", fresh: bool = False) -> str:
         """What goes with a message. `fresh`: the AI doesn't know what it was told before."""
