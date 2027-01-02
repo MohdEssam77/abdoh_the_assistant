@@ -11,6 +11,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -125,6 +126,10 @@ class CodohUiState(PageFeed):
                 "update": dict(self._update),
                 "download": dict(self._download),
             }
+
+
+# An e-mail address in a document, with a subject at most: nothing else Windows could open
+MAIL_TO = re.compile(r"mailto:[\w.+-]+@[\w-]+(\.[\w-]+)+(\?subject=[^&\s\"'<>]*)?", re.I)
 
 
 class CodohApi:
@@ -1570,7 +1575,8 @@ class CodohApi:
 
     def open_link(self, url: str) -> bool:
         target = str(url or "").strip()
-        if not target.lower().startswith(("https://", "http://")):
+        web = target.lower().startswith(("https://", "http://"))
+        if not web and not MAIL_TO.fullmatch(target):
             return False
         self._open_url(target)
         return True
