@@ -421,6 +421,53 @@ async def check_page_cards(browser, gate: asyncio.Semaphore, at: dict[str, str])
     return found
 
 
+async def check_page_look(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """A ready-made page is looked at before it's yours: a click shows it, nothing on it can be
+    changed, its little app runs, and only "Add this page" makes it one of your pages."""
+    found: list[str] = []
+    async with gate:
+        for query in ("", "=empty"):  # from the button, and from "No pages yet"
+            last, name = ("week", "My week") if query else ("trip", "A trip")
+            context, page = await pages(browser, at, found, query)
+            count = "call('pages', 'all').then((got) => got.cards.length)"
+            before = await page.evaluate(count)
+            if not query:
+                await page.locator(".mp-idea", has_text="Ready-made ones").click()
+            await page.locator('.mp-starter[data-starter="habits"]').first.click()
+            sight = page.locator(".mp-look .pv")
+            await sight.locator(".pb").first.wait_for()
+            if await page.evaluate(count) != before or await page.locator(".pg-layer").count():
+                found.append("My pages: a click on a ready-made page adds it at once")
+            if await sight.locator("[contenteditable], .pb-side, .pp-add, .pa").count():
+                found.append("My pages: a ready-made page can be changed before it's yours")
+            if await sight.locator(".pp-tick:not([disabled])").count():
+                found.append("My pages: a ready-made page can be ticked before it's yours")
+            app = page.frame_locator(".mp-look iframe").locator("#go")
+            await app.click()
+            if await app.inner_text() != "Running":
+                found.append("My pages: a ready-made page's little app doesn't run in the look")
+            await page.locator(".mp-look-foot .btn", has_text="All ready-made").click()
+            if await page.evaluate("document.activeElement.dataset.starter") != "habits":
+                found.append("My pages: back from a ready-made page isn't where you were")
+            await page.locator('.mp-ready .mp-starter[data-starter="trip"]').click()
+            await sight.locator(".pv-title", has_text="A trip").wait_for()
+            await page.keyboard.press("Escape")
+            if await page.locator(".modal-back").count() or await page.evaluate(count) != before:
+                found.append("My pages: Esc out of a look leaves something behind")
+            if not query:
+                await page.locator(".mp-idea", has_text="Ready-made ones").click()
+            await page.locator(f'.mp-starter[data-starter="{last}"]').first.click()
+            await page.locator(".mp-look-foot .primary").dblclick()
+            await page.locator(".pg-layer .pv-title", has_text=name).wait_for()
+            if (
+                await page.evaluate(count) != before + 1
+                or await page.locator(".modal-back").count()
+            ):
+                found.append("My pages: “Add this page” doesn't add it once and open it")
+            await context.close()
+    return found
+
+
 async def check_page_app(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
     """A little app on a page runs, keeps what it wants to, and can't reach Abdoh or the web."""
     found: list[str] = []
@@ -629,6 +676,29 @@ async def check_page_phone(browser, gate: asyncio.Semaphore, at: dict[str, str])
                 return store.get(spin["id"])["blocks"][0].get("state") == {"n": 1}
 
             await until("what a little app keeps", kept)
+
+            await page.evaluate("YourPages.hide()")
+            await page.evaluate("YourPages.shut()")
+            await page.evaluate("YourPages.show()")
+            had = len(store.all())
+            study = page.locator(".pm .pm-row", has_text="Studying")
+            sight = page.locator(".yp-look .pv")
+            await page.locator(".mp-idea", has_text="Ready-made ones").tap()
+            await study.tap()  # a ready-made one: looked at first
+            await sight.locator(".pb").first.wait_for()
+            await page.frame_locator(".yp-look .pp-app").locator("#go").wait_for()
+            if len(store.all()) != had or await sight.locator("[contenteditable]").count():
+                found.append("My pages on the phone: a ready-made page is added, not shown")
+            await page.evaluate("history.back()")
+            await page.locator(".yp-look").wait_for(state="detached")
+            if not await page.locator("#pages-view").is_visible():
+                found.append("My pages on the phone: Back from a look leaves My pages")
+            await page.locator(".mp-idea", has_text="Ready-made ones").tap()
+            await study.tap()
+            await page.locator(".yp-look .primary").tap()
+            await page.locator(".pg-layer:not(.yp-look) .pv-title").wait_for()
+            if len(store.all()) != had + 1 or await page.locator(".yp-look").count():
+                found.append("My pages on the phone: “Add this page” doesn't add and open it")
             await context.close()
     return found
 
@@ -639,6 +709,7 @@ CHECKS = [
     check_page_moving,
     check_page_parts,
     check_page_cards,
+    check_page_look,
     check_page_app,
     check_page_phone,
 ]

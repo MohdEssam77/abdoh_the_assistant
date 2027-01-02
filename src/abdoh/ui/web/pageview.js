@@ -11,6 +11,9 @@
    glance: {only: a part's id or "", drawn(page, part, tools), gone(): the page isn't there, open(part),
    off(), whole()}: small, without the frame around it; what you can do in the parts works the same.
 
+   look: true: only to look at (a ready-made page before it's yours): `view.look(page)`. Nothing on it
+   can be changed and nothing is asked or kept; a little app on it runs.
+
    A change is on the page at once and goes to Abdoh one after the other (`act`). What comes from
    somewhere else (Abdoh, the phone) is fetched, and only the parts that changed are drawn again,
    never the one you're typing in. */
@@ -22,8 +25,8 @@ const PageView = (() => {
   const SOME = 14;  // parts of a long page that are drawn on Home
 
   function open(env) {
-    const glance = env.glance || null;
-    const V = { env, page: null, rev: 0, can: {}, busy: new Set(), phone: !!env.phone, draft: false };
+    const glance = env.glance || null, look = Boolean(env.look);
+    const V = { env, page: null, rev: 0, can: {}, busy: new Set(), phone: !!env.phone, draft: false, look };
     let going = [], noted = [];  // the notes with an Undo whose step isn't there yet
     let queue = [], sending = false, stale = false, turn = 0;  // turn: another page was opened meanwhile
     const typing = new Map();  // what's being typed: "block/item/field" -> its step
@@ -47,8 +50,8 @@ const PageView = (() => {
     const moreButton = button("pv-tool", "dots", "More", () => more());
     const bar = h("div", { class: "pv-bar" }, h("button", { class: "pv-back", type: "button", title: "Back to My pages (Esc)", onclick: () => env.back() }, h("span", { html: icon("back") }), h("span", {}, "My pages")),
       small, h("span", { class: "spacer" }), state, h("div", { class: "pv-tools", role: "group", "aria-label": "This page" }, undoButton, redoButton, h("i"), looksButton, moreButton));
-    const ask = glance ? { node: null, start: () => glance.open(""), about: () => glance.open(""), private() {}, page() {}, leave() {}, event() {} } : PageAsk(V);
-    const node = h("div", { class: `pv${V.phone ? " phone" : ""}${glance ? ` glance${glance.only ? " one" : ""}` : ""}` }, glance ? null : bar, scroll, ask.node);
+    const ask = look ? { node: null, start() {}, about() {}, private() {}, page() {}, leave() {}, event() {} } : glance ? { node: null, start: () => glance.open(""), about: () => glance.open(""), private() {}, page() {}, leave() {}, event() {} } : PageAsk(V);
+    const node = h("div", { class: `pv${V.phone ? " phone" : ""}${glance ? ` glance${glance.only ? " one" : ""}` : ""}${look ? " look" : ""}` }, glance || look ? null : bar, scroll, ask.node);
     if (glance) { for (const one of [cover, head, end]) one.remove(); scroll.removeAttribute("tabindex"); }
     env.host.append(node);
     Object.assign(V, { node, scroll, act, edit, later, flush, reload, redraw, focusOn, askFor: ask.start, part: (id) => (drawn.get(id) || {}).node, menuOf: blockMenu, addMenu });
@@ -254,7 +257,7 @@ const PageView = (() => {
       const had = head.contains(document.activeElement) ? focusKey(document.activeElement) : null;
       headWas = is;
       const set = (name) => (value) => ({ op: "page", set: { [name]: value } });
-      const face = h("button", { class: `pv-icon${page.icon ? "" : " none"}`, type: "button", title: "Choose an icon", "aria-label": "Choose an icon", onclick: () => K.pickFace(face, page.icon, (icon) => act({ op: "page", set: { icon } })) }, page.icon || h("span", { html: icon("plus") }));
+      const face = h("button", { class: `pv-icon${page.icon ? "" : " none"}`, type: "button", title: look ? null : "Choose an icon", "aria-label": look ? "Its icon" : "Choose an icon", disabled: look, onclick: () => K.pickFace(face, page.icon, (icon) => act({ op: "page", set: { icon } })) }, page.icon || h("span", { html: icon("plus") }));
       const title = edit({ tag: "h1", cls: "pv-title", key: "title", value: page.title === "New page" ? "" : page.title, placeholder: "Name this page", op: set("title"), enter: () => { const first = parts.querySelector(".pe"); if (first) first.focus(); } });
       const about = page.about || !V.draft ? edit({ tag: "p", cls: "pv-about", key: "about", value: page.about || "", placeholder: "What it's for (Abdoh reads this, too)", op: set("about") }) : null;
       const tags = h("div", { class: "pv-tags" }, (page.tags || []).map((t) => h("span", { class: "pv-tag" }, t, V.draft ? null : h("button", { type: "button", "aria-label": `Take the tag ${t} away`, html: icon("x"), onclick: () => act({ op: "page", set: { tags: page.tags.filter((x) => x !== t) } }) }))),
@@ -561,6 +564,15 @@ const PageView = (() => {
       if (near) scroll.scrollTo({ top: scroll.scrollHeight, behavior: K.still() ? "auto" : "smooth" });
     }
 
+    /* A page that isn't one of yours (yet): it's shown as it would be. */
+    function lookAt(page) {
+      leave();
+      V.draft = true;
+      V.page = page;
+      scroll.scrollTop = 0;
+      redraw();
+    }
+
     function event(kind, value) {
       if (kind === "page_changed" && V.page && !V.draft && value.id === V.page.id) {
         if (sending || queue.length || typing.size) { if (value.rev > V.rev + 1) stale = true; } else if (value.rev > V.rev) reload();
@@ -593,7 +605,7 @@ const PageView = (() => {
 
     const backTo = (name) => { const b = bar.querySelector(".pv-back"); b.title = `Back to ${name} (Esc)`; b.lastElementChild.textContent = name; };
 
-    return { node, show, draft, event, point, backTo, reload: () => reload(),
+    return { node, show, look: lookAt, draft, event, point, backTo, reload: () => reload(),
       leave: () => { showing += 1; leave(); }, id: () => (V.page && V.page.id) || "", drafting: () => V.draft, busy: () => Boolean(sending || queue.length || typing.size),
       close: () => { leave(); removeEventListener("pagehide", keep); document.removeEventListener("visibilitychange", hidden); node.remove(); } };
   }

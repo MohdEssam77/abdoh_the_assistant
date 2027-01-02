@@ -166,9 +166,7 @@ class Pages:
         with self._lock:
             if len(self._read()) >= MAX_PAGES:
                 raise PageError(f"{MAX_PAGES} pages is the most. Delete one you don't need.")
-            page = self._whole({**content, "by": by, "rev": 1, "made": "", "updated": ""},
-                               model.new_id("p"))  # fmt: skip
-            model.born(page, self._today())
+            page = self._born(content, by, model.new_id("p"))
             self._write(page)
             self._pages[page["id"]] = page
             self._order.insert(0, page["id"])
@@ -176,6 +174,15 @@ class Pages:
             made = copy.deepcopy(page)
         self.changed("")
         return made
+
+    def sample(self, content: dict) -> dict:
+        """What `make` would make of it, without making it."""
+        return self._born(content, YOU, "")
+
+    def _born(self, content: dict, by: str, page_id: str) -> dict:
+        page = self._whole({**content, "by": by, "rev": 1, "made": "", "updated": ""}, page_id)
+        model.born(page, self._today())
+        return page
 
     def change(self, page_id, ops: list, by: str = YOU, quiet: bool = False) -> dict:
         """These steps, all or none. {"rev", "made": what each made (ids), "step": its name for

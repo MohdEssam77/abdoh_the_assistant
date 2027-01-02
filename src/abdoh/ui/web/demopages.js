@@ -103,11 +103,16 @@ const DemoPages = (() => {
       push("status", "Waiting for 'Hey Abdoh'");
     };
     const due = () => pages.filter((p) => !p.put_away).flatMap((p) => Object.entries(B.dated(p)).flatMap(([on, list]) => list.filter((w) => !w.done && !w.more && on <= day(14) && (on >= day(0) || w.type === "list")).map((w) => ({ day: on + (w.time ? `T${w.time}` : ""), text: p.private ? "Something private" : w.text, kind: w.type, page: p.id, block: w.block, item: w.item, title: p.title, icon: p.icon, colour: p.colour })))).sort((a, b) => (a.day < b.day ? -1 : 1));
+    const ofStarter = (s) => page(s.title, { icon: s.icon, colour: s.colour, cover: s.cover, about: s.line, rev: 1 }, [
+      block("list", { title: "To start with", items: [todo("The first one", { due: day(0) }), todo("And what comes after it")] }),
+      block("goals", { title: "How far", width: "half", items: [{ text: "The first week", now: 1, target: 7, unit: "days", by: day(7), since: day(-1) }] }),
+      block("app", { title: "Focus", width: "half", height: 120, html: "<button id='go'>Start</button><script>document.getElementById('go').onclick = (e) => { e.target.textContent = 'Running'; page.save({ on: 1 }); };</script>" })]);
     const does = {
       all: () => ({ cards: pages.map((p) => B.card(copy(p))), deleted: gone.length, starters: STARTERS, allowed: true }),
       get: (which) => ({ page: copy(of(which)), can: can(of(which)), busy: [] }),
       change: (which, ops) => { const p = of(which); change(p, copy(ops)); return { rev: p.rev, made: [], can: can(p), step: step(p) }; },
-      make: (what) => { const s = STARTERS.find((x) => x.id === what), made = page(s ? s.title : "New page", s ? { icon: s.icon, colour: s.colour, cover: s.cover, rev: 1 } : { icon: "📄", rev: 1 }, s ? [block("list", { title: "To start with", items: [todo("The first one")] })] : []); pages.unshift(made); push("pages_changed", null); return { page: copy(made), can: can(made), busy: [] }; },
+      make: (what) => { const s = STARTERS.find((x) => x.id === what), made = s ? ofStarter(s) : page("New page", { icon: "📄", rev: 1 }, []); pages.unshift(made); push("pages_changed", null); return { page: copy(made), can: can(made), busy: [] }; },
+      sample: (what) => { const s = STARTERS.find((x) => x.id === what); if (!s) throw new Error("That ready-made page isn't there."); return { page: { ...ofStarter(s), id: "" } }; },
       paste: (text, title) => { const made = page(title || "From text", { icon: "📄", rev: 1 }, [block("text", { text })]); pages.unshift(made); push("pages_changed", null); return { page: copy(made), can: can(made), busy: [] }; },
       undo: (which, only) => { const p = of(which), h = past(p); if (!h.back.length) throw new Error("Nothing to undo."); if (only && only !== step(p)) throw new Error("The page changed since then. Open it, and take it back with Undo."); h.on.push(copy(p)); put(p, h.back.pop()); told(p); return { rev: p.rev, can: can(p) }; },
       redo: (which) => { const p = of(which), h = past(p); if (!h.on.length) throw new Error("Nothing to do again."); h.back.push(copy(p)); put(p, h.on.pop()); told(p); return { rev: p.rev, can: can(p) }; },

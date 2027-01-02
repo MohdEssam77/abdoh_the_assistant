@@ -1870,8 +1870,8 @@ the computer only, not on the phone.
 **My pages** (in the sidebar) is where you keep things your own way. Say or type what a page should
 be ("a page for my goals this year", "my move in March: to-dos, costs with a chart and a countdown")
 and Abdoh writes it while you watch. Or take a ready-made one (to-do, goals, habits, a week, a
-budget, a trip, a project, studying, a journal, books and films, meals), or paste text or a table
-you already have. Each page is a card that shows how it stands; above the cards is what's due on all
+budget, a trip, a project, studying, a journal, books and films, meals): a click shows you the whole
+page first, and **Add this page** makes it yours. Or paste text or a table you already have. Each page is a card that shows how it stands; above the cards is what's due on all
 of them. Open one and it fills the window.
 
 **What a page can hold:** text, headings and notes, to-dos, goals, habits with streaks, tables with

@@ -413,6 +413,12 @@ class LivePages:
     def starters(self) -> list[dict]:
         return starters.choices(self._now().date())
 
+    def sample(self, name: str) -> dict:
+        """A ready-made page to look at first: nothing is kept."""
+        if name not in {one["id"] for one in self.starters()}:
+            raise PageError("That ready-made page isn't there.")
+        return self.store.sample(starters.page(name, self._now().date()))
+
     def start(self, name: str) -> dict:
         return self.store.make(starters.page(name, self._now().date()))
 

@@ -27,6 +27,7 @@
 .pv.phone .pa-ideas { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; } .pv.phone .pa-ideas button { flex: none; padding: 8px 14px; font-size: 14px; }
 .pv.phone .pv-scroll { overscroll-behavior: contain; } .pv.phone .pv-back { width: 44px; height: 44px; padding: 0; border-radius: calc(22px * var(--round)); } .pv.phone .pv-back > span:last-child { display: none; }
 .pv.phone .pb-plus { display: none; } .pv.phone .pb-side { top: 13px; right: 7px; background: none; box-shadow: none; } .pv.phone .pb-head { padding-right: 22px; } .pv.phone .pb.bare .pb-side { top: -3px; right: -12px; } .pv.phone .pb.quiet.untitled .pb-side { top: -3px; right: -12px; }
+.yp-look { display: flex; flex-direction: column; } .yp-look .pv { flex: 1; min-height: 0; } .yp-look .mp-look-foot { flex: none; gap: 10px; padding: 11px 14px calc(11px + var(--safe-bottom)); background: var(--panel); box-shadow: 0 -1px 0 var(--border); } .yp-look .mp-look-foot .btn { min-height: 48px; } .yp-look .mp-look-foot .primary { flex: 1; }
 .pg-layer :is(h1, h2, h3) { letter-spacing: -.015em; text-wrap: balance; }
 .pm.wide { width: auto; height: auto; font-weight: 400; } .pm { max-width: calc(100vw - 16px); max-height: calc(var(--view-height, 100dvh) - 24px); } .pm-row { min-height: 46px; font-size: 16px; } .pm-faces { grid-template-columns: repeat(7, 1fr); }
 
