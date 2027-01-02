@@ -7677,6 +7677,7 @@
     return el("div", { class: `cx-term-line ${line.kind || "out"}` }, frag);
   }
 
+  const TERM_LINES = 2000;  // what Codoh itself keeps of a terminal
   async function syncTerminal(reset = false) {
     clearTimeout(C.termTimer);
     const turn = C.termTurn = (C.termTurn || 0) + 1;  // one look at a time: the newest counts
@@ -7738,6 +7739,8 @@
           buf.lines.push(line);
           out.append(renderTerminalLine(line));
         }
+        if (buf.lines.length > TERM_LINES) buf.lines.splice(0, buf.lines.length - TERM_LINES);
+        while (out.children.length > TERM_LINES) out.firstElementChild.remove();
         if (atEnd) out.scrollTop = out.scrollHeight;
         findAgain("term");
       }
@@ -8937,6 +8940,8 @@
     const open = C.chatId === chat.id;
     const draft = setTimeout(() => drafts.keep(chat.id), 10000);  // what you were typing goes when Undo does
     if (open) { C.chat = null; C.chatId = ""; keepChat(""); }
+    C.scrollPos.delete(chat.id);
+    for (const key of [...C.termBuffers.keys()]) if (key.startsWith(`${chat.id}:`)) C.termBuffers.delete(key);
     await refreshState();
     if (open) render();
     if (!result.undo) { toast(`“${chat.title}” is deleted.`); return; }
