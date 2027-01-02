@@ -1687,7 +1687,9 @@ class Daemon:
                 self.approve_browser_action(False)
                 return "Cancelled."
 
-            ask_first(_say_yes, question, on_no=_say_no)
+            ask_first(
+                _say_yes, question, on_no=_say_no, waits=lambda: self._browser_paused is paused
+            )
         return question
 
     def _clear_browser_asked(self, question: str = "") -> None:
@@ -2338,6 +2340,9 @@ class Daemon:
                 if sound:
                     self.earcons.play(sound)  # even when voice replies are off or paused
                     self.stop_event.wait(self.NOTICE_SECONDS)
+                asks_now = getattr(self.router, "asks_now", None)
+                if callable(asks_now):
+                    asks_now(text)
                 if not self.paused:
                     self._speak(text)
                     needs_answer = (
