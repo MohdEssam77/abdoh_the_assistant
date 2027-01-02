@@ -199,12 +199,14 @@ class Moves:
         return self._begin(move, work)
 
     def _pack(self, chat, move: str, have: list[str], private: list[str]) -> dict:
-        from codoh.engine.manager import summary, who
+        from codoh.engine.manager import summary, who, without_transcript
 
         path = self.path(move)
         making = path.with_suffix(".part")
         with chat.lock:
             data = {key: copy.deepcopy(chat.data[key]) for key in KEEP if key in chat.data}
+            if data.get("handoff"):
+                data["handoff"] = without_transcript(data["handoff"])
             data["queue"] = copy.deepcopy(chat.queue)
             folder = str(chat.data["folder"])
             sessions = copy.deepcopy(chat.data.get("sessions") or {})

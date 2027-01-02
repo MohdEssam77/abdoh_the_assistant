@@ -15,9 +15,11 @@ from codoh.engine.manager import (
     HANDOFF_TOOL_CHARS,
     Codoh,
     render_transcript,
+    TRANSCRIPT,
     summary_trimmed,
 )
 from codoh.phone import views as phone_views
+    without_transcript,
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -274,6 +276,12 @@ def test_model_switch_writes_full_transcript_when_trimmed_and_cleans_up(tmp_path
 
     # Cloud chat switch must NOT embed a local file path
     chat.data["where"] = "cloud"
+    # ... but on another computer that file isn't there (codoh/engine/moving.py)
+    elsewhere = without_transcript(handoff)
+    assert str(snap) not in elsewhere and "full chat transcript" not in elsewhere
+    assert elsewhere.replace("\n", "") in handoff.replace("\n", "").replace(
+        TRANSCRIPT.search(handoff).group(0).replace("\n", ""), ""
+    )
     codoh._move(chat, "claude", "opus")
     assert "full chat transcript" not in chat.data.get("handoff", "")
 

@@ -430,6 +430,14 @@ def summary(
     return template.format(before=before, lines=body)
 
 
+TRANSCRIPT = re.compile(r"\n*\(The summary above trims .*?earlier detail\.\)", re.S)
+
+
+def without_transcript(handoff: str) -> str:
+    """A summary for another computer: the file with the whole chat isn't there."""
+    return TRANSCRIPT.sub("", handoff)
+
+
 def _cfg_code_path(cfg) -> str:
     if hasattr(cfg, "code_path"):
         return str(cfg.code_path or "")
@@ -4536,6 +4544,13 @@ class Codoh:
                 agent.send(full, images=images)
             else:
                 agent.send(full)
+            # It has the message: only now does it know these (else the next one tells it).
+            if others:
+                chat.add("note", text=told_about(about, total_others))
+            if asides:
+                chat.side_lines = chat.side_lines[len(asides) :]
+            if teach:
+                taught.append(agent_kind)
             if liked:
                 chat.data.pop("reacted", None)
             for box in talked:
@@ -4544,18 +4559,13 @@ class Codoh:
             chat.running = False
             chat.status = ""
             if handoff:
-            # It has the message: only now does it know these (else the next one tells it).
-            if others:
-                chat.add("note", text=told_about(about, total_others))
-            if asides:
-                chat.side_lines = chat.side_lines[len(asides) :]
-            if teach:
-                taught.append(agent_kind)
                 chat.data["handoff"] = handoff
             if others:
                 chat.data.pop("chats_told", None)
             if react:
                 chat.data["sessions"].get(chat.key, {}).pop("reacts", None)
+            if in_copy:
+                self.copies.untold(chat)
             if chat.section and chat.run is not None:
                 self._step_failed(chat, chat.run, str(e))
                 return {"ok": False, "error": str(e)}
@@ -4564,8 +4574,6 @@ class Codoh:
             self._save(chat)
             return {"ok": False, "error": str(e)}
         return {"ok": True, "rev": chat.rev}
-            if in_copy:
-                self.copies.untold(chat)
 
     # ----- the agent's own reactions (codoh/engine/reactions.py) -----
 
