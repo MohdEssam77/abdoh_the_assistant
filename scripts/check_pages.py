@@ -23,6 +23,7 @@ from pathlib import Path
 from check_arranging import CHECKS as ARRANGING
 from check_arranging import call_it, carry, frame, tool
 from check_easier import CHECKS as EASIER
+from check_homepages import CHECKS as HOME_PAGES
 from check_keeps_up import check_keeps_up
 from check_kept import check_kept
 from check_lighter import CHECKS as LIGHTER
@@ -2929,6 +2930,7 @@ async def check_all(edge: str, at: dict[str, str], names=(), part=0, parts=1) ->
             *EASIER,
             *LIGHTER,
             *YOURS,
+            *HOME_PAGES,
             *MY_PAGES,
             *QUOTES,
             *KEEPS_STILL,
