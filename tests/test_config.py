@@ -1,5 +1,7 @@
 import logging
 
+import pytest
+
 from abdoh.config import Config, load_config, setup_logging
 
 
@@ -82,3 +84,11 @@ def test_setup_logging_writes_file(tmp_path):
 def test_unknown_claude_backend_falls_back_to_auto(app_dir):
     (app_dir / "config.yaml").write_text("claude:\n  backend: telepathy\n")
     assert load_config(app_dir).claude.backend == "auto"
+
+
+@pytest.mark.parametrize("text", ["config_version: null", 'config_version: "x"', "claude: off",
+                                  "claude: [1]"])  # fmt: skip
+def test_a_slip_in_the_file_doesnt_stop_abdoh(app_dir, text):
+    (app_dir / "config.yaml").write_text(f"tts_rate: 190\n{text}\n")
+    cfg = load_config(app_dir)
+    assert cfg.tts_rate == 190 and cfg.claude.backend == "auto"
