@@ -418,6 +418,11 @@ def _read_table(lines: list[str], attrs: dict, kinds: str = "") -> dict:
         if rest:
             column["choices"] = " ".join(rest).split("/")
     rows = [_cells(x) for x in lines[1:] if not _is_rule(x)]
+    for i, column in enumerate(columns):  # "sum €" without the word number: still numbers
+        held = [r[i] for r in rows if len(r) > i and r[i]]
+        counted = column.get("unit") or column.get("total") not in (None, "count")
+        if counted and "kind" not in column and all(model.number(v) is not None for v in held):
+            column["kind"] = "number"
     items = [{"cells": {c["id"]: v for c, v in zip(columns, r, strict=False) if v}} for r in rows]
     return {"type": "table", "columns": columns, "items": items, **attrs}
 

@@ -31,8 +31,8 @@ read them, talk about them, and change them as the user wants. What's on one com
 message when it matters. When something they say has to do with a page, use it by yourself ("I \
 finished that book": tick it, or count the goal up, and say so), and bring up what's due or late \
 when it helps. Never say something is on a page or changed without the line for it.
-ACTION page: make | <what it's for>   (a new page, or one written anew: write only this line; \
-Abdoh then tells you how pages are written)
+ACTION page: make | <what it's for>   (a new page, one written anew, or a new kind of part on a \
+page that's there, like a chart or a small app: write only this line; Abdoh then tells you how)
 ACTION page: read | <page>   (all of it, when what you see here isn't enough; only this line)
 ACTION page: open | <page>   (shows it in the window)
 ACTION page: add | <page> | <under which heading or part, or empty> | <the line, as on the page: \
@@ -40,7 +40,9 @@ ACTION page: add | <page> | <under which heading or part, or empty> | <the line,
 2027-12-31; for a table its cells with | between; \\n for more lines>
 ACTION page: tick | <page> | <item>   (or untick; a habit: today, or | <YYYY-MM-DD> behind it)
 ACTION page: set | <page> | <item or part> | <key: value; key: value>   (text, due, prio, note, \
-repeat, now: +1, value, target, by, column: Doing, a table's column names...)
+repeat, now: +1, value, target, by; on a board column: Doing; in a table the column's own name: \
+Cost: 640; Booked: yes. Of a part: title, colour, width: half or third, which puts parts that \
+follow each other side by side)
 ACTION page: remove | <page> | <item or part>   (or: done ones)
 ACTION page: move | <page> | <item or part> | <before which one, a heading or column, or last>
 ACTION page: style | <page> | <key: value; ...>   (title, icon: an emoji, colour: {colours} or \
@@ -61,6 +63,9 @@ cover: <{covers}>
 about: <what it's for, and when you should think of it, in one sentence>
 <the page, in Markdown and the parts below>
 [/page]
+
+Only new parts for a page that's there: [page: <its title> | add] or [page: <its title> | add | \
+<under which heading or part>], with nothing but those parts in it; the rest stays as it is.
 
 Parts, each only where it fits:
 - headings (#, ##), text with **bold** and links, > a highlighted note, --- a line
@@ -438,11 +443,34 @@ def _pairs(text: str) -> dict[str, str]:
     return found
 
 
+def _by_column(block: dict, pairs: dict[str, str]) -> dict[str, str]:
+    """{column name: value}, also of "column: Cost: 640" and "column: Cost; value: 640"."""
+    found: dict[str, str] = {}
+    waiting = ""
+    for name, value in pairs.items():
+        low = name.lower()
+        if model._column_named(block, name) is None:
+            if low == "column":
+                inner = _pairs(value)
+                found.update(inner)
+                waiting = "" if inner else value
+                continue
+            if low in ("value", "to", "cell") and waiting:
+                name, waiting = waiting, ""
+            else:
+                name = re.sub(r"^column\s+|\s+column$", "", name, flags=re.I)
+        found[name] = value
+    if waiting or not found:
+        raise PageError("I don't know what to write in that column.")
+    return found
+
+
 def _item_changes(block: dict, pairs: dict[str, str], item: dict) -> list[dict]:
     """The ops for `set | item | key: value`."""
     kind, where = block["type"], {"block": block["id"], "item": item["id"]}
     if kind == "table":
         cells = {}
+        pairs = _by_column(block, pairs)
         for name, value in pairs.items():
             column = model._column_named(block, name) or next(
                 iter(_best(name, [(c["name"], c) for c in block["columns"]])), None
@@ -488,7 +516,6 @@ def _item_changes(block: dict, pairs: dict[str, str], item: dict) -> list[dict]:
 
 def _add(page: dict, where: str, text: str) -> list[dict]:
     """The ops for `add`: into the part that's meant when the line suits it, else as parts."""
-    text = text.replace("\\n", "\n")
     made = markup.parse_blocks(text)
     if not made:
         raise PageError("There was nothing to add.")
@@ -584,6 +611,38 @@ def _move(page: dict, words: str, to: str) -> list[dict]:
         return [{**where, "to": part_named(page, bare)["id"]}]
 
 
+_ADDING = re.compile(r"^(.+?)\s*\|\s*add\b\s*\|?(.*)$", re.I)
+
+
+def adding(title: str) -> tuple[str, str] | None:
+    """(page, under what) of [page: Move | add | Costs], else None: it's a whole page."""
+    found = _ADDING.match(title)
+    return (found[1], re.sub(r"(?i)^\s*under\s+", "", found[2]).strip()) if found else None
+
+
+def add_to(pages: Pages, name: str, where: str, text: str) -> str:
+    """New parts the AI wrote for a page that's there; the page's id."""
+    page = page_named(pages, name)
+    pages.change(page["id"], _add(page, where, text), ABDOH)
+    return page["id"]
+
+
+_DONE = {
+    "write": "wrote", "make": "wrote", "open": "opened", "show": "opened", "copy": "copied",
+    "delete": "deleted", "undo": "took back the last change on", "read": "read",
+}  # fmt: skip
+
+
+def done_words(arg: str) -> str:
+    """An action line for the chat ("changed your page “Move”"), when nothing else was said."""
+    bits = [b.strip() for b in str(arg or "").split("|")]
+    if bits[0].lower() in ("close", "list"):
+        return "closed the page"
+    did = _DONE.get(bits[0].lower(), "changed")
+    name = bits[1] if len(bits) > 1 else ""
+    return f"{did} your page “{name}”" if name else f"{did} your page"
+
+
 def do(
     pages: Pages, arg: str, show: Callable[[str], None] = lambda page_id: None
 ) -> tuple[bool, str]:  # noqa: E501
@@ -613,8 +672,8 @@ def _do(pages: Pages, arg: str, show: Callable[[str], None]) -> str:
         return ""
     if verb == "add":
         if len(rest) == 1:  # no place named
-            return change(_add(page, "", words))
-        where, text = rest[0], arg.split("|", 3)[3].strip()
+            return change(_add(page, "", words.replace("\\n", "\n")))
+        where, text = rest[0], arg.split("|", 3)[3].strip().replace("\\n", "\n")
         try:
             return change(_add(page, where, text))
         except PageError:

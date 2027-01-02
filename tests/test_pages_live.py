@@ -336,6 +336,29 @@ def test_the_ai_makes_a_page(world, tmp_path):
     assert page["title"] == "Books" and len(page["blocks"][0]["items"]) == 2
 
 
+def test_new_kinds_of_parts_come_onto_a_page_without_writing_it_anew(world, tmp_path):
+    page = world.live.store.make({"title": "Move", "blocks": [
+        {"type": "heading", "text": "Boxes"}, {"type": "text", "text": "Kept"},
+        {"type": "heading", "text": "After"}]}, "you")  # fmt: skip
+    html = "<script>x = 'a\\nb'</script>"  # its own \\n stays as it is
+    router = router_with(
+        world, tmp_path, (f"[page: Move | add | under Boxes]\n```app Count\n{html}\n```\n[/page]",)
+    )
+    said = " ".join(router.handle("add a small app that counts boxes to my move page"))
+    assert said == "It's on your page “Move” now."
+    blocks = world.live.store.get(page["id"])["blocks"]
+    assert [b["type"] for b in blocks] == ["heading", "text", "app", "heading"]
+    assert blocks[2]["html"] == html
+    assert len(world.live.store.all()) == 1
+    router = router_with(world, tmp_path, ("[page: Nowhere | add]\n- x\n[/page]",))
+    assert "no page called Nowhere" in " ".join(router.handle("add it to my nowhere page"))
+
+
+def test_a_page_written_without_a_word_is_still_answered(world, tmp_path):
+    router = router_with(world, tmp_path, ("[page: Trip]\n- [ ] Pack\n[/page]",))
+    assert " ".join(router.handle("make me a page for my trip")) == "Your page “Trip” is ready."
+
+
 def test_the_ai_reads_and_changes_one(world, tmp_path):
     page = world.store.make({"title": "Books", "blocks": [{"type": "list", "items": ["Dune"]}]})
     router = router_with(world, tmp_path, ("ACTION page: tick | Books | Dune\nTicked Dune.",))

@@ -92,6 +92,7 @@ from abdoh.config import Config
 from abdoh.desk import clock_text
 from abdoh.local_skills import LocalSkills
 from abdoh.meant import QUICK_RESTS, QUICK_SECONDS, Talk, says_no, says_yes
+from abdoh.pages import words as page_words
 from abdoh.steps import split_steps
 from abdoh.system_skills import CONFIRM_SECONDS, Done, Failed, Question
 
@@ -103,6 +104,8 @@ Wake = bool | tuple[float, float | None]
 
 UNKNOWN = "Sorry, I don't know that one yet."
 SCREEN_OFF = "Looking at your screen is turned off in Abdoh's permissions."
+PAGE_READY = "Your page “{title}” is ready."
+PAGE_ADDED = "It's on your page “{title}” now."
 LOOKING = "Looking at your screen"
 REMEMBERING = "Remembering"
 READING_LOG = "Reading my log"
@@ -1892,6 +1895,7 @@ class Router:
             allowed = _after_reading(allowed)
 
         pdf: list[str] = []  # asked to save the board as a PDF
+        wrote: list[str] = []  # pages it wrote and hasn't said a word about
 
         def write_page(title: str, text: str, whole: bool) -> None:
             """The AI writes a page of the user's: it fills in on the screen as it comes."""
@@ -1903,10 +1907,14 @@ class Router:
             if said:
                 problems.append(said)
             elif whole:
-                turn.actions.append((PAGE, f"write | {title}"))
+                new = page_words.adding(title)
+                name = new[0] if new else title
+                turn.actions.append((PAGE, f"{'add' if new else 'write'} | {name}"))
+                wrote.append((PAGE_ADDED if new else PAGE_READY).format(title=name))
 
         def heard(chunks) -> Iterator[str]:
             """One answer of the AI: its sentences, each after what its actions had to say."""
+            wrote.clear()
             for sentence in speakable(chunks, act, allowed=allowed, on_board=self._board(),
                                       on_refused=refuse,
                                       on_page=write_page if PAGE in allowed else None):  # fmt: skip
@@ -1918,8 +1926,13 @@ class Router:
                     if _quiet_control_reply(sentence, self.control_mode):
                         continue
                 spoken.append(sentence)
+                wrote.clear()
                 yield sentence
             yield from _drain(problems)
+            if wrote and not turn.ignored and (self._requests == mine or turn.background):
+                spoken.append(wrote[-1])  # it was made without a word
+                wrote.clear()
+                yield spoken[-1]
 
         keeps = getattr(brain, "remembers", False)  # it knows what it said and found before
         known: list[tuple[str, str]] = []  # what its look-ups found

@@ -189,6 +189,8 @@ class LivePages:
     ) -> str:
         """The AI writes [page: title]: shown while it comes, kept when it's whole. What to say
         when it couldn't be kept, else ""."""
+        if new := words.adding(title):  # only parts for a page that's there
+            return self._put_in(*new, text, careful) if whole else ""
         draft = self._draft
         if draft is None or draft["title"] != title:
             draft = self._draft = {"title": title, "text": "", "at": 0.0, "id": self._same(title)}
@@ -210,6 +212,18 @@ class LivePages:
             self._emit("page_draft", {"title": draft["title"], "over": True})  # as it was
             return
         self._keep(draft)
+
+    def _put_in(self, name: str, where: str, text: str, careful: bool) -> str:
+        try:
+            page_id = words.add_to(self.store, name, where, text)
+        except (PageError, OSError) as e:
+            log.warning("Parts the AI wrote weren't kept: %s", e)
+            return str(e) if isinstance(e, PageError) else "I couldn't save that page."
+        if careful:
+            self._hold(page_id)
+        self._tell(page_id, "changed")
+        self.catch_up(page_id)
+        return ""
 
     def _same(self, title: str) -> str:
         wanted = title.casefold().strip()

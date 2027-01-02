@@ -187,14 +187,14 @@ def _folder_in(notes: str) -> str:
 def _what_was_done(actions: list[tuple[str, str]]) -> str:
     """For the window, when Claude did something without a word: "Done: open app Spotify."."""
     from abdoh.codoh_bridge import done_words
+    from abdoh.pages.words import done_words as page_words
 
+    own = {"codoh": done_words, "page": page_words}
     parts = [
-        done_words(arg)
-        if kind == "codoh"
-        else DONE_WORDS.get(kind) or f"{kind.replace('_', ' ')} {arg}"
+        own[kind](arg) if kind in own else DONE_WORDS.get(kind) or f"{kind.replace('_', ' ')} {arg}"
         for kind, arg in actions
     ]
-    return "Done: " + "; ".join(parts) + "."
+    return "Done: " + "; ".join(dict.fromkeys(parts)) + "."  # three to-dos, one page: once
 
 
 class Daemon:

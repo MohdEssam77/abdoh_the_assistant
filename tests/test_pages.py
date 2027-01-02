@@ -361,6 +361,45 @@ def test_the_ai_ticks_sets_adds_moves_and_removes(pages):
     assert got()["title"] == "Goals"
 
 
+def test_a_tables_column_is_understood_however_its_said():
+    """The real AI wrote "column: Cost: 640": the guide's own word for it, kept literally."""
+    from abdoh.pages import words
+
+    block = markup.parse_blocks(
+        "```table\ncolumns: text; number; check\n| Name | Cost | Paid |\n|---|---|---|\n"
+        "| Tent | | |\n```"
+    )[0]
+    block = model.clean_block(block)
+    for said, is_ in (
+        ("column: Cost: 640; Paid: yes", {"Cost": "640", "Paid": "yes"}),
+        ("column: Cost; value: 640", {"Cost": "640"}),
+        ("Cost column: 640", {"Cost": "640"}),
+        ("column Cost = 640", {"Cost": "640"}),
+    ):
+        assert words._by_column(block, words._pairs(said)) == is_, said
+    with pytest.raises(model.PageError):
+        words._by_column(block, {"column": "Cost"})
+
+
+def test_a_column_thats_added_up_holds_numbers():
+    """The real AI wrote "sum €" and left out "number": the total stayed empty."""
+    table = "```table\ncolumns: text; {}\n| Name | Cost |\n|---|---|\n| Tent | {} |\n```"
+    for kinds, cell, kind in (
+        ("sum €", "40", "number"), ("sum €", "", "number"), ("€", "40", "number"),
+        ("sum", "not yet", None), ("count", "40", None),
+    ):  # fmt: skip
+        block = markup.parse_blocks(table.format(kinds, cell))[0]
+        assert block["columns"][1].get("kind") == kind, (kinds, cell)
+
+
+def test_what_abdoh_did_silently_reads_well():
+    from abdoh.daemon import _what_was_done
+
+    acts = [("page", "tick | Move | Book"), ("page", "set | Move | Movers | Cost: 640")]
+    assert _what_was_done(acts) == "Done: changed your page “Move”."
+    assert _what_was_done([("page", "close")]) == "Done: closed the page."
+
+
 @pytest.mark.parametrize(
     "line, said",
     [("tick | Nothing | x", "There's no page called Nothing."),
