@@ -2176,3 +2176,6 @@ button.cx-wb-badge:hover { border-color: currentColor; }
 .cx-goal-turn { margin: 14px 0; color: var(--muted); font-size: 12.5px; }
 .cx-goal-turn > summary { cursor: pointer; }
 .cx-goal-turn > pre { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
+.cx-wb-main > details > summary { cursor: pointer; }
+.cx-wb-main > details[open] > summary { margin-bottom: 10px; }
+.cx-wb-item:has(details[open]) { align-items: flex-start; }

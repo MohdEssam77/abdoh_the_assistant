@@ -1,173 +1,97 @@
-/* Codoh Low / Team-Priority Workbench UI:
-   1. Chat Bot Integrations (Slack / Discord / Telegram) & Signed External Webhook Triggers
-   2. Git Attribution (strip Co-Authored-By, Conventional Commits) & Enterprise Managed Policy */
+/* Codoh's tools for a team, in the menu under Tools (workbench.js): news in Slack, Discord or
+   Telegram, programs that start chats, how commits are written, and the rules of this computer. */
 "use strict";
 
 (() => {
-  if (typeof window === "undefined" || window.parent !== window) return;
+  const W = window.CodohWorkbench;
+  const { btn, field, line, check, note, badge, once, fail, ico } = W.kit;
+  const logo = (key) => el("span", { class: `cx-chat-logo logo-${key}`, "aria-hidden": "true", html: window.Logos.svg(key) });
+  const copy = async (text) => { try { await navigator.clipboard.writeText(text); toast("Copied."); } catch (e) { toast("Couldn't copy.", true); } };
 
-  const apiCall = (name, ...args) => (typeof call === "function" ? call(name, ...args) : Promise.resolve(null));
+  /* ---------- a team's chat ---------- */
 
-  /* ---------- 1. Team Chat Bots & Webhook Triggers ---------- */
-  async function openBotsModal() {
-    const res = (await apiCall("codoh_bots_get")) || {};
-    const wrap = el("div", { class: "cx-wb-bots cx-wb-form" });
-    let dialog = null;
+  const PLACES = [
+    ["slack", "Slack", "Its address", "https://hooks.slack.com/services/…", "In Slack: make an app with an incoming webhook for the channel, and copy its address."],
+    ["discord", "Discord", "Its address", "https://discord.com/api/webhooks/…", "In Discord: the channel's settings, Integrations, Webhooks, New webhook, Copy URL."],
+  ];
+  const script = (address) => `KEY='the key from Codoh'\nBODY='{"project": "my-app", "prompt": "The build failed: find out why."}'\nNOW=$(date +%s)\nSIGN=$(printf '%s.%s' "$NOW" "$BODY" | openssl dgst -sha256 -hmac "$KEY" | sed 's/^.* //')\ncurl "${address || "https://…/hooks/trigger"}" \\\n  -H "X-Codoh-Timestamp: $NOW" -H "X-Codoh-Signature: sha256=$SIGN" \\\n  --data-raw "$BODY"`;
 
-    const render = (cfg) => {
-      const slackIn = el("input", { class: "cx-input-line mono", type: "password", placeholder: cfg.slack_configured ? `Configured (${cfg.slack_masked})` : "https://hooks.slack.com/services/…" });
-      const discordIn = el("input", { class: "cx-input-line mono", type: "password", placeholder: cfg.discord_configured ? `Configured (${cfg.discord_masked})` : "https://discord.com/api/webhooks/…" });
-      const tgTokIn = el("input", { class: "cx-input-line mono", type: "password", placeholder: cfg.telegram_configured ? "Bot token saved" : "Telegram Bot Token" });
-      const tgChatIn = el("input", { class: "cx-input-line mono", value: cfg.telegram_chat_id || "", placeholder: "Telegram Chat ID" });
-      const hookChk = el("input", { type: "checkbox", checked: Boolean(cfg.webhook_enabled) });
-
-      wrap.replaceChildren(
-        el("div", { class: "cx-wb-card cx-wb-form" },
-          el("div", { class: "cx-wb-item-head" },
-            el("b", {}, "Outbound Team Notifications"),
-            el("span", { class: `cx-wb-badge ${cfg.slack_configured ? "good" : "muted"}` }, `Slack: ${cfg.slack_configured ? "On" : "Off"}`),
-            el("span", { class: `cx-wb-badge ${cfg.discord_configured ? "good" : "muted"}` }, `Discord: ${cfg.discord_configured ? "On" : "Off"}`),
-            el("span", { class: `cx-wb-badge ${cfg.telegram_configured ? "good" : "muted"}` }, `Telegram: ${cfg.telegram_configured ? "On" : "Off"}`)
-          ),
-          el("label", {}, el("span", {}, "Slack Incoming Webhook"), slackIn),
-          el("label", {}, el("span", {}, "Discord Webhook URL"), discordIn),
-          el("div", { class: "cx-wb-grid" }, tgTokIn, tgChatIn)
-        ),
-        el("div", { class: "cx-wb-card cx-wb-form" },
-          el("div", { class: "cx-wb-item-head" },
-            el("b", {}, "Inbound Signed Webhook Trigger"),
-            el("span", { class: `cx-wb-badge ${cfg.webhook_enabled ? "good" : "muted"}` }, cfg.webhook_enabled ? "Enabled" : "Off")
-          ),
-          el("code", { class: "cx-wb-code" }, "POST /hooks/trigger  (Header: X-Codoh-Signature: sha256=…)"),
-          el("label", { class: "cx-wb-check" }, hookChk, el("span", {}, "Allow HMAC-SHA256 signed external triggers to start Codoh chats"))
-        ),
-        el("div", { class: "cx-wb-row" },
-          el("button", {
-            class: "btn small primary", type: "button",
-            onclick: async () => {
-              const patch = { webhook_enabled: hookChk.checked };
-              if (slackIn.value.trim()) patch.slack_webhook = slackIn.value.trim();
-              if (discordIn.value.trim()) patch.discord_webhook = discordIn.value.trim();
-              if (tgTokIn.value.trim()) patch.telegram_bot_token = tgTokIn.value.trim();
-              if (tgChatIn.value.trim()) patch.telegram_chat_id = tgChatIn.value.trim();
-              const saved = await apiCall("codoh_bots_save", patch);
-              if (saved && saved.ok) { toast("Saved bot & webhook settings."); render(saved); }
-            },
-          }, "Save Settings"),
-          el("button", {
-            class: "btn small", type: "button",
-            onclick: async () => {
-              const r = await apiCall("codoh_bots_test", "all");
-              if (r && r.ok) toast("Test notification sent.");
-              else toast((r && r.error) || "Configure at least one channel first.", true);
-            },
-          }, "Send Test Notification")
-        )
-      );
+  async function team() {
+    const body = el("div", { class: "cx-wb-stack" }, note("Looking…"));
+    openModal({ title: "Team chat and webhooks", wide: true, body });
+    const save = (e, patch) => once(e, async () => { const res = await call("bots_save", patch); if (!res || !res.ok) { fail(res, "Couldn't keep it."); return false; } draw(res); return true; });
+    const box = (label, name, now) => { const c = check(label, now[name]); c.box.onchange = async (e) => { const on = c.box.checked; if (!await save(e, { [name]: on })) c.box.checked = !on; }; return c.node; };
+    const out = (name, patch) => btn("Take out", async (e) => { const at = { currentTarget: e.currentTarget }; if (await confirmBox(`Send nothing to ${name} any more? Codoh forgets its address.`, "Take out")) save(at, patch); });
+    const row = (key, name, on, how) => el("div", { class: "cx-wb-item" }, logo(key), el("div", { class: "cx-wb-main" }, el("div", { class: "cx-wb-badges" }, el("b", {}, name), on ? badge("On", "good") : null), on ? null : how), on || null);
+    const draw = (now) => {
+      const any = now.slack || now.discord || (now.telegram && now.telegram_chat);
+      const places = PLACES.map(([key, name, label, example, help]) => {
+        const input = line({ type: "password", autocomplete: "new-password", class: "cx-input-line mono", placeholder: example });
+        return row(key, name, now[key] ? out(name, { [key]: "" }) : null, el("details", {}, el("summary", {}, "Add"), field(label, input, help), btn("Keep", (e) => save(e, { [key]: input.value }), "primary")));
+      });
+      const token = line({ type: "password", autocomplete: "new-password", class: "cx-input-line mono", placeholder: now.telegram ? "Kept" : "123456:ABC…" }), chat = line({ class: "cx-input-line mono", value: now.telegram_chat, placeholder: "-1001234567890" });
+      const find = (e) => once(e, async () => { const res = await call("bots_find_telegram", token.value); if (!res || !res.ok) { fail(res, "Couldn't look."); return; } chat.value = res.chat; toast(res.name ? `Found ${res.name}.` : "Found it."); });
+      const keep = (e) => save(e, { ...(token.value.trim() || !now.telegram ? { telegram: token.value } : {}), telegram_chat: chat.value });
+      const telegram = row("telegram", "Telegram", now.telegram && now.telegram_chat ? out("Telegram", { telegram: "", telegram_chat: "" }) : null,
+        el("details", { open: now.telegram }, el("summary", {}, "Add"), field("Your bot's token", token, "From @BotFather in Telegram."), field("The chat", chat, "Add the bot to it, write something there, then look for it."), el("div", { class: "cx-wb-row" }, btn("Look for it", find), btn("Keep", keep, "primary"))));
+      body.replaceChildren(
+        el("p", { class: "cx-use-note" }, "A short line in your team's chat about your chats here, unless you're looking at them: the chat's name, the project and a sentence. Never code."),
+        el("div", { class: "cx-wb-card" }, el("div", { class: "cx-wb-list" }, places, telegram)),
+        any ? el("div", { class: "cx-wb-card cx-wb-stack" }, box("When a chat is done or stops", "done", now), box("When a chat waits for you", "waiting", now),
+          el("div", {}, btn("Send a test", (e) => once(e, async () => { const res = await call("bots_test"); if (res && res.ok) toast(`Sent to ${res.sent.join(" and ")}.`); else fail(res, "Couldn't send it."); })))) : null,
+        door(now));
     };
-
-    render(res);
-    dialog = openModal({
-      title: "Team Chat Bots & External Webhooks",
-      wide: true,
-      body: wrap,
-      actions: [el("button", { class: "btn primary", type: "button", onclick: () => dialog && dialog.close() }, "Done")],
-    });
+    const door = (now) => el("div", { class: "cx-wb-card cx-wb-stack" }, box("Other programs may start chats here", "hook", now),
+      el("p", { class: "cx-use-note" }, "A CI job that failed, for example. Each request is signed with a key. It only reaches projects you have in Codoh, and never gets full access or your secrets."),
+      now.key ? el("div", {}, el("b", {}, "The key, shown only now"), el("div", { class: "cx-wb-row" }, el("code", { class: "cx-wb-code" }, now.key), el("span", { class: "spacer" }), btn("Copy", () => copy(now.key), "primary"))) : null,
+      !now.hook ? null : el("div", {}, el("b", {}, "The address"), now.address
+        ? el("div", { class: "cx-wb-row" }, el("code", { class: "cx-wb-code" }, now.address), el("span", { class: "spacer" }), btn("Copy", () => copy(now.address)))
+        : el("p", { class: "cx-use-note cx-wb-bad" }, "Turn on the phone page first (Settings, Phone): programs come in the same way.")),
+      !now.hook || !/^http:\/\/(127\.|localhost)/.test(now.address) ? null : el("p", { class: "cx-use-note" }, "That's only for programs on this computer. Others reach it through Tailscale, or Phone without Tailscale."),
+      now.hook ? el("details", {}, el("summary", {}, "An example, and a new key"), el("pre", { class: "cx-wb-snippet" }, script(now.address)),
+        el("p", { class: "cx-use-note" }, "The body can also have a title, a model, a mode (ask, auto_edit or plan) and copy: true, for its own copy of the project."),
+        el("div", { class: "cx-wb-row" }, btn("Copy", () => copy(script(now.address))), btn("Make a new key", async (e) => { const at = { currentTarget: e.currentTarget }; if (await confirmBox("Make a new key? Programs with the old one can't start chats any more.", "Make it") && await save(at, { hook: false })) save(null, { hook: true }); }))) : null);
+    const res = await call("bots_get");
+    if (res && res.ok) draw(res); else body.replaceChildren(note((res && res.error) || "Couldn't read it."));
   }
 
-  /* ---------- 2. Git Attribution & Enterprise Managed Policy ---------- */
-  async function openPolicyModal() {
-    const res = (await apiCall("codoh_policy_status")) || {};
-    const wrap = el("div", { class: "cx-wb-policy cx-wb-form" });
-    let dialog = null;
+  /* ---------- commits and rules ---------- */
 
-    const render = (data) => {
-      const pol = (data && data.policy) || {};
-      const conv = (data && data.conventions) || {};
-      const stripChk = el("input", { type: "checkbox", checked: Boolean(conv.strip_co_author), disabled: Boolean(pol.force_strip_co_author) });
-      const styleSel = el("select", { class: "cx-input-line", disabled: Boolean(pol.commit_convention) }, [
-        el("option", { value: "none", selected: (conv.commit_convention || "none") === "none" }, "Free-form commit messages"),
-        el("option", { value: "conventional", selected: conv.commit_convention === "conventional" }, "Conventional Commits (feat:, fix:, chore:…)"),
-      ]);
+  const RULES = [["disallow_full_access", "Full access", "Chats ask, or only edit by themselves."], ["disallow_cloud", "The cloud", "Every chat runs on this computer."],
+    ["disallow_phone_terminal", "The terminal on phones", "Chats still work there."], ["disallow_mods", "Mods", "Codoh looks as it was made."]];
 
-      const locks = [
-        ["disallow_full_access", "Full access mode blocked"],
-        ["disallow_cloud", "Cloud execution blocked"],
-        ["disallow_phone_terminal", "Remote phone terminal blocked"],
-        ["disallow_mods", "Custom UI mods blocked"],
-        ["force_strip_co_author", "Co-Authored-By stripping enforced"],
-      ];
-
-      wrap.replaceChildren(
-        el("div", { class: "cx-wb-card cx-wb-form" },
-          el("div", { class: "cx-wb-item-head" },
-            el("b", {}, "Git Attribution & Commit Conventions"),
-            pol.force_strip_co_author ? el("span", { class: "cx-wb-badge warn" }, "Policy Locked") : null
-          ),
-          el("label", { class: "cx-wb-check" }, stripChk, el("span", {}, "Automatically strip Co-Authored-By trailers on commits & PRs")),
-          el("label", {}, el("span", {}, "Commit message convention"), styleSel),
-          el("button", {
-            class: "btn small primary", type: "button",
-            onclick: async () => {
-              const r = await apiCall("codoh_git_conventions_save", { strip_co_author: stripChk.checked, commit_convention: styleSel.value });
-              if (r && r.ok) { toast("Saved Git attribution conventions."); render(await apiCall("codoh_policy_status")); }
-            },
-          }, "Save Git Conventions")
-        ),
-        el("div", { class: "cx-wb-card" },
-          el("div", { class: "cx-wb-item-head" },
-            el("b", {}, pol.organization ? `Organization Policy — ${pol.organization}` : "Enterprise Managed Policy"),
-            el("span", { class: `cx-wb-badge ${pol.managed ? "info" : "muted"}` }, pol.managed ? "Managed" : "Unmanaged")
-          ),
-          el("p", { class: "muted", style: "font-size:12px;margin:4px 0 8px" }, "Loaded read-only from policy.json (%PROGRAMDATA%/Codoh/policy.json) and Windows Registry (HKLM/HKCU\\Software\\Policies\\Codoh)."),
-          el("div", { class: "cx-wb-list" }, locks.map(([key, label]) =>
-            el("div", { class: "cx-wb-item" },
-              el("div", { class: "cx-wb-item-main" }, el("b", {}, label)),
-              el("span", { class: `cx-wb-badge ${pol[key] ? "warn" : "good"}` }, pol[key] ? "Locked by Policy" : "Allowed")
-            )
-          ))
-        )
-      );
+  async function rules() {
+    const body = el("div", { class: "cx-wb-stack" }, note("Looking…"));
+    openModal({ title: "Commits and rules", wide: true, body });
+    const save = async (patch) => { const res = await call("conventions_save", patch); if (!res || !res.ok) fail(res, "Couldn't keep it."); else draw(res); };
+    const draw = ({ policy, conventions }) => {
+      const strip = check("Leave out “Co-Authored-By”", conventions.strip_co_author);
+      strip.box.disabled = policy.force_strip_co_author;
+      strip.box.onchange = () => save({ strip_co_author: strip.box.checked });
+      const style = el("select", { class: "cx-input-line", disabled: Boolean(policy.commit_convention), onchange: () => save({ commit_convention: style.value }) },
+        el("option", { value: "none" }, "As you like"), el("option", { value: "conventional" }, "With their kind first (feat: …, fix: …)"));
+      style.value = conventions.commit_convention;
+      const set = (on) => (on ? badge("Set by a rule", "warn") : null), off = RULES.filter(([key]) => policy[key]);
+      body.replaceChildren(
+        el("div", { class: "cx-wb-card cx-wb-stack" }, el("div", {}, el("div", { class: "cx-wb-row" }, strip.node, set(policy.force_strip_co_author)),
+          el("p", { class: "cx-use-note" }, "In commits and pull requests made in Codoh, and by Claude Code in your chats. Other agents go by their own settings.")),
+          el("div", {}, field("Commit messages", style, "A commit in the Changes panel that isn't like that isn't made. Codoh's AI writes them like that too."), set(policy.commit_convention))),
+        el("div", { class: "cx-wb-card" }, el("div", { class: "cx-wb-badges" }, el("b", {}, policy.organization ? `Rules of ${policy.organization}` : "Rules of this computer")),
+          ...policy.problems.map((text) => el("p", { class: "cx-wb-bad" }, text)),
+          off.length ? el("div", { class: "cx-wb-list" }, off.map(([, name, rest]) => el("div", { class: "cx-wb-item" }, ico("shield"), el("div", { class: "cx-wb-main" }, el("b", {}, name), el("small", { class: "muted" }, rest)), badge("Off here", "warn")))) : el("p", { class: "cx-use-note" }, "Nothing is turned off. A team can turn off full access, the cloud, the terminal on phones or mods on its computers; Codoh's guide says how."),
+          policy.sources.length ? el("p", { class: "cx-use-note" }, `From ${policy.sources.join(", ")}`) : null));
     };
-
-    render(res);
-    dialog = openModal({
-      title: "Git Attribution & Enterprise Policy",
-      wide: true,
-      body: wrap,
-      actions: [el("button", { class: "btn primary", type: "button", onclick: () => dialog && dialog.close() }, "Done")],
-    });
+    const res = await call("rules_get");
+    if (res && res.ok) draw(res); else body.replaceChildren(note("Couldn't read them."));
   }
 
-  /* ---------- Menu Hooks ---------- */
-  function enhanceMenus() {
-    const appMenu = document.querySelector('.cx-menu[data-menu="app"]:not([data-wb-low])');
-    if (appMenu) {
-      appMenu.dataset.wbLow = "1";
-      appMenu.append(
-        el("button", { class: "cx-menu-item", type: "button", onclick: () => { window.Codoh && window.Codoh.closeList(); openBotsModal(); } }, "Team Bots & Webhooks…"),
-        el("button", { class: "cx-menu-item", type: "button", onclick: () => { window.Codoh && window.Codoh.closeList(); openPolicyModal(); } }, "Git Attribution & Policy…")
-      );
-    }
-  }
+  W.tools.push(
+    { label: "Team chat and webhooks", line: "News in Slack, Discord or Telegram", icon: "bell", run: team },
+    { label: "Commits and rules", line: "How commits are written, and what's off here", icon: "branch", run: rules },
+  );
+  Object.assign(W, { team, rules });
 
-  let tick = 0;
-  const mo = new MutationObserver(() => { if (!tick) tick = setTimeout(() => { tick = 0; enhanceMenus(); }, 120); });
-
-  function boot() {
-    mo.observe(document.getElementById("codoh") || document.body, { childList: true, subtree: true });
-    enhanceMenus();
-    const wb = new URLSearchParams(location.search).get("wb");
-    if (wb) {
-      setTimeout(() => {
-        if (wb === "bots") openBotsModal();
-        else if (wb === "policy") openPolicyModal();
-      }, 600);
-    }
-  }
-
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
-  else boot();
-
-  window.CodohWorkbenchLow = { openBotsModal, openPolicyModal };
+  const asked = new URLSearchParams(location.search).get("wb");  // the demo's pages
+  const shown = { team, rules };
+  if (asked && shown[asked] && window.parent === window) setTimeout(() => shown[asked](), 900);
 })();

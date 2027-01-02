@@ -10,7 +10,9 @@
   if (!params.has("demo") || (params.has("pane") && window.parent !== window)) return;
   const empty = params.get("demo") === "empty";
   const demoPay = { claude: 20 };
-  const demoTools = {  // workbench_mid.js
+  const demoTools = {  // workbench_mid.js and workbench_low.js
+    team: { slack: true, discord: false, telegram: false, telegram_chat: "", done: true, waiting: true, hook: true },
+    rules: { conventions: { strip_co_author: false, commit_convention: "conventional" }, policy: { organization: "Acme", disallow_full_access: true, disallow_cloud: false, disallow_phone_terminal: true, disallow_mods: false, force_strip_co_author: false, commit_convention: "conventional", problems: [], sources: ["C:\\ProgramData\\Codoh\\policy.json"] } },
     groups: null, tunnel: false, secrets: [{ name: "STRIPE_TEST_KEY", env_var: "STRIPE_TEST_KEY" }, { name: "open_meteo", env_var: "OPEN_METEO" }],
     workspaces: [{ id: "ws-1", name: "Weather", repos: [{ name: "weather-app", path: "C:\\Users\\you\\Documents\\weather-app" }, { name: "weather-api", path: "C:\\Users\\you\\Documents\\weather-api" }] }],
     hosts: [{ id: "ssh-1", name: "Build server", target: "dev@build.example", port: 22 }],
@@ -1653,49 +1655,17 @@ function demoRoute(chat, text, route) {
     async tunnel_state() { return { ok: true, installed: true, running: demoTools.tunnel, url: demoTools.tunnel ? "https://swift-otter-42.trycloudflare.com" : "", page: "https://developers.cloudflare.com/tunnel/downloads/" }; },
     async tunnel_start() { demoTools.tunnel = true; return { ...(await api.tunnel_state()), pair: await api.phone_pair_code() }; },
     async tunnel_stop() { demoTools.tunnel = false; return api.tunnel_state(); },
-    // Low-priority Team demo stubs (Bots/Webhooks, Git Attribution & Managed Policy)
-    async codoh_bots_get() {
-      codoh.bots = codoh.bots || {
-        ok: true,
-        slack_configured: true,
-        slack_masked: "https://hooks.sl…a91b",
-        discord_configured: true,
-        discord_masked: "https://discord.…77c2",
-        telegram_configured: false,
-        telegram_chat_id: "",
-        webhook_enabled: true,
-        webhook_secret_set: true,
-        notify_done: true,
-        notify_waiting: true,
-      };
-      return codoh.bots;
+    // workbench_low.js
+    async bots_get() { const t = demoTools.team; return { ok: true, ...t, address: "https://my-laptop.tail1234.ts.net/hooks/trigger" }; },
+    async bots_save(patch) {
+      if (patch.slack && !patch.slack.startsWith("https://hooks.slack.com/")) return { ok: false, error: "A Slack address starts with https://hooks.slack.com/" };
+      for (const [k, v] of Object.entries(patch)) demoTools.team[k] = k === "telegram_chat" ? v : Boolean(v);
+      return { ...(await api.bots_get()), ...(patch.hook ? { key: "3f9c1e0b7a52d4886e10c9ab55f27d31" } : {}) };
     },
-    async codoh_bots_save(patch) {
-      codoh.bots = { ...(await api.codoh_bots_get()), ...patch, slack_configured: true, ok: true };
-      return codoh.bots;
-    },
-    async codoh_bots_test() { return { ok: true, results: { slack: { ok: true }, discord: { ok: true } } }; },
-    async codoh_policy_status() {
-      return {
-        ok: true,
-        policy: {
-          ok: true,
-          managed: true,
-          organization: "Acme Engineering",
-          disallow_full_access: false,
-          disallow_cloud: true,
-          disallow_phone_terminal: false,
-          disallow_mods: false,
-          force_strip_co_author: true,
-          commit_convention: "conventional",
-          locked: ["disallow_cloud", "force_strip_co_author", "commit_convention"],
-        },
-        conventions: { strip_co_author: true, commit_convention: "conventional" },
-      };
-    },
-    async codoh_git_conventions_save(patch) {
-      return { ok: true, conventions: patch, locked: [] };
-    },
+    async bots_test() { return { ok: true, sent: ["Slack"] }; },
+    async bots_find_telegram() { return { ok: true, chat: "-1001234567890", name: "Weather team" }; },
+    async rules_get() { return { ok: true, ...demoTools.rules }; },
+    async conventions_save(patch) { Object.assign(demoTools.rules.conventions, patch); return api.rules_get(); },
   };
 
   window.pywebview = { api };
