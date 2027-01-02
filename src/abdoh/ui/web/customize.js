@@ -142,7 +142,7 @@
       { place: "home.box", hide: true, pad: 1, items: AT_BOX.map(([name, label]) => ({ name, label, still: true, node: $(name === "hint" ? "#composer-hint" : "#attach") })) },
       { place: "home.cards", items: window.Cards.shown().map((name) => {
         const node = $(`#home-cards [data-card="${name}"]`);
-        return { name, label: window.Cards.called(name), node, title: node && node.querySelector("h3"), usual: window.Cards.CARDS[name] };
+        return { name, label: window.Cards.called(name), node, title: node && node.querySelector("header h3"), usual: window.Cards.usual(name) };
       }), order: window.Cards.shown, store: window.Cards.keep, remove: window.Cards.toggle },
       { place: S, order: suggestions, store: own, remove: (text) => own(suggestions().filter((t) => t !== text)),
         rename: (was, text) => own([...new Set(was ? suggestions().map((t) => (t === was ? text : t)) : [...suggestions(), text])]),

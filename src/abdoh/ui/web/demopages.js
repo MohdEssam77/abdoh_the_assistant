@@ -49,6 +49,9 @@ const DemoPages = (() => {
       block("live", { title: "News about it", ask: "Any new mail from Lina about the website? One line each.", every: "day", at: day(0, "08:00"), text: "- **Lina** asks if the launch can move to Thursday.\n- The photographer sent the first ten pictures.", width: "half" }),
       block("countdown", { width: "half", items: [{ text: "Launch", day: day(12), icon: "🏁" }] })]),
     page("What's for dinner?", { icon: "🎡", colour: "red", cover: "confetti", about: "A wheel that decides.", by: "abdoh" }, [block("app", { title: "The wheel", html: WHEEL, height: 380 })]),
+    page("News", { icon: "🗞️", colour: "blue", cover: "waves", about: "What happened, each morning.", tags: ["me"], by: "abdoh" }, [
+      block("live", { title: "Headlines", ask: "The three biggest news today, one line each, with a link", every: "day", at: day(0, "08:00"), text: "- **Trains** run again between Cologne and Bonn since this morning.\n- **Space:** the moon probe sent its first pictures.\n- **Football:** the cup draw is tonight at eight." }),
+      block("list", { title: "To read", items: [todo("The long one about sleep"), todo("How bridges are tested"), todo("The interview with the baker", { done: true })] })]),
     page("Journal", { icon: "📔", colour: "pink", cover: "glow", font: "serif", private: true }, [block("journal", { items: [{ day: day(0), mood: "🙂", text: "A slow morning. Wrote two pages, walked to the river." }, { day: day(-1), mood: "😴", text: "Long day, good evening." }] })]),
     page("Ideas", { icon: "💡", colour: "yellow", cover: "rings", put_away: true }, [block("list", { title: "", style: "bullets", items: [todo("A lamp that follows the sun")] })]),
   ];
@@ -117,7 +120,7 @@ const DemoPages = (() => {
       versions: (which) => ({ versions: past(of(which)).back.slice(-6).reverse().map((p, n) => ({ rev: n, at: p.updated, by: p.by, title: p.title, parts: p.blocks.length })) }),
       back_to: (which, rev) => { const p = of(which), h = past(p), was = h.back.slice(-6).reverse()[rev]; remember(p); put(p, was); told(p); return { page: copy(p), can: can(p), busy: [], step: step(p) }; },
       picture: () => { throw new Error("The demo has no pictures."); }, add_picture: () => { throw new Error("The demo keeps no pictures."); },
-      refresh: () => ({ busy: [] }), seen: () => ({}), coming: () => ({ items: due() }),
+      refresh: () => ({ busy: [] }), glance: () => ({ ready: true }), seen: () => ({}), coming: () => ({ items: due() }),
       find: (text) => { const words = text.toLowerCase().split(/\s+/); return { pages: pages.filter((p) => words.every((w) => JSON.stringify(p).toLowerCase().includes(w))).map((p) => { const line = p.blocks.flatMap((b) => [b.title || "", ...(b.items || []).map((i) => i.text || Object.values(i.cells || {}).join(" · ")), ...(b.text || "").split("\n")]).find((l) => l.toLowerCase().includes(words[0])); return { id: p.id, line: p.private || p.title.toLowerCase().includes(words[0]) ? "" : line || "" }; }) }; },
       text: (which) => ({ title: of(which).title, text: of(which).blocks.map((b) => `## ${b.title || ""}\n${(b.items || []).map((i) => `- ${i.text || ""}`).join("\n")}${b.text || ""}`).join("\n\n") }),
       ask: (text, which) => { if (which) answer(text, of(which)); else write(text); return {}; },

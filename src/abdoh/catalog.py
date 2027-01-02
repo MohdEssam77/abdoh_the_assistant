@@ -943,6 +943,7 @@ FEATURES: list[dict] = [
             "Add milk to my shopping list",
             "What's still open on my to-do page?",
             "I read two more books",
+            "Put my news on Home",
         ],
         "steps": [
             "Open My pages and say or type what the page should be, or take a ready-made one."
@@ -951,6 +952,7 @@ FEATURES: list[dict] = [
         "tips": [
             "Click anything on a page to change it. Ctrl+Z takes it back.",
             "A private page isn't read by your AI.",
+            "A page, or one part of it, can be a card on Home: it's in its menu.",
             "To-dos take dates as you type: “call Sam @tomorrow 9 !high every week”.",
         ],
     },
@@ -1082,9 +1084,9 @@ FEATURES: list[dict] = [
         "title": "Cards on Home",
         "icon": "board",
         "line": "Your timers, music, lamps, modes and more beside the conversation.",
-        "what": "Eight small cards for what you use every day: the clock, timers and reminders, "
-        "music and volume, your lamps, your modes, your commands, the next wake-up call, and a "
-        "note. None is there until you add one. They stand beside the conversation or above it, "
+        "what": "Small cards for what you use every day: the clock, timers and reminders, "
+        "music and volume, your lamps, your modes, your commands, the next wake-up call, a note, "
+        "and your own pages. None is there until you add one. They stand beside the conversation or above it, "
         "and in the order you drag them to.",
         "say": [
             "Put the timers card on Home",

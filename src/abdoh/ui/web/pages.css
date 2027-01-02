@@ -17,14 +17,14 @@
   --c-ink: #ffffff; --c-on: #06211a; --c-lift: -.14;
 }
 .pv, .mp-today, .mp-ask { --pc: var(--c-green); }
-:where(.pv, .mp-today, .mp-ask, .pm, [style*="--pc"]) {
+:where(.pv, .mp-today, .mp-ask, .pm, .is-page, [style*="--pc"]) {
   --pc-soft: color-mix(in srgb, var(--pc) 14%, transparent);
   --pc-line: color-mix(in srgb, var(--pc) 32%, transparent);
   --pc-tint: color-mix(in srgb, var(--pc) 7%, var(--panel));
   --pc-vivid: var(--pc); --pc-near: var(--pc); --pc-far: var(--pc);
 }
 @supports (color: oklch(from red l c h)) {
-  :where(.pv, .mp-today, .mp-ask, .pm, [style*="--pc"]) {
+  :where(.pv, .mp-today, .mp-ask, .pm, .is-page, [style*="--pc"]) {
     --pc-vivid: oklch(from var(--pc) calc(l + var(--c-lift)) calc(c * 1.12) h);
     --pc-near: oklch(from var(--pc) calc(l + var(--c-lift) * .8) c calc(h + 38));
     --pc-far: oklch(from var(--pc) calc(l + var(--c-lift)) calc(c * .9) calc(h - 16));
@@ -129,6 +129,36 @@
 .pv.writing .pv-tool { display: none; } .pa.writing .pa-box { opacity: .5; pointer-events: none; }
 .pv.writing .pv-parts > :last-child { animation: pv-in .4s ease-out; }
 @keyframes pv-in { from { opacity: 0; transform: translateY(10px); } }
+
+/* ---------- a card on Home: a page or a part of it in small (homepages.js) ---------- */
+
+.home-card.is-page { --pc: var(--c-green); padding-bottom: 8px; }
+.home-card.is-page[style] { background: linear-gradient(color-mix(in srgb, var(--pc) 9%, var(--panel)), var(--panel) 110px); }
+.home-card.is-page > header { gap: 7px; margin: 0 -6px 5px 0; }
+.card-open { max-width: 100%; padding: 3px 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; vertical-align: middle; } .card-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+.card-tools { display: flex; align-items: center; gap: 2px; } .card-tools:empty { display: none; } .card-dots { opacity: .6; } .home-card:hover .card-dots, .card-dots:focus-visible { opacity: 1; } .card-dots svg { width: 17px; height: 17px; }
+.pv.glance { display: block; height: auto; background: none; font-size: 13.5px; line-height: 1.5; }
+.glance .pv-sheet { min-height: 0; } .glance .pv-inner { max-width: none !important; padding: 0; } .pv.glance[data-text] .pv-sheet { font-size: inherit; }
+.pv.glance .pv-scroll { zoom: 1; max-height: 310px; margin: 0 -9px 0 -4px; padding: 2px 9px 6px 4px; background: none; overscroll-behavior: contain; scrollbar-width: thin; }
+[data-size="short"] > .card-body > .pv .pv-scroll { max-height: 150px; } [data-size="tall"] > .card-body > .pv .pv-scroll { max-height: 580px; } [data-size="all"] > .card-body > .pv .pv-scroll { max-height: none; }
+.glance .pv-parts { gap: 14px; } .glance .pb { grid-column: span 6; }
+.glance .pb:not(.bare) { padding: 0; border-radius: 0; background: none !important; box-shadow: none; }
+.glance:not(.one) .pb:not(.bare):not(.quiet.untitled) + .pb:not(.bare):not(.quiet.untitled) { padding-top: 12px; border-top: 1px solid var(--border); }
+.glance .pb-head { margin-bottom: 4px; min-height: 24px; } .glance .pb.untitled > .pb-head { display: none; } .glance .pb-title { font-size: 1em; }
+.glance .pp-table { margin: 0 -9px 0 -4px; padding: 0 9px 2px 4px; }
+.glance .pp-grip, .glance .pp-ask, .glance .pp-column, .glance .pp-th-add > *, .glance .pb:not(.folded) .pb-fold { display: none; }
+.glance .pv-empty { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 0 4px; background: none; box-shadow: none; } .glance .pv-empty[hidden] { display: none; } .glance .pv-empty p { width: 100%; margin: 0; }
+/* in a row above the conversation they're lower; in a low window only its name is there */
+.cards-above .pv.glance .pv-scroll { max-height: 150px; } .cards-above [data-size="short"] > .card-body > .pv .pv-scroll { max-height: 90px; } .cards-above :is([data-size="tall"], [data-size="all"]) > .card-body > .pv .pv-scroll { max-height: 260px; }
+#page-home.cards-above > .home-cards .home-card.is-page { width: max(var(--card), 290px); }
+@media (max-width: 1040px) {
+  .home-card .pv.glance .pv-scroll { max-height: 150px; } .home-card[data-size="short"] .pv.glance .pv-scroll { max-height: 90px; } .home-card:is([data-size="tall"], [data-size="all"]) .pv.glance .pv-scroll { max-height: 260px; }
+  #page-home.has-cards > .home-cards .home-card.is-page { width: max(var(--card), 290px); }
+}
+@media (max-height: 660px) {
+  .home-card.is-page { padding: 6px 12px; } .home-card.is-page > header { margin-bottom: 0; min-height: 38px; } .home-card.is-page > .card-body { display: none; }
+  #page-home.has-cards > .home-cards .home-card.is-page { width: auto; }
+}
 
 /* ---------- what the parts share ---------- */
 

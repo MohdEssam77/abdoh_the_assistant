@@ -40,6 +40,8 @@ def read(name: str) -> tuple[str, str] | None:
 def put(app_dir: Path, page: dict, block: dict | None, how: str) -> None:
     """A page (or one part of it) on Home, as tall as you like, or off it again. Taking a page off
     takes its parts off too."""
+    if page.get("put_away") and how != "off":
+        raise PageError(f"{page['title']} is put away. Take it back in My pages first.")
     card = name_of(page["id"], block["id"] if block else "")
 
     def change(value: dict) -> dict:

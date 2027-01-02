@@ -82,6 +82,13 @@ def test_your_pages_are_found_among_the_cards_by_voice(world, tmp_path):
     assert mine.do("hidden") == (True, "Nothing is hidden.")
 
 
+def test_a_page_put_away_isnt_put_on_home(world, tmp_path):
+    page = news(world)
+    world.desk.change(page["id"], [{"op": "page", "set": {"put_away": True}}])
+    done, said = world.live.act("home | News")
+    assert not done and "put away" in said and not shown(tmp_path)
+
+
 def test_done_words_for_home():
     assert words.done_words("home | News | | on") == "put “News” on Home"
     assert words.done_words("home | News | headlines | off") == "took “News” off Home"

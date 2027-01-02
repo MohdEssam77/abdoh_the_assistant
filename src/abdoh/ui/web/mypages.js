@@ -4,7 +4,7 @@
 "use strict";
 
 (() => {
-  const IDEAS = ["My to-do list", "My goals for this year, with how far I am", "Habits I want to build", "What I spend each month, with a chart", "Our trip to Trip to Lisbon", "Books to read, with stars",
+  const IDEAS = ["My to-do list", "My goals for this year, with how far I am", "Habits I want to build", "What I spend each month, with a chart", "Our trip to Lisbon in May", "Books to read, with stars",
     "My exams and what to study when", "Dinner ideas and the shopping list", "Workouts and my weights", "Birthdays and gift ideas", "A wheel that decides what's for dinner", "My job applications on a board", "The weather and the news each morning", "Words I'm learning in Spanish", "Watering my plants"];
   const SORTS = { mine: "My order", new: "Last changed", name: "By name" };
   const content = () => $("#pages-content");
@@ -203,7 +203,7 @@
     const done = await P("delete", c.id);
     if (!done) return;
     if (!done.ok) { toast(done.error, true); return; }
-    if (view && view.id() === c.id) close();
+    if (view && view.id() === c.id) leave();
     undoNote(`“${c.title}” deleted.`, () => P("restore", c.id));
   }
   async function copy(c) {
@@ -223,11 +223,15 @@
     else if (done.print) window.print();
     else toast(done.error, true);
   }
+  /* On Home as a card, or off it again: the whole page, or one part. */
+  const cardOf = (page, part) => HomePages.nameOf(page.id, part && part.id);
+  const atHome = { has: (page, part) => HomePages.has(cardOf(page, part)), put: (page, part) => HomePages.put(cardOf(page, part), (part && (part.title || PageParts.KINDS[part.type].label)) || page.title) };
   const after = (c) => [
+    c.put_away ? undefined : atHome.has(c) ? { icon: "home", label: "Take it off Home", run: () => atHome.put(c) } : { icon: "home", label: "Put it on Home", hint: "As a card beside the conversation", run: () => atHome.put(c) },
     { icon: "copy", label: "Duplicate", run: () => copy(c) },
     { icon: "save", label: "Save or copy it", more: () => [...(view && view.id() === c.id ? [{ icon: "picture", label: "As a PDF", hint: "As it looks", run: () => pdf(c) }] : []), { icon: "note", label: "As a text file", hint: "Markdown", run: () => save(c) }, { icon: "copy", label: "Copy its text", run: () => copyText(c) }] },
-    { icon: "eye", label: c.put_away ? "Take it back" : "Put it away", hint: c.put_away ? "" : "Out of sight, not deleted", run: async () => { await set(c.id, { put_away: !c.put_away }); if (!c.put_away) { if (view && view.id() === c.id) close(); undoNote(`“${c.title}” is put away.`, () => P("change", c.id, [{ op: "page", set: { put_away: false } }])); } } },
-    null, { icon: "trash", label: "Delete", danger: true, run: () => remove(c) }];
+    { icon: "eye", label: c.put_away ? "Take it back" : "Put it away", hint: c.put_away ? "" : "Out of sight, not deleted", run: async () => { await set(c.id, { put_away: !c.put_away }); if (!c.put_away) { if (view && view.id() === c.id) leave(); undoNote(`“${c.title}” is put away.`, () => P("change", c.id, [{ op: "page", set: { put_away: false } }])); } } },
+    null, { icon: "trash", label: "Delete", danger: true, run: () => remove(c) }].filter((l) => l !== undefined);
   const menuOf = (c) => [
     { icon: "next", label: "Open", run: () => open(c.id) },
     { icon: "pin", label: c.pinned ? "Unpin" : "Pin it", run: () => set(c.id, { pinned: !c.pinned }) },
@@ -275,7 +279,7 @@
     await kit();
     if (!layer) {
       layer = el("div", { class: "pg-layer", role: "region", "aria-label": "Your page" });
-      view = PageView.open({ host: layer, call: P, toast, link: (url) => call("open_link", url), talk: () => call(App.status === "Thinking..." || App.status === "Speaking" ? "stop_speaking" : "talk"), back: close, undo: undoNote, goTo,
+      view = PageView.open({ host: layer, call: P, toast, link: (url) => call("open_link", url), talk: () => call(App.status === "Thinking..." || App.status === "Speaking" ? "stop_speaking" : "talk"), back: leave, undo: undoNote, home: atHome, goTo,
         pick: () => call("pages_pick_picture"), more: (page) => after(page) });
       layer.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
       layer.addEventListener("drop", dropped);
@@ -291,16 +295,31 @@
     }
     return view;
   }
-  async function open(id, from = null) {
+  /* `from`: what was clicked; on Home, you come back there. `part`: the one that's meant. */
+  async function open(id, from = null, part = "") {
     let page;
+    const home = from ? Boolean(from.closest("#page-home")) : isOpen() && fromHome;
     try { page = await stage(from); } catch (e) { toast("The page didn't load. Open it again.", true); return; }
     if (!shown()) showPage("pages");
+    if (home && from) came = from;
+    fromHome = home;
+    page.backTo(home ? "Home" : "My pages");
     P("seen", id);
     const there = await page.show(id);
-    if (there === false && (!page.id() || page.drafting())) close();
+    if (there && part) page.point(part);
+    if (there === false && (!page.id() || page.drafting())) leave();
     else if (there && !layer.contains(document.activeElement)) page.node.querySelector(".pv-scroll").focus({ preventScroll: true });
   }
+  let fromHome = false;
+  function leave() {  // where you came from
+    if (!fromHome) { close(); return; }
+    const to = came;
+    showPage("home");  // (it's closed by that)
+    const again = to && (to.matches("button") ? to : to.querySelector(".card-open"));
+    if (again && again.isConnected) again.focus({ preventScroll: true });
+  }
   function close() {
+    fromHome = false;
     if (!layer || !layer.isConnected) return;
     const id = view.id();
     if (view.drafting()) hushed = true;  // it's written on, out of sight
@@ -343,7 +362,8 @@
   function chatNote(what) {
     const inner = $("#chat-inner"), id = `chat-page-${what.id}`, last = [...inner.querySelectorAll(".msg")].filter((m) => m.id !== "typing").slice(-2), old = last.find((m) => m.id === id);
     if (old && (old.dataset.what === "made" || what.what === "changed")) return;
-    const undo = what.what === "changed" ? el("button", { class: "link-btn", type: "button", onclick: async (e) => { const button = e.currentTarget; button.disabled = true; const done = await P("undo", what.id, what.step); if (done && done.ok) button.textContent = "Undone"; else { button.disabled = false; if (done) toast(done.error, true); } } }, "Undo") : null;
+    const undo = what.what === "changed" ? el("button", { class: "link-btn", type: "button", onclick: async (e) => { const button = e.currentTarget; button.disabled = true; const done = await P("undo", what.id, what.step); if (done && done.ok) button.textContent = "Undone"; else { button.disabled = false; if (done) toast(done.error, true); } } }, "Undo")
+      : HomePages.has(HomePages.nameOf(what.id)) ? null : el("button", { class: "link-btn", type: "button", onclick: (e) => { e.currentTarget.remove(); if (!atHome.has(what)) atHome.put(what); } }, "Put it on Home");
     const paint = `--pc: ${/^#/.test(what.colour || "") ? what.colour : `var(--c-${what.colour || "green"})`}`;
     const node = el("div", { class: "msg abdoh chat-page", id, "data-what": what.what }, el("span", { class: "avatar-gap", "aria-hidden": "true" }), el("div", { class: "chat-page-in", style: paint }, el("button", { class: "chat-page-open", type: "button", onclick: () => open(what.id) }, el("span", { class: "mp-face" }, what.icon || [...what.title][0]), el("span", {}, el("b", {}, what.title), el("small", {}, what.what === "made" ? "Your new page" : "Changed"))), undo));
     inner.insertBefore(node, $("#typing") || null);
@@ -400,9 +420,9 @@
   });
   customizable("pages", { draw: async () => { if (data) draw(); }, parts: () => [{ name: "ask", label: "What should this page be?" }, { name: "today", label: "Due on your pages" }, { name: "cards", label: "Your pages" }], must: () => ["cards"] });
 
-  Keys.add({ id: "pages.close", fixed: true, group: "My pages", label: "Back to My pages", keys: "esc", soft: true, when: (e) => isOpen() && !$(".modal-back") && !document.querySelector(".pm") && !e.defaultPrevented && App.status !== "Thinking..." && App.status !== "Speaking", run: () => { if (view.node.contains(document.activeElement) && document.activeElement.matches("input, textarea, [contenteditable]")) document.activeElement.blur(); else close(); } },
+  Keys.add({ id: "pages.close", fixed: true, group: "My pages", label: "Back to My pages", keys: "esc", soft: true, when: (e) => isOpen() && !$(".modal-back") && !document.querySelector(".pm") && !e.defaultPrevented && App.status !== "Thinking..." && App.status !== "Speaking", run: () => { if (view.node.contains(document.activeElement) && document.activeElement.matches("input, textarea, [contenteditable]")) document.activeElement.blur(); else leave(); } },
     { id: "pages.ask", group: "My pages", label: "Ask Abdoh about the page that's open", keys: "ctrl+j", when: () => isOpen(), run: () => { const box = view.node.querySelector(".pa textarea"); if (box) box.focus(); } },
     { id: "pages.find", group: "My pages", label: "Search your pages", keys: "ctrl+f", when: () => shown() && !isOpen() && !$(".modal-back") && Boolean($(".mp-cards .search input")), run: () => $(".mp-cards .search input").focus() });
 
-  window.MyPages = { open, list: async () => { const got = data || await P("all"); return got && got.ok ? got.cards : []; }, begin: (name) => begin(name) };
+  window.MyPages = { open, kit, undoNote, goTo, list: async () => { const got = data || await P("all"); return got && got.ok ? got.cards : []; }, begin: (name) => begin(name) };
 })();

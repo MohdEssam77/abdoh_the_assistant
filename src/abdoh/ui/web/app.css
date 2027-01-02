@@ -1450,15 +1450,16 @@ body.customizing main { margin-bottom: 78px; box-shadow: 0 0 0 2px var(--side-ac
 
 /* ----- cards on Home (cards.js): beside the conversation, or in a row above it ----- */
 .home-cards { display: none; }
-#page-home.active.has-cards { display: grid; grid-template-columns: minmax(0, 1fr) 304px; grid-template-rows: repeat(4, auto) minmax(0, 1fr) auto; }
+#page-home { --cards: 304px; --card: 232px; } #page-home.cards-wide { --cards: min(440px, 42vw); --card: 340px; }
+#page-home.active.has-cards { display: grid; grid-template-columns: minmax(0, 1fr) var(--cards); grid-template-rows: repeat(4, auto) minmax(0, 1fr) auto; }
 .has-cards > * { grid-column: 1; min-width: 0; }
 .has-cards > .topbar { grid-area: 1 / 1 / 2 / 3; }
 .has-cards > .banner { grid-row: 2; } .has-cards > .jobs { grid-row: 3; } .has-cards > .wake-call { grid-row: 4; }
 .has-cards > .chat { grid-row: 5; } .has-cards > .composer { grid-row: 6; }
 .has-cards > .home-cards { grid-area: 2 / 2 / 7 / 3; display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 18px 4px; overflow-y: auto; }
 .home-card { position: relative; flex: none; padding: 13px 15px 15px; border-radius: calc(20px * var(--round)); background: var(--panel); box-shadow: var(--shadow-sm); }
-.home-card header { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-bottom: 9px; color: var(--muted); }
-.home-card h3 { flex: 1; font-size: 12.5px; font-weight: 600; letter-spacing: 0; }
+.home-card > header { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-bottom: 9px; color: var(--muted); }
+.home-card > header h3 { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; letter-spacing: 0; }
 .card-icon { display: inline-grid; } .card-icon svg { width: 16px; height: 16px; }
 .card-time { font-size: 38px; font-weight: 600; line-height: 1.05; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .card-date, .card-none, .card-wake small { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
@@ -1487,19 +1488,19 @@ body.customizing main { margin-bottom: 78px; box-shadow: 0 0 0 2px var(--side-ac
 /* above: a row that scrolls sideways; a narrow window has no room beside */
 .cards-above.has-cards.active { grid-template-columns: minmax(0, 1fr) 0 !important; }
 .cards-above > .home-cards { grid-area: 4 / 1 / 5 / 2 !important; flex-direction: row; padding: 6px 20px 10px; overflow: auto hidden; }
-.cards-above > .home-cards .home-card { width: 232px; }
+.cards-above > .home-cards .home-card { width: var(--card); }
 @media (max-width: 1040px) {
   #page-home.active.has-cards { grid-template-columns: minmax(0, 1fr) 0; }
   .has-cards > .home-cards { grid-area: 4 / 1 / 5 / 2; flex-direction: row; padding: 6px 20px 10px; overflow: auto hidden; }
-  .has-cards > .home-cards .home-card { width: 232px; }
+  .has-cards > .home-cards .home-card { width: var(--card); }
 }
 /* a low window: one slim row of cards without their names, so the conversation keeps its room */
 @media (max-height: 660px) {
   .home-card { padding: 8px 12px; }
   .has-cards > .home-cards .home-card { width: auto; max-width: 284px; }
-  .home-card header { display: none; }
-  .card-body { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; height: 38px; overflow: hidden auto; scrollbar-width: none; }
-  .card-body > * { flex: 1 0 auto; margin-top: 0 !important; }
+  .home-card:not(.is-page) > header { display: none; }
+  .home-card:not(.is-page) > .card-body { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; height: 38px; overflow: hidden auto; scrollbar-width: none; }
+  .home-card:not(.is-page) > .card-body > * { flex: 1 0 auto; margin-top: 0 !important; }
   .card-line { flex-basis: 100%; }
   .card-time { font-size: 24px; }
   .card-key, .card-keys.small .card-key { height: 34px; }
@@ -1508,6 +1509,10 @@ body.customizing main { margin-bottom: 78px; box-shadow: 0 0 0 2px var(--side-ac
 .card-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 7px; margin-bottom: 12px; }
 .card-pick { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 0; border-radius: calc(15px * var(--round)); background: var(--field); font-weight: 550; text-align: left; cursor: pointer; }
 .card-pick:hover { background: var(--panel-2); }
+.card-pick > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-face { flex: none; width: 20px; font-size: 16px; line-height: 1; text-align: center; }
+.cards-list { max-height: min(46vh, 420px); overflow-y: auto; margin-bottom: 12px; padding: 2px; } .cards-list .card-picks { margin: 0; }
+.cards-list h3 { margin: 14px 5px 8px; font-size: 12.5px; font-weight: 600; letter-spacing: 0; color: var(--muted); } .cards-list .look-hint { margin-top: 0; }
 .card-pick.on { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* ----- Ctrl+K (everything.js; the rest is in shared.css) ----- */

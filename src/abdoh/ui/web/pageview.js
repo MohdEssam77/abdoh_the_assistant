@@ -4,8 +4,12 @@
 
    PageView.open(env) -> view. env: {host, call(what, ...args) -> {ok, ...} or null, toast(text, bad),
    undo(text, run): a note with Undo, link(url), phone, back(), goTo(title): opens the page of that name,
-   more(page) -> lines for the page's menu, pick() -> {ok, file}: a picture of yours}.
+   more(page) -> lines for the page's menu, pick() -> {ok, file}: a picture of yours,
+   home: {has(page, part), put(page, part)}: its cards on Home; glance: it is one (homepages.js)}.
    view: {node, show(id), draft(value), event(kind, value), leave(), id()}.
+
+   glance: {only: a part's id or "", drawn(page, part, tools), gone(): the page isn't there, open(part),
+   off(), whole()}: small, without the frame around it; what you can do in the parts works the same.
 
    A change is on the page at once and goes to Abdoh one after the other (`act`). What comes from
    somewhere else (Abdoh, the phone) is fetched, and only the parts that changed are drawn again,
@@ -15,8 +19,10 @@
 const PageView = (() => {
   const B = PageBook, K = PageKit, { h, icon, button } = K;
   const TYPING = 500;  // ms after the last letter
+  const SOME = 14;  // parts of a long page that are drawn on Home
 
   function open(env) {
+    const glance = env.glance || null;
     const V = { env, page: null, rev: 0, can: {}, busy: new Set(), phone: !!env.phone, draft: false };
     let going = [], noted = [];  // the notes with an Undo whose step isn't there yet
     let queue = [], sending = false, stale = false, turn = 0;  // turn: another page was opened meanwhile
@@ -41,8 +47,9 @@ const PageView = (() => {
     const moreButton = button("pv-tool", "dots", "More", () => more());
     const bar = h("div", { class: "pv-bar" }, h("button", { class: "pv-back", type: "button", title: "Back to My pages (Esc)", onclick: () => env.back() }, h("span", { html: icon("back") }), h("span", {}, "My pages")),
       small, h("span", { class: "spacer" }), state, undoButton, redoButton, looksButton, moreButton);
-    const ask = PageAsk(V);
-    const node = h("div", { class: `pv${V.phone ? " phone" : ""}` }, bar, scroll, ask.node);
+    const ask = glance ? { node: null, start: () => glance.open(""), about: () => glance.open(""), private() {}, page() {}, leave() {}, event() {} } : PageAsk(V);
+    const node = h("div", { class: `pv${V.phone ? " phone" : ""}${glance ? ` glance${glance.only ? " one" : ""}` : ""}` }, glance ? null : bar, scroll, ask.node);
+    if (glance) { for (const one of [cover, head, end]) one.remove(); scroll.removeAttribute("tabindex"); }
     env.host.append(node);
     Object.assign(V, { node, scroll, act, edit, later, flush, reload, redraw, focusOn, askFor: ask.start, part: (id) => (drawn.get(id) || {}).node, menuOf: blockMenu, addMenu });
     scroll.addEventListener("scroll", () => { bar.classList.toggle("low", scroll.scrollTop > 130); }, { passive: true });
@@ -121,12 +128,13 @@ const PageView = (() => {
       stale = false;
       const got = await env.call("get", id);
       if (mine !== turn) return;
-      if (!got || !got.ok) { if (got) { env.toast(got.error, true); env.back(); } return; }
+      if (!got || !got.ok) { if (got) lost(got); return; }
       if (!force && (sending || queue.length || typing.size)) { stale = true; return; }
       const before = V.page;
       take(got);
       redraw(null, got.page.by === "abdoh" && before.rev !== got.page.rev);
     }
+    function lost(got) { if (glance) glance.gone(); else { env.toast(got.error, true); env.back(); } }
     function take(got) {
       V.page = got.page;
       V.rev = got.page.rev;
@@ -188,13 +196,13 @@ const PageView = (() => {
       for (const name of ["width", "font", "paper", "text"]) { if (page[name]) node.dataset[name] = page[name]; else delete node.dataset[name]; }
       node.style.cssText = K.paint(page.colour);
       small.replaceChildren(page.icon ? h("span", {}, page.icon) : "", page.title, page.private ? h("span", { class: "pv-lock", title: "Private: Abdoh doesn't read it", html: icon("lock") }) : "");
-      drawCover(page);
-      drawHead(page);
+      if (!glance) { drawCover(page); drawHead(page); }
       ask.private(Boolean(page.private) && !V.draft);
-      const there = new Set(page.blocks.map((b) => b.id));
+      const blocks = !glance ? page.blocks : glance.only ? page.blocks.filter((b) => b.id === glance.only) : page.blocks.slice(0, SOME);
+      const there = new Set(blocks.map((b) => b.id));
       for (const [id, one] of drawn) if (!there.has(id)) { if (one.gone) one.gone(); one.node.remove(); drawn.delete(id); }
       let at = null;
-      for (const block of page.blocks) {
+      for (const block of blocks) {
         const one = drawn.get(block.id), is = PageParts.is(block, V);
         if (!one || one.was !== is) {
           const busyHere = one && (only ? only.has(block.id) : one.node.contains(document.activeElement) && (typing.size || document.activeElement.matches(".pp-area")));
@@ -209,10 +217,21 @@ const PageView = (() => {
           }
         }
         const mine = drawn.get(block.id).node;
-        if (at ? at.nextElementSibling !== mine : parts.firstElementChild !== mine) { if (at) at.after(mine); else parts.prepend(mine); }
+        if (at ? at.nextElementSibling !== mine : parts.firstElementChild !== mine) K.move(parts, mine, at ? at.nextSibling : parts.firstChild);
         at = mine;
       }
-      drawEmpty(page);
+      if (glance) drawGlance(page, blocks); else drawEmpty(page);
+    }
+
+    /* A card on Home: what's said when there's nothing to show, and its own head. */
+    function drawGlance(page, blocks) {
+      const button = (text, run) => h("button", { class: "link-btn", type: "button", onclick: run }, text), more = page.blocks.length - blocks.length;
+      empty.hidden = blocks.length > 0 && (glance.only || !more);
+      if (!empty.hidden) empty.replaceChildren(...(blocks.length ? [button(`${more} more ${more === 1 ? "part" : "parts"} on the page`, () => glance.open(""))]
+        : glance.only ? [h("p", {}, "This part isn't on the page anymore."), button("Show the whole page", glance.whole), button("Take it off Home", glance.off)]
+          : [h("p", {}, "Nothing on this page yet."), button("Open it", () => glance.open(""))]));
+      const one = glance.only && blocks[0] ? drawn.get(glance.only) : null;
+      glance.drawn(page, glance.only ? blocks[0] || null : null, one ? one.tools : []);
     }
 
     let coverWas = "";
@@ -260,19 +279,20 @@ const PageView = (() => {
       const handle = V.draft ? null : button("pb-grip", "grip", `${kind.label}: move it, or its menu`, (e) => blockMenu(block.id, e.currentTarget), { onpointerdown: (e) => K.drag(e, one, { items: () => [...parts.children], zones: () => [parts], grid: true, scroll, drop: ({ before }) => act({ op: "move", block: block.id, before: before ? before.dataset.b : null }) }) });
       const plus = V.draft ? null : button("pb-plus", "plus", "Add a part under this", (e) => addMenu(e.currentTarget, block.id));
       const made = PageParts.draw(block, V);
-      const title = bare ? null : h("header", { class: "pb-head" }, block.icon ? h("span", { class: "pb-face" }, block.icon) : null,
+      const alone = glance && glance.only, folded = block.folded && !alone;
+      const title = bare || alone ? null : h("header", { class: "pb-head" }, block.icon ? h("span", { class: "pb-face" }, block.icon) : null,
         edit({ tag: "h3", cls: "pb-title", key: "title", block: block.id, value: block.title || "", placeholder: kind.label, op: (value) => ({ op: "set", block: block.id, set: { title: value } }) }),
         made.tools ? h("div", { class: "pb-tools" }, made.tools) : null,
         h("button", { class: "pb-fold", type: "button", title: block.folded ? "Open it" : "Fold it", "aria-label": block.folded ? "Open it" : "Fold it", "aria-expanded": String(!block.folded), html: icon("fold"), onclick: () => act({ op: "set", block: block.id, set: { folded: !block.folded } }) }));
-      const one = h("section", { class: `pb pb-${block.type}${block.title ? "" : " untitled"}${block.folded ? " folded" : ""}${bare ? " bare" : ""}${kind.quiet ? " quiet" : ""}`, "data-b": block.id, "data-w": block.width || "full", style: K.paint(block.colour), "aria-label": block.title || kind.label },
-        V.draft ? null : h("div", { class: "pb-side" }, plus, handle), title, block.folded ? null : h("div", { class: "pb-body" }, made.nodes));
+      const one = h("section", { class: `pb pb-${block.type}${block.title ? "" : " untitled"}${folded ? " folded" : ""}${bare ? " bare" : ""}${kind.quiet ? " quiet" : ""}`, "data-b": block.id, "data-w": block.width || "full", style: K.paint(block.colour), "aria-label": block.title || kind.label },
+        V.draft || glance ? null : h("div", { class: "pb-side" }, plus, handle), title, folded ? null : h("div", { class: "pb-body" }, made.nodes));
       if (block.colour) one.classList.add("coloured");
       one.addEventListener("keydown", (e) => {
         if (!e.altKey || e.ctrlKey || !e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
         e.preventDefault();
         nudge(block.id, e.key === "ArrowUp" ? -1 : 1);
       });
-      return { node: one, gone: made.gone || null };
+      return { node: one, gone: made.gone || null, tools: made.tools || [] };
     }
 
     function nudge(id, by) {
@@ -411,6 +431,7 @@ const PageView = (() => {
         { icon: "up", label: "Move up", off: at === 0, keys: "Alt+Shift+↑", run: () => nudge(id, -1) },
         { icon: "fold", label: "Move down", off: at === all.length - 1, keys: "Alt+Shift+↓", run: () => nudge(id, 1) },
         { icon: "copy", label: "Duplicate", run: () => act({ op: "copy", block: id }) },
+        env.home ? { icon: "home", label: env.home.has(V.page, block) ? "Take it off Home" : "Put it on Home", hint: env.home.has(V.page, block) ? "" : "This part as a card", run: () => env.home.put(V.page, block) } : undefined,
         { icon: "trash", label: "Delete", danger: true, run: () => { act({ op: "remove", block: id }); canUndo(`${block.title || kind.label} deleted.`); } },
       ].filter((l) => l !== undefined), { label: block.title || kind.label });
     }
@@ -506,7 +527,7 @@ const PageView = (() => {
       if (V.page && V.page.id === id && !V.draft) return true;
       const got = await env.call("get", id);  // what's there stays until then
       if (mine !== showing) return null;
-      if (!got || !got.ok) { if (got) env.toast(got.error, true); return false; }
+      if (!got || !got.ok) { if (got) { if (glance) glance.gone(); else env.toast(got.error, true); } return false; }
       leave();
       take(got);
       scroll.scrollTop = 0;
@@ -560,7 +581,19 @@ const PageView = (() => {
     addEventListener("pagehide", keep);
     document.addEventListener("visibilitychange", hidden);
 
-    return { node, show, draft, event, leave: () => { showing += 1; leave(); }, id: () => (V.page && V.page.id) || "", drafting: () => V.draft, busy: () => Boolean(sending || queue.length || typing.size),
+    /* This part is meant: it's scrolled to and lights up. */
+    function point(id) {
+      const one = V.part(id);
+      if (!one) return;
+      one.scrollIntoView({ block: "center" });
+      one.classList.add("new");
+      setTimeout(() => one.classList.remove("new"), 1600);
+    }
+
+    const backTo = (name) => { const b = bar.querySelector(".pv-back"); b.title = `Back to ${name} (Esc)`; b.lastElementChild.textContent = name; };
+
+    return { node, show, draft, event, point, backTo, reload: () => reload(),
+      leave: () => { showing += 1; leave(); }, id: () => (V.page && V.page.id) || "", drafting: () => V.draft, busy: () => Boolean(sending || queue.length || typing.size),
       close: () => { leave(); removeEventListener("pagehide", keep); document.removeEventListener("visibilitychange", hidden); node.remove(); } };
   }
 
