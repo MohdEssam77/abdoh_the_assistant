@@ -53,6 +53,9 @@ your own Claude account (or your ChatGPT plan, or an API key).
   deleting, paying or installing).
 - **Codoh, when it runs too**: "tell Codoh to run the tests", "what is Codoh doing?", and it
   says when Codoh needs you.
+- **My pages**: "make me a page for my goals this year": Abdoh writes it while you watch (to-dos,
+  goals, habits, tables, charts, calendars, small apps). Change it with a click or by asking; Abdoh
+  knows your pages in every conversation.
 - **Act as**: a German teacher, a math tutor, with a board for code, maths and drawings.
 - **Modes and lamps**: "movie mode" switches screens, volume and your WiZ lamps at once. Modes and
   commands can start by themselves: at a time, with an app, or when a screen or headphones connect.
