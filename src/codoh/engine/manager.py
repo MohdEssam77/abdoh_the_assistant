@@ -800,6 +800,7 @@ class Codoh:
         self._ahead: tuple[str, dict | None] = ("", None)  # read_ahead
         self._news = threading.Condition()  # who waits for a change in a chat (chat, news)
         self._changes = 0
+        self._bringing: set[str] = set()  # chats whose cloud changes are being put in
         self._closing = False  # nobody waits anymore: Codoh closes
         self.claude_models: list[dict] = []
         self.claude_plan = ""
@@ -1960,7 +1961,9 @@ class Codoh:
         """A chat and its messages, to write down: one that isn't open is read only for this."""
         items = self._open_items(chat_id)
         if items is not None:
-            return dict(self._chat(chat_id).data), items
+            chat = self._chat(chat_id)
+            with chat.lock:
+                return dict(chat.data), items
         data = self.store.load(chat_id)
         return (data, data.get("items") or []) if data is not None else None
 
@@ -2361,7 +2364,7 @@ class Codoh:
             if chat is None:
                 return {"ok": False, "error": "That chat is gone."}
             if chat.data.get("unread") and not chat.running and (not look or self.seen(chat_id)):
-                chat.data.pop("unread")  # read, here or on the phone
+                chat.data.pop("unread", None)  # read, here or on the phone (or both at once)
                 self._read(chat, unsaved)
                 self._chat_changed()
             rev = chat.rev
@@ -3224,10 +3227,20 @@ class Codoh:
             return {"ok": False, "error": "That can't be done with a cloud task."}
         if running:
             return {"ok": False, "error": "It's still working. Wait until it's done, or stop it."}
+        with self._lock:
+            if chat_id in self._bringing:  # pressed twice
+                return {"ok": False, "error": "Its changes are being put in your folder already."}
+            self._bringing.add(chat_id)
         try:
-            got = cloud.bring_back(task)
+            return self._bring_back(chat, task)
         except cloud.CloudError as e:
             return {"ok": False, "error": str(e)}
+        finally:
+            with self._lock:
+                self._bringing.discard(chat_id)
+
+    def _bring_back(self, chat: Chat, task: dict) -> dict:
+        got = cloud.bring_back(task)
         with chat.lock:
             self._cloud_changed(chat, {"brought": got["brought"], "state": cloud.BROUGHT})
             if getattr(chat.proc, "place", "") == where.CLOUD:

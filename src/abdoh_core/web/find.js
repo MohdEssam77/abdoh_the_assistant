@@ -231,37 +231,48 @@ const Find = (() => {
     count.setAttribute("aria-live", "polite");
     let at = 0, ranges = [];
 
+    /* A text in small letters, and where each of them begins and ends in it ("İ" becomes two). */
+    function small(value) {
+      const flat = value.toLowerCase();
+      if (flat.length === value.length) return { flat, from: (i) => i, till: (i) => i + 1 };
+      const starts = [], ends = [];
+      let text = "", i = 0;
+      for (const ch of value) {
+        for (const c of ch.toLowerCase()) { text += c; for (let n = c.length; n; n -= 1) { starts.push(i); ends.push(i + ch.length); } }
+        i += ch.length;
+      }
+      return { flat: text, from: (k) => starts[k], till: (k) => ends[k] };
+    }
+
     /* Every match in what shows (case doesn't matter; a match may cross the parts a line is made of). */
     function look(go = false) {
       const where = root(), words = input.value.trim().toLowerCase();
       ranges = [];
       if (where && words) {
-        const nodes = [], starts = [], out = `[hidden], script, style${skip ? `, ${skip}` : ""}`;
+        const nodes = [], starts = [], parts = [], out = `[hidden], script, style${skip ? `, ${skip}` : ""}`;
         let text = "";
         const walker = document.createTreeWalker(where, NodeFilter.SHOW_TEXT, { acceptNode: (n) => {
           const inside = n.parentElement;
           return !inside || inside.closest(out) || !inside.getClientRects().length ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
         } });
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) { nodes.push(n); starts.push(text.length); text += n.nodeValue.toLowerCase(); }
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) { const p = small(n.nodeValue); nodes.push(n); starts.push(text.length); parts.push(p); text += p.flat; }
         const part = (i) => {  // the text node an index of `text` falls in
           let lo = 0, hi = nodes.length - 1;
           while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= i) lo = mid; else hi = mid - 1; }
           return lo;
         };
-        for (let i = text.indexOf(words); i >= 0 && ranges.length < 5000; i = text.indexOf(words, i + words.length)) {
-          const a = part(i), b = part(i + words.length - 1), range = new Range();
-          range.setStart(nodes[a], i - starts[a]);
-          range.setEnd(nodes[b], i + words.length - starts[b]);
+        const add = (i, length) => {
+          const a = part(i), b = part(i + length - 1), range = new Range();
+          range.setStart(nodes[a], parts[a].from(i - starts[a]));
+          range.setEnd(nodes[b], parts[b].till(i + length - 1 - starts[b]));
           ranges.push(range);
-        }
+        };
+        for (let i = text.indexOf(words); i >= 0 && ranges.length < 5000; i = text.indexOf(words, i + words.length)) add(i, words.length);
         if (!ranges.length && /\s/.test(words)) {  // not together: each word by itself
           const each = new RegExp(words.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
           for (const m of text.matchAll(each)) {
             if (ranges.length >= 5000) break;
-            const a = part(m.index), b = part(m.index + m[0].length - 1), range = new Range();
-            range.setStart(nodes[a], m.index - starts[a]);
-            range.setEnd(nodes[b], m.index + m[0].length - starts[b]);
-            ranges.push(range);
+            add(m.index, m[0].length);
           }
         }
       }

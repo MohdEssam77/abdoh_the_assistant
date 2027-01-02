@@ -113,6 +113,8 @@ class OwnCopies:
             if chat.running:
                 return {"ok": False, "error": WORKING}
             old = data.get("copy") or {}
+            if (self.waits(data) != "failed") if again else old:  # pressed twice
+                return {"ok": False, "error": "This chat gets its own copy already."}
             chat.paused = chat.paused and not again  # what waited for it goes when it's there
             self._begin(chat, project_of(data), {"fork": old.get("fork")})
         if old.get("path"):  # what a cut one left
@@ -139,6 +141,7 @@ class OwnCopies:
 
     def _begin(self, chat, project: str, more: dict) -> None:
         data = chat.data
+        self._making.add(data["id"])
         data.update(project=project, folder=project, copy={"state": "making", **more})
         if data.get("where") != "local":
             data["where"] = "local"
@@ -149,7 +152,6 @@ class OwnCopies:
         self.m._save(chat, touch=False)
 
     def _make_soon(self, chat) -> None:
-        self._making.add(chat.data["id"])
         self.background(lambda: self._make(chat))
 
     def _make(self, chat) -> None:
@@ -158,8 +160,9 @@ class OwnCopies:
         like = fork if isinstance(fork, dict) else None
 
         def begun(copy: dict) -> None:  # so that a cut one can be removed
-            data["copy"].update(copy)
-            self.m._save(chat, touch=False)
+            with chat.lock:
+                data["copy"].update(copy)
+                self.m._save(chat, touch=False)
 
         try:
             copy, folder = copies.make(project, self.room, begun, like)
@@ -431,9 +434,9 @@ class OwnCopies:
 
     def _work_here(self, chat) -> dict:
         """A copy that couldn't be made: the chat works in the project after all."""
-        if self.waits(chat.data) != "failed":
-            return {"ok": False, "error": NO_COPY}
         with chat.lock:
+            if self.waits(chat.data) != "failed":
+                return {"ok": False, "error": NO_COPY}
             old = chat.data.pop("copy")
             chat.data["folder"] = project_of(chat.data)
             chat.data.pop("project", None)

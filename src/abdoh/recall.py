@@ -111,8 +111,8 @@ def parse_when(when: str, today: date, days: int = 7) -> tuple[date, date]:
     """The first and last day `when` means, within the `days` kept (nothing: all of them)."""
     oldest = today - timedelta(days=days)
     first, last = _days(" ".join((when or "").lower().split()), today) or (oldest, today)
-    if last < oldest:
-        return first, last  # older than what's kept: nothing is found, and the AI says why
+    if last < oldest or first > today:
+        return first, last  # not kept, or to come: nothing is found, and the AI says why
     return max(first, oldest), min(last, today)
 
 
@@ -171,8 +171,8 @@ def _month(found: re.Match, text: str, today: date) -> tuple[date, date]:
     day = int((before or after)[1]) if before or after else 0
     year = _YEAR.search(text)
     n = int(year[1]) if year else today.year
-    if not year and date(n, month, 1) > today:
-        n -= 1
+    if not year and (month, max(day, 1)) > (today.month, today.day):
+        n -= 1  # "December 20" on December 5: last year's
     end = (date(n, month, 28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     if 1 <= day <= end.day:
         return date(n, month, day), date(n, month, day)

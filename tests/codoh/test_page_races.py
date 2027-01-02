@@ -208,3 +208,22 @@ def test_a_percent_sign_in_a_name_is_only_that():
         """
         console.log(toRelPath("file:///C:/w/100%.md"), toRelPath("file:///C:/w/my%20notes.md"));""",
     ) == ["100%.md my notes.md"]
+
+
+@node
+def test_a_long_terminal_keeps_what_codoh_keeps():
+    """Before: every line ever written stayed in the page, and it got slower and slower."""
+    assert run(
+        TERMINAL,
+        "const TERM_LINES = 2000;",
+        functions(DESKTOP, "syncTerminal"),
+        """
+        Object.defineProperty(out, "firstElementChild", { get: () => ({ remove() { out.children.shift(); } }) });
+        for (let turn = 0; turn < 3; turn += 1) {
+          syncTerminal();
+          asked[turn].answer({ ok: true, term_id: "t1", seq: 1, lines: Array.from({ length: 1500 }, (_, i) => ({ n: turn * 1500 + i + 1, text: "x" })) });
+          await soon();
+        }
+        const kept = termBuf().lines;
+        console.log(kept.length, out.children.length, kept[0].n, kept[1999].n);""",
+    ) == ["2000 2000 2501 4500"]

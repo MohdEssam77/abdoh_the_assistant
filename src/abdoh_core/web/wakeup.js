@@ -189,7 +189,9 @@ const WakeUps = (() => {
       const tryIt = make("button", { class: "wk-btn", type: "button", onclick: async () => {
         if (trying) { await ask("quiet"); return; }
         wrong.hidden = true;
+        tryIt.disabled = true;  // a second press would ring twice
         const got = await ask("try", "", wayFields());
+        tryIt.disabled = false;
         if (!got.ok) { wrong.textContent = got.error || "That didn't work."; wrong.hidden = false; return; }
         trying = true;
         tryIt.textContent = "Stop";

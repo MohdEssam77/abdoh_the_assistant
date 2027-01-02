@@ -409,6 +409,7 @@ const Board = (() => {
       .map((s, i) => ({ name: String(s.name ?? `Series ${i + 1}`), values: s.values.slice(0, labels.length || 40).map(Number), colour: CHART_COLOURS[i] }));
     if (!series.length) throw new Error("A chart needs at least one series of numbers.");
     const count = labels.length || Math.max(...series.map((s) => s.values.length));
+    if (!count) throw new Error("A chart needs at least one number.");
     const names = labels.length ? labels : Array.from({ length: count }, (_, i) => String(i + 1));
     const unit = spec.unit ? String(spec.unit) : "";
     const title = spec.title ? String(spec.title) : "";

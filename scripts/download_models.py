@@ -11,7 +11,7 @@
 Whisper models (used for other languages, or with --whisper as an English fallback) are
 downloaded by faster-whisper when first used.
 
-Usage: python scripts/download_models.py [--whisper]
+Usage: python scripts/download_models.py [--whisper] [--for-installers]
 """
 
 import shutil
@@ -61,18 +61,6 @@ PIPER_URL = (
 PIPER_FILES = ["en_US-lessac-medium.onnx.json", "en_US-lessac-medium.onnx"]
 
 
-def download_openwakeword() -> None:
-    OWW_DIR.mkdir(parents=True, exist_ok=True)
-    for name in OWW_FILES:
-        target = OWW_DIR / name
-        if target.exists():
-            print(f"Already downloaded: {target}")
-            continue
-        print(f"Downloading {OWW_RELEASE}/{name} ...")
-        urllib.request.urlretrieve(f"{OWW_RELEASE}/{name}", target)
-        print(f"Saved to {target}")
-
-
 def download_files(folder: Path, url: str, names: list[str], fetch=urllib.request.urlretrieve):
     """Download `names` into `folder` (url has a {name} blank). Each file is downloaded next to
     its final name and only kept if it isn't empty, so an interrupted download never leaves a
@@ -94,6 +82,10 @@ def download_files(folder: Path, url: str, names: list[str], fetch=urllib.reques
             raise RuntimeError(f"Downloading {source} gave an empty file.")
         part.replace(target)
     print(f"Saved to {folder}")
+
+
+def download_openwakeword(folder: Path = OWW_DIR, fetch=urllib.request.urlretrieve) -> None:
+    download_files(folder, f"{OWW_RELEASE}/{{name}}", OWW_FILES, fetch)
 
 
 def download_whisper(folder: Path = WHISPER_DIR, fetch=urllib.request.urlretrieve) -> None:
@@ -120,7 +112,8 @@ def copy_wake_word(models: Path = MODELS_DIR, assets: Path = MODELS_DIR.parent /
 
 def main() -> int:
     download_openwakeword()
-    download_parakeet()
+    if "--for-installers" not in sys.argv[1:]:  # they get it where the apps share it
+        download_parakeet()
     download_piper_voice()
     copy_wake_word()
     if "--whisper" in sys.argv[1:]:

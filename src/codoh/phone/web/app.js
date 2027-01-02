@@ -267,6 +267,9 @@ async function pair(code) {
 function unpaired(message = "This phone isn't paired any more. Pair it again to use Codoh.") {
   S.key = null;
   S.polling = false;
+  S.turn = (S.turn || 0) + 1;  // what it still waits for counts no more, also when it pairs again
+  if (S.asking) S.asking.abort();
+  if (S.wake) S.wake();
   if (!DEMO) localStorage.removeItem(KEY);
   $("#menu").hidden = true;
   if (window.PhoneCodoh) window.PhoneCodoh.forget();
@@ -442,11 +445,12 @@ window.addEventListener("pageshow", (e) => { if (e.persisted) askAnew(); });
 async function poll() {
   if (S.polling) return;
   S.polling = true;
-  while (S.polling && S.key) {
+  const turn = S.turn = (S.turn || 0) + 1;
+  while (turn === S.turn && S.key) {
     try {
       const hidden = document.hidden ? "1" : "0";
       const data = await api("GET", `/api/events?after=${S.seq}&hidden=${hidden}`, undefined, { timeout: WAIT_MS });
-      if (!S.polling) return;
+      if (turn !== S.turn) return;
       S.retry = 0;
       if (S.online !== true) online(true);
       if (data.reset || (S.boot && data.boot && data.boot !== S.boot)) {
@@ -465,6 +469,7 @@ async function poll() {
         if (ev.type === "codoh" && window.PhoneCodoh) window.PhoneCodoh.event(ev);
       }
     } catch (error) {
+      if (turn !== S.turn) return;  // the pairing before this one
       if (error instanceof Unpaired) return unpaired();
       if (S.again) { S.again = false; continue; }  // back in the app: asked again at once
       online(false);
@@ -591,6 +596,7 @@ function openFromNotification(data) {
   if (window.PhoneCodoh) window.PhoneCodoh.open(String(data.chat), String(data.item || "needs"));
 }
 
+let opened = false;
 async function openApp() {
   $("#screen").hidden = true;
   $("#app").hidden = false;
@@ -599,8 +605,10 @@ async function openApp() {
   const initialChat = params.get("chat") || (DEMO ? "" : window.KeptPage.back());
   const initialItem = params.get("item") || (initialChat ? "needs" : "");
   if (window.PhoneCodoh) window.PhoneCodoh.open(initialChat, initialItem);
-  window.PhoneBack.start(() => [...window.PhoneCodoh.layers(), ...($("#menu").hidden ? [] : [{ node: $("#menu"), close: closePhoneMenu }])]);
-  if (!DEMO) {
+  const again = opened;  // once for a page, also when this phone is paired again in it
+  opened = true;
+  if (!again) window.PhoneBack.start(() => [...window.PhoneCodoh.layers(), ...($("#menu").hidden ? [] : [{ node: $("#menu"), close: closePhoneMenu }])]);
+  if (!DEMO && !again) {
     if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => openFromNotification(e.data || {}));
     window.KeptPage.start(() => window.PhoneCodoh.busy() || !$("#menu").hidden, () => window.PhoneCodoh.leave());
   }

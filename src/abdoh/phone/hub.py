@@ -257,7 +257,6 @@ class PhoneHub:
         self._polled: dict[str, float] = {}
         self._hidden: set[str] = set()
         self._earlier: tuple[float, list[Path]] = (0.0, [])  # files sent alone, lately
-        self.quiet = False  # the last ask was only files: nothing will be answered
         self._audio: OrderedDict[str, tuple[bytes | concurrent.futures.Future, float]] = (
             OrderedDict()
         )
@@ -879,7 +878,6 @@ class PhoneHub:
         log.info("Kept %d file(s) from the phone without a request", len(sent))
         self.bus.emit("history", f"{PHONE_LINE}{shown}")  # in the conversation, here and there
         self.bus.emit("phone_note", {"text": f"Saved on your computer, in {where}.", "for": phone})
-        self.quiet = True
         return shown
 
     def _earlier_files(self) -> list[Path]:

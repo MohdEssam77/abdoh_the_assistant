@@ -222,3 +222,10 @@ def test_a_page_read_in_this_reply_cannot_change_connectors(tmp_path, server):
     said(router, "search work")
     said(router, "yes")
     assert router.connectors.get("work")["permission"] == "ask"
+
+
+@pytest.mark.parametrize("name", ["", "  "])
+def test_connect_without_a_name_isnt_github(tmp_path, name):
+    opened = []
+    said = ca._connect(store(tmp_path), name.strip(), opened.append)
+    assert "I don't know that one" in said and opened == ["custom"]

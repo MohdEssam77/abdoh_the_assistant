@@ -305,3 +305,12 @@ def test_claude_is_told_only_while_they_are_kept(tmp_path):
     assert "ACTION recall:" not in prompt(keep_conversations=False)
     assert "ACTION recall:" not in prompt(memory=False)
     assert "last 14 days" in prompt(conversation_days=14)
+
+
+def test_a_day_later_this_month_is_last_years():
+    """Before: on December 5, "December 20" meant from December 20 to December 5."""
+    for when in ("December 20", "on the 20th of December"):
+        first, last = parse_when(when, date(2026, 12, 5), 400)
+        assert first == last == date(2025, 12, 20)
+    first, last = parse_when("2026-12-20", date(2026, 12, 5), 400)  # to come: nothing is there
+    assert first <= last
