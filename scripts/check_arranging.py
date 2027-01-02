@@ -3,6 +3,7 @@ keyboard and the buttons, what's hidden is gone but never lost, and Reset brings
 
 import asyncio
 
+from playwright.async_api import TimeoutError as TooLate
 from take_screenshots import SETTLED, find_edge
 
 ROWS = "[...document.querySelectorAll('.arr-row')].map((r) => r.dataset.name)"
@@ -47,8 +48,14 @@ def frame(place: str, name: str) -> str:
 async def tool(page, place: str, name: str, what: str) -> None:
     """The pencil ("rename") or the eye on something's line."""
     scroll = "(f) => f.item.node.scrollIntoView({ block: 'center' })"
-    await page.locator(frame(place, name)).evaluate(scroll)
-    await page.hover(frame(place, name), position={"x": 12, "y": 10})  # not what lies in it
+    for last in (False, False, True):
+        await page.locator(frame(place, name)).evaluate(scroll)
+        try:  # not what lies in it. What was just moved may still scroll the page away from it
+            await page.hover(frame(place, name), position={"x": 12, "y": 10}, timeout=2000)
+            break
+        except TooLate:
+            if last:
+                raise
     await page.click(f'{frame(place, name)} [data-do="{what}"]')
     await page.wait_for_timeout(60)
 
