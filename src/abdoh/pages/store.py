@@ -130,7 +130,11 @@ class Pages:
         write_atomic(self._path(page["id"]), text)
 
     def _write_order(self) -> None:
-        write_atomic(self.folder / "order.json", json.dumps(self._order))
+        """What was changed is saved already: without this only its place is lost."""
+        try:
+            write_atomic(self.folder / "order.json", json.dumps(self._order))
+        except OSError:
+            log.warning("The order of the pages couldn't be saved", exc_info=True)
 
     # ----- reading -----
 
@@ -276,9 +280,10 @@ class Pages:
                 raise PageError("There's nothing to take back on this page.")
             if step and steps[-1]["n"] != step:
                 raise PageError("The page changed since then. Open it, and take it back with Undo.")
-            last = steps.pop()
-            self._redo.setdefault(page["id"], []).append({**last, "page": page})
+            last = steps[-1]
             self._put(page, self._as_before(page, last["page"]), by)
+            steps.pop()  # only now: when it can't be saved, it can still be taken back
+            self._redo.setdefault(page["id"], []).append({**last, "page": page})
             rev = self._pages[page["id"]]["rev"]
         self.changed(page["id"])
         return {"rev": rev}
@@ -289,9 +294,10 @@ class Pages:
             steps = self._redo.get(page["id"])
             if not steps:
                 raise PageError("There's nothing to bring back.")
-            step = steps.pop()
-            self._undo.setdefault(page["id"], deque(maxlen=UNDO)).append({**step, "page": page})
+            step = steps[-1]
             self._put(page, self._as_before(page, step["page"]), by)
+            steps.pop()
+            self._undo.setdefault(page["id"], deque(maxlen=UNDO)).append({**step, "page": page})
             rev = self._pages[page["id"]]["rev"]
         self.changed(page["id"])
         return {"rev": rev}
@@ -338,10 +344,10 @@ class Pages:
             for path in (self.folder / "deleted").glob("p*.json"):
                 try:
                     raw = json.loads(read_text(path))
-                    at = datetime.fromisoformat(raw["deleted"])
+                    days = (self._now() - datetime.fromisoformat(raw["deleted"])).days
                 except (OSError, ValueError, KeyError, TypeError):
                     continue
-                if (self._now() - at).days >= DELETED_DAYS:
+                if days >= DELETED_DAYS:
                     self._for_good(path.stem)
                     continue
                 title, icon = str(raw.get("title") or "New page"), str(raw.get("icon") or "")
@@ -358,10 +364,10 @@ class Pages:
                 if not page_id.isalnum():
                     raise OSError("not a page")
                 raw = json.loads(read_text(path))
-            except (OSError, ValueError) as e:
+                page = self._whole(raw, page_id)
+            except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
                 raise PageError("That page can't be brought back any more.") from e
             self._read()
-            page = self._whole(raw, page_id)
             page["rev"] += 1
             self._write(page)
             self._pages[page_id] = page
