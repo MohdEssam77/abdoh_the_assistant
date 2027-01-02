@@ -3336,9 +3336,9 @@ class Codoh:
         attachments: list[dict] | None = None,
         target: str = "",
         route: str = "",
+        plan: bool = True,
         once: bool = False,
         by_itself: bool = False,
-        plan: bool = True,
     ) -> dict:
         """A message for the chat: typed on the page, or told to Abdoh (`by_voice`: Abdoh then
         says when the chat needs the user and when it's done), or from the phone (`by_phone`:
@@ -3374,15 +3374,15 @@ class Codoh:
                     context = self._triage_context(chat)
                 decided = triage.decide(text, self.ask_ai, *context)[0]
         # Run AI orchestration planner OUTSIDE chat.lock so UI polling stays responsive
-        ai_decision: tuple[str, list[dict] | None] | None = None
-        planner = self.plan_with_ai
-        if planner is None and self.ask_ai is not None:
+        ai_decision: tuple[str, list[dict] | None] | None = None if plan else ("single", None)
+        planner = self.plan_with_ai if plan else None
+        if planner is None and self.ask_ai is not None and plan:
             ask = self.ask_ai
 
             def planner(prompt: str) -> str:
                 return ask(prompt, 18.0)
 
-        if planner is not None and not chat.running and plan:
+        if planner is not None and not chat.running:
             with chat.lock:
                 groups = self._ready_groups()
                 groups.sort(key=lambda g: g["account"] != chat.data["account"])
@@ -3412,17 +3412,13 @@ class Codoh:
                 self.copies.mend(chat)
             if not chat.running:
                 self._set_aside(chat)  # steps that wait (a plan, a failed step) are let go
-                planned = (
-                    self._plan(
-                        chat,
-                        text,
-                        by_voice,
-                        by_phone,
-                        attachments=attached,
-                        ai_decision=ai_decision,
-                    )
-                    if plan
-                    else None
+                planned = self._plan(
+                    chat,
+                    text,
+                    by_voice,
+                    by_phone,
+                    attachments=attached,
+                    ai_decision=ai_decision,
                 )
                 if planned is not None:
                     return planned
