@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 
 PAGES = (
     ("home", "Home"),
+    ("pages", "My pages"),
     ("browser", "Browser"),
     ("connectors", "Connectors"),
     ("modes", "Modes"),
@@ -49,6 +50,7 @@ HOME_CARDS = (
     ("modes", "Modes"),
     ("commands", "Your commands"),
     ("wakeup", "Wake-up call"),
+    ("pages", "Your pages"),
     ("note", "Note"),
 )
 PLACES = (
@@ -71,6 +73,9 @@ PLACES = (
           options={"side": (("beside", "Beside the conversation"), ("above", "Above it"))},
           words=("home cards", "cards on home"), renames=True),
     Place("settings", "Settings", CARDS, words=("settings cards", "cards"), renames=True),
+    Place("pages", "My pages", (("ask", "What should this page be?"),
+          ("today", "Due on your pages"), ("cards", "Your pages")),
+          fixed=frozenset({"cards"}), words=("my pages page",), renames=True),
     Place("browser", "the Browser page",
           (("sites", "Your sites"), ("routines", "Routines and deadlines")),
           renames=True),

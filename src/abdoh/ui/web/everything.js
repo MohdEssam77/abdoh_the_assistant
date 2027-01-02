@@ -3,7 +3,7 @@
 "use strict";
 
 window.Everything = (() => {
-  const KINDS = { page: "Page", command: "Command", mode: "Mode", role: "Act as", lamp: "Lamp", setting: "Setting", ask: "Ask" };
+  const KINDS = { page: "Page", yours: "My page", command: "Command", mode: "Mode", role: "Act as", lamp: "Lamp", setting: "Setting", ask: "Ask" };
   const ICON = { command: "run", mode: "mode", role: "role", lamp: "lamp", setting: "sliders", ask: "say" };
 
   function pages() {
@@ -22,6 +22,7 @@ window.Everything = (() => {
   }
 
   async function more(add) {
+    window.MyPages.list().then((cards) => add(cards.map((c) => ({ kind: "yours", title: c.title, line: [c.about, ...(c.tags || [])].filter(Boolean).join(" · "), face: c.icon, run: () => window.MyPages.open(c.id) }))));
     const got = await call("everything");
     if (!got) return;
     add([
@@ -41,7 +42,7 @@ window.Everything = (() => {
 
   const open = () => Palette.open({
     placeholder: "Search, or ask Abdoh…", kinds: KINDS, order: Object.keys(KINDS), entries: pages(), later: more,
-    icon: (kind, one) => el("span", { class: "cx-ico", html: one.picture || svg(ICON[kind]) }),
+    icon: (kind, one) => el("span", { class: "cx-ico", html: one.face ? null : one.picture || svg(ICON[kind] || "say") }, one.face || null),
     last: (typed) => ({ kind: "ask", title: `Ask Abdoh: “${typed}”`, run: () => { showPage("home"); sendText(typed); } }),
   });
   return { open };

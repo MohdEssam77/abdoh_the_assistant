@@ -28,7 +28,7 @@ def order(tmp_path, place):
 
 def test_a_page_moves_and_hides(mine, tmp_path):
     assert mine.do("move | sidebar | Modes | before Browser") == (True, "")
-    assert order(tmp_path, "sidebar")[:3] == ["home", "modes", "browser"]
+    assert order(tmp_path, "sidebar")[:4] == ["home", "pages", "modes", "browser"]
     assert mine.do("move | sidebar | the Modes page | above the Browser page")[1] == (
         "Modes is there already."
     )
@@ -117,7 +117,10 @@ def test_claude_arranges_and_undoes(tmp_path):
 
 def test_the_instructions_name_the_places():
     text = for_claude()
-    assert "- sidebar: Home, Browser" in text and "- list.modes: the user's own, by name" in text
+    assert (
+        "- sidebar: Home, My pages, Browser" in text
+        and "- list.modes: the user's own, by name" in text
+    )
 
 
 def test_things_get_your_own_names(mine, tmp_path):

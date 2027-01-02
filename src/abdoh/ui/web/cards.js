@@ -18,12 +18,13 @@
     modes: LINE('<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/>'),
     commands: LINE('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'),
     wakeup: LINE('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3L2 6M22 6l-3-3"/>'),
+    pages: LINE('<rect x="3.5" y="3.5" width="12.5" height="15" rx="3"/><path d="M8 21h9a3.5 3.5 0 0 0 3.5-3.5V9M7.5 8.5h4.5M7.5 12.5h4.5"/>'),
     note: LINE('<path d="M4 4h16v11l-5 5H4zM15 20v-5h5M8 9h8M8 13h4"/>'),
     back: LINE('<path d="M18 5v14L8 12zM5 5v14"/>'), next: LINE('<path d="M6 5v14l10-7zM19 5v14"/>'), play: LINE('<path d="M4 5v14l9-7zM17 5v14M21 5v14"/>'),
     less: LINE('<path d="M4 9v6h4l5 4V5L8 9zM17 12h5"/>'), more: LINE('<path d="M4 9v6h4l5 4V5L8 9zM17 12h5M19.5 9.500v5"/>'), mute: LINE('<path d="M4 9v6h4l5 4V5L8 9zM17 9.500l5 5M22 9.500l-5 5"/>'),
   };
   const CARDS = { clock: "Clock", timers: "Timers and reminders", music: "Music and volume", lamps: "Lamps", modes: "Modes",
-    commands: "Your commands", wakeup: "Wake-up call", note: "Note" };
+    commands: "Your commands", wakeup: "Wake-up call", pages: "Your pages", note: "Note" };
   const ALL = Object.keys(CARDS);
 
   let box = null;
@@ -114,6 +115,16 @@
       const sub = (Array.isArray(next.days) ? WakeUps.daysText(next.days) : next.days) || next.date || next.when || "";
       return [el("button", { class: "card-wake", type: "button", onclick: openWakeUps }, el("span", { class: "card-time" }, WakeUps.clockText(next.clock)), el("small", {}, sub))];
     },
+    pages() {  // what's due on them, and the ones you pinned (or the last ones)
+      const { items = [], cards = [] } = data.pages || {};
+      if (!data.pages) return [];
+      if (!cards.length) return [nothing("No pages yet. ", link("Make one", () => showPage("pages")))];
+      const pinned = cards.filter((c) => c.pinned), some = (pinned.length ? pinned : cards).filter((c) => !c.put_away).slice(0, 5);
+      return [...items.slice(0, 4).map((d) => el("div", { class: "card-line" }, d.kind === "list" ? el("button", { class: "pp-tick", type: "button", role: "checkbox", "aria-checked": "false", "aria-label": `Done: ${d.text}`, html: svg("check"),
+        onclick: async (e) => { e.currentTarget.classList.add("on"); const done = await call("pages", "change", d.page, [{ op: "item.set", block: d.block, item: d.item, set: { done: true } }]); if (done && !done.ok) toast(done.error, true); refresh("pages", true); } }) : null,
+      el("span", {}, d.text), el("small", {}, PageBook.sayDay(d.day)))),
+      el("div", { class: "card-chips" }, ...some.map((c) => el("button", { class: "chip", type: "button", onclick: () => window.MyPages.open(c.id) }, `${c.icon || ""} ${c.title}`.trim())))];
+    },
     note() {
       const text = el("textarea", { class: "card-note", maxlength: 300, rows: 3, placeholder: "Something to remember", "aria-label": "Your note" });
       text.value = Arrange.option(PLACE, "note", "");
@@ -127,6 +138,10 @@
     modes: async () => (await call("modes")) || {},
     commands: async () => ((await call("commands")) || {}).commands || [],
     wakeup: async () => ((await call("wakeup", "list")) || {}).items || [],
+    pages: async () => {
+      const [soon, all] = await Promise.all([call("pages", "coming"), call("pages", "all"), need("pagebook.js").catch(() => null)]);
+      return { items: (soon && typeof PageBook !== "undefined" && soon.items) || [], cards: (all && all.cards) || [] };
+    },
   };
 
   /* ---------- on the page ---------- */
@@ -197,6 +212,7 @@
     event(kind, value) {
       if (kind === "mode") refresh("modes");
       if (kind === "wakeups") refresh("wakeup");
+      if (kind === "page_changed" || kind === "pages_changed") refresh("pages");
       if (kind !== "status") return;
       const now = value === "Thinking..." || value === "Speaking";
       if (busy && !now) ask();  // it may have set a timer, a lamp, a command
