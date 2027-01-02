@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import re
 
-from codoh.engine import attachments as codoh_attachments
 from codoh.engine import side
 
 OPS = ("do", "moved", "delete", "undelete")
@@ -29,9 +28,15 @@ def clip(text: str, chars: int) -> str:
     return f"{text[: chars - 1].rstrip()}…" if len(text) > chars else text
 
 
+def names_of(entry: dict) -> str:
+    """(attached: a.png, b.txt), or "" """
+    names = ", ".join(str(a.get("name") or "a file") for a in entry.get("attachments") or [])
+    return f" (attached: {names})" if names else ""
+
+
 def said_in(talk: list[dict], chars: int = 1500) -> list[tuple[str, str]]:
     """(who, words) of what was asked and answered; one still being written isn't there."""
-    return [(t["who"], str(t.get("text")).strip()[:chars]) for t in talk
+    return [(t["who"], str(t.get("text")).strip()[:chars] + names_of(t)) for t in talk
             if t.get("text") and t.get("state", "done") == "done"]  # fmt: skip
 
 
@@ -54,7 +59,9 @@ def quick(box: dict, at: int) -> str:
         lines.append("Said about it before: " + " ".join(
             f"{'The user' if w == 'user' else 'You'}: «{t}»" for w, t in before))  # fmt: skip
     entry = box["talk"][at]
-    question, _ = codoh_attachments.prepare_prompt(entry.get("text", ""), entry.get("attachments"))
+    question = entry.get("text", "")
+    if names := names_of(entry):  # this AI has no tools to look at them
+        question += f"{names}. You can't see what's attached: say so if it matters."
     return "\n".join([*lines, question])
 
 

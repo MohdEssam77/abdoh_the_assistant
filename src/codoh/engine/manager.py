@@ -3382,7 +3382,7 @@ class Codoh:
             def planner(prompt: str) -> str:
                 return ask(prompt, 18.0)
 
-        if planner is not None and not chat.running:
+        if planner is not None and not chat.running and plan:
             with chat.lock:
                 groups = self._ready_groups()
                 groups.sort(key=lambda g: g["account"] != chat.data["account"])
@@ -3857,8 +3857,8 @@ class Codoh:
     ) -> dict:
         """Something written in a box; the first makes it: `parent` the answer it's below,
         `quote` the part it's about, `spot` that part's paragraph. Optional `effort`, `account`,
-        `model` override the side copy for this box, and `attachments` sends files/images. The
-        answer comes in the box."""
+        `model` override the side copy for this box; `attachments` go along with it. The answer
+        comes in the box."""
         from codoh.engine import attachments as codoh_attachments
 
         chat = self._chat(chat_id)
@@ -3905,8 +3905,10 @@ class Codoh:
                 box.pop("opts", None)
             now = self._now()
             asked = {"who": "user", "text": text, "at": now}
-            if attached:
-                asked["attachments"] = attached
+            if attached:  # without their paths: the phone and your other computers see this too
+                asked["attachments"] = [
+                    {k: a.get(k) for k in ("id", "name", "rel", "kind", "size")} for a in attached
+                ]
             box["talk"].append(asked)
             box["talk"].append({"who": "agent", "text": "", "at": now, "state": "thinking"})
             chat.boxes.append((box_id, len(box["talk"]) - 2))
@@ -4679,7 +4681,8 @@ class Codoh:
             needed = {
                 str(att.get("id") or "")
                 for item in kept
-                for att in (item.get("attachments") or [])
+                for said in (item, *(item.get("talk") or []))  # a box's files too
+                for att in (said.get("attachments") or [])
                 if isinstance(att, dict) and att.get("id")
             }
             for att_id in needed:

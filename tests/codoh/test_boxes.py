@@ -319,3 +319,73 @@ def test_reply_here_allows_attachments_and_hands_them_to_agent_and_do_this(busy,
         attachments=[{"id": "evil", "name": "secret.txt", "path": str(outside)}],
     )
     assert not bad["ok"]
+
+
+def a_file(busy, name="notes.txt", data=b"wind"):
+    from codoh.engine import attachments
+
+    return attachments.save_bytes(busy.codoh.store.root, busy.cid, name, data, mime="text/plain")
+
+
+def with_file(busy, **more):
+    return busy.codoh.box_ask(
+        busy.cid, ONE, "What's this?", busy.answer, QUOTE, 0, attachments=[a_file(busy)], **more
+    )
+
+
+def test_a_box_never_shows_where_its_files_are(busy):
+    assert with_file(busy)["ok"]
+    kept = box_of(busy)["talk"][0]["attachments"][0]
+    assert kept["name"] == "notes.txt" and "path" not in kept
+    copy = busy.engines[-1]
+    assert str(busy.codoh.store.root) in copy.sent[0]  # its agent still gets to it
+
+
+def test_a_fork_takes_the_boxes_files_along(busy):
+    with_file(busy)
+    busy.agent.on_event({"type": "done", "ok": True})
+    forked = busy.codoh.fork(busy.cid, busy.answer)
+    assert forked["ok"]
+    folder = busy.codoh.store.root / "attachments" / forked["chat"]["id"]
+    assert [f.name.split("-", 1)[1] for f in folder.iterdir()] == ["notes.txt"]
+
+
+def test_the_files_names_where_they_cant_be_read(busy):
+    with_file(busy)
+    box = box_of(busy)
+    assert "notes.txt" in boxes.quick(box, 0) and "can't see" in boxes.quick(box, 0)
+    assert boxes.said_in(box["talk"])[0] == ("user", "What's this? (attached: notes.txt)")
+    items = busy.codoh.chat(busy.cid)["items"]
+    talk = next(
+        more["talk"] for what, _, more in export.pieces(items, True, str) if what == "aside"
+    )
+    assert talk[0] == ("You", "What's this? (attached: notes.txt)")
+
+
+def test_do_this_asks_no_planner(busy):
+    with_file(busy)
+    busy.agent.on_event({"type": "done", "ok": True})
+    asked = []
+    busy.codoh.plan_with_ai = lambda prompt: asked.append(prompt) or ""
+    from codoh.engine import steps
+
+    steps_wanted, steps.needs_planner = steps.needs_planner, lambda *a: True
+    try:
+        assert busy.codoh.box_do(busy.cid, ONE, "do")["ok"]
+    finally:
+        steps.needs_planner = steps_wanted
+    assert asked == [] and "notes.txt" in str(busy.agent.sent[-1])
+
+
+def test_do_this_while_it_works(busy):
+    with_file(busy)
+    assert busy.codoh.box_do(busy.cid, ONE, "do")["ok"]
+    waits = busy.codoh._chat(busy.cid).queue[0]  # files go with a turn of their own
+    assert waits["attachments"][0]["name"] == "notes.txt"
+
+
+def test_without_files_an_older_codoh_is_asked_as_before(busy):
+    seen = {}
+    busy.codoh.box_ask = lambda *args, **more: seen.update(more) or {"ok": True}
+    views.post(busy.codoh, "/api/codoh/box", {"id": busy.cid, "box": ONE, "text": "Hi"}, False)
+    assert "attachments" not in seen

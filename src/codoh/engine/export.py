@@ -14,6 +14,7 @@ from datetime import datetime
 from html import escape
 
 from codoh.engine import markdown
+from codoh.engine.boxes import names_of
 
 KINDS = {"md": "text/markdown", "html": "text/html"}
 SIDE = 1600  # a picture's longest side in the page: sharp on paper, not a camera's 12 megapixels
@@ -101,8 +102,11 @@ def pieces(items: list[dict], steps: bool, who: Callable[[dict], str]) -> Iterat
             if item.get("react"):
                 yield "note", f"You reacted: {item['react']}", {}
             for box in asides.get(item.get("id", ""), []):
-                talk = [("You" if t.get("who") == "user" else "Answer", str(t.get("text") or ""))
-                        for t in box["talk"] if t.get("text")]  # fmt: skip
+                talk = [
+                    ("You" if t.get("who") == "user" else "Answer", str(t["text"]) + names_of(t))
+                    for t in box["talk"]
+                    if t.get("text")
+                ]
                 yield "aside", str(box.get("quote") or ""), {"talk": talk}
         elif kind == "step":
             yield "note", f"Step {item.get('n')} of {item.get('of')}: {item.get('task') or ''}", {}

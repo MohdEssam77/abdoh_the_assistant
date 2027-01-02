@@ -80,7 +80,10 @@ class BoxAgent(CallAgent):
             before = said_in(box["talk"][:at]) if knows is None else []
             entry = box["talk"][at]
             question = entry.get("text", "")
-            attached = list(entry.get("attachments") or [])
+            attached = codoh_attachments.located(
+                self.manager.store.root, self.chat.data["id"], self.chat.data["folder"],
+                entry.get("attachments"),
+            )  # fmt: skip
             self._knows[box["id"]] = at
             context = ""
             if not self._asked and not self._copied:

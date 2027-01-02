@@ -616,7 +616,7 @@ def post(codoh, route: str, data: dict, terminal_allowed: bool) -> dict:
             effort=str(d("effort") or ""),
             account=str(d("account") or ""),
             model=str(d("model") or ""),
-            attachments=files,
+            **({"attachments": files} if files else {}),  # an older Codoh elsewhere has none
         )
     if route == "/api/codoh/react":  # your emoji on an answer ("": taken back)
         return codoh.react_to(chat_id, str(d("item") or ""), str(d("emoji") or ""))

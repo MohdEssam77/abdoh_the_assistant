@@ -573,7 +573,7 @@ class CodohApi:
             effort=str(o.get("effort") or ""),
             account=str(o.get("account") or ""),
             model=str(o.get("model") or ""),
-            attachments=files,
+            **({"attachments": files} if files else {}),  # an older Codoh elsewhere has none
         )
 
     def codoh_box_do(self, chat_id: str, box_id: str, op: str) -> dict:
