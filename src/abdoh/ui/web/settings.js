@@ -255,8 +255,10 @@
         : `Its volume in Windows is ${state.volume}%.`;
     box.replaceChildren(row("Windows volume", el("span", { class: low ? "warn-text" : "" }, text),
       low ? el("button", { class: "btn small primary", onclick: async (e) => {
-        e.currentTarget.disabled = true;
+        const button = e.currentTarget;
+        button.disabled = true;
         const fixed = await call("fix_mic_volume");
+        button.disabled = false;
         if (fixed && fixed.ok) { toast("Microphone turned up."); showMicVolume(box, fixed); }
         else if (fixed) toast(fixed.error, true);
       } }, state.muted ? "Unmute and turn up" : "Turn it up") : el("span", { class: "tag good" }, "Good")));
@@ -1236,7 +1238,7 @@
     async event(kind, value) {
       const tag = $("#wake-engine");
       if (kind === "wake" && tag) tag.textContent = value;
-      if (kind === "gpu" && $("#gpu-status")) $("#gpu-status").textContent = value || GPU_HINT;
+      if (kind === "gpu" && $("#gpu-status")) $("#gpu-status").replaceChildren(brief(value || GPU_HINT, "Use the graphics card"));
       if (kind === "voice_download" && $("#voice-download")) $("#voice-download").update();
       if (kind === "speech_model" && $("#advanced-card")) {  // a model downloading, loading, ready
         const bar = $("#model-progress");
