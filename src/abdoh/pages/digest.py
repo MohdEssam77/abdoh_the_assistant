@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 
 from abdoh.pages.model import DATED
 
-PEEK = 5  # lines on a card
+PEEK, PEEK_TALL = 5, 13  # lines on a card, and on one that's tall
 AHEAD_DAYS = 14
 
 
@@ -184,14 +184,15 @@ def card(page: dict, today: date) -> dict:
         ring = sum(shares) / len(shares)
     elif left + done:
         ring = done / (left + done)
-    looks = ("title", "icon", "colour", "cover", "picture", "tags", "pinned", "private", "size",
-             "put_away")  # fmt: skip
+    looks = ("title", "about", "icon", "colour", "cover", "picture", "tags", "pinned", "private",
+             "size", "put_away")  # fmt: skip
+    most = PEEK_TALL if page.get("size") in ("tall", "big") else PEEK
     return {
         "id": page["id"], "rev": page["rev"], "updated": page["updated"], "by": page["by"],
         **{k: page[k] for k in looks if page.get(k)},
         "left": left, "done": done, "late": late, "today": soon, "ring": ring,
         "parts": len(page["blocks"]),
-        "peek": [what for _, what in sorted(peek, key=lambda p: p[0])[:PEEK]],
+        "peek": [what for _, what in sorted(peek, key=lambda p: p[0])[:most]],
     }  # fmt: skip
 
 

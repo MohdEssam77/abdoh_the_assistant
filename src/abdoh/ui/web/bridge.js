@@ -28,6 +28,7 @@ const Bridge = (() => {
       };
     })();
     let demoTimers = [{ id: "t1", kind: "timer", text: "Pasta", at: Date.now() / 1000 + 512 }, { id: "r1", kind: "reminder", text: "Call Lina", at: Date.now() / 1000 + 5400 }];
+    let demoPages = null;  // your pages (demopages.js)
     const demoKeys = { own: {}, everywhere: [{ id: "talk", group: "In every app", label: "Talk to Abdoh, or stop it", keys: ["ctrl+alt+space"], usual: ["ctrl+alt+space"] },
       { id: "quick", group: "In every app", label: "Type to Abdoh, over any app", keys: [], usual: [], suggest: "ctrl+shift+space" }] };
     const keysOf = (s) => (typeof demoKeys.own[s.id] === "string" ? [demoKeys.own[s.id]].filter(Boolean) : s.usual);
@@ -449,6 +450,7 @@ const Bridge = (() => {
         { id: "commands", title: "Commands", count: 8, ticked: true, note: "", secrets: ["Sign in to the router"] },
         { id: "modes", title: "Modes", count: 4, ticked: true, note: "", secrets: [] },
         { id: "layout", title: "Layout and look", count: 3, ticked: true, note: "", secrets: [] },
+        { id: "pages", title: "My pages", count: 8, ticked: false, note: "What you wrote on them: private.", secrets: [] },
         { id: "memory", title: "Memory", count: 12, ticked: false, note: "What Abdoh remembers about you: private.", secrets: [] },
       ],
       backup_save: async () => ({ ok: true, path: "C:\\Users\\you\\Documents\\Abdoh backup 2026-12-25.zip" }),
@@ -518,6 +520,8 @@ const Bridge = (() => {
       },
       start_try: async (id) => { const s = starts.find((x) => x.id === id); push("started", { id, text: `${s.name}${s.kind === "mode" ? " mode" : ""} started by itself: ${s.when.app} opened.` }); return { ok: true }; },
       start_stop: async (id, forGood) => { if (forGood) starts = starts.map((s) => (s.id === id ? { ...s, on: false } : s)); push("modes"); return { ok: true }; },
+      pages: async (what, ...args) => { if (!demoPages) { await need("pagebook.js"); await need("demopages.js"); demoPages = demoPages || DemoPages(push, { empty: params.get("demo") === "empty" }); } return demoPages(what, ...args); },
+      pages_pick_picture: async () => ({ ok: false, error: "The demo has no pictures." }), pages_save: async () => ({ ok: true }),
       everything: async () => ({ commands: commands.map((c) => ({ name: c.name, trigger: c.triggers[0] })), modes: modes.map((m) => m.name), mode: currentMode,
         roles: roles.map((r) => r.name), role: currentRole || "", lamps: ["Desk lamp", "Shelf"], settings: [
           { label: "Speed", section: "Voice", help: "How fast Abdoh talks.", page: "settings" }, { label: "Quiet hours", section: "General", help: "Routine news waits until they're over.", page: "settings" },

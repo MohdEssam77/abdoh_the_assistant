@@ -520,9 +520,15 @@ def test_webview2_detection():
 # ----- the page and the Python side agree -----
 
 
+# these ask the pages' desk (abdoh/pages/desk.py), in the window and on the phone
+PAGE_FILES = ("pagekit.js", "pageparts.js", "pageview.js")
+
+
 def called_api_methods() -> set[str]:
     names = set()
     for path in JS_FILES:
+        if path.name in PAGE_FILES:
+            continue
         text = path.read_text(encoding="utf-8")
         names |= set(re.findall(r'call\((?:[^"()]*\?\s*)?"(\w+)"', text))
         names |= set(re.findall(r'call\([^"()]*\?\s*"\w+"\s*:\s*"(\w+)"', text))
@@ -542,6 +548,22 @@ def test_the_demo_has_every_method_the_page_calls():
     demo = (WEB_DIR / "bridge.js").read_text(encoding="utf-8")
     has = set(re.findall(r"\b(\w+): async", demo))
     assert sorted(called_api_methods() - has) == []
+
+
+def test_what_a_page_asks_the_desk_exists_and_the_demo_has_it():
+    from abdoh.pages.desk import WINDOW, PagesDesk
+
+    asked = set()
+    for name in PAGE_FILES:
+        asked |= set(re.findall(r'call\("(\w+)"', (WEB_DIR / name).read_text(encoding="utf-8")))
+    page = (WEB_DIR / "mypages.js").read_text(encoding="utf-8")
+    asked |= set(re.findall(r'\bP\("(\w+)"', page))
+    assert {"get", "change", "undo", "picture", "refresh", "ask", "find", "arrange"} <= asked | {
+        "undo"
+    }
+    assert asked <= set(WINDOW) and all(callable(getattr(PagesDesk, n)) for n in WINDOW)
+    demo = (WEB_DIR / "demopages.js").read_text(encoding="utf-8")
+    assert sorted(n for n in asked if not re.search(rf"\b{n}: \(", demo)) == []
 
 
 def test_the_demo_has_the_lamp_choices_abdoh_has():

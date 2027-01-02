@@ -13,7 +13,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from abdoh.pages import digest, markup, model
+from abdoh.pages import digest, markup, model, words
 from abdoh.pages.live import LivePages
 from abdoh.pages.model import PageError
 from abdoh.pages.store import MAX_PICTURE, YOU
@@ -25,7 +25,8 @@ NOT_SAVED = "That couldn't be saved. Is the disk full, or Abdoh's folder locked?
 NOT_ALLOWED = "Abdoh may not read or change your pages. Turn it on in Permissions."
 # What a phone may ask for (phone/server.py): everything but files of this computer.
 PHONE = ("all", "get", "change", "make", "undo", "redo", "copy", "arrange", "delete", "deleted",
-         "restore", "picture", "add_picture", "refresh", "seen", "ask", "coming")  # fmt: skip
+         "restore", "picture", "add_picture", "refresh", "seen", "ask", "coming",
+         "find")  # fmt: skip
 WINDOW = (*PHONE, "forget", "versions", "version", "back_to", "text", "paste")
 
 
@@ -86,6 +87,11 @@ class PagesDesk:
         """What's due on all pages that aren't put away: late, today and the days ahead."""
         today = self.live.today()
         return {"items": digest.agenda(self.store.all(), today)}
+
+    @answers
+    def find(self, text) -> dict:
+        """The pages with all these words, each with the line that has them."""
+        return {"pages": words.find(self.store.all(), str(text or "")[:200])}
 
     # ----- changing -----
 
