@@ -511,17 +511,21 @@ addEventListener("error", (e) => parent.postMessage({ page: "error", words: Stri
       if (e.data.page === "save") { kept = e.data.state; if (!timer) timer = setTimeout(keep, 700); } else if (e.data.page === "say") V.env.toast(String(e.data.words)); else if (e.data.page === "error") { wrong.textContent = `The app has a mistake: ${String(e.data.words)}`; wrong.hidden = false; }
     };
     addEventListener("message", hear);
-    requestAnimationFrame(() => {
+    const start = () => {
+      if (!V.page) return;
+      const now = B.blockOf(V.page, block.id) || block;  // what it kept since it was drawn
       const probe = h("i", { style: "color:var(--pc)" });  // the colour worked out: a frame can't see ours
       frame.parentElement && frame.parentElement.append(probe);
       frame.dataset.ink = getComputedStyle(probe).color;
       probe.remove();
       const place = frame.isConnected ? frame : V.node;
       if (place !== frame) place.dataset.ink = frame.dataset.ink;
-      const html = appDocument(block, place), fail = (e) => { wrong.textContent = e.message; wrong.hidden = false; };
+      const html = appDocument(kept === undefined ? now : { ...now, state: kept }, place), fail = (e) => { wrong.textContent = e.message; wrong.hidden = false; };
       // the phone's page lets no script in a frame run, unless it comes from there with rules of its own
       if (V.env.frame) V.env.frame(html).then((src) => { if (src) frame.src = src; else frame.srcdoc = html; }, fail); else frame.srcdoc = html;
-    });
+    };
+    requestAnimationFrame(start);
+    frame.addEventListener("moved", start);
     return { nodes: [frame, wrong], gone: () => { keep(); removeEventListener("message", hear); } };
   }
 

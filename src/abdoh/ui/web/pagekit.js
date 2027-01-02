@@ -28,6 +28,7 @@ const PageKit = (() => {
     mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>', up: '<path d="M12 19V5M5 12l7-7 7 7"/>', stop: '<rect x="6.500" y="6.500" width="11" height="11" rx="2.500"/>',
     spark: '<path d="M12 3l1.900 5.100L19 10l-5.100 1.900L12 17l-1.900-5.100L5 10l5.100-1.900z"/><path d="M19 16v4M17 18h4"/>', again: '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>',
     day: '<rect x="4" y="5" width="16" height="15" rx="2.500"/><path d="M4 10h16M8.500 3v4M15.500 3v4"/>', flag: '<path d="M6 21V4h11l-2 4 2 4H6"/>', note: '<path d="M5 6h14M5 11h14M5 16h8"/>', fold: '<path d="m7 10 5 5 5-5"/>',
+    home: '<path d="M4 11l8-7 8 7v8.500a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 19.500z"/><path d="M9.500 21v-6h5v6"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V4h11v1"/>', turn: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>', sort: '<path d="M7 5v14M7 19l-3-3M7 19l3-3M13 7h7M13 12h5M13 17h3"/>',
     eye: '<path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>', link: '<path d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/>',
     picture: '<rect x="3.500" y="5" width="17" height="14" rx="2.500"/><circle cx="9" cy="10" r="1.600"/><path d="m4 17 5-4.500 3.500 3 3-2.500 4.500 4"/>', repeat: '<path d="M4 12V9a3 3 0 0 1 3-3h12l-3-3M20 12v3a3 3 0 0 1-3 3H5l3 3"/>', save: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', history: '<path d="M4 12a8 8 0 1 0 2.500-5.800L4 8.500M4 4v4.500h4.500M12 8v4.500l3 1.500"/>',
@@ -44,6 +45,14 @@ const PageKit = (() => {
   const COVERS = { glow: "Glow", waves: "Waves", dots: "Dots", grid: "Grid", peaks: "Peaks", rings: "Rings", confetti: "Confetti", none: "None" };
   /* A colour of the page or of a part, for the styles: `--pc`. */
   const paint = (colour) => (!colour ? "" : COLOURS.includes(colour) ? `--pc: var(--c-${colour})` : /^#[0-9a-f]{6}$/i.test(colour) ? `--pc: color-mix(in oklab, ${colour} 78%, var(--c-ink))` : "");
+
+  /* A node to another place (`before`: null is the end). A little app in it goes on as it is; where
+     the browser can't do that, it's started again with what it kept. */
+  function move(parent, node, before = null) {
+    if (parent.moveBefore && node.isConnected && parent.isConnected) { parent.moveBefore(node, before); return; }
+    parent.insertBefore(node, before);
+    for (const app of node.querySelectorAll("iframe.pp-app")) app.dispatchEvent(new Event("moved"));
+  }
 
   /* ---------- what opens over the page: a menu, a picker ---------- */
 
@@ -267,5 +276,5 @@ const PageKit = (() => {
     return pictures.get(name);
   }
 
-  return { h, icon, button, menu, closeMenu, menuOpen: () => Boolean(open), form, pickDay, pickFace, swatches, paint, drag, cheer, picture, still, COLOURS, COVERS };
+  return { h, icon, button, move, menu, closeMenu, menuOpen: () => Boolean(open), form, pickDay, pickFace, swatches, paint, drag, cheer, picture, still, COLOURS, COVERS };
 })();
