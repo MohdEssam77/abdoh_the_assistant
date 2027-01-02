@@ -1220,8 +1220,9 @@ card, not as a message from you. **Show every step** in the chat's ⋯ menu keep
   (from any reply), Antigravity too from the last reply; otherwise the agent starts afresh with
   a summary of what was kept. Not from the end while a reply is running.
 - **Chats that know about each other** (Settings → AI & Orchestrator, off at first): Codoh keeps a very
-  small summary of each chat, and a new chat's agent gets the latest ten of its project with your
-  first message, so it knows what was done and what's open. A line in the chat says so.
+  small summary of each chat, and a new chat's agent gets the latest twenty of its project with your
+  first message (not the ones you archived), so it knows what was done and what's open. A line in
+  the chat says so.
   - They're in the project, in `.codoh/chats.md`: read, change or delete them as you like. Git doesn't
     see that folder, and your own `.gitignore` stays as it is.
   - One is written again about a minute after a reply, from the old one and what's new. Chats from
@@ -2321,7 +2322,8 @@ Before anything others would see or that
 can't be undone (post, comment, send, share, like, follow, submit, buy, delete, upload), it stops
 and asks, with the text it would send: a card with a picture of the page on the Browser page, a
 notification on your phone, and Abdoh says it; answer **Do it** / **Don't**, or say "yes" / "no".
-Your yes is for that one thing: if the page changed meanwhile, it looks again.
+Your yes is for that one thing: if the page changed meanwhile, it looks again. A yes that comes more
+than a minute later, or after you talked about something else, has it asked once more.
 
 **What it uses first.** Abdoh knows which sites are signed in there. For something about one of
 your services it takes a connector, a linked chat app or your mail and calendar when that can do
