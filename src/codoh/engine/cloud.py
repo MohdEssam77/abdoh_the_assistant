@@ -217,9 +217,11 @@ def repo(folder: Path) -> dict:
     return {"root": root, "origin": origin, "web": web_url(origin)}
 
 
-def _git(root: Path, *args: str, seconds: float = 120.0) -> str:
+def _git(root: Path, *args: str, seconds: float = 120.0, stdin: str | None = None) -> str:
     """gitops' git; CloudError when it fails."""
     try:
+        if stdin is not None:
+            return gitops._run(root, *args, stdin=stdin, seconds=seconds).stdout
         return gitops._out(root, *args, seconds=seconds)
     except GitFailed as e:
         raise CloudError(str(e)) from e
@@ -866,7 +868,7 @@ class CloudAgent:
             _git(place, "read-tree", "HEAD")
             # the checkout has no files: git mustn't take them for deleted ones
             names = _git(place, "ls-files", "-z")
-            gitops._run(place, "update-index", "--skip-worktree", "-z", "--stdin", stdin=names)
+            _git(place, "update-index", "--skip-worktree", "-z", "--stdin", stdin=names)
             command = [str(self.exe), "--cloud", prompt, *flags("claude", self.model, self.effort,
                                                                 self.mode)]  # fmt: skip
             said = self.terminal(
