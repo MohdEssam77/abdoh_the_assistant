@@ -215,7 +215,14 @@ function installScreen(code) {
 }
 
 function unpaired(message = "This phone isn't paired any more. Pair it again to use Abdoh.") {
+  if (!S.key && !$("#screen").hidden) return; // it's asking for a code already
   S.key = null;
+  if (S.asking) S.asking.abort();
+  if (live.open) closeLive();
+  if (call.on) endCall();
+  if (rec.on) stopRecording(false);
+  if (camera.on) closeCamera();
+  silence();
   clearTimeout(today.timer); // nothing of the conversation stays here
   if (!DEMO) { localStorage.removeItem(KEY); localStorage.removeItem(TODAY); }
   pairScreen(message);
@@ -235,15 +242,18 @@ const layers = () => Object.entries(LAYERS).map(([id, button]) => ({ node: $(`#$
   .concat(YourPages.layers())
   .concat(findBar ? [{ node: document.querySelector(".cx-findbar"), close: () => findBar.close() }] : []);
 
+let opened = false; // once for a page, also when this phone is paired again in it
 async function openApp() {
+  const again = opened;
+  opened = true;
   $("#screen").hidden = true;
   $("#app").hidden = false;
-  window.PhoneBack.start(layers);
+  if (!again) window.PhoneBack.start(layers);
   $("#where").textContent = DEMO ? "laptop.tail1234.ts.net" : location.host;
   if (!DEMO) {
     showToday(); // what this phone has already, then what's new
-    if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => openFrom(e.data || {})); // a notification's tap
-    KeptPage.start(occupied);
+    if (!again && "serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => openFrom(e.data || {})); // a notification's tap
+    if (!again) KeptPage.start(occupied);
   }
   try {
     await load();
@@ -254,7 +264,7 @@ async function openApp() {
   poll();
   refreshPush();
   sendPlace(true); // where this phone is, if Location is on
-  setInterval(() => sendPlace(), 60 * 1000);
+  if (!again) setInterval(() => { if (S.key) sendPlace(); }, 60 * 1000);
   openFrom({ open: params.get("open"), chat: params.get("chat"), item: params.get("item") }); // opened by a notification's tap
   takeShared(); // Android's share sheet
   if (DEMO && params.has("menu")) { $("#menu").hidden = false; showPush(); showPlace(); }
@@ -281,7 +291,7 @@ function openFrom(data) {
    way or being said, or anything open over the conversation. */
 function occupied() {
   return Boolean($("#text").value.trim() || S.attached || S.pending.length || S.answered < S.asked
-    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || wake.call || alarm.stop || YourPages.over()
+    || rec.on || call.on || camera.on || live.open || player.playing || player.queue.length || incoming.event || wake.call || alarm.again || !$("#alarm").hidden || YourPages.over()
     || document.querySelector(".sheet-back:not([hidden]), .viewer:not([hidden]), .codoh-view:not([hidden]), .board-view:not([hidden]), #question:not([hidden])"));
 }
 
@@ -611,14 +621,15 @@ async function switchPlace() {
       spot.on = true;
       spot.sent = Date.now();
     } else {
-      spot.on = false;
       await api("POST", "/api/where", { forget: true });
+      spot.on = false;
     }
     localStorage.setItem(LOCATE, spot.on ? "1" : "0");
     toast(spot.on ? "Location is on" : "Location is off, and Abdoh forgot where this phone was");
   } catch (error) {
     spot.busy = false;
     if (error instanceof Unpaired) return unpaired();
+    if (!want) return showPlace("Abdoh couldn't forget where this phone was: your computer can't be reached. Try again."); // still on
     spot.on = false;
     localStorage.setItem(LOCATE, "0");
     const why = error && error.code === 1 ? "Location isn't allowed for Abdoh: allow it in the phone's settings (on an iPhone: Settings → Privacy → Location Services → Safari Websites), then try again."
@@ -641,7 +652,7 @@ function tellPresence() {
    it's closed. The computer only shows it in its conversation. */
 
 const ALARM_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M4.5 5.5l2-2M19.5 5.5l-2-2"/></svg>';
-const alarm = { tones: [], stop: null, again: null };
+const alarm = { tones: [], again: null };
 const PHONE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2M2.5 8.5a6 6 0 0 0 0 7M21.5 8.5a6 6 0 0 1 0 7"/></svg>';
 
 function ringAlarm(text) {
@@ -844,7 +855,8 @@ function alarmRow(item) {
       toast(`${name} cancelled`);
     } catch (error) {
       if (error instanceof Unpaired) return unpaired();
-      toast(error.shown ? error.message : "Can't reach your computer right now.");
+      cancel.disabled = false; // it still rings
+      return toast(error.shown ? error.message : "Can't reach your computer right now.");
     }
     row.remove();
     $("#alarms-group").hidden = !$("#alarms").children.length;
@@ -1452,6 +1464,7 @@ function closeLive() {
   zoomReset();
   live.open = false;
   live.turn += 1;
+  if (live.asking) live.asking.abort();
   $("#live").hidden = true;
   if (live.url) URL.revokeObjectURL(live.url);
   live.url = "";
@@ -1479,17 +1492,18 @@ async function liveLoop(turn) {
   if (DEMO) return demoLive(turn);
   while (live.open && turn === live.turn) {
     let response;
+    const abort = live.asking = new AbortController(); // closing it stops asking
+    const timer = setTimeout(() => abort.abort(), 12000);
     try {
-      const abort = new AbortController();
-      const timer = setTimeout(() => abort.abort(), 12000);
       response = await fetch(`/api/live?screen=${encodeURIComponent(live.which)}&after=${live.id}`, {
         headers: { Authorization: `Bearer ${S.key}` }, cache: "no-store", signal: abort.signal });
-      clearTimeout(timer);
     } catch (error) {
       if (turn !== live.turn) return;
       $("#live-state").textContent = "Can't reach your computer · trying again…";
       await new Promise((r) => setTimeout(r, 1500));
       continue;
+    } finally {
+      clearTimeout(timer);
     }
     if (turn !== live.turn) return;
     if (response.status === 401) return unpaired();
@@ -1945,7 +1959,12 @@ async function saveToPhone(event, button) {
     }
     button.disabled = false;
   }
-  if (!navigator.canShare({ files: [button.file] })) return download(URL.createObjectURL(button.file));
+  if (!navigator.canShare({ files: [button.file] })) {
+    const url = URL.createObjectURL(button.file);
+    download(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60000); // it has been read by then
+    return;
+  }
   try {
     await navigator.share({ files: [button.file] });
     button.textContent = "Save to phone";
@@ -2039,8 +2058,11 @@ function settingRow(s) {
   } else if (s.kind === "choice") {
     control = el("select", { class: "prefs-select", "aria-label": s.label },
       s.choices.map(([value, name]) => el("option", { value, selected: value === s.value }, name)));
-    const was = s.value;
-    control.addEventListener("change", () => save(control.value, () => { control.value = was; }));
+    let was = s.value;  // what it goes back to: the last one that was saved
+    control.addEventListener("change", async () => {
+      const now = control.value;
+      if (await save(now, () => { control.value = was; })) was = now;
+    });
   } else if (s.kind === "hours") {
     control = TimeRange.control({ label: s.label, on: s.on, hours: s.value, input: "prefs-time",
       save: ({ on, hours }) => save(hours || on, () => {}, hours ? s.key : `${s.key}_on`) });
@@ -2051,9 +2073,12 @@ function settingRow(s) {
     };
     const slider = el("input", { type: "range", class: "prefs-range", min: s.low, max: s.high, step: s.step, value: s.value == null ? s.low : s.value, "aria-label": s.label });
     show(s.value);
-    const was = s.value;
+    let was = s.value;
     slider.addEventListener("input", () => show(slider.value));
-    slider.addEventListener("change", () => save(Number(slider.value), () => { slider.value = was; show(was); }));
+    slider.addEventListener("change", async () => {
+      const now = Number(slider.value);
+      if (await save(now, () => { slider.value = was; show(was); })) was = now;
+    });
     control = el("div", { class: "prefs-number" }, slider, shown);
   }
   const wide = s.kind === "number" || s.kind === "hours";
@@ -2084,7 +2109,7 @@ function loadBoard() {
     });
     const last = board.cards[board.cards.length - 1];
     if (last) board.typist.set(last, false); // what was there before: whole
-  })();
+  })().catch((error) => { board.ready = null; throw error; }); // the next card, or opening it, tries again
   return board.ready;
 }
 
@@ -2150,9 +2175,10 @@ async function openBoard() {
   board.open = true;
   $("#board-view").hidden = false;
   dockCall(); // on a call: the call goes on as a bar on top, and you watch the board
+  const ready = loadBoard();
   renderBoard();
   try {
-    await loadBoard();
+    await ready;
   } catch (error) { /* said on the board */ }
   renderBoard();
 }
@@ -2173,7 +2199,7 @@ async function boardPdf() {
     board.pdf = true; // the next PDF that comes is this one: the board makes way for it
   } catch (error) {
     failed(error);
-    toast(error.shown ? error.message : "Can't reach your computer right now.");
+    if (!(error instanceof Unpaired)) toast(error.shown ? error.message : "Can't reach your computer right now.");
   }
   setTimeout(() => { button.disabled = false; button.textContent = "Save as PDF"; }, board.pdf ? 2500 : 0);
 }
@@ -2882,13 +2908,18 @@ async function openMic({ forCall = false, device = "" } = {}) {
 
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
+let opening = false; // the microphone: a second tap doesn't open a second one
 async function startRecording() {
+  if (opening || rec.on || call.on) return;
   unlockAudio();
   silence();
+  opening = true;
   try {
     rec.stream = await openMic();
   } catch (error) {
     return failed(error);
+  } finally {
+    opening = false;
   }
   rec.chunks = [];
   if (rec.stream) {
@@ -3099,17 +3130,20 @@ function setCallMode(mode) {
 }
 
 async function startCall() {
-  if (call.on) return;
+  if (call.on || opening) return;
   unlockAudio(); // a tap: replies may be heard
   silence();
   if (rec.on) stopRecording(false);
   $("#controls").hidden = true;
   $("#menu").hidden = true;
   let stream;
+  opening = true;
   try {
     stream = await openMic({ forCall: true, device: kept(CALL_MIC_KEY) });
   } catch (error) {
     return failed(error);
+  } finally {
+    opening = false;
   }
   Object.assign(call, { on: true, muted: false, stream, started: Date.now(), ear: newEar(), fooled: 0, overOff: false, noisy: false,
     you: "", abdoh: "", hint: "" });

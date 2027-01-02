@@ -75,11 +75,13 @@
     const counter = el("span", { class: "counter" });
     const button = el("button", { class: "btn primary" }, "Save instructions");
     const update = () => {
-      draft = text.value;
       counter.textContent = `${text.value.length} / ${MAX_INSTRUCTIONS}`;
       button.disabled = text.value.trim() === saved.trim();
     };
-    text.addEventListener("input", update);
+    text.addEventListener("input", () => {
+      draft = text.value.trim() === saved.trim() ? null : text.value;  // only what you typed: they may change elsewhere
+      update();
+    });
     button.addEventListener("click", async () => {
       button.disabled = true;
       if (await saveSettings({ claude: { instructions: text.value } })) draft = null;

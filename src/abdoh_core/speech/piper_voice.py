@@ -121,6 +121,9 @@ def _fetch(url: str, target: Path, progress=None) -> None:
             done += len(chunk)
             if progress is not None:
                 progress(done, total)
+    if done < total:  # the connection ended early, without an error
+        target.unlink(missing_ok=True)
+        raise OSError(f"{target.name}: only {done} of {total} bytes came")
 
 
 def _load_piper(path: Path):

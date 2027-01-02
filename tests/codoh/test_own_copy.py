@@ -405,3 +405,35 @@ def test_the_cards_buttons_on_the_phone(own):
     own.work()
     assert not copy.exists()
     assert not do("format the disk")["ok"]
+
+
+def test_pressed_twice_it_gets_one_copy(own, monkeypatch):
+    """Before: two copies were made, and the first one stayed on the disk for ever."""
+    cid = own.new_chat()
+    look, second = own.copies.why_not, []
+
+    def slow(data):
+        cant = look(data)
+        if not second:  # the second press, while the first one still looks
+            second.append(None)
+            second[0] = own.codoh.copy_start(cid)
+        return cant
+
+    monkeypatch.setattr(own.copies, "why_not", slow)
+    first = own.codoh.copy_start(cid)
+    assert second[0]["ok"] and not first["ok"] and len(own.todo) == 1
+    own.work()
+    assert own.shown(cid)["state"] == "ready"
+
+
+def test_read_in_two_places_at_once(own, monkeypatch):
+    cid = own.new_chat()
+    chat = own.codoh._chat(cid)
+    chat.data["unread"] = True
+
+    def seen(_):  # the phone was faster
+        chat.data.pop("unread", None)
+        return True
+
+    monkeypatch.setattr(own.codoh, "seen", seen)
+    assert own.codoh.chat(cid)["ok"]

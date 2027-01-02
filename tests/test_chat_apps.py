@@ -619,3 +619,12 @@ def test_who_gets_the_away_reply_can_be_answered_in_words(tmp_path):
         "Only your contacts, or everyone who writes to you?")  # fmt: skip
     assert said(router, "everyone").startswith("Done")
     assert router.away.view()["audience"] == EVERYONE
+
+
+def test_no_away_reply_once_you_are_back(tmp_path):
+    """Before: back while the chat was being read, and the reply still went out."""
+    hub, fake, away, _, _ = away_with(tmp_path)
+    away.start("I'm out.", 0, CONTACTS, ["whatsapp"])
+    away._is_contact = lambda name: bool(away.back())  # a slow look-up
+    fake.deliver("Sam Example", "are you there?")
+    assert fake.sent == [] and away.view() is None

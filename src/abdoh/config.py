@@ -361,6 +361,9 @@ def upgrade(raw: dict) -> dict:
     """Settings from an older Abdoh, brought up to date (the file itself is rewritten the next
     time settings are saved). Only values still at their old default are changed."""
     version = raw.get("config_version", 1)
+    if not isinstance(version, int):  # edited by hand
+        log.warning("config_version isn't a number: %r", version)
+        version = 1
     if version >= CONFIG_VERSION:
         return raw
     raw = dict(raw)
@@ -425,6 +428,9 @@ def load_config(app_dir: Path | None = None, broken: list | None = None) -> Conf
         log.warning("Unknown config key ignored: %s", k)
 
     claude_raw = raw.get("claude") or {}
+    if not isinstance(claude_raw, dict):  # "claude: off"
+        log.warning("claude in config.yaml has no settings in it: using the usual ones")
+        claude_raw = {}
     claude_known = {f.name for f in fields(ClaudeConfig)}
     claude = ClaudeConfig(**{k: v for k, v in claude_raw.items() if k in claude_known})
     if claude.backend not in CLAUDE_BACKENDS:

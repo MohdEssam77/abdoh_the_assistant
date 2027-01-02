@@ -265,10 +265,11 @@ class PhoneApp(PhoneHTTPBase):
         if route == "/api/text":
             data = _json(body[:MAX_JSON])
             files = [str(f) for f in data.get("files") or [] if isinstance(f, str)]
-            self.hub.quiet = False
-            text = self.hub.ask(str(data.get("text") or ""), bool(data.get("speak")), phone["id"],
+            said = str(data.get("text") or "")
+            text = self.hub.ask(said, bool(data.get("speak")), phone["id"],
                                 files=files, camera=str(data.get("camera") or ""))  # fmt: skip
-            return answer({"ok": True, "text": text, "quiet": self.hub.quiet})
+            # only files: they're kept, and nothing will be answered
+            return answer({"ok": True, "text": text, "quiet": bool(files) and not said.strip()})
         if route == "/api/pages":  # your pages: {"do", "args", "speak"} (desk.PagesDesk)
             return answer(self._pages(_json(body), phone))
         if route == "/api/clipboard":

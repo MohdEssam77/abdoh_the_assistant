@@ -139,3 +139,27 @@ def test_a_side_answer_is_told_which_model_does_the_task():
     assert "(not you): Claude Code, with the model Opus" in asked[0]
     helper = side.HELPER_PROMPT.format(question="q", working="Codex, with its default model")
     assert "(not you): Codex, with its default model" in helper
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git grep -Oless todo",
+        "git grep -nOcalc todo",
+        "git grep -O todo",
+        "git grep --open-files-in-pager=calc todo",
+        "git grep --op=calc todo",
+        'git grep "--open-files-in-pager=calc" todo',
+        "git diff --out=x",
+        "git log --ext-diff",
+    ],
+)
+def test_a_look_of_git_never_starts_a_program(command):
+    """Before: `git grep -Oprogram` ran that program, without asking."""
+    assert side.looks_only(command) is False
+
+
+def test_gits_other_looks_still_go():
+    for command in ("git grep -n todo", "git grep -io todo", "git log --oneline -5",
+                    "git diff --stat", "git log -Ofile"):  # fmt: skip
+        assert side.looks_only(command) is True, command

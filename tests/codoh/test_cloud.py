@@ -1351,3 +1351,36 @@ def test_by_voice_codoh_changes_how_it_looks(world):
     assert chat.data["title"] == "Customize: make the Run chip purple"
     assert world.engines[-1].sent[-1].endswith("What the user wants: make the Run chip purple")
     assert voice.act(world.codoh, "customize |  ").said == "Say what you'd like to change."
+
+
+def test_git_failing_as_claude_starts_leaves_no_branch(project, monkeypatch):
+    """Before: the branch made for it stayed on GitHub."""
+    run = cloud.gitops._run
+
+    def breaks(folder, *args, **kw):
+        if args[0] == "update-index":
+            raise cloud.GitFailed("index.lock: File exists")
+        return run(folder, *args, **kw)
+
+    monkeypatch.setattr(cloud.gitops, "_run", breaks)
+    events = Events()
+    a = agent("claude", project, events, terminal=lambda *x, **k: SAID)
+    a.send("Fix the app")
+    assert "index.lock" in events.last()["error"] and a.task["state"] == "failed"
+    assert list(cloud.heads(project, "*")) == ["main"]
+
+
+def test_bring_back_pressed_twice_brings_it_once(cloudy, monkeypatch):
+    cid = cloudy.new_chat()
+    cloudy.codoh.configure(cid, {"where": "cloud"})
+    cloudy.codoh.send(cid, "Fix it")
+    FakeCloud.made[0].finish()
+    again = []
+
+    def slow(task):
+        again.append(cloudy.codoh.cloud_do(cid, "bring_back"))
+        return {"brought": "d", "stat": "1 file changed"}
+
+    monkeypatch.setattr(cloud, "bring_back", slow)
+    assert cloudy.codoh.cloud_do(cid, "bring_back")["ok"]
+    assert len(again) == 1 and "already" in again[0]["error"]

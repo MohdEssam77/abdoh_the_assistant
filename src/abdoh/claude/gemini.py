@@ -400,7 +400,8 @@ class GeminiPlanBrain(Brain):
         some)."""
         from abdoh_core.ai.agents.acp import pick_option, tool_of
 
-        if self._agent is None:
+        agent = self._agent
+        if agent is None:
             return
         name, data = tool_of(params.get("toolCall") or {}, self.folder())
         sid = str(params.get("sessionId") or self._session)
@@ -410,7 +411,7 @@ class GeminiPlanBrain(Brain):
         else:
             yes = work.allowed(self.cfg, name, data, base=self.folder())
         log.info("Gemini plan asked to use %s: %s", name, "allowed" if yes else "refused")
-        self._agent.choose(request_id, pick_option(params.get("options") or [], yes))
+        agent.choose(request_id, pick_option(params.get("options") or [], yes))
 
     def _on_update(self, session_id: str, update: dict) -> None:
         from abdoh_core.ai.agents.acp import said_used_up, text_of
@@ -764,7 +765,7 @@ class GeminiPlanBrain(Brain):
         if used_up(e):
             return BrainError(PLAN_LIMIT, kind=LIMIT, resets_at=resets_at(e) or None)
         if getattr(e, "gone", False):
-            self.close()
+            self._end()  # the next question starts it again
             return BrainError(PLAN_DIED, kind=UNREACHABLE)
         if "model" in str(e).lower():
             return BrainError(
@@ -780,6 +781,9 @@ class GeminiPlanBrain(Brain):
 
     def close(self) -> None:
         self._closed = True
+        self._end()
+
+    def _end(self) -> None:
         self._reset_main_session()
         agent, self._agent = self._agent, None
         if agent is not None:

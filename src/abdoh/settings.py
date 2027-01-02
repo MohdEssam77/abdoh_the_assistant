@@ -6,6 +6,7 @@ explain each setting stay in the file for people who still edit it by hand.
 
 import json
 import re
+import threading
 from dataclasses import fields
 from pathlib import Path
 
@@ -214,13 +215,20 @@ def restart_needed(old: Config, new: Config) -> list[str]:
     return [key for key in RESTART_KEYS if getattr(old, key) != getattr(new, key)]
 
 
+_saving = threading.RLock()  # two at once: the second would write the first one's change away
+
+
 def save_settings(app_dir: Path, changes: dict) -> Config:
     """Apply `changes` (shaped like config.yaml, e.g. {"tts_rate": 190, "claude": {...}}) to
     the saved settings and rewrite config.yaml. Returns the new Config.
 
     Raises SettingsError, leaving the file as it was.
     """
-    app_dir = Path(app_dir)
+    with _saving:
+        return _save_settings(Path(app_dir), changes)
+
+
+def _save_settings(app_dir: Path, changes: dict) -> Config:
     values = settings_view(load_config(app_dir))
     values.pop("has_api_key")
     values.pop("has_munsit_key")

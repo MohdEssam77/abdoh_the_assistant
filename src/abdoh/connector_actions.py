@@ -334,7 +334,7 @@ def _connect(connectors: Connectors, name: str, open_form) -> str:
         return f"{item['name']} is connected. To give it a new token, use its card in Connectors."
     words = name.lower().replace(" ", "-")
     kind = KINDS.get(words) or next((k for k in KINDS.values() if k.name.lower() == name.lower()
-                                     or words in k.id), None)  # fmt: skip
+                                     or words and words in k.id), None)  # fmt: skip
     if kind is None:
         if open_form is not None:
             open_form("custom")

@@ -72,3 +72,28 @@ def test_an_empty_download_never_becomes_the_model(models, tmp_path):
         models.download_whisper(folder, fetch)
     assert not (folder / "model.bin").exists()
     assert not list(folder.glob("*.part"))
+
+
+def test_the_wake_words_models_are_never_kept_cut_short(models, tmp_path):
+    def cut(url, path):
+        Path(path).write_bytes(b"half")
+        raise OSError("the connection was lost")
+
+    with pytest.raises(OSError):
+        models.download_openwakeword(tmp_path, cut)
+    assert not [p for p in tmp_path.iterdir() if p.suffix != ".part"]
+    models.download_openwakeword(tmp_path, lambda url, path: Path(path).write_bytes(b"x"))
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(models.OWW_FILES)
+
+
+def test_the_installers_need_no_speech_model(models, monkeypatch):
+    """They don't hold it, and each release downloaded its 670 MB for nothing."""
+    got = []
+    for name in ("download_openwakeword", "download_parakeet", "download_piper_voice",
+                 "copy_wake_word"):  # fmt: skip
+        monkeypatch.setattr(models, name, lambda name=name: got.append(name))
+    monkeypatch.setattr(models.sys, "argv", ["download_models.py", "--for-installers"])
+    models.main()
+    assert got == ["download_openwakeword", "download_piper_voice", "copy_wake_word"]
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "download_models.py --for-installers" in release

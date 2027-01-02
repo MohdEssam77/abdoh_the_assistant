@@ -769,3 +769,19 @@ def test_a_page_is_saved_as_a_file(app_dir, tmp_path, monkeypatch):
         text = f.read()
     assert text.startswith("# Shop: now?") and "- [ ] Milk" in text
     assert not api.pages_save("p00")["ok"]
+
+
+def test_pages_opened_while_abdoh_starts_wait_for_it(api, monkeypatch):
+    """Before: Browser and Routines opened in the first seconds stayed empty (an error)."""
+    from abdoh.ui import api as module
+
+    class Daemon:
+        def browser_waiting(self):
+            return {"what": "post"}
+
+    threading.Timer(0.1, lambda: api._attach(Daemon())).start()
+    assert api.browser_pending_approval() == {"what": "post"}
+    fresh = AppApi(Bus(), UiState(), api._config())
+    with pytest.raises(RuntimeError, match="still starting"):
+        fresh._running(0.01)
+    assert module.STARTING_SECONDS >= 10

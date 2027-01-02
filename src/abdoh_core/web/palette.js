@@ -33,7 +33,7 @@ const Palette = (() => {
     const before = document.activeElement;
     const shut = () => { back.remove(); if (before && before.isConnected && before.focus) before.focus(); };
     back.addEventListener("mousedown", (e) => { if (e.target === back) shut(); });
-    let all = [...entries], shown = [], at = 0, found = [];
+    let all = [...entries], shown = [], at = 0, found = [], asked = "";
 
     const mark = () => list.querySelectorAll(".cx-palette-row").forEach((n, i) => {
       n.classList.toggle("on", i === at);
@@ -65,7 +65,15 @@ const Palette = (() => {
       list.replaceChildren(...shown.map(row), ...(shown.length ? [] : [make("p", "cx-palette-empty", {}, "Nothing found.")]));
       mark();
     }
-    box.addEventListener("input", () => { at = 0; draw(); if (search) search(box.value.trim(), give); });
+    box.addEventListener("input", () => {
+      at = 0;
+      const typed = box.value.trim(), other = typed !== asked;
+      if (other) found = [];  // those were for what you typed before
+      draw();
+      if (!search || !other) return;
+      asked = typed;
+      search(typed, (more) => { if (typed === asked) give(more); });
+    });
     box.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
       const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];

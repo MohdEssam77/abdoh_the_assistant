@@ -579,3 +579,15 @@ def test_the_days_plans_come_along_at_once(tmp_path, words):
     google.answer(EVENTS, Response(200, {"items": [event()]}))
     assert said(router, words) == "The dentist."
     assert len(brain.asked) == 1 and "Dentist" in brain.asked[0]
+
+
+def test_asked_again_a_question_keeps_its_other_answers(tmp_path):
+    """Before: "only your contacts, or everyone?" took only a yes once it was asked again."""
+    from abdoh.router import _Asked
+
+    router, _, _, _ = calendar_router(tmp_path, ["ACTION ask_again: now\n"])
+    question = "Only your contacts, or everyone?"
+    everyone = (lambda answer: "everyone" in answer.lower(), lambda: "Done, everyone.")
+    router._yes_asked = _Asked(time.monotonic(), lambda: "Done.", question, (everyone,))
+    assert said(router, "hmm, what do you mean") == question
+    assert router.handle("everyone") == "Done, everyone."

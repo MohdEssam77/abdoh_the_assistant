@@ -71,7 +71,7 @@
 
   function redrawChats() {
     const box = $("#cn-chat-apps");
-    if (box) box.replaceWith(chatAppsSection());
+    if (box) box.replaceWith(named("chat", chatAppsSection()));
   }
 
   async function linkChat(app) {
@@ -526,7 +526,7 @@
     hide: true, draw: render,
     parts: () => PARTS.filter(([name]) => name !== "chat" || ((state.chats || {}).apps || []).length).map(([name, label]) => ({ name, label })),
     // one that waits for you, or doesn't work, is never hidden
-    must: () => (Object.keys(state.waiting).length || state.view.connected.some((c) => c.on && !["connected", "checking"].includes(c.status)) ? ["connected"] : []),
+    must: () => (Object.keys(state.waiting).length || ((state.view || {}).connected || []).some((c) => c.on && !["connected", "checking"].includes(c.status)) ? ["connected"] : []),
     lists: () => [{ place: "list.connectors", newLast: true,
       items: ((state.view || {}).connected || []).map((c) => ({ name: c.id, label: c.name })) }],
   });

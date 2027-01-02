@@ -479,3 +479,24 @@ def test_what_it_left_in_the_background_keeps_it_and_it_works_on_by_itself(tmp_p
     wait_for(events, "done", 2)
     assert not chat.in_use()
     chat.close()
+
+
+def test_another_effort_waits_for_what_runs_in_the_background(tmp_path):
+    """Before: the process was closed, and the tests it was running ended with it."""
+    chat, events, popen = make(tmp_path)
+    chat.send("run the tests in the background")
+    proc = popen.procs[0]
+    tasks = {"type": "system", "subtype": "background_tasks_changed"}
+    proc.say({**tasks, "tasks": [{"id": "1"}]})
+    proc.say({"type": "result", "subtype": "success"})
+    wait_for(events, "done")
+    chat.set_effort("max")
+    assert chat.alive()
+    chat.send("how is it going?")
+    assert len(popen.procs) == 1  # still the same one
+    proc.say({**tasks, "tasks": []})
+    proc.say({"type": "result", "subtype": "success"})
+    wait_for(events, "done", 2)
+    chat.send("and now?")
+    assert len(popen.procs) == 2 and "max" in popen.procs[1].args
+    chat.close()

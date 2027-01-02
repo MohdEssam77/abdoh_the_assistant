@@ -137,7 +137,7 @@ def test_the_door_opens_with_a_linked_computers_key_only(pair):
     key = here.links.all[there.id].link["key"]
     assert ask(there.server, "POST", "/api/machine/call", key, call)[0] == 200
     assert ask(there.server, "GET", "/api/codoh", key)[0] == 401  # nor does it open the phone's
-    for name in ("close_all", "_save", "change_settings", "accounts", "open_folder", "move_stay"):
+    for name in ("close_all", "_save", "change_settings", "accounts", "open_folder"):
         call = json.dumps({"name": name, "args": [], "kw": {}}).encode()
         assert ask(there.server, "POST", "/api/machine/call", key, call)[0] == 404, name
     for move in ("../../x", "", "zz"):
@@ -533,3 +533,16 @@ def test_the_archive_there(pair):
 def test_an_older_codoh_there_gives_no_undo():
     assert Desk._undoable("3f9a01bc", {"ok": True}) == {"ok": True}
     assert Desk._undoable("3f9a01bc", {"ok": True, "undo": "a"})["undo"] == "~3f9a01bc~a"
+
+
+@needs_git
+def test_a_chat_moved_away_from_the_other_computer_is_used_there_again(pair):
+    """Before: "Use it here" on its page did nothing: this computer has no such chat."""
+    here, there = pair
+    project(there)
+    cid = there.new_chat()
+    there.reply(cid, "hi")
+    assert moved(here, mark(there.id, cid), "")["state"] == "done"
+    assert there.codoh.store.load(cid)["moved"]
+    assert here.desk.move_stay(mark(there.id, cid))["ok"]
+    assert not there.codoh.store.load(cid).get("moved")

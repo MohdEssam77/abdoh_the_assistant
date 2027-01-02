@@ -47,7 +47,7 @@
     return el("div", {},
       el("h2", { class: "step-title" }, "How should Abdoh sound?"),
       el("p", { class: "muted step-lead" }, "Pick a voice and a speed, then press Test voice."),
-      window.Settings.voiceCard(data.voices));
+      window.Settings.voiceCard(data.voices, null, render));
   }
 
   function claude() {

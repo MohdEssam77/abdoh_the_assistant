@@ -1491,7 +1491,7 @@ class Router:
             them all. A new ask used to replace the last, so the yes to the first question
             deleted the thirtieth event (2026-12-17)."""
             together = _all_of(asked) if len(asked) > 1 else asked[0]
-            self._yes_asked = _Asked(time.monotonic(), together.on_yes, together.question)
+            self._yes_asked = replace(together, at=time.monotonic())
             show = self._board()
             if show is not None and len(asked) > ASKS_SAID:
                 show("\n".join(f"- {_what_asked(a.question)}" for a in asked))
@@ -1779,9 +1779,7 @@ class Router:
                 if unanswered is not None:
                     log.info("Asking the question again: the answer wasn't a plain yes or no")
                     again = unanswered.question or "Should I go ahead?"
-                    self._yes_asked = _Asked(
-                        time.monotonic(), unanswered.on_yes, again, on_no=unanswered.on_no
-                    )
+                    self._yes_asked = replace(unanswered, at=time.monotonic(), question=again)
                     problems.append(again)
                 return
             if kind == ANSWER:

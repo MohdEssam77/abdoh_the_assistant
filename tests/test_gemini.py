@@ -533,3 +533,21 @@ def test_the_plan_warmup_preopens_session_and_cancel_preserves_it(tmp_path):
     assert asked[2][0] == asked[0][0]
     assert "<abdoh_instructions>" not in asked[2][1]
     plan.brain.close()
+
+
+def test_after_a_crash_the_plan_still_warms_up(tmp_path):
+    """Before: one crash, and Gemini was never made ready ahead of a question again."""
+    from tests.test_codoh_antigravity import wait_for
+
+    fake = FakeAgy(lambda server, params: server.die())
+    plan = Plan(tmp_path, fake)
+    with pytest.raises(BrainError):
+        list(plan.brain.stream("hi"))
+    began = len(fake.procs)
+    plan.brain.warm_up()
+    wait_for(lambda: len(fake.procs) > began)
+    plan.brain.close()
+    began = len(fake.procs)
+    plan.brain.warm_up()  # closed for good: it stays closed
+    time.sleep(0.1)
+    assert len(fake.procs) == began

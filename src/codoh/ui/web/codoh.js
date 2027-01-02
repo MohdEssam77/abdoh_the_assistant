@@ -255,10 +255,15 @@
     "layout.tsx", "route.ts", "styles.css", "package.json", "readme.md"]);
   const FILE_EXT_RE = /\.(py|pyw|js|mjs|cjs|jsx|ts|tsx|json|css|scss|less|html|htm|md|mdx|yaml|yml|toml|ini|cfg|env|sh|bash|ps1|bat|cmd|go|rs|java|kt|kts|c|h|cc|cpp|hpp|cs|rb|php|sql|dart|swift|vue|svelte|xml|svg|txt|log|lock|gradle|a?png|jpe?g|jfif|gif|webp|avif|bmp|ico|tiff?|psd|hei[cf])$/i;
 
+  /* %20 as a space; a name with a % of its own stays as it is. */
+  function unescaped(text) {
+    try { return decodeURIComponent(text); } catch (e) { return text; }
+  }
+
   function toRelPath(raw) {
     let p = String(raw || "").trim().replace(/^['"`]|['"`]$/g, "");
-    if (/^file:\/\/\//i.test(p)) p = decodeURIComponent(p.slice(8));
-    else if (/^file:\/\//i.test(p)) p = decodeURIComponent(p.slice(7));
+    if (/^file:\/\/\//i.test(p)) p = unescaped(p.slice(8));
+    else if (/^file:\/\//i.test(p)) p = unescaped(p.slice(7));
     p = p.replace(/\\/g, "/");
     if (C.chat && C.chat.folder) {
       const root = chatFolder().replace(/\\/g, "/").replace(/\/+$/, "");
@@ -5555,7 +5560,9 @@
     }
     if (!rel && !C.treeCache.has("") && C.treeOpen.size) return reloadTree();  // keep the open folders
     if (!C.treeCache.has(rel)) {
-      const result = await call("codoh_tree", C.chat.folder, rel);
+      const { folder } = C.chat;
+      const result = await call("codoh_tree", folder, rel);
+      if (!C.chat || C.chat.folder !== folder) return;  // another chat's by now
       if (!result || !result.ok) {
         const list = $("#cx-tree-list");
         if (list && !rel) list.replaceChildren(el("p", { class: "cx-side-empty" }, (result && result.error) || "Couldn't read folder."));
@@ -5854,12 +5861,14 @@
     if (!C.chat) return { ok: false };
     if (isWeb(rel)) { const page = { ok: true, web: true, path: rel }; C.pvData.set(rel, page); return page; }
     const markdownFile = isMarkdownFile(rel), video = MN.isVideo(rel), picture = video || MN.isPicture(rel);
+    const id = C.chatId, { folder } = C.chat;
     C.pvLoading.add(rel);
     const [result, doc, seen] = await Promise.all([
-      picture && !isDrawing(rel) ? null : call("codoh_read_file", C.chat.folder, rel, 1),
-      markdownFile ? call("codoh_read_doc", C.chat.folder, rel) : null,
-      picture ? call("codoh_read_image", C.chat.folder, rel, true) : null,
+      picture && !isDrawing(rel) ? null : call("codoh_read_file", folder, rel, 1),
+      markdownFile ? call("codoh_read_doc", folder, rel) : null,
+      picture ? call("codoh_read_image", folder, rel, true) : null,
     ]);
+    if (id !== C.chatId) return { ok: false };  // another chat's file of that name isn't this one
     C.pvLoading.delete(rel);
     const main = result || seen;
     let data;
@@ -6217,7 +6226,7 @@
   function scrollToHeading(hash) {
     if (!hash) return;
     const doc = $(".cx-doc");
-    const id = MD.slug(decodeURIComponent(hash).replace(/-/g, " ")).replace(/\s+/g, "-");
+    const id = MD.slug(unescaped(hash).replace(/-/g, " ")).replace(/\s+/g, "-");
     const target = doc && (doc.querySelector(`[id="${CSS.escape(hash)}"]`) || doc.querySelector(`[id="${CSS.escape(id)}"]`));
     if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
   }
@@ -6280,7 +6289,9 @@
       pane.replaceChildren(el("p", { class: "cx-side-empty" }, "Click any file link or file in the tree to preview it here."));
       return;
     }
-    if (!C.pvWatch && window.ResizeObserver) {  // side by side when there's room, tabs when not
+    if (C.pvPane !== pane && window.ResizeObserver) {  // side by side when there's room, tabs when not
+      if (C.pvWatch) C.pvWatch.disconnect();  // the last chat's
+      C.pvPane = pane;
       C.pvWatch = new ResizeObserver(() => {
         const wide = pane.clientWidth >= PV_SIDE_MIN;
         if (C.pv && C.pv.groups.length > 1 && wide !== C.pvWide && !pane.hidden) drawPreview();
@@ -6762,7 +6773,7 @@
     if (!form || form.dataset.place !== place) {
       const msg = el("textarea", { id: "cx-commit-msg", rows: 2, "aria-label": "Commit message" });
       msg.addEventListener("input", () => commitDrafts.set(place, msg.value));
-      msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({}); } });
+      msg.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitNow({ all: !(C.scm && C.scm.staged.length) }); } });
       const ai = el("button", { class: "cx-icon-btn cx-commit-ai", type: "button", title: "Write the message with AI (from the staged changes, in this repo's style)", onclick: (e) => aiMessage(e.currentTarget) }, icon("sparkle", "small"));
       form = el("div", { class: "cx-commit", "data-place": place }, el("div", { class: "cx-commit-box" }, msg, ai), el("div", { class: "cx-commit-row" }));
       box.replaceChildren(form);
@@ -7177,8 +7188,8 @@
     drawHistRows(true);
     const box = $("#cx-hist-detail");
     if (!box) return;
-    const r = await gitDo("show", { ref: hash }, true);
-    if (!r || !r.ok || C.hist.sel !== hash) return;
+    const hist = C.hist, r = await gitDo("show", { ref: hash }, true);
+    if (!r || !r.ok || C.hist !== hist || hist.sel !== hash) return;
     const [subject, ...body] = r.message.split("\n");
     const files = el("div", { class: "cx-hist-files" }, r.files.map((f) => el("div", { class: "cx-scm-file", role: "button", tabindex: "0",
       onclick: async (e) => {
@@ -7186,7 +7197,7 @@
         $$(".cx-hist-files .cx-scm-file").forEach((n) => n.classList.toggle("on", n === row));
         const [pair, d] = await Promise.all([pictureChange(f.path, { ref: r.hash }, C.activeRepo || ""), gitDo("commit_diff", { ref: r.hash, path: f.path }, true)]);
         const slot = $("#cx-hist-diff");
-        if (slot && d && d.ok && row.classList.contains("on")) slot.replaceChildren(...changeNodes(pair, d.text, repoPath(f.path, r)));
+        if (slot && row.isConnected && d && d.ok && row.classList.contains("on")) slot.replaceChildren(...changeNodes(pair, d.text, repoPath(f.path, r)));
       } },
     el("span", { class: `cx-state ${f.state}` }, ({ changed: "M", added: "A", deleted: "D", renamed: "R" })[f.state] || "M"),
     el("span", { class: "cx-scm-name", title: f.path }, f.path.split("/").pop()),
@@ -7666,8 +7677,10 @@
     return el("div", { class: `cx-term-line ${line.kind || "out"}` }, frag);
   }
 
+  const TERM_LINES = 2000;  // what Codoh itself keeps of a terminal
   async function syncTerminal(reset = false) {
     clearTimeout(C.termTimer);
+    const turn = C.termTurn = (C.termTurn || 0) + 1;  // one look at a time: the newest counts
     if (!C.visible || !C.chatId || !C.termOpen) return;
     if (C.termChat !== C.chatId) {
       C.termChat = C.chatId;
@@ -7687,7 +7700,7 @@
     const since = reqBuf ? reqBuf.seq : 0;
     try {
       const result = await call("codoh_term_poll", id, since, requestedTab);
-      if (!result || !result.ok || id !== C.chatId) return;
+      if (turn !== C.termTurn || !result || !result.ok || id !== C.chatId) return;
       if (Array.isArray(result.terminals)) C.termTabs = result.terminals;
       const actualId = result.term_id || result.id || requestedTab || "t1";
       const switched = C.termActiveId !== actualId;
@@ -7726,10 +7739,13 @@
           buf.lines.push(line);
           out.append(renderTerminalLine(line));
         }
+        if (buf.lines.length > TERM_LINES) buf.lines.splice(0, buf.lines.length - TERM_LINES);
+        while (out.children.length > TERM_LINES) out.firstElementChild.remove();
         if (atEnd) out.scrollTop = out.scrollHeight;
         findAgain("term");
       }
     } catch (e) { /* next poll retries */ }
+    if (turn !== C.termTurn) return;
     const anyRunning = C.termRunning || C.termTabs.some((t) => t.running);
     if (C.visible && C.termOpen) C.termTimer = setTimeout(() => syncTerminal(false), C.termRunning ? 220 : anyRunning ? 700 : 1800);
   }
@@ -7742,14 +7758,14 @@
     if (buf.history.length > 100) buf.history.shift();
     buf.histIdx = -1;
     C.termHistIdx = -1;
-    const chatId = C.chatId;
-    const result = await call("codoh_term_run", chatId, cmd, C.termActiveId);
+    const chatId = C.chatId, termId = C.termActiveId;
+    const result = await call("codoh_term_run", chatId, cmd, termId);
     if (result && !result.ok && result.error) { toast(result.error, true); return; }
     if (result && result.closed) { terminalClosed(chatId, result.term_id, result); return; } // exit
+    if (result && result.cleared) { buf.lines = []; buf.seq = 0; }
+    if (chatId !== C.chatId || termId !== C.termActiveId) return;  // you're in another one by now
     if (result && result.term_id && !C.termActiveId) C.termActiveId = result.term_id;
     if (result && result.cleared) {
-      buf.lines = [];
-      buf.seq = 0;
       C.termLines = buf.lines;
       C.termSeq = 0;
       const out = $("#cx-term-out");
@@ -7766,14 +7782,16 @@
 
   async function clearTerminal() {
     if (!C.chatId) return;
-    await call("codoh_term_clear", C.chatId, C.termActiveId);
-    const buf = termBuf();
+    const chatId = C.chatId, termId = C.termActiveId, buf = termBuf();
+    await call("codoh_term_clear", chatId, termId);
     buf.lines = [];
     buf.seq = 0;
+    if (chatId !== C.chatId || termId !== C.termActiveId) return;
     C.termLines = buf.lines;
     C.termSeq = 0;
     const out = $("#cx-term-out");
     if (out) out.replaceChildren();
+    syncTerminal(false);
   }
 
   /* ---------- talking to Python ---------- */
@@ -8072,7 +8090,7 @@
     }
     C.lost = false;
     C.chat = result.chat;
-    if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
+    if (C.pvChat !== id) { C.pv = null; C.pvData.clear(); C.pvLoading.clear(); C.preview = null; C.lineSel = null; }  // its own tabs (story 304)
     if (prevFolder && prevFolder !== C.chat.folder) C.preview = null;
     const draft = drafts.get(id);
     C.attachments = draft.files;
@@ -8922,6 +8940,8 @@
     const open = C.chatId === chat.id;
     const draft = setTimeout(() => drafts.keep(chat.id), 10000);  // what you were typing goes when Undo does
     if (open) { C.chat = null; C.chatId = ""; keepChat(""); }
+    C.scrollPos.delete(chat.id);
+    for (const key of [...C.termBuffers.keys()]) if (key.startsWith(`${chat.id}:`)) C.termBuffers.delete(key);
     await refreshState();
     if (open) render();
     if (!result.undo) { toast(`“${chat.title}” is deleted.`); return; }

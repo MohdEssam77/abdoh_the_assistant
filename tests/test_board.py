@@ -451,3 +451,11 @@ def test_board_lists_nest_sub_points_and_keep_numbering():
     assert len(steps["subs"]["0"]["items"]) == 2 and steps["subs"]["0"]["ordered"] is False
     blocks = parse("1. one\n- x\n2. two")
     assert blocks[2]["start"] == 2
+
+
+def test_a_chart_without_numbers_says_so():
+    js = """
+    const tried = (spec) => { try { return JSON.stringify(B.chartModel(spec)).includes("null"); } catch (e) { return e.message; } };
+    done([tried({ labels: [], series: [{ name: "A", values: [] }] }), tried({ labels: ["x"], series: [{ values: [1] }] })]);
+    """  # noqa: E501
+    assert node_board(js) == ["A chart needs at least one number.", False]

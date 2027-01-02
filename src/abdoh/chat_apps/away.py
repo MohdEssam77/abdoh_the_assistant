@@ -234,6 +234,9 @@ class Away:
             if p.audience == CONTACTS and not self._known(app_id, chat, messages):
                 log.info("No away reply: not one of your contacts")
                 return
+            if self.period is not p or (p.until and self._now() >= p.until):
+                log.info("No away reply: you're back")  # while the chat was being read
+                return
             try:
                 app.send(chat, p.text)
             except ChatAppError as e:
