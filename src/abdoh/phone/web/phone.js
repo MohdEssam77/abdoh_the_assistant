@@ -838,7 +838,8 @@ function alarmRow(item) {
       toast(`${name} cancelled`);
     } catch (error) {
       if (error instanceof Unpaired) return unpaired();
-      toast(error.shown ? error.message : "Can't reach your computer right now.");
+      cancel.disabled = false; // it still rings
+      return toast(error.shown ? error.message : "Can't reach your computer right now.");
     }
     row.remove();
     $("#alarms-group").hidden = !$("#alarms").children.length;
