@@ -361,6 +361,31 @@ def test_the_ai_ticks_sets_adds_moves_and_removes(pages):
     assert got()["title"] == "Goals"
 
 
+def test_an_undo_that_cant_be_saved_isnt_lost(pages, monkeypatch):
+    from abdoh.pages import store
+
+    page = made(pages)
+    pages.change(page["id"], [{"op": "page", "set": {"title": "New"}}])
+    real = store.write_atomic
+
+    def full(*a, **kw):
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(store, "write_atomic", full)
+    with pytest.raises(OSError):
+        pages.undo(page["id"])
+    assert pages.get(page["id"])["title"] == "New"
+    monkeypatch.setattr(store, "write_atomic", real)
+    pages.undo(page["id"])
+    assert pages.get(page["id"])["title"] == "Goals"
+    monkeypatch.setattr(store, "write_atomic", full)
+    with pytest.raises(OSError):
+        pages.redo(page["id"])
+    monkeypatch.setattr(store, "write_atomic", real)
+    pages.redo(page["id"])
+    assert pages.get(page["id"])["title"] == "New"
+
+
 def test_a_tables_column_is_understood_however_its_said():
     """The real AI wrote "column: Cost: 640": the guide's own word for it, kept literally."""
     from abdoh.pages import words

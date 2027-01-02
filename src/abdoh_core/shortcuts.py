@@ -36,6 +36,7 @@ WRITTEN = {"up": "↑", "down": "↓", "left": "←", "right": "→", "-": "−"
 TEXT_KEYS = {f"ctrl+{k}" for k in "cvxaz"}
 WINDOWS_KEYS = {"alt+f4", "alt+tab", "alt+shift+tab", "ctrl+alt+delete", "ctrl+alt+tab"}
 NEVER = ("enter", "esc")
+PLACES = ("Settings", "My pages")  # groups whose keys work only while you're there
 NONE_WORDS = ("none", "off", "no keys", "nothing", "remove")
 USUAL_WORDS = ("usual", "default", "reset", "back")
 
@@ -283,7 +284,7 @@ class ShortcutBook:
 
     def _clash(self, one: Shortcut, keys: tuple[str, ...], other: Shortcut, own) -> bool:
         """The search of Settings has the keys of the search in a chat: only one is ever there."""
-        apart = (one.group == "Settings") != (other.group == "Settings")
+        apart = one.group != other.group and (one.group in PLACES or other.group in PLACES)
         if apart and not (one.everywhere or other.everywhere):
             return False
         there = self._keys(other, own)

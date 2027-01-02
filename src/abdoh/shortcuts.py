@@ -28,6 +28,9 @@ SHORTCUTS = (
     Shortcut("shortcuts", "Abdoh", "All shortcuts", ("ctrl+/",)),
     Shortcut("stop", "Abdoh", "Stop Abdoh talking or thinking", ("esc",), fixed=True),
     Shortcut("settings.find", "Settings", "Search the settings", ("ctrl+f",)),
+    Shortcut("pages.close", "My pages", "Back to My pages", ("esc",), fixed=True),
+    Shortcut("pages.ask", "My pages", "Ask Abdoh about the page that's open", ("ctrl+j",)),
+    Shortcut("pages.find", "My pages", "Search your pages", ("ctrl+f",)),
 )  # fmt: skip
 
 
