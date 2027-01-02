@@ -716,3 +716,19 @@ def test_test_voice_waits_for_the_sample_and_plays_one_at_a_time(app_dir, bus):
     assert said == ["ar"]
     assert api.test_voice("de") and said == ["ar", "de"]
     assert api.test_voice("xx") and said[-1] == ""  # no such sample: English
+
+
+def test_pages_opened_while_abdoh_starts_wait_for_it(api, monkeypatch):
+    """Before: Browser and Routines opened in the first seconds stayed empty (an error)."""
+    from abdoh.ui import api as module
+
+    class Daemon:
+        def browser_waiting(self):
+            return {"what": "post"}
+
+    threading.Timer(0.1, lambda: api._attach(Daemon())).start()
+    assert api.browser_pending_approval() == {"what": "post"}
+    fresh = AppApi(Bus(), UiState(), api._config())
+    with pytest.raises(RuntimeError, match="still starting"):
+        fresh._running(0.01)
+    assert module.STARTING_SECONDS >= 10
