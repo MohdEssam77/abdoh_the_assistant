@@ -377,3 +377,20 @@ def test_prepare_skips_streamed_cloud_voices_to_avoid_concurrency_limits():
     voice.say("مرحبا بالعالم")
     assert calls == ["مرحبا بالعالم"]
     assert len(output.samples()) == 200
+
+
+def test_a_voice_that_came_only_in_part_isnt_kept(tmp_path, monkeypatch):
+    """Before: half a voice was taken for the whole one, and never downloaded again."""
+    import io
+
+    import pytest
+
+    from abdoh_core.speech import piper_voice
+
+    class Reply(io.BytesIO):
+        headers = {"Content-Length": "100"}
+
+    monkeypatch.setattr(piper_voice.urllib.request, "urlopen", lambda *a, **k: Reply(b"x" * 40))
+    with pytest.raises(OSError, match="40 of 100"):
+        download_voice("fr_FR-siwis-medium", tmp_path)
+    assert list(tmp_path.iterdir()) == []
