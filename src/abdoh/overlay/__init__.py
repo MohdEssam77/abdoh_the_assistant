@@ -59,6 +59,7 @@ class _Screen:
     window: object
     boxes: list = field(default_factory=list)  # what was drawn last frame
     used: float = 0.0  # when something was last on it
+    drawn: list | None = None  # the pictures of the last frame (kept: an id comes back)
 
 
 def _inside(rect, point) -> bool:
@@ -375,7 +376,7 @@ class Overlay:
                 and not gone
                 and screen.boxes
                 and parts
-                and getattr(screen, "drawn", None) == [id(p.image) for p in parts]
+                and _same(screen.drawn, parts)
             ):
                 continue  # nothing changed since the last frame
             if screen is None:
@@ -404,11 +405,20 @@ class Overlay:
                 boxes.append(box)
         dirty = _union(screen.boxes + boxes)
         screen.boxes = boxes
-        screen.drawn = [id(p.image) for p in parts]
+        screen.drawn = [p.image for p in parts]
         if not boxes:
             window.hide()
         elif dirty is not None:
             window.show(dirty)
+
+
+def _same(drawn: list | None, parts: list[ink.Tile]) -> bool:
+    """Are these the very pictures drawn last?"""
+    return (
+        drawn is not None
+        and len(drawn) == len(parts)
+        and all(old is part.image for old, part in zip(drawn, parts, strict=True))
+    )
 
 
 def _union(boxes):
