@@ -615,14 +615,15 @@ async function switchPlace() {
       spot.on = true;
       spot.sent = Date.now();
     } else {
-      spot.on = false;
       await api("POST", "/api/where", { forget: true });
+      spot.on = false;
     }
     localStorage.setItem(LOCATE, spot.on ? "1" : "0");
     toast(spot.on ? "Location is on" : "Location is off, and Abdoh forgot where this phone was");
   } catch (error) {
     spot.busy = false;
     if (error instanceof Unpaired) return unpaired();
+    if (!want) return showPlace("Abdoh couldn't forget where this phone was: your computer can't be reached. Try again."); // still on
     spot.on = false;
     localStorage.setItem(LOCATE, "0");
     const why = error && error.code === 1 ? "Location isn't allowed for Abdoh: allow it in the phone's settings (on an iPhone: Settings → Privacy → Location Services → Safari Websites), then try again."
@@ -1951,7 +1952,12 @@ async function saveToPhone(event, button) {
     }
     button.disabled = false;
   }
-  if (!navigator.canShare({ files: [button.file] })) return download(URL.createObjectURL(button.file));
+  if (!navigator.canShare({ files: [button.file] })) {
+    const url = URL.createObjectURL(button.file);
+    download(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60000); // it has been read by then
+    return;
+  }
   try {
     await navigator.share({ files: [button.file] });
     button.textContent = "Save to phone";
@@ -2045,8 +2051,11 @@ function settingRow(s) {
   } else if (s.kind === "choice") {
     control = el("select", { class: "prefs-select", "aria-label": s.label },
       s.choices.map(([value, name]) => el("option", { value, selected: value === s.value }, name)));
-    const was = s.value;
-    control.addEventListener("change", () => save(control.value, () => { control.value = was; }));
+    let was = s.value;  // what it goes back to: the last one that was saved
+    control.addEventListener("change", async () => {
+      const now = control.value;
+      if (await save(now, () => { control.value = was; })) was = now;
+    });
   } else if (s.kind === "hours") {
     control = TimeRange.control({ label: s.label, on: s.on, hours: s.value, input: "prefs-time",
       save: ({ on, hours }) => save(hours || on, () => {}, hours ? s.key : `${s.key}_on`) });
@@ -2057,9 +2066,12 @@ function settingRow(s) {
     };
     const slider = el("input", { type: "range", class: "prefs-range", min: s.low, max: s.high, step: s.step, value: s.value == null ? s.low : s.value, "aria-label": s.label });
     show(s.value);
-    const was = s.value;
+    let was = s.value;
     slider.addEventListener("input", () => show(slider.value));
-    slider.addEventListener("change", () => save(Number(slider.value), () => { slider.value = was; show(was); }));
+    slider.addEventListener("change", async () => {
+      const now = Number(slider.value);
+      if (await save(now, () => { slider.value = was; show(was); })) was = now;
+    });
     control = el("div", { class: "prefs-number" }, slider, shown);
   }
   const wide = s.kind === "number" || s.kind === "hours";
@@ -2180,7 +2192,7 @@ async function boardPdf() {
     board.pdf = true; // the next PDF that comes is this one: the board makes way for it
   } catch (error) {
     failed(error);
-    toast(error.shown ? error.message : "Can't reach your computer right now.");
+    if (!(error instanceof Unpaired)) toast(error.shown ? error.message : "Can't reach your computer right now.");
   }
   setTimeout(() => { button.disabled = false; button.textContent = "Save as PDF"; }, board.pdf ? 2500 : 0);
 }

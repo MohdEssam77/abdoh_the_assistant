@@ -843,13 +843,14 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .live-bar .tool-button span { flex: none; font-size: inherit; color: inherit; }
 /* The camera sideways: it on the left, the conversation beside it. */
 @media (orientation: landscape) and (max-height: 600px) {
-  .camera-on .app { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+  .camera-on .app { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto auto; }
   .camera-on .app > .camera { grid-column: 1; grid-row: 1 / -1; height: auto; }
   .camera-on .app > .top { grid-column: 2; grid-row: 1; }
-  .camera-on .app > .offline { grid-column: 2; grid-row: 2; }
-  .camera-on .app > .chat { grid-column: 2; grid-row: 3; }
-  .camera-on .app > .question { grid-column: 2; grid-row: 4; }
-  .camera-on .app > .composer { grid-column: 2; grid-row: 5; }
+  .camera-on .app > .away { grid-column: 2; grid-row: 2; }
+  .camera-on .app > .offline { grid-column: 2; grid-row: 3; }
+  .camera-on .app > .chat { grid-column: 2; grid-row: 4; }
+  .camera-on .app > .question { grid-column: 2; grid-row: 5; }
+  .camera-on .app > .composer { grid-column: 2; grid-row: 6; }
 }
 /* The screen never spills out of its frame: the frame clips (WebKit only clips a zoomed picture
    to rounded corners in its own layer), and Control's line is drawn over the picture. */
