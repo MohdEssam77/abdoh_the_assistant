@@ -298,6 +298,9 @@ class AntigravityChat:
             if self.busy:
                 log.warning("Codoh: %s's turn failed: %s", self.who, e)
                 self._finish("", e)
+        except Exception as e:  # anything else: the chat mustn't work on for ever
+            log.exception("Codoh: %s's turn broke", self.who)
+            self._finish("", e)
 
     def _say_tokens(self, agent: AcpAgent, before: float | None) -> None:
         """What the reply took, for Codoh's Spending page. The session's cost so far is there

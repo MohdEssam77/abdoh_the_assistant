@@ -344,6 +344,9 @@ class CodexChat:
                 return
             log.warning("Codoh: Codex couldn't start the turn: %s", e)
             self._finish({"status": "failed", "error": {"message": DIED if e.gone else str(e)}})
+        except Exception as e:  # anything else: the chat mustn't work on for ever
+            log.exception("Codoh: Codex's turn broke")
+            self._finish({"status": "failed", "error": {"message": str(e) or DIED}})
 
     def _turn_params(self, text: str, images: list[dict] | None = None) -> dict:
         policy, _, sandbox = self._policy()
