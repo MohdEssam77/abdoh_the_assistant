@@ -319,10 +319,12 @@ async def check_words(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
 
         context, page = await fresh(browser, at["codoh"] + CHAT, found, "Codoh")
         there = await page.evaluate("""() => {
-          const { HEAD, PANEL, APP, BOX, MINE, ANSWER, DONE, SAID, CHATS, SCM, TOP } = CodohLayout;
+          const { HEAD, PANEL, APP, BOX, MINE, ANSWER, REPLY_BOX, DONE, SAID, CHATS, SCM,
+            TOP } = CodohLayout;
           const settings = CodohSettings.tabs;
           const places = { head: HEAD, panel: PANEL, app: APP, box: BOX, settings, look: [],
-            mine: MINE, answer: ANSWER, done: DONE, said: SAID, chats: CHATS, scm: SCM, top: TOP };
+            mine: MINE, answer: ANSWER, reply_box: REPLY_BOX, done: DONE,
+            said: SAID, chats: CHATS, scm: SCM, top: TOP };
           for (const k in places) places[k] = places[k].map((x) => x.slice(0, 2));
           return places;
         }""")
@@ -430,7 +432,7 @@ async def check_codoh(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         await page.click('[data-tool="panel"]')
         await page.wait_for_selector(frame("panel", "changes"))
         await carry(page, "panel", "changes", "files", after=False)
-        for name in ("files", "preview", "history"):
+        for name in ("files", "preview", "history", "side"):
             await tool(page, "panel", name, "eye")
         if await page.locator(f'{frame("panel", "changes")} [data-do="eye"]').is_enabled():
             wrong("the last tab", "it can be hidden")
@@ -474,7 +476,7 @@ async def check_codoh(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> l
         await page.click("#cx-chat-more")
         if (menu := await page.evaluate(MENU))[:2] != ["Terminal", "Branch · fix/forecast-nan"]:
             wrong("the chat's menu", menu)
-        await page.get_by_role("menuitem", name="Terminal").click()
+        await page.get_by_role("menuitem", name="Terminal", exact=True).click()
         if not await page.locator("#cx-term-in").is_visible():
             wrong("Terminal, from the menu", "it didn't open")
         await page.evaluate("openCodohSettings('customize')")
@@ -610,7 +612,7 @@ async def check_row(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
     async with gate:
         url = f"{at['codoh_phone']}?demo&chat=c1"
         context, page = await fresh(browser, url, found, "Codoh's phone", (390, 844))
-        usual = ["attach", "mic", "improve", "call", "mention", "model"]
+        usual = ["attach", "mic", "improve", "call", "mention", "model", "where", "mode", "effort"]
         if (row := await page.evaluate(ROW)) != usual:
             wrong("the usual one", row)
         await page.click("#pc-model-chip")
@@ -621,7 +623,7 @@ async def check_row(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> lis
             await page.click(f'.arr-row[data-name="{name}"] [data-arr="eye"]')
         await page.click('[data-arr="done"]')
         await page.wait_for_timeout(350)
-        want = ["model", "attach", "improve", "call", "more"]
+        want = ["model", "attach", "improve", "call", "where", "mode", "effort", "more"]
         if (row := await page.evaluate(ROW)) != want:
             wrong("after arranging", row)
         if await page.locator(".pc-sheet").count():
