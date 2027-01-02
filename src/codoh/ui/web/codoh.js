@@ -1850,6 +1850,25 @@
     popover(anchor, sections, "down");
   }
 
+  /* How hard a step thinks (or one of a discussion's models, `m`): as picked here, else as the
+     chat does, as near as its model has it. */
+  function stepEffort(run, step, m) {
+    const own = run.effort_before === undefined ? (C.chat && C.chat.effort) || "" : run.effort_before;
+    return nearestEffort(m, m.effort ?? step.effort ?? own);
+  }
+
+  function stepEffortPill(run, n, step, m, member, editable) {
+    const now = m ? stepEffort(run, step, m) : "", info = m && effortInfo(m, now);
+    if (!m || info.none || (!editable && !now)) return null;  // none to pick
+    const pick = (effort) => editStep(n, { effort, ...(member === null ? {} : { member }) });
+    return el("button", { class: "cx-pill quiet cx-run-effort", type: "button", disabled: !editable, title: `How hard ${m.name} thinks`, "aria-label": `How hard ${m.name} thinks: ${info.label === "Effort" ? "Auto" : info.label}`,
+      onclick: async (e) => {
+        const anchor = e.currentTarget, fresh = await askModels();
+        if (fresh) C.models = fresh;
+        if (anchor.isConnected) popover(anchor, [effortSection(m, now, pick, `How hard ${m.name} thinks`)], "down");
+      } }, icon("gauge"), info.label, editable ? icon("down", "small") : null);
+  }
+
   function kindMenu(anchor, n, step) {
     popover(anchor, [{ title: "What this step does", options: Object.entries(KINDS).map(([value, [label, line, ic]]) => ({
       label, line, icon: ic, selected: step.kind === value, run: () => editStep(n, { kind: value }),
@@ -1887,7 +1906,8 @@
       const talkers = step.with || [];
       const picker = talkers.length ? el("span", { class: "cx-run-talkers" }, talkers.flatMap((m, i) => [i ? el("span", { class: "cx-run-amp" }, "&") : null,
         el("button", { class: "cx-pill", type: "button", disabled: !editable(step), title: `${m.name} (${agentName(m)})`, onclick: (e) => stepModelMenu(e.currentTarget, n, step, i) },
-          el("span", { class: `cx-dot ${m.agent}` }), m.name, perUse(m), editable(step) ? icon("down", "small") : null)]))
+          el("span", { class: `cx-dot ${m.agent}` }), m.name, perUse(m), editable(step) ? icon("down", "small") : null),
+        stepEffortPill(run, n, step, m, i, editable(step))]))
         : el("button", { class: `cx-pill${model ? "" : " warn"}`, type: "button", disabled: !editable(step),
         title: model ? `${model.name} (${agentName(model)})` : "Pick a model",
         onclick: (e) => stepModelMenu(e.currentTarget, n, step) },
@@ -1921,7 +1941,7 @@
         : step.state === "running" ? el("span", { class: "cx-orb small" }) : el("span", { class: "cx-run-n" }, String(n + 1));
       return el("li", { class: `cx-run-step ${step.state}` }, el("span", { class: "cx-run-mark" }, mark),
         el("div", { class: "cx-run-main" },
-          el("div", { class: "cx-run-line" }, picker, kind, !planned ? stageTag : (parallelFirstBtn || parallelToggle), rounds,
+          el("div", { class: "cx-run-line" }, picker, talkers.length ? null : stepEffortPill(run, n, step, model, null, editable(step)), kind, !planned ? stageTag : (parallelFirstBtn || parallelToggle), rounds,
             STEP_STATE[step.state] && !planned ? el("small", {}, STEP_STATE[step.state]) : null,
             el("span", { class: "spacer" }),
             planned && run.steps.length > 2 ? el("button", { class: "cx-icon-btn", type: "button", title: "Remove this step", onclick: () => editStep(n, { remove: true }) }, icon("x")) : null),
@@ -5353,6 +5373,16 @@
     popover(e.currentTarget, [effortSection()]);
   }
 
+  /* `effort`, or the nearest one the model has ("": it has none). */
+  function nearestEffort(by, effort) {
+    const efforts = effortsOf(by);
+    if (!effort || !efforts || efforts.includes(effort)) return effort;
+    const order = ["minimal", "low", "medium", "high", "xhigh", "max"];
+    const at = order.indexOf(effort);
+    return efforts.filter((e) => order.includes(e))
+      .sort((a, b) => Math.abs(order.indexOf(a) - at) - Math.abs(order.indexOf(b) - at) || order.indexOf(b) - order.indexOf(a))[0] || "";
+  }
+
   /* Another model: the effort it doesn't have becomes the nearest one it has (story 292). */
   function keepEffort(name) {
     const chat = C.chat;
@@ -5361,12 +5391,8 @@
     const efforts = effortsOf(chat);
     if (!efforts) return;
     if (!efforts.length) { configure({ effort: "" }); return; }
-    if (efforts.includes(effort)) return;
-    const order = ["minimal", "low", "medium", "high", "xhigh", "max"];
-    const at = order.indexOf(effort);
-    const near = efforts.filter((e) => order.includes(e))
-      .sort((a, b) => Math.abs(order.indexOf(a) - at) - Math.abs(order.indexOf(b) - at) || order.indexOf(b) - order.indexOf(a))[0];
-    if (!near) return;
+    const near = nearestEffort(chat, effort);
+    if (!near || near === effort) return;
     configure({ effort: near });
     toast(`${name} has ${efforts.map((e) => EFFORT_LABEL[e] || e).join(" and ")}: using ${EFFORT_LABEL[near] || near}.`);
   }
