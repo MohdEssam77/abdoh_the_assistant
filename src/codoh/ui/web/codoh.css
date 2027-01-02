@@ -2110,3 +2110,52 @@ button.cx-msg-att:hover { background: rgba(255, 255, 255, 0.26); text-decoration
 .cx-side-input:focus { border-color: var(--accent); }
 .cx-side-send { flex: none; width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent, #fff); display: grid; place-items: center; cursor: pointer; }
 .cx-side-send:hover { filter: brightness(1.06); }
+
+/* The tools of workbench.js: pull requests, notes, the editor, the terminal, issues, MCP, setup */
+.cx-input-line { border: 1px solid transparent; border-radius: 9px; padding: 8px 11px; background: var(--field); color: var(--text); font: inherit; font-size: 13px; outline: none; }
+.cx-input-line.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+.cx-input-line:focus { border-color: var(--accent); }
+.cx-wb-bar { padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.cx-wb-pr { display: flex; flex-direction: column; gap: 7px; }
+.cx-wb-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cx-wb-row > .cx-input-line { flex: 1; min-width: 0; }
+.cx-wb-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-wb-row .btn, .cx-wb-item > .btn { flex: none; }
+.cx-wb-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.cx-wb-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 7px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 11.5px; line-height: 17px; }
+button.cx-wb-badge { cursor: pointer; }
+button.cx-wb-badge:hover { border-color: currentColor; }
+.cx-wb-badge.good { color: var(--good); }
+.cx-wb-badge.warn { color: var(--warn); }
+.cx-wb-badge.bad, .cx-wb-bad { color: var(--danger); }
+.cx-wb-badge.info { color: var(--accent); }
+.cx-wb-stack { display: flex; flex-direction: column; gap: 12px; }
+.cx-wb-stack p { margin: 0; }
+.modal .cx-use-note { margin: 0 0 12px; }
+.cx-wb-screen + .cx-use-note { margin: 10px 0 0; }
+.cx-wb-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.cx-wb-stack .cx-input-line, .field > .cx-input-line, .cx-wb-area, .cx-wb-editor { width: 100%; box-sizing: border-box; }
+.cx-wb-area, .cx-wb-editor { height: auto; padding: 8px 10px; resize: vertical; line-height: 1.5; }
+.cx-wb-editor { min-height: 50vh; font-size: 12.5px; white-space: pre; overflow: auto; tab-size: 4; }
+.cx-wb-list { display: flex; flex-direction: column; }
+.cx-wb-item { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--border); }
+.cx-wb-item:last-child { border-bottom: 0; }
+.cx-wb-item.off .cx-wb-main { opacity: .6; }
+.cx-wb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.cx-wb-main p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cx-wb-two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cx-wb-code { min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.cx-wb-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; }
+.cx-wb-card > summary { cursor: pointer; font-weight: 600; }
+.cx-wb-card[open] > summary { margin-bottom: 12px; }
+.cx-wb-card > * + .cx-wb-row, .cx-wb-card > p + p { margin-top: 10px; }
+.cx-wb-two-up { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.cx-wb-ul { margin: 6px 0 10px; padding-left: 18px; overflow-wrap: anywhere; }
+.cx-wb-snippet { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); font-size: 12px; overflow-x: auto; }
+.cx-dl { position: relative; }
+.cx-wb-plus { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: 600 13px/18px inherit; cursor: pointer; opacity: 0; }
+.cx-dl:hover .cx-wb-plus, .cx-wb-plus:focus-visible { opacity: 1; }
+.cx-icon-btn[aria-pressed="true"] { color: var(--accent); }
+.modal.cx-wb-terminal { width: min(1100px, 94vw); max-width: none; }
+.cx-wb-screen { height: min(62vh, 620px); padding: 8px; border-radius: 10px; background: #0d1017; overflow: hidden; }
+@media (max-width: 640px) { .cx-wb-two-up { grid-template-columns: 1fr; } }

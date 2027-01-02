@@ -294,6 +294,21 @@ def cmd_phone_check(cfg: CodohConfig, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp_stdio(_cfg: CodohConfig, _args: argparse.Namespace) -> int:
+    """Serve Codoh's JSON-RPC 2.0 MCP tools over stdin/stdout (one JSON message per line). The
+    open Codoh does the work: a second one on the same chats would get in its way."""
+    from abdoh_core.ipc import LocalBridgeClient
+    from codoh.engine.mcp import relay
+
+    # Codoh.exe has no console, so Python gives it no stdin and stdout: the pipes are there
+    with (
+        open(0, encoding="utf-8", errors="replace", closefd=False) as asked,
+        open(1, "w", encoding="utf-8", newline="\n", closefd=False) as answers,
+    ):
+        relay(asked, answers, LocalBridgeClient("codoh"))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="codoh",
@@ -326,6 +341,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_phone = sub.add_parser("phone-check", help="Check Codoh's Tailscale phone share status.")
     p_phone.set_defaults(func=cmd_phone_check)
+
+    p_mcp = sub.add_parser("mcp-stdio", help="Run Codoh as a stdio JSON-RPC 2.0 MCP server.")
+    p_mcp.set_defaults(func=cmd_mcp_stdio)
 
     return parser
 

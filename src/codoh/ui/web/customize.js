@@ -8,7 +8,7 @@ window.CodohLayout = (() => {
   // [name, label, icon (codoh.js's), always there]
   const HEAD = [["files", "Files", "file"], ["terminal", "Terminal", "command"], ["run", "Run", "play"], ["branch", "Branch", "branch"], ["changes", "Changed files", "diff"]];
   const PANEL = [["files", "Files", "file"], ["preview", "Preview", "code"], ["changes", "Changes", "diff"], ["history", "History", "clock"], ["side", "Side", "bubble"]];
-  const APP = [["phone", "Phone app", "phone"], ["abdoh", "Abdoh", "link"], ["alerts", "Spoken alerts", "volume"], ["spending", "Spending", "coins"], ["themes", "Themes", "palette"], ["customize", "Customize the window", "arrange", true], ["settings", "Settings", "sliders", true]];
+  const APP = [["phone", "Phone app", "phone"], ["abdoh", "Abdoh", "link"], ["alerts", "Spoken alerts", "volume"], ["tools", "Tools", "wrench"], ["spending", "Spending", "coins"], ["themes", "Themes", "palette"], ["customize", "Customize the window", "arrange", true], ["settings", "Settings", "sliders", true]];
   const BOX = [["model", "Model", "sparkle"], ["access", "Access", "shield"], ["where", "Where it runs", "monitor"], ["effort", "Effort", "gauge"], ["attach", "Attach files", "clip"],
     ["route", "Where a message goes while it works", "sparkle"], ["agents", "Agent map", "agents"], ["context", "Context", "list"], ["improve", "Improve the prompt", "wand"], ["call", "Voice call", "call"], ["mic", "Voice input", "mic"],
     ["usage", "Usage", "gauge"], ["spending", "Spending", "coins"], ["compact", "Compact now", "shrink"], ["skills", "Skills", "sparkle"], ["commands", "Commands", "command"], ["afresh", "Start afresh", "refresh"]];
@@ -33,7 +33,7 @@ window.CodohLayout = (() => {
   /* ---------- customizing the window itself ---------- */
 
   const active = () => Boolean(window.InPlace && window.InPlace.active());
-  const RENAMED = { mine: [], answer: [], reply_box: [], done: [], said: [], chats: [], scm: [], top: [], head: ["files", "terminal", "run"], app: ["phone", "abdoh", "spending", "themes", "customize", "settings"] };  // the others say how something is now
+  const RENAMED = { mine: [], answer: [], reply_box: [], done: [], said: [], chats: [], scm: [], top: [], head: ["files", "terminal", "run"], app: ["phone", "abdoh", "tools", "spending", "themes", "customize", "settings"] };  // the others say how something is now
 
   /* The bar's two sides meet in the middle of the room between them. */
   function side(which) {

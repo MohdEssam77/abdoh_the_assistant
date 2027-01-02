@@ -803,6 +803,14 @@ class Codoh:
         self.prompts = SavedPrompts(self.store.root / "prompts.json", self._undos)
         self._chat_search = ChatSearch(self.store, self._open_items)
         self._text_search = TextSearch()
+        from codoh.engine.reviews import ReviewStore
+
+        self.reviews = ReviewStore()
+        self._preview_proxy = None
+        self._ptys: dict[str, dict[str, object]] = {}
+        from codoh.engine.project_config import Trusted
+
+        self.trusted = Trusted(cfg.app_dir / "trusted_setups.json")
         self._trash_looked = 0.0  # when the trash was last looked through
         self._pruned = False  # old checkpoints dropped this run (story 309)
         self._watching_commands = False  # the thread that stops commands that never end
@@ -1723,6 +1731,10 @@ class Codoh:
                     "error": "Codoh is working in this folder: stop it first?"}  # fmt: skip
         if op == "ai_message":
             return self._commit_message(target)
+        if op == "commit" and args.get("message"):
+            from codoh.engine import prs
+
+            args["message"] = prs.ensure_clean_commit_message(target, args["message"])
         done = gitops.do(target, self.cfg.app_dir, op, args)
         if op not in ("status", "diff", "picture", "branches", "stash_list", "log", "show",
                       "commit_diff"):  # fmt: skip
@@ -2539,6 +2551,8 @@ class Codoh:
             data = {} if used else self.store.load(chat_id) or {}
             used = used or bool(data.get("items") or data.get("copy"))
         self.terminals.close(chat_id)
+        self._close_ptys(chat_id)
+        self.reviews.clear(chat_id)
         if not used:  # nothing was said in it: there's nothing to bring back
             codoh_attachments.cleanup_chat(self.store.root, chat_id)
             self.store.delete(chat_id)
@@ -7343,6 +7357,179 @@ class Codoh:
                     worker["proc"].close()
             chat.workers.clear()
         self.terminals.close_all()
+        if self._preview_proxy is not None:
+            self._preview_proxy.close()
+            self._preview_proxy = None
+        for chat_id in list(self._ptys):
+            self._close_ptys(chat_id)
+
+    # ----- High-priority workbench helpers (Design Mode, PTY/CLI, Issues) -----
+
+    def _close_ptys(self, chat_id: str) -> None:
+        with self._lock:
+            tabs = self._ptys.pop(chat_id, None) or {}
+        for sess in tabs.values():
+            sess.close()
+
+    def preview_proxy_url(self, target_url: str) -> dict:
+        from codoh.engine.preview_proxy import PreviewDesignProxy
+
+        with self._lock:
+            if self._preview_proxy is None:
+                self._preview_proxy = PreviewDesignProxy()
+            proxy = self._preview_proxy
+        return proxy.proxy_url(target_url)
+
+    def pty_new(
+        self,
+        chat_id: str,
+        name: str = "",
+        *,
+        argv: list[str] | None = None,
+        cols: int = 100,
+        rows: int = 28,
+        env: dict[str, str] | None = None,
+    ) -> dict:
+        from codoh.engine.pty_term import PtyTerminalSession
+
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        with self._lock:
+            tabs = self._ptys.setdefault(chat_id, {})
+            if len(tabs) >= 6:
+                return {"ok": False, "error": "Too many interactive terminals open."}
+            tid = f"pty{len(tabs) + 1}"
+            while tid in tabs:
+                tid = f"{tid}x"
+            sess = PtyTerminalSession(
+                folder,
+                term_id=tid,
+                name=name or f"PTY {len(tabs) + 1}",
+                argv=argv,
+                cols=cols,
+                rows=rows,
+                extra_env=env,
+            )
+            tabs[tid] = sess
+        try:
+            snap = sess.start()
+        except OSError as e:
+            with self._lock:
+                tabs.pop(tid, None)
+            return {"ok": False, "error": f"Couldn't start it: {e.strerror or e}"}
+        snap["sessions"] = [
+            {"id": s.id, "name": s.name, "running": s.running, "backend": s.backend_kind}
+            for s in tabs.values()
+        ]
+        return snap
+
+    def pty_agent_cli(self, chat_id: str, cols: int = 100, rows: int = 28) -> dict:
+        from codoh.engine.pty_term import agent_cli_command
+
+        chat = self._chat(chat_id)
+        if chat is None:
+            return {"ok": False, "error": "Chat not found."}
+        folder = self._terminal_folder(chat_id)
+        if folder is None:
+            return {"ok": False, "error": "Open a chat in an existing folder first."}
+        agent = str(chat.data.get("agent") or "claude")
+        if chat.running:  # two of them in one session would write over each other
+            return {"ok": False, "error": BUSY}
+        find = {"claude": self.claude_exe, "codex": self.codex.exe, "antigravity": self.agy.exe,
+                "opencode": self.opencode.exe}.get(agent)  # fmt: skip
+        exe = find() if find is not None else None
+        if exe is None:
+            return {"ok": False, "error": f"{NAMES.get(agent, agent)} isn't installed."}
+        sid = str((chat.data["sessions"].get(chat.key) or {}).get("session") or "")
+        spec = agent_cli_command(agent, sid, folder, exe)
+        env = {}
+        if chat.data["account"] == "openrouter" and self.cfg.openrouter_api_key:
+            from abdoh_core.ai.agents import opencode
+
+            key = self.cfg.openrouter_api_key
+            if agent == "claude":
+                env = dict(opencode.claude_env(key))
+            elif agent == "codex":
+                env = dict(opencode.codex_env(self.cfg.app_dir, key))
+        with chat.lock:  # its own one lets go of the session; the next message takes it up again
+            proc, chat.proc = chat.proc, None
+        if proc is not None:
+            proc.close()
+        res = self.pty_new(
+            chat_id, name=spec["label"], argv=spec["argv"], cols=cols, rows=rows, env=env
+        )
+        res["cli"] = spec
+        return res
+
+    def pty_input(self, chat_id: str, term_id: str, data: str) -> dict:
+        sess = (self._ptys.get(chat_id) or {}).get(term_id)
+        if sess is None:
+            return {"ok": False, "error": "Interactive terminal not found."}
+        return sess.write(data)
+
+    def pty_resize(self, chat_id: str, term_id: str, cols: int, rows: int) -> dict:
+        sess = (self._ptys.get(chat_id) or {}).get(term_id)
+        if sess is None:
+            return {"ok": False, "error": "Interactive terminal not found."}
+        return sess.resize(cols, rows)
+
+    def pty_poll(self, chat_id: str, term_id: str, since: int = 0) -> dict:
+        tabs = self._ptys.get(chat_id) or {}
+        sess = tabs.get(term_id)
+        if sess is None:
+            return {"ok": False, "error": "Interactive terminal not found."}
+        snap = sess.poll(since)
+        snap["sessions"] = [
+            {"id": s.id, "name": s.name, "running": s.running, "backend": s.backend_kind}
+            for s in tabs.values()
+        ]
+        return snap
+
+    def pty_close(self, chat_id: str, term_id: str) -> dict:
+        with self._lock:
+            tabs = self._ptys.get(chat_id) or {}
+            sess = tabs.pop(term_id, None)
+        if sess is not None:
+            sess.close()
+        return {"ok": True, "closed": sess is not None}
+
+    def issues(self, folder: str, provider: str, query: str) -> dict:
+        """The open issues of the project's tracker, with the keys you gave Codoh."""
+        from abdoh_core.env import read_api_key
+        from codoh.engine import issues as issue_mod
+
+        keys = {k.lower(): read_api_key(self.cfg.app_dir, k) or "" for k in issue_mod.KEYS}
+        return issue_mod.list_issues(folder, provider, query, **keys)
+
+    def start_issue(self, folder: str, issue: dict, *, use_copy: bool = True) -> dict:
+        from codoh.engine import issues as issue_mod
+
+        if not isinstance(issue, dict) or not str(issue.get("title") or "").strip():
+            return {"ok": False, "error": "Missing issue details."}
+        ident = str(issue.get("id") or "").strip()
+        title = f"{ident} {issue['title']}".strip()[:80]
+        created = self.new_chat(folder=folder)
+        if not created.get("ok"):
+            return created
+        cid = created["chat"]["id"]
+        if title:
+            self.rename(cid, title)
+        copy_res = None
+        if use_copy:
+            copy_res = self.copies.start(cid)
+            if not copy_res.get("ok"):  # never in the project itself, when a copy was asked for
+                self.delete(cid)
+                return {"ok": False, "error": copy_res.get("error") or "Couldn't make a copy."}
+        prompt = issue_mod.issue_prompt(issue)
+        sent = self.send(cid, prompt)
+        return {
+            "ok": bool(sent.get("ok", True)),
+            "chat_id": cid,
+            "chat": created["chat"],
+            "copy": copy_res,
+            "sent": sent,
+        }
 
 
 CodohManager = Codoh

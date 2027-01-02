@@ -1430,6 +1430,161 @@ function demoRoute(chat, text, route) {
     async quit_app() { return { ok: true }; },
     async hide_window() {},
     async open_link(url) { if (typeof window.open === "function") window.open(url, "_blank", "noopener"); return true; },
+    // High-priority workbench demo stubs (PRs, Design Mode, PTY, Diff Reviews, MCP, Issues, Config)
+    async codoh_pr_status() {
+      return {
+        ok: true,
+        provider: "github",
+        branch: "feat/hourly-chart",
+        base: "main",
+        gh_available: true,
+        remote: { provider: "github", url: "https://github.com/example/weather-app" },
+        pr: {
+          number: 42,
+          title: "Add hourly temperature chart and empty-array guard",
+          state: "OPEN",
+          url: "https://github.com/example/weather-app/pull/42",
+          draft: false,
+          base: "main",
+          head: "feat/hourly-chart",
+          mergeable: "MERGEABLE",
+          review: "APPROVED",
+        },
+        checks: [
+          { name: "pytest", state: "pass", detail: "SUCCESS", url: "" },
+          { name: "ruff lint", state: "pass", detail: "SUCCESS", url: "" },
+          { name: "e2e preview", state: "pending", detail: "IN_PROGRESS", url: "" },
+        ],
+        summary: { pass: 2, fail: 0, pending: 1 },
+        template: "",
+      };
+    },
+    async codoh_pr_draft() {
+      return {
+        ok: true,
+        branch: "feat/hourly-chart",
+        base: "main",
+        title: "Add hourly temperature chart and empty-array guard",
+        body: "## Summary\n\n- Guard `dailySummary()` against empty hour arrays\n- Add responsive `HourlyChart.tsx` component\n- Add unit tests covering zero-hour forecasts",
+      };
+    },
+    async codoh_pr_create(folder, repo, title) {
+      return { ok: true, url: "https://github.com/example/weather-app/pull/43", title };
+    },
+    async codoh_read_to_edit(folder, path) {
+      const read = await api.codoh_read_file(folder, path, 1, 5000);
+      return read && read.lines ? { ok: true, path, text: read.lines.join("\n"), stamp: "demo" } : { ok: false, error: "Couldn't open it." };
+    },
+    async codoh_preview_proxy(url) {
+      return { ok: true, url: url || "http://127.0.0.1:5173/", origin: "http://127.0.0.1:5173" };
+    },
+    async codoh_write_file(folder, path, content) {
+      return { ok: true, path, stamp: "demo", bytes: String(content || "").length, lines: String(content || "").split("\n").length };
+    },
+    async codoh_review_list(chatId) {
+      const items = (codoh.reviews && codoh.reviews[chatId]) || [];
+      return { ok: true, comments: items, count: items.length };
+    },
+    async codoh_review_add(chatId, path, line, comment, side, code) {
+      codoh.reviews = codoh.reviews || {};
+      const list = (codoh.reviews[chatId] = codoh.reviews[chatId] || []);
+      const entry = { id: `r${list.length + 1}`, path, line: Number(line || 1), comment, side: side || "new", code: code || "" };
+      list.push(entry);
+      return { ok: true, comment: entry, count: list.length };
+    },
+    async codoh_review_delete(chatId, id) {
+      codoh.reviews = codoh.reviews || {};
+      codoh.reviews[chatId] = (codoh.reviews[chatId] || []).filter((c) => c.id !== id);
+      return { ok: true, count: codoh.reviews[chatId].length };
+    },
+    async codoh_review_submit(chatId) {
+      const list = (codoh.reviews && codoh.reviews[chatId]) || [];
+      codoh.reviews = codoh.reviews || {};
+      codoh.reviews[chatId] = [];
+      return { ok: true, count: list.length, text: `Addressed ${list.length} review comments.` };
+    },
+    async codoh_pty_new(chatId, name) {
+      return {
+        ok: true, id: "pty1", name: name || "Interactive PTY", pty: true, backend: "conpty", running: true, last: 2,
+        chunks: [
+          { n: 1, ansi: "\x1b[32mcodoh@weather-app\x1b[0m \x1b[36m~/weather-app\x1b[0m (feat/hourly-chart)\r\n", text: "codoh@weather-app ~/weather-app\r\n" },
+          { n: 2, ansi: "$ \x1b[1mpytest -q\x1b[0m\r\n\x1b[32m18 passed in 0.42s\x1b[0m\r\n$ ", text: "$ pytest -q\r\n18 passed in 0.42s\r\n$ " },
+        ],
+      };
+    },
+    async codoh_pty_agent_cli() {
+      return {
+        ok: true, id: "pty-cli", name: "Claude Code CLI", pty: true, backend: "conpty", running: true, last: 2,
+        cli: { agent: "claude", label: "Claude Code CLI", command: "claude --resume ses-demo-1", resumed: true },
+        chunks: [
+          { n: 1, ansi: "\x1b[1m\x1b[35mClaude Code\x1b[0m — resumed session \x1b[36mses-demo-1\x1b[0m\r\n", text: "Claude Code — resumed session ses-demo-1\r\n" },
+          { n: 2, ansi: "\x1b[32m✓\x1b[0m Context loaded (weather-app · feat/hourly-chart)\r\n> ", text: "✓ Context loaded\r\n> " },
+        ],
+      };
+    },
+    async codoh_pty_input() { return { ok: true }; },
+    async codoh_pty_resize() { return { ok: true }; },
+    async codoh_pty_poll(chatId, termId, since) { return { ok: true, id: termId, running: true, last: since || 2, chunks: [] }; },
+    async codoh_pty_close() { return { ok: true, closed: true }; },
+    async codoh_mcp_list() {
+      codoh.mcpScopes = [["project", "This project"], ["claude", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"], ["antigravity", "Antigravity"]].map(([scope, label]) => ({ scope, label, error: "" }));
+      codoh.mcpServers = codoh.mcpServers || [
+        { name: "github", scope: "project", agent: "shared", source: "This project", transport: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], enabled: true },
+        { name: "postgres", scope: "claude", agent: "claude", source: "Claude Code", transport: "stdio", command: "uvx", args: ["mcp-server-postgres"], enabled: true },
+        { name: "linear", scope: "codex", agent: "codex", source: "Codex", transport: "http", url: "https://mcp.linear.app/sse", enabled: false },
+      ];
+      return { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes };
+    },
+    async codoh_mcp_save(folder, server) {
+      codoh.mcpServers = codoh.mcpServers || [];
+      codoh.mcpServers = [...codoh.mcpServers.filter((s) => !(s.name === server.name && s.scope === server.scope)), { ...server, enabled: true, source: codoh.mcpScopes.find((s) => s.scope === server.scope).label, transport: server.url && !server.command ? "http" : "stdio", args: typeof server.args === "string" ? server.args.split(/\s+/).filter(Boolean) : (server.args || []) }];
+      return { ok: true, server: server.name, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
+    },
+    async codoh_mcp_toggle(folder, name, enabled, scope) {
+      codoh.mcpServers = (codoh.mcpServers || []).map((s) => (s.name === name && s.scope === scope ? { ...s, enabled: Boolean(enabled) } : s));
+      return { ok: true, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
+    },
+    async codoh_mcp_delete(folder, name, scope) {
+      codoh.mcpServers = (codoh.mcpServers || []).filter((s) => !(s.name === name && s.scope === scope));
+      return { ok: true, servers: { ok: true, servers: codoh.mcpServers, scopes: codoh.mcpScopes } };
+    },
+    async codoh_mcp_endpoint() {
+      const args = ["mcp-stdio"], command = "C:\\Program Files\\Codoh\\Codoh.exe";
+      return { ok: true, command, args, typed: `"${command}" mcp-stdio`, tools: [] };
+    },
+    async codoh_issues_list(folder, provider) {
+      const sample = {
+        github: [
+          { provider: "github", id: "#128", title: "Fix empty forecast crash in dailySummary()", body: "Passing an empty array returns -Infinity for high temperature.", labels: ["bug", "priority"] },
+          { provider: "github", id: "#131", title: "Add dark mode contrast check for HourlyChart tooltip", body: "Tooltip text is faint on OLED dark theme.", labels: ["ui", "a11y"] },
+          { provider: "github", id: "#134", title: "Cache Open-Meteo responses for 10 minutes", body: "Avoid redundant fetches when switching cities.", labels: ["perf"] },
+        ],
+        linear: [
+          { provider: "linear", id: "ENG-412", title: "Migrate weather cache to IndexedDB", body: "Persist hourly forecasts offline across reloads.", labels: ["frontend"] },
+          { provider: "linear", id: "ENG-419", title: "Expose webhook for severe weather alerts", body: "Send push alert when UV or storm index spikes.", labels: ["backend"] },
+        ],
+        jira: [
+          { provider: "jira", id: "WTH-88", title: "Support metric/imperial unit toggle in header", body: "Sync preference with localStorage.", labels: ["ux"] },
+        ],
+      };
+      if (provider === "jira" && !codoh.jira) return { ok: false, provider, needs: ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"], issues: [] };
+      return { ok: true, provider, issues: sample[provider] || sample.github };
+    },
+    async codoh_issue_keys() { codoh.jira = true; return { ok: true }; },
+    async codoh_issue_start(folder, issue) {
+      return { ok: true, chat_id: "demo-1", issue };
+    },
+    async codoh_project_config() {
+      return {
+        ok: true, found: true, source: "codoh.json", allowed: Boolean(codoh.setupAllowed),
+        setup: ["pnpm install --frozen-lockfile", "cp .env.example .env.local"],
+        runs: [{ name: "dev", command: "pnpm run dev", url: "http://localhost:5173" }, { name: "test", command: "pnpm test" }],
+        copy_files: [".env.local"],
+        conventions: { commit_style: "conventional", strip_co_author: false, default_base: "main" },
+      };
+    },
+    async codoh_project_config_allow(folder, on) { codoh.setupAllowed = Boolean(on); return { ok: true }; },
+    async codoh_project_config_init() { return api.codoh_project_config(); },
   };
 
   window.pywebview = { api };

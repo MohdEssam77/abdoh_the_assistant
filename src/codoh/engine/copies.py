@@ -24,7 +24,7 @@ import time
 import uuid
 from pathlib import Path
 
-from codoh.engine import checkpoints, git, gitops, parcel
+from codoh.engine import checkpoints, git, gitops, parcel, project_config
 from codoh.engine.checkpoints import WHO
 from codoh.engine.gitops import GitFailed
 
@@ -132,6 +132,9 @@ def make(
             if not (path / name).exists():
                 (path / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(root / name, path / name)
+        proj_cfg = project_config.load(root)
+        if proj_cfg.get("ok") and proj_cfg.get("found"):
+            project_config.copy_declared_files(root, path, proj_cfg["copy_files"])
     except (CopyError, OSError):
         throw_away(copy)
         raise
