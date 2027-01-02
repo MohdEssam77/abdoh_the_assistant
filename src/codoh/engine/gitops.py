@@ -677,14 +677,21 @@ def commit_context(folder: Path, limit: int = 12000) -> dict:
     return {"diff": diff[:limit], "cut": len(diff) > limit, "recent": recent, "staged": staged}
 
 
-def message_prompt(ctx: dict) -> str:
+CONVENTIONAL = (
+    "It must be a Conventional Commit: the first line starts with feat, fix, chore, docs, "
+    "refactor, test, perf, ci, build, style or revert, an optional (scope) and a colon. "
+)
+
+
+def message_prompt(ctx: dict, convention: str = "") -> str:
     style = "\n".join(f"- {s}" for s in ctx["recent"][:15]) or "(no commits yet)"
+    must = CONVENTIONAL if convention == "conventional" else ""
     return (
         "Write a git commit message for these changes. Follow the style of the repository's "
         "recent commits (for example Conventional Commits like 'feat: ...' or 'fix(ui): ...' "
-        "when they use it). First line: at most 72 characters, imperative mood, no final period. "
-        "Then, only if it helps, a blank line and a short body that says why. Reply with the "
-        "message only, no quotes or code fences.\n\n"
+        f"when they use it). {must}First line: at most 72 characters, imperative mood, no final "
+        "period. Then, only if it helps, a blank line and a short body that says why. Reply with "
+        "the message only, no quotes or code fences.\n\n"
         f"Recent commit subjects:\n{style}\n\n"
         f"The {'staged ' if ctx['staged'] else ''}changes"
         f"{' (cut short)' if ctx['cut'] else ''}:\n{ctx['diff']}"

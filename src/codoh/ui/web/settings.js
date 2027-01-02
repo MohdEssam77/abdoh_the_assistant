@@ -766,7 +766,8 @@
           el("small", {}, "Let paired phones run shell commands inside project workspaces.")
         ),
         switchControl(settings.phone_terminal, async (on) => {
-          await call("save_settings", { phone_terminal: on });
+          const r = await call("save_settings", { phone_terminal: on });
+          if (r && !r.ok) toast(r.error || "Couldn't save it.", true);
           await refreshData();
         })
       )
@@ -882,7 +883,7 @@
       const toggle = el("input", { type: "checkbox", class: "switch", checked: m.on, "aria-label": `${m.name} on`, title: m.on ? "On" : "Off" });
       toggle.onchange = async () => {
         const r = await call("codoh_mod_set", m.id, toggle.checked);
-        if (!r || !r.ok) { toggle.checked = !toggle.checked; toast("Couldn't change it.", true); return; }
+        if (!r || !r.ok) { toggle.checked = !toggle.checked; toast((r && r.error) || "Couldn't change it.", true); return; }
         reloadSoon(toggle.checked ? `“${m.name}” is on.` : `“${m.name}” is off.`);
       };
       return el("div", { class: "st-mod" },

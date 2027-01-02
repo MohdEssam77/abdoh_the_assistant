@@ -709,6 +709,28 @@ right-click it): rename, name it with AI, open its folder, delete. The open chat
 - **Phone without Tailscale:** a public address for the phone page through Cloudflare's
   `cloudflared` (you install that). Only paired phones get past its sign-in page. The address is a
   new one each time, so you pair the phone again then.
+- **Team chat and webhooks:** a short line in Slack, Discord or Telegram when a chat is done, stops
+  or waits for you (not while you look at it, nor for a muted chat): its name, the project and a
+  sentence, never code. **Other programs may start chats here** lets a CI job start one, with a
+  signed request to the phone page's address; the window has the key and a script to copy. It only
+  reaches projects you have in Codoh, and can't give full access or use your secrets. The addresses
+  and the key are kept encrypted for your Windows account.
+- **Commits and rules:** leave out "Co-Authored-By" (in commits and pull requests made in Codoh, and
+  by Claude Code), and have every commit message start with its kind (`feat: …`). It also shows what's
+  turned off on this computer.
+
+**Rules for a team's computers:** a `policy.json` in `%PROGRAMDATA%\Codoh`, or the same names as
+values under `HKLM\Software\Policies\Codoh` (the registry wins), for example:
+
+```json
+{"organization": "Acme", "disallow_full_access": true, "disallow_cloud": true,
+ "disallow_phone_terminal": true, "disallow_mods": true,
+ "force_strip_co_author": true, "commit_convention": "conventional"}
+```
+
+They hold at once, also for chats that had full access. A file that can't be read turns off
+everything it could, and the window says so. They keep Codoh to them, not somebody who can change
+the file.
 
 **Goals:** `/goal make the tests pass --verify "pytest -q" --turns 8`. The agent goes on by itself
 until it says the goal is reached and the check works, at most 5 replies unless you say more (20

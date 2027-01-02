@@ -25,6 +25,7 @@ from pathlib import Path
 from abdoh_core.files import read_text, write_atomic
 from abdoh_core.proc import NO_WINDOW
 from codoh import self_layout
+from codoh.engine import policy
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +92,7 @@ def slug(text: str) -> str:
 class Mods:
     def __init__(self, app_dir: Path):
         self.folder = Path(app_dir) / FOLDER
+        self.why_not = policy.mods_why_not(app_dir)  # a rule against them: none is on
 
     # ----- the list -----
 
@@ -104,6 +106,7 @@ class Mods:
         css, js = (path / "mod.css").is_file(), (path / "mod.js").is_file()
         if not css and not js:
             return None
+        on = data.get("on", True) is not False and not self.why_not
         stamp = 0
         try:
             with os.scandir(path) as files:
@@ -113,7 +116,7 @@ class Mods:
         except OSError:
             pass
         return {"id": path.name, "name": str(data.get("name") or path.name),
-                "about": str(data.get("about") or ""), "on": data.get("on", True) is not False,
+                "about": str(data.get("about") or ""), "on": on,
                 "css": css, "js": js, "made": data.get("made") or "",
                 "stamp": str(stamp)}  # fmt: skip
 
@@ -149,7 +152,7 @@ class Mods:
         return path if (path / "mod.json").is_file() else None
 
     def set_on(self, mod_id: str, on: bool) -> bool:
-        return self._write(mod_id, {"on": bool(on)})
+        return not (on and self.why_not) and self._write(mod_id, {"on": bool(on)})
 
     def rename(self, mod_id: str, name: str) -> bool:
         name = " ".join(str(name or "").split())[:60]
@@ -213,6 +216,8 @@ class Mods:
         words = " ".join(str(words or "").split())
         if not words:
             return {"ok": False, "error": "Say what you'd like to change."}
+        if self.why_not:
+            return {"ok": False, "error": self.why_not}
         layout = getattr(manager, "layout", None)
         if layout is not None and not chat_id and (done := self_layout.wish(layout, words)):
             return {"ok": True, "chat": "", "said": done}

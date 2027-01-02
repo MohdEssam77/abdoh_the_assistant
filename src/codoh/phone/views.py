@@ -200,6 +200,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
         "default_account": state.get("default_account", ""),
         "limited": state.get("limited_text", ""),
         "archived": sum(stored.values()),
+        **({"forbidden": state["forbidden"]} if state.get("forbidden") else {}),
         **(
             {
                 "machines": _machines(state),

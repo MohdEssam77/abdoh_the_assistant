@@ -10,7 +10,9 @@
   if (!params.has("demo") || (params.has("pane") && window.parent !== window)) return;
   const empty = params.get("demo") === "empty";
   const demoPay = { claude: 20 };
-  const demoTools = {  // workbench_mid.js
+  const demoTools = {  // workbench_mid.js and workbench_low.js
+    team: { slack: true, discord: false, telegram: false, telegram_chat: "", done: true, waiting: true, hook: true },
+    rules: { conventions: { strip_co_author: false, commit_convention: "conventional" }, policy: { organization: "Acme", disallow_full_access: true, disallow_cloud: false, disallow_phone_terminal: true, disallow_mods: false, force_strip_co_author: false, commit_convention: "conventional", problems: [], sources: ["C:\\ProgramData\\Codoh\\policy.json"] } },
     groups: null, tunnel: false, secrets: [{ name: "STRIPE_TEST_KEY", env_var: "STRIPE_TEST_KEY" }, { name: "open_meteo", env_var: "OPEN_METEO" }],
     workspaces: [{ id: "ws-1", name: "Weather", repos: [{ name: "weather-app", path: "C:\\Users\\you\\Documents\\weather-app" }, { name: "weather-api", path: "C:\\Users\\you\\Documents\\weather-api" }] }],
     hosts: [{ id: "ssh-1", name: "Build server", target: "dev@build.example", port: 22 }],
@@ -1655,6 +1657,17 @@ function demoRoute(chat, text, route) {
     async tunnel_state() { return { ok: true, installed: true, running: demoTools.tunnel, url: demoTools.tunnel ? "https://swift-otter-42.trycloudflare.com" : "", page: "https://developers.cloudflare.com/tunnel/downloads/" }; },
     async tunnel_start() { demoTools.tunnel = true; return { ...(await api.tunnel_state()), pair: await api.phone_pair_code() }; },
     async tunnel_stop() { demoTools.tunnel = false; return api.tunnel_state(); },
+    // workbench_low.js
+    async bots_get() { const t = demoTools.team; return { ok: true, ...t, address: "https://my-laptop.tail1234.ts.net/hooks/trigger" }; },
+    async bots_save(patch) {
+      if (patch.slack && !patch.slack.startsWith("https://hooks.slack.com/")) return { ok: false, error: "A Slack address starts with https://hooks.slack.com/" };
+      for (const [k, v] of Object.entries(patch)) demoTools.team[k] = k === "telegram_chat" ? v : Boolean(v);
+      return { ...(await api.bots_get()), ...(patch.hook ? { key: "3f9c1e0b7a52d4886e10c9ab55f27d31" } : {}) };
+    },
+    async bots_test() { return { ok: true, sent: ["Slack"] }; },
+    async bots_find_telegram() { return { ok: true, chat: "-1001234567890", name: "Weather team" }; },
+    async rules_get() { return { ok: true, ...demoTools.rules }; },
+    async conventions_save(patch) { Object.assign(demoTools.rules.conventions, patch); return api.rules_get(); },
   };
 
   window.pywebview = { api };

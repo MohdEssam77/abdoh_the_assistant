@@ -18,6 +18,7 @@ window.PhoneCodoh = (() => {
     ["plan", "Plan only", "It reads and plans, changes nothing"],
     ["full", "Full access", "It does everything without asking"],
   ];
+  const modes = () => MODES.filter(([id]) => id !== "full" || !((P.home || {}).forbidden || []).includes("full"));  // a rule on the computer may be against it
   const EFFORTS = [["", "Default"], ["minimal", "Minimal"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
   const ROUTES = {
     auto: ["Auto", "Codoh picks"],
@@ -774,7 +775,7 @@ window.PhoneCodoh = (() => {
           draw();
         }) }, icon("sparkle"), pick.name),
         el("button", { class: "pc-chip", type: "button", onclick: pickEffort }, icon("clock"), pick.effort ? `Effort: ${effort[1]}` : "Effort"),
-        el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; pick.own = false; draw(); } }))) }, mode[1]),
+        el("button", { class: `pc-chip mode-${pick.mode}`, type: "button", onclick: () => choose("Mode", modes().map((m) => ({ label: m[1], line: m[2], on: m[0] === pick.mode, run: () => { pick.mode = m[0]; pick.own = false; draw(); } }))) }, mode[1]),
         el("button", { class: `pc-chip${pick.copy || pick.where !== "local" ? " mode-auto_edit" : ""}`, type: "button", onclick: pickWhere }, icon(wIcon), wLabel));
       files.replaceChildren(...pick.files.map((x, n) => el("span", { class: "pc-att" }, icon("file"), x.name,
         el("button", { type: "button", "aria-label": `Remove ${x.name}`, onclick: () => { pick.files.splice(n, 1); draw(); } }, icon("x")))));
@@ -1387,7 +1388,7 @@ window.PhoneCodoh = (() => {
 
   function modeSheet() {
     const c = P.chat || {};
-    choose("Mode", MODES.map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => setChat({ mode: m[0] }) })));
+    choose("Mode", modes().map((m) => ({ label: m[1], line: m[2], on: m[0] === (c.mode || "ask"), run: () => setChat({ mode: m[0] }) })));
   }
 
   async function effortSheet() {

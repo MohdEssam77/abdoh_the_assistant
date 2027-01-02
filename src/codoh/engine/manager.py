@@ -48,6 +48,7 @@ from codoh.engine import (
     copies,
     git,
     goals,
+    policy,
     reactions,
     replies,
     triage,
@@ -824,12 +825,14 @@ class Codoh:
         self.reviews = ReviewStore()
         self._preview_proxy = None
         self._ptys: dict[str, dict[str, object]] = {}
+        from codoh.engine.bots import Bots
         from codoh.engine.fanout import Together
         from codoh.engine.secrets import SecretVault
         from codoh.phone.tunnel import QuickTunnel
 
         self.together = Together(self, cfg.app_dir / "together.json")
         self.secrets = SecretVault(cfg.app_dir)
+        self.bots = Bots(self, cfg.app_dir)  # a team's chat, and programs that start chats
         self.tunnel = QuickTunnel()
         from codoh.engine.project_config import Trusted
 
@@ -1500,6 +1503,8 @@ class Codoh:
                 log.debug("Codoh: couldn't tidy up", exc_info=True)
 
     def _save_settings(self, patch: dict) -> dict:
+        if refused := policy.refused_settings(patch, self.cfg.app_dir):
+            return {"ok": False, "error": next(iter(refused.values()))}
         save_config(self.cfg, patch)
         return {"ok": True}
 
@@ -1612,7 +1617,16 @@ class Codoh:
             "limited_text": _until_text(limited, self._now()),
             "steps_at_once": _cfg_steps_at_once(self.cfg),
             "usage_top": self._usage_top(),
+            "forbidden": policy.forbidden(self.cfg.app_dir),
         }
+
+    # ----- what's allowed here (codoh/engine/policy.py) -----
+
+    def _allowed(self, mode: str) -> str:
+        """The mode, or the freest one the rules leave."""
+        if mode == "full" and policy.mode_why_not(mode, policy.load_policy(self.cfg.app_dir)):
+            return "auto_edit"
+        return mode
 
     # ----- folders -----
 
@@ -1762,7 +1776,12 @@ class Codoh:
         if op == "commit" and args.get("message"):
             from codoh.engine import prs
 
-            args["message"] = prs.ensure_clean_commit_message(target, args["message"])
+            how = policy.conventions(self.cfg.app_dir)
+            args["message"] = prs.ensure_clean_commit_message(
+                target, args["message"], strip=how["strip_co_author"]
+            )
+            if why := policy.style_why_not(args["message"], how["commit_convention"]):
+                return {"ok": False, "error": why}
         done = gitops.do(target, self.cfg.app_dir, op, args)
         if op not in ("status", "diff", "picture", "branches", "stash_list", "log", "show",
                       "commit_diff"):  # fmt: skip
@@ -1794,7 +1813,8 @@ class Codoh:
         if not ctx["diff"].strip():
             return {"ok": False, "error": "There are no changes to describe."}
         try:
-            message = gitops.clean_message(self.ask_ai(gitops.message_prompt(ctx), 45.0))
+            style = policy.conventions(self.cfg.app_dir)["commit_convention"]
+            message = gitops.clean_message(self.ask_ai(gitops.message_prompt(ctx, style), 45.0))
         except Exception:
             log.debug("Codoh: the commit message failed", exc_info=True)
             message = ""
@@ -2216,7 +2236,9 @@ class Codoh:
         mine = self.own_agents.get(model) if account == "custom" else None
         if account == "custom" and mine is None:
             return {"ok": False, "error": OWN_AGENT_GONE}
-        mode = mode if mode in MODES else own.get("mode", _cfg_default_mode(self.cfg))
+        mode = self._allowed(
+            mode if mode in MODES else own.get("mode", _cfg_default_mode(self.cfg))
+        )
         now = self._now()
         data = {
             "id": new_id(),
@@ -2903,12 +2925,14 @@ class Codoh:
             account=account,
             model=model,
             target=target,
-            mode=mode,
+            mode=self._allowed(mode),
             effort=effort,
             session_id=session_id,
             extra_env=self.secrets.env(secrets) if secrets else None,
             on_event=on_event,
         )
+        if hasattr(proc, "unsigned"):  # the commits it makes itself
+            proc.unsigned = policy.conventions(self.cfg.app_dir)["strip_co_author"]
         if target.kind == LOCAL and hasattr(proc, "extra_dirs") and self.store.handoff_dir.is_dir():
             proc.extra_dirs = [str(self.store.handoff_dir)]
         return proc
@@ -2926,6 +2950,8 @@ class Codoh:
 
     def cloud_why_not(self, agent: str, account: str, folder: str | Path | None = None) -> str:
         """Why this agent can't run in the cloud (with this folder), or "" when it can."""
+        if why := policy.cloud_why_not(policy.load_policy(self.cfg.app_dir)):
+            return why
         if account == "openrouter":
             return "The cloud needs the agent's own plan, not an OpenRouter key."
         ready = self.accounts().get(account) or {}
@@ -3147,7 +3173,7 @@ class Codoh:
             task=data.get("cloud"),
             model=data.get("model", ""),
             effort=data.get("effort", ""),
-            mode=data.get("mode", ""),
+            mode=self._allowed(data.get("mode", "")),
             env=env,
         )
 
@@ -3430,6 +3456,8 @@ class Codoh:
             if refused := self._goal_cant(chat, goal, by_voice, by_phone):
                 return {"ok": False, "error": refused}
         route = route if route in triage.ROUTES else ""
+        if (mode := self._allowed(chat.data.get("mode", ""))) != chat.data.get("mode", ""):
+            self.configure(chat_id, {"mode": mode})  # a rule came after it was picked
         if chat.data.get("mode_back") and not once:
             self._mode_back(chat)
         if chat.running and not route and not attached and triage.rules(text) == "stop":
@@ -5203,15 +5231,14 @@ class Codoh:
                 chat.turn_steers.append(item_id)
         return f"The user added: {' '.join(said)}" if said else ""
 
-    @staticmethod
-    def _mode_allows(mode: str, tool: str) -> bool:
+    def _mode_allows(self, mode: str, tool: str) -> bool:
         """The chat's mode answers this approval by itself (Claude Code asked anyway: it
         couldn't switch to the mode, or it asks for what the mode allows)."""
         if tool in DECISIONS:
             return False
-        if mode == "full":
+        if mode == "full" and self._allowed(mode) == "full":
             return True
-        return mode == "auto_edit" and cards.kind_of(tool) in ("edit", "write")
+        return mode in ("auto_edit", "full") and cards.kind_of(tool) in ("edit", "write")
 
     # ----- one task, several agents (codoh/steps.py) -----
 
@@ -5727,11 +5754,12 @@ class Codoh:
                 chat.bump(header)
                 chat.bump(item)
                 self._refresh_workers_status(chat)
-                if self._speaks_up(chat):
-                    from codoh.engine.voice import notice
+                from codoh.engine.voice import notice
 
-                    question = item.get("tool") == QUESTION
-                    said = notice("question" if question else "approval", "", item)
+                question = item.get("tool") == QUESTION
+                said = notice("question" if question else "approval", "", item)
+                self._team(chat, "waiting", said)
+                if self._speaks_up(chat):
                     self._tell(said, still=lambda: item.get("state") == "waiting", chat=chat)
                 return
             if kind == "done" and (told := self._told(chat, section_id, event)):
@@ -5831,8 +5859,7 @@ class Codoh:
                         if used_up:
                             self._wait_for_reset(chat, used_up[0], steps=True)
                         self._save(chat)
-                        if self._speaks_up(chat):
-                            said = self._done_notice(chat, {"error": failed_s.get("error")})
+                        said = self._finished(chat, {"error": failed_s.get("error")})
                     else:
                         after = next(
                             (i for i, s in enumerate(run["steps"]) if s.get("state") == "waiting"),
@@ -5842,8 +5869,8 @@ class Codoh:
                             chat.running, chat.status = False, ""
                             self._finish_run(chat, run)
                             queued_send = self._after_run(chat, run)
-                            if queued_send is None and self._speaks_up(chat):
-                                said = self._done_notice(chat, {})
+                            if queued_send is None:
+                                said = self._finished(chat, {})
                         else:
                             advance_to = after
         if told:
@@ -5939,7 +5966,7 @@ class Codoh:
         if chat.data.get("mode") != mode:
             chat.data["mode"] = mode
             if chat.proc is not None:
-                chat.proc.set_mode(mode)
+                chat.proc.set_mode(self._allowed(mode))
         if chat.proc is not None and "effort" in step:
             chat.proc.set_effort(effort)
         changes = self._changes_text(Path(chat.data["folder"])) if n else ""
@@ -5969,7 +5996,7 @@ class Codoh:
         if chat.data.get("mode") != turn_mode:
             chat.data["mode"] = turn_mode
             if chat.proc is not None:
-                chat.proc.set_mode(turn_mode)
+                chat.proc.set_mode(self._allowed(turn_mode))
         if chat.proc is not None and "effort" in step:
             chat.proc.set_effort(step["effort"])
         step["turn_from"] = len(chat.items)
@@ -6186,7 +6213,7 @@ class Codoh:
         if chat.data.get("mode") != mode:
             chat.data["mode"] = mode
             if chat.proc is not None:
-                chat.proc.set_mode(mode)
+                chat.proc.set_mode(self._allowed(mode))
 
     def _bump_card(self, chat: Chat, *items) -> None:
         """The plan card and the step now (its buttons follow the run) are drawn again."""
@@ -6417,6 +6444,9 @@ class Codoh:
         if chat is None:
             return {"ok": False, "error": "That chat is gone."}
         changes = changes or {}
+        rules = policy.load_policy(self.cfg.app_dir)
+        if why := policy.mode_why_not(str(changes.get("mode") or ""), rules):
+            return {"ok": False, "error": why}
         auto_answers: list[tuple[object, str, dict]] = []
         with chat.lock:
             data = chat.data
@@ -6867,11 +6897,12 @@ class Codoh:
                     chat.bump(tool)
                 chat.status = "Waiting for you"
                 chat.bump(item)
-                if self._speaks_up(chat):
-                    from codoh.engine.voice import notice
+                from codoh.engine.voice import notice
 
-                    question = item.get("tool") == QUESTION
-                    said = notice("question" if question else "approval", "", item)
+                question = item.get("tool") == QUESTION
+                said = notice("question" if question else "approval", "", item)
+                self._team(chat, "waiting", said)
+                if self._speaks_up(chat):
                     self._tell(said, still=lambda: item.get("state") == "waiting", chat=chat)
                 return
             if kind == "done" and chat.section and chat.run is not None:
@@ -6879,15 +6910,10 @@ class Codoh:
                 before = chat.run["current"]
                 resend = self._step_done(chat, event)
                 run = chat.run
-                if (
-                    resend is None
-                    and not chat.workers
-                    and self._speaks_up(chat)
-                    and run["state"] in ("done", "failed")
-                ):
+                if resend is None and not chat.workers and run["state"] in ("done", "failed"):
                     step = run["steps"][run["current"]]
                     failed = {"error": step.get("error")} if run["state"] == "failed" else {}
-                    said = self._done_notice(chat, failed)
+                    said = self._finished(chat, failed)
                 elif resend is not None and run["current"] != before and self._away():
                     said = runs.step_notice(run, before)  # away: each step, on the phone
                 if resend is None:
@@ -6939,8 +6965,8 @@ class Codoh:
                         said = ""  # not done: the next message goes now
                     elif goal_on := self._goal_over(chat, event):
                         said = ""
-                    elif self._speaks_up(chat) and not event.get("stopped"):
-                        said = self._done_notice(chat, event)
+                    elif not event.get("stopped"):
+                        said = self._finished(chat, event)
         if goal_on:
             self._background(lambda: self._goal_next(chat))
         if allowed is not None and chat.proc is not None:
@@ -7286,6 +7312,21 @@ class Codoh:
             return reactions.said(emoji)
         last = next((i for i in reversed(chat.items) if i.get("kind") == "assistant"), None)
         return notice("done", chat.data.get("title", ""), text=(last or {}).get("text", ""))
+
+    def _finished(self, chat: Chat, event: dict) -> str:
+        """A chat is done or stopped: the team's chat hears it. What Abdoh says about it, when
+        it speaks up ("")."""
+        said = self._done_notice(chat, event)
+        asks = said.startswith(("Codoh asks", "Codoh has a question"))
+        went_wrong = said.startswith("Codoh stopped")
+        self._team(chat, "waiting" if asks else "error" if went_wrong else "done", said)
+        return said if self._speaks_up(chat) else ""
+
+    def _team(self, chat: Chat, kind: str, said: str) -> None:
+        """News for the team's chat (codoh/engine/bots.py), unless the user looks at it now."""
+        if not chat.data.get("muted") and not self.seen(chat.data.get("id", "")):
+            project = Path(project_of(chat.data)).name
+            self.bots.tell(kind, str(chat.data.get("title") or NEW_CHAT), project, said)
 
     def _tell_done(self, said: str, chat: Chat) -> None:
         """A chat is done: a short reply is said as it is (without paths and Markdown); a long
@@ -7689,7 +7730,7 @@ class Codoh:
             return BUSY
         if where.choice(chat.data.get("where")) == where.CLOUD:
             return "Goals run on this computer: pick that under “Where it runs” first."
-        typed = not by_voice and (not by_phone or getattr(self.cfg, "phone_terminal", False))
+        typed = not by_voice and (not by_phone or policy.phone_terminal(self.cfg))
         if goal["verify"] and not typed:
             return "A check with --verify runs a command, so type it in Codoh's window."
         return ""
@@ -7786,10 +7827,10 @@ class Codoh:
                 self._goal_ends(chat, "used_up", f"The goal isn't reached after {turns}.{why}")
             else:
                 goal.update(state="active", turn=goal["turn"] + 1)
-            going, speaks = goal["state"] == "active", self._speaks_up(chat)
+            going = goal["state"] == "active"
             by_voice, by_phone = chat.voice, chat.phone
-            if not going and speaks:
-                said = self._done_notice(chat, {})
+            if not going:
+                said = self._finished(chat, {})
         if going:
             sent = self.send(chat.data["id"], goals.next_message(goal, worked, output),
                              by_voice=by_voice, by_phone=by_phone, by_itself=True,
@@ -7797,7 +7838,7 @@ class Codoh:
             if not sent.get("ok"):
                 with chat.lock:
                     self._goal_ends(chat, "failed", str(sent.get("error") or ""))
-        elif speaks:
+        elif said:
             self._tell_done(said, chat)
 
     # ----- several chats for one task, other computers, your own agents -----

@@ -29,6 +29,7 @@
     ["plan", "Plan only", "Changes nothing: reads, then proposes a plan.", "map"],
     ["full", "Full access", "Changes files and runs commands without asking.", "bolt"],
   ];
+  const modes = () => MODES.filter(([id]) => id !== "full" || !((C.state || {}).forbidden || []).includes("full"));  // a rule here may be against it
   const EFFORTS = [["", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["max", "Max"]];
   const SUGGESTIONS = [
     "Explain how this project is organized",
@@ -1998,7 +1999,7 @@
           e.stopPropagation();
           popover(e.currentTarget, [{
             title: `How ${who} may act`,
-            options: MODES.map(([value, label, line, ic]) => ({
+            options: modes().map(([value, label, line, ic]) => ({
               label, line, icon: ic, selected: curMode === value, danger: value === "full",
               run: () => configure({ section: item.id, mode: value }),
             })),
@@ -5126,7 +5127,7 @@
   }
 
   function modeSection() {
-    return { title: "How Codoh may act", options: MODES.map(([value, name, line, ic]) => ({
+    return { title: "How Codoh may act", options: modes().map(([value, name, line, ic]) => ({
       label: name, line, icon: ic, selected: C.chat.mode === value, danger: value === "full", run: () => configure({ mode: value }),
     })) };
   }
@@ -7964,7 +7965,7 @@
       .map((g) => ({ group: g.name, options: g.models.map((m) => [`${g.account}:${g.account === "claude" && m.id === "default" ? "" : m.id}`, m.name]) }));
     const modelOf = (x) => [x.account ? `${x.account}:${x.model || ""}` : undefined, x.name || x.model];
     const model = pick("Model", plans, modelOf(d));
-    const mode = pick("Access", MODES.map(([id, name]) => [id, name]), [d.mode]);
+    const mode = pick("Access", modes().map(([id, name]) => [id, name]), [d.mode]);
     const effort = pick("Effort", [["", "Auto"], ...Object.entries(EFFORT_LABEL)], [d.effort]);
     const where = pick("Where it runs", WHERE.map(([id, name]) => [id, name]), [d.where]);
     const warn = el("p", { class: "cx-default-warn", role: "status" });

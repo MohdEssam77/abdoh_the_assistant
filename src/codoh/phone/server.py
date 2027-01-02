@@ -33,6 +33,7 @@ from abdoh_core.phone.tailscale import Tailscale
 from abdoh_core.web import SHARED_WEB_DIR
 from codoh import custom_themes
 from codoh.config import for_page
+from codoh.engine import bots, policy
 from codoh.engine.calls import CallBrain
 from codoh.engine.export import KINDS
 from codoh.engine.workspace import NO_VIDEO, VIDEO_TYPES
@@ -118,6 +119,9 @@ class CodohPhoneApp(PhoneHTTPBase):
         return self.hub.push
 
     def handle(self, method: str, path: str, headers: dict, body: bytes = b"") -> Response:
+        if method == "POST" and path == bots.ROUTE and self.manager is not None:
+            status, said = self.manager.bots.knock(headers, body)
+            return answer(said, status)
         if not path.startswith(ROOT):
             return super().handle(method, path, headers, body)
         if self.manager is None:
@@ -277,7 +281,7 @@ class CodohPhoneApp(PhoneHTTPBase):
     def _codoh(self, method: str, route: str, query: dict, body: bytes, phone: dict) -> Response:
         if self.manager is None:
             return error(400, desk.NO_CODOH)
-        terminal_allowed = bool(getattr(self.cfg, "phone_terminal", False))
+        terminal_allowed = policy.phone_terminal(self.cfg)
         try:
             if method == "GET":
                 if route == "/api/codoh/raw":
@@ -549,19 +553,22 @@ class CodohPhoneServer:
             "error": self.error,
             "port": int(self.port),
             "https_port": int(self.https_port),
-            "phone_terminal": bool(getattr(self.cfg, "phone_terminal", False)),
+            "phone_terminal": policy.phone_terminal(self.cfg),
             "phones": self._phone_rows(),
             "tailscale": ts,
         }
 
+    def base(self, other: str = "") -> str:
+        """The address of the phone page: `other` (the tunnel's), else the Tailscale one, else
+        this computer's own."""
+        ts = {} if other else self.tailscale.state(self.port)
+        there = other or (ts.get("address") if ts.get("running") else "")
+        return there or f"http://{self.host}:{self.port}"
+
     def pair_code(self, base: str = "") -> dict:
         """`base`: the address the phone goes to (the tunnel's), else the Tailscale one."""
         code = self.phones.new_code()
-        ts = {} if base else self.tailscale.state(self.port)
-        base = base or (ts.get("address") if ts.get("running") else "")
-        if not base:
-            base = f"http://{self.host}:{self.port}"
-        url = f"{base}/#pair={code}"
+        url = f"{self.base(base)}/#pair={code}"
         try:
             svg = qr_svg(url)
         except Exception:
