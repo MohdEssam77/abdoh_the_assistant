@@ -270,3 +270,9 @@ def test_markdown_links_wrap_without_horizontal_overflow():
         ".pc-ai { min-width: 0; font-size: 15.5px; line-height: 1.55; overflow-wrap: anywhere;"
         in phone_css
     )
+
+
+def test_a_wide_table_scrolls_instead_of_breaking_words():
+    css = (WEB_DIR / "codoh.css").read_text(encoding="utf-8")
+    cells = next(line for line in css.splitlines() if line.startswith(".cx-table th, .cx-table td"))
+    assert "overflow-wrap: break-word" in cells  # "anywhere" would squeeze the columns
