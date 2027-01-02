@@ -1,5 +1,6 @@
 """What the owner found trying the phone outside the house (story 156)."""
 
+import pytest
 from test_claude_code import FakePopen, delta, make_brain, result, tool_start
 
 from abdoh.events import Bus
@@ -83,3 +84,55 @@ def test_a_file_from_the_phone_opens_on_the_laptop(tmp_path, monkeypatch):
     assert api.open_phone_file(r"..\..\secret.txt")["ok"] is False  # only that folder's files
     assert api.open_phone_file("../secret.txt")["ok"] is False
     assert api.open_phone_file("gone.png")["ok"] is False
+
+
+def test_two_requests_at_once_keep_their_own_answer(tmp_path):
+    """Before: a photo sent at the same moment made the phone not wait for your answer."""
+    import io
+
+    from test_phone import call, make_app, paired
+
+    bus, hub, phones, app = make_app(tmp_path, uploads_to=lambda: tmp_path / "From your phone")
+    key = paired(app, phones)
+    saved = hub.save("a.png", io.BytesIO(b"PNG"), 3)
+    ask = hub.ask
+
+    def meanwhile(text, *args, **kw):
+        said = ask(text, *args, **kw)
+        if text:  # a photo from another phone, before this one is answered
+            call(app, "POST", "/api/text", key=key, body={"text": "", "files": [saved["id"]]})
+        return said
+
+    hub.ask = meanwhile
+    _, data = call(app, "POST", "/api/text", key=key, body={"text": "what's the time"})
+    assert data["quiet"] is False
+
+
+def test_location_that_couldnt_be_forgotten_stays_on():
+    """Before: the switch went off, though your computer still had where the phone was."""
+    import json
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    if shutil.which("node") is None:
+        pytest.skip("Node.js isn't installed")
+    page = Path(__file__).resolve().parents[1] / "src/abdoh/phone/web/phone.js"
+    source = page.read_text(encoding="utf-8")
+    switch = re.search(r"^async function switchPlace\(.*?^}\n", source, re.S | re.M).group()
+    script = (
+        """
+    const DEMO = false, LOCATE = "l", spot = { on: true }, kept = { l: "1" }, said = [];
+    const localStorage = { setItem: (k, v) => { kept[k] = v; } }, $ = () => ({ checked: false });
+    class Unpaired extends Error {}
+    const unpaired = () => {}, toast = (t) => said.push(t), showPlace = (t = "") => said.push(t);
+    const api = async () => { throw new TypeError("offline"); };
+    """
+        + switch
+        + "switchPlace().then(() => console.log(JSON.stringify([spot.on, kept.l, spot.busy, said.at(-1)])));"  # noqa: E501
+    )
+    done = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+    on, kept, busy, said = json.loads(done.stdout)
+    assert on and kept == "1" and not busy and "couldn't forget" in said
