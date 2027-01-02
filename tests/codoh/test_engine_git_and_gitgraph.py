@@ -143,3 +143,17 @@ def test_manager_git_op_blocks_destructive_while_busy_and_generates_commit_messa
     world.codoh.send(cid, "refactor subrepo")
     blocked = world.codoh.git_op(str(world.project), "subrepo", "discard", {"paths": ["README.md"]})
     assert blocked["ok"] is False and blocked.get("busy") is True
+
+
+@needs_git
+def test_a_file_moved_to_the_top_folder_has_its_path(tmp_path: Path):
+    """Before: "/app.py", and its changes couldn't be opened."""
+    repo = _make_repo(tmp_path / "work")
+    (repo / "src").mkdir()
+    (repo / "src" / "app.py").write_text("one = 1\ntwo = 2\nthree = 3\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "add")
+    _git(repo, "mv", "src/app.py", "app.py")
+    _git(repo, "commit", "-qm", "move")
+    (moved,) = gitgraph.show(repo, _git(repo, "rev-parse", "HEAD").strip())["files"]
+    assert moved["path"] == "app.py" and moved["state"] == "renamed"
