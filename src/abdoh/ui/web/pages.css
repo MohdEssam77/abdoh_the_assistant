@@ -139,12 +139,13 @@
 .card-tools { display: flex; align-items: center; gap: 2px; } .card-tools:empty { display: none; } .card-dots { opacity: .6; } .home-card:hover .card-dots, .card-dots:focus-visible { opacity: 1; } .card-dots svg { width: 17px; height: 17px; }
 .pv.glance { display: block; height: auto; background: none; font-size: 13.5px; line-height: 1.5; }
 .glance .pv-sheet { min-height: 0; } .glance .pv-inner { max-width: none !important; padding: 0; } .pv.glance[data-text] .pv-sheet { font-size: inherit; }
-.pv.glance .pv-scroll { zoom: 1; max-height: 310px; margin: 0 -9px 0 -4px; padding: 2px 9px 6px 4px; background: none; overscroll-behavior: contain; scrollbar-width: thin; }
+.pv.glance .pv-scroll { zoom: 1; max-height: 310px; margin: 0 -9px 0 -4px; padding: 2px 9px 6px 4px; background: none; overscroll-behavior: contain; }
 [data-size="short"] > .card-body > .pv .pv-scroll { max-height: 150px; } [data-size="tall"] > .card-body > .pv .pv-scroll { max-height: 580px; } [data-size="all"] > .card-body > .pv .pv-scroll { max-height: none; }
 .glance .pv-parts { gap: 14px; } .glance .pb { grid-column: span 6; }
 .glance .pb:not(.bare) { padding: 0; border-radius: 0; background: none !important; box-shadow: none; }
 .glance:not(.one) .pb:not(.bare):not(.quiet.untitled) + .pb:not(.bare):not(.quiet.untitled) { padding-top: 12px; border-top: 1px solid var(--border); }
 .glance .pb-head { margin-bottom: 4px; min-height: 24px; } .glance .pb.untitled > .pb-head { display: none; } .glance .pb-title { font-size: 1em; }
+.glance .pp-heading { margin: 2px 0 -6px; font-size: 1.1em !important; } .glance .pp-prose :is(h1, h2, h3) { font-size: 1.1em; }
 .glance .pp-table { margin: 0 -9px 0 -4px; padding: 0 9px 2px 4px; }
 .glance .pp-grip, .glance .pp-ask, .glance .pp-column, .glance .pp-th-add > *, .glance .pb:not(.folded) .pb-fold { display: none; }
 .glance .pv-empty { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 0 4px; background: none; box-shadow: none; } .glance .pv-empty[hidden] { display: none; } .glance .pv-empty p { width: 100%; margin: 0; }

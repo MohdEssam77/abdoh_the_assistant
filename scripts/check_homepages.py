@@ -126,6 +126,14 @@ async def check_home_page_adding(browser, gate: asyncio.Semaphore, at) -> list[s
             wrong("taken off in its menu", now)
         await undo.last.click()
         await page.locator(f'[data-card="{part}"] .pp-row').first.wait_for()
+        # under a page Abdoh has just made, in the conversation
+        await page.evaluate("""() => { const p = DemoPages.page("Trip to Lisbon");
+          DemoPages.push("page_did",
+            { id: p.id, what: "made", title: p.title, icon: "" }); }""")
+        await page.locator(".chat-home").click()
+        await page.locator(f'[data-card="{names["Trip to Lisbon"]}"] .pb').first.wait_for()
+        if await page.locator(".chat-home").count():
+            wrong("the conversation", "still offers to put it on Home")
         await context.close()
     return found
 

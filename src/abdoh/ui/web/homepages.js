@@ -35,6 +35,7 @@ window.HomePages = (() => {
     one.node = el("section", { class: "home-card is-page", "data-card": name },
       el("header", {}, one.face, el("h3", {}, one.title), one.tools, el("button", { class: "icon-btn card-dots", type: "button", title: "More", "aria-label": "More", html: DOTS, onclick: (e) => menu(one, e.currentTarget) })), one.body);
     dress(one);
+    if (!part) $$(`.chat-home[data-page="${page}"]`).forEach((n) => n.remove());  // the conversation offered it
     return one;
   }
   function dress(one) {

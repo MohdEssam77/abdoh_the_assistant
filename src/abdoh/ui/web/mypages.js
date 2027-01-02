@@ -363,7 +363,7 @@
     const inner = $("#chat-inner"), id = `chat-page-${what.id}`, last = [...inner.querySelectorAll(".msg")].filter((m) => m.id !== "typing").slice(-2), old = last.find((m) => m.id === id);
     if (old && (old.dataset.what === "made" || what.what === "changed")) return;
     const undo = what.what === "changed" ? el("button", { class: "link-btn", type: "button", onclick: async (e) => { const button = e.currentTarget; button.disabled = true; const done = await P("undo", what.id, what.step); if (done && done.ok) button.textContent = "Undone"; else { button.disabled = false; if (done) toast(done.error, true); } } }, "Undo")
-      : HomePages.has(HomePages.nameOf(what.id)) ? null : el("button", { class: "link-btn", type: "button", onclick: (e) => { e.currentTarget.remove(); if (!atHome.has(what)) atHome.put(what); } }, "Put it on Home");
+      : HomePages.has(HomePages.nameOf(what.id)) ? null : el("button", { class: "link-btn chat-home", type: "button", "data-page": what.id, onclick: () => atHome.put(what) }, "Put it on Home");
     const paint = `--pc: ${/^#/.test(what.colour || "") ? what.colour : `var(--c-${what.colour || "green"})`}`;
     const node = el("div", { class: "msg abdoh chat-page", id, "data-what": what.what }, el("span", { class: "avatar-gap", "aria-hidden": "true" }), el("div", { class: "chat-page-in", style: paint }, el("button", { class: "chat-page-open", type: "button", onclick: () => open(what.id) }, el("span", { class: "mp-face" }, what.icon || [...what.title][0]), el("span", {}, el("b", {}, what.title), el("small", {}, what.what === "made" ? "Your new page" : "Changed"))), undo));
     inner.insertBefore(node, $("#typing") || null);
