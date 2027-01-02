@@ -1357,7 +1357,9 @@ class CodohApi:
             from abdoh_core.phone.tailscale import Tailscale
 
             ts = Tailscale(https_port=self._cfg.phone_https_port)
-            ts.unshare()
+            if not ts.unshare():
+                return {"ok": False, "error": "Couldn't stop sharing Codoh on Tailscale.",
+                        "phone": self.phone_state()}  # fmt: skip
             return {"ok": True, "phone": self.phone_state()}
         except Exception as e:
             return {"ok": False, "error": str(e)}
