@@ -286,6 +286,9 @@ class LayoutWords:
         if how in now:
             return self._to_zone(place, name, how)
         zone = next(z for z, names in now.items() if (other or name) in names)
+        if zone == place.menu == "away" and how in ("before", "after", "first", "last"):
+            # what isn't shown has no place of its own: it's shown there then
+            zone, other = self._side(place, name), ""
         rest = [n for n in now[zone] if n != name]
         at = now[zone].index(name) if name in now[zone] else len(rest)
         if other:
