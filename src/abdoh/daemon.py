@@ -5119,10 +5119,10 @@ class Daemon:
         explicit_answer = False
         if kind in ("backchannel", "fragment", "stop") and self._waiting_for_ok():
             from abdoh.local_skills import normalize
-            from abdoh.system_skills import _LOOSE_YES, is_no
+            from abdoh.system_skills import is_no, is_yes
 
             norm = normalize(text)
-            if _LOOSE_YES.fullmatch(norm) or is_no(norm):
+            if is_yes(norm) or is_no(norm):
                 kind = "request"
                 explicit_answer = True
             elif norm and not self._own_words(text):

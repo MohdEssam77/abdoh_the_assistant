@@ -32,7 +32,8 @@ _YES_EXTRA = (
 _YES = re.compile(rf"(?:{_YES_EXTRA} )*{_YES_WORD}(?: (?:{_YES_WORD}|{_YES_EXTRA}))*")
 # Story 322A: to a question Abdoh asked, any common way of saying yes, English and Arabic.
 # Only there: "send it" said out of the blue is a request, never a yes (a screen step that
-# sends still asks: is_yes stays strict).
+# sends still asks: is_yes stays strict). A bare "do", "go" or "please" isn't one: it may be
+# all that was heard of "do not" or "please don't", so the judge decides.
 _LOOSE_WORD = (
     r"(?:" + _YES_WORD[3:-1] + r"|perfect|correct|right|exactly|thats right|thats it|go on|"
     r"sounds good|looks good|fine|cool|great|good|nice|awesome|yalla|yallah|100|100 percent|"
@@ -40,8 +41,8 @@ _LOOSE_WORD = (
     r"approved|allow|allowed|accept|continue|carry on|fire away|by all means|go right ahead|"
     r"make it happen|sure thing|be my guest|have at it|knock yourself out|shoot|roger|"
     r"roger that|copy that|deal|bet|done deal|got it|works for me|that works|fine by me|"
-    r"fine with me|good with me|im good with that|i am good with that|feel free|please|"
-    r"go|do|send it|send that|post it|post that|save it|save that|book it|run it|start it|"
+    r"fine with me|good with me|im good with that|i am good with that|feel free|"
+    r"send it|send that|post it|post that|save it|save that|book it|run it|start it|"
     r"click it|click that|submit it|submit that|delete it|delete that|remove it|remove that|"
     r"repost it|repost that|share it|share that|publish it|publish that|apply it|apply that|"
     r"press it|hit it|reply to it|like it|comment it|send away|"
