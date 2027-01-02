@@ -48,6 +48,7 @@ from codoh.engine import (
     copies,
     git,
     goals,
+    no_project,
     policy,
     reactions,
     replies,
@@ -894,6 +895,7 @@ class Codoh:
         self.summary_wait = 20.0  # how long a done notice waits for the AI's summary
         self._namers: list[threading.Thread] = []  # naming threads (the tests wait for them)
         self._paths_cache: dict[str, tuple[float, dict]] = {}  # the @ picker's lists
+        self.no_project = no_project.NoProject(self.store.root)  # chats that belong to none
         self._theme_folders: dict[str, bool] = {}  # folder -> it's the own themes' (state())
         global _ACTIVE
         _ACTIVE = self
@@ -1601,13 +1603,19 @@ class Codoh:
 
     def state(self) -> dict:
         """Everything the page needs to draw its side: folders, chats, plans."""
-        folders, defaults = [], self.store.defaults()
-        for f in self.store.folders():
+        folders, defaults, known = [], self.store.defaults(), self.store.folders()
+        general = self.no_project
+        if not any(general.holds(f["path"]) for f in known):
+            known.append(general.row())  # always there; latest first once it's used
+        for f in known:
             path = Path(f["path"])
             if self._is_themes_folder(path):
                 continue  # theme chats open from Settings → Themes, never as a project
             own = defaults.get(folder_key(f["path"]))
-            folders.append({**f, "exists": path.is_dir(), **({"defaults": own} if own else {})})
+            row = {**f, "exists": path.is_dir(), **({"defaults": own} if own else {})}
+            if general.holds(f["path"]):  # made when it's needed
+                row = {**row, "exists": True, "general": True, "made": row["exists"]}
+            folders.append(row)
         chats = self.store.chats()
         for c in chats:
             if self._is_themes_folder(Path(str(c.get("folder") or ""))):
@@ -1698,7 +1706,13 @@ class Codoh:
         target = check(folder, rel)
         return target if target is not None and target.is_dir() else None
 
+    def apart(self, folder: str | Path) -> bool:
+        """Its chats have nothing to do with each other: themes, and chats without a project."""
+        return self._is_themes_folder(Path(folder)) or self.no_project.holds(folder)
+
     def open_folder(self, path: str) -> dict:
+        if self.no_project.holds(path):
+            path = str(self.no_project.make())
         folder = Path(str(path or "")).expanduser()
         if not str(path or "").strip() or not folder.is_dir():
             return {"ok": False, "error": "That folder doesn't exist."}
@@ -2231,6 +2245,8 @@ class Codoh:
         mode: str = "",
         target: ExecutionTarget | dict | None = None,
     ) -> dict:
+        if self.no_project.holds(folder):
+            folder = str(self.no_project.make())
         exec_target = (
             target
             if isinstance(target, ExecutionTarget)
@@ -2985,6 +3001,8 @@ class Codoh:
         """Why this chat can't go to the cloud ("": it can)."""
         if data.get("copy"):
             return NOT_AWAY
+        if self.no_project.only_here(data["folder"]):
+            return no_project.ONLY_HERE
         return self.cloud_why_not(data["agent"], data["account"], data["folder"])
 
     def cloud_agents(self) -> list[dict]:
@@ -3575,6 +3593,8 @@ class Codoh:
                 return self._while_working(chat, text, attached, by_voice, by_phone, pick,
                                            "user" if route else "auto")  # fmt: skip
             chat.voice, chat.phone = by_voice, by_phone
+            if self.no_project.holds(chat.data["folder"]):
+                self.no_project.make()  # tidied away meanwhile: it's only where files go
             if not Path(chat.data["folder"]).is_dir():
                 return {"ok": False, "error": FOLDER_GONE}
             chat.data.pop("archived", None)
@@ -4509,6 +4529,9 @@ class Codoh:
         prompt += in_copy  # that it works in a copy, once
         react = self._teach_reactions(chat, text, place)
         prompt += react
+        general = not text.startswith("/") and self._general_untold(chat)
+        if general:
+            prompt += no_project.TOLD.format(folder=chat.data["folder"])
         others, about, total_others = self.digests.tell(chat)
         prompt += others
         asides = [] if chat.section else list(chat.side_lines)
@@ -4547,6 +4570,8 @@ class Codoh:
             else:
                 agent.send(full)
             # It has the message: only now does it know these (else the next one tells it).
+            if general:
+                chat.data.setdefault("general_told", []).append(chat.key)
             if others:
                 chat.add("note", text=told_about(about, total_others))
             if asides:
@@ -4898,6 +4923,11 @@ class Codoh:
         self._pruned = True
         for f in self.store.folders():
             self._forget_checkpoints(str(f.get("path") or ""), "", checkpoints.KEEP_DAYS)
+
+    def _general_untold(self, chat: Chat) -> bool:
+        """A chat without a project whose agent doesn't know that yet."""
+        return (chat.key not in chat.data.get("general_told", ())
+                and self.no_project.holds(chat.data["folder"]))  # fmt: skip
 
     def _before_reply(self, chat: Chat) -> None:
         """The files as they are before a reply (a git project only; never fails a send)."""

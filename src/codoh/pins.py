@@ -47,7 +47,8 @@ def hide(layout: LayoutStore, folder: str, on: bool = True) -> bool:
 def arrange(layout: LayoutStore, home: dict) -> dict:
     """The phone's home (phone/views.py `chats`) in your order, with what's pinned marked."""
     folders = {f["path"]: f for f in home["folders"]}
-    zones = in_zones(layout.place("projects").get("zones"), {"pinned": [], "rest": list(folders)})
+    usual = sorted(folders, key=lambda path: not folders[path].get("general"))  # that one first
+    zones = in_zones(layout.place("projects").get("zones"), {"pinned": [], "rest": usual})
     for path in zones["pinned"]:
         folders[path]["pinned"] = True
     for path in layout.place("projects").get("hidden", []):

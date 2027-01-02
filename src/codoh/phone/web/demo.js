@@ -6,6 +6,7 @@
   const now = Date.now() / 1000;
   const PORTFOLIO = "C:/code/portfolio";
   const NOTES = "C:/code/notes-app";
+  const GENERAL = "C:/Users/you/Documents/Codoh/No project";
   const CLAUDE = { agent: "claude", account: "claude", model: "opus" };
   const CHATS = [
     { id: "c1", title: "Add a dark mode", folder: PORTFOLIO, where: "portfolio", agent: "claude", account: "claude", model: "opus", mode: "ask", updated: now - 40, running: true, waiting: true },
@@ -191,6 +192,7 @@ export function useTheme() {
         pulse: String(pulse),
         limited: "",
         folders: [
+          { path: GENERAL, name: "No project", general: true, chats: CHATS.filter((c) => c.folder === GENERAL).length },
           { path: PORTFOLIO, name: "portfolio", chats: CHATS.filter((c) => c.folder === PORTFOLIO).length },
           { path: NOTES, name: "notes-app", chats: CHATS.filter((c) => c.folder === NOTES).length },
           ...(withPc ? [{ path: API, name: "notes-api", on: "Studio PC", chats: CHATS.filter((c) => c.folder === API).length }] : []),

@@ -33,7 +33,7 @@ def test_folders_chats_persistence_and_remove_project(world):
     assert removed.pop("undo")
     assert removed == {"ok": True, "chats": 1, "stopped": 0}
     assert reloaded.state()["chats"] == []
-    assert reloaded.state()["folders"] == []
+    assert [f["name"] for f in reloaded.state()["folders"]] == ["No project"]  # always there
     assert world.project.is_dir()  # never touches disk
     reloaded.close_all()
 

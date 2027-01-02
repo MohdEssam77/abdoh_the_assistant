@@ -38,6 +38,13 @@
     "Review my uncommitted changes",
     "Add a README that explains how to run it",
   ];
+  const GENERAL = [  // a chat without a project
+    "Explain something to me in simple words",
+    "Write a short text for me",
+    "Compare two options and say which is better",
+    "Make a small tool that runs in my browser",
+    "Help me plan my week",
+  ];
   const DOING = { read: "Read", search: "Searched", list: "Listed", edit: "Edited", write: "Wrote", command: "Ran", web: "Looked up", task: "Delegated", todo: "Planned", other: "Used" };
   const RUNNING = { read: "Reading", search: "Searching", list: "Listing", edit: "Editing", write: "Writing", command: "Running", web: "Looking up", task: "Delegating", todo: "Planning", other: "Using" };
   const ICONS = {
@@ -216,6 +223,9 @@
   const away = () => (C.chat ? CM.idOf(C.chat.id) : "");  // the open chat's computer, "" for this one
   const chatFolder = () => CM.plain((C.chat || {}).folder);
   const projectOf = CM.projectOf;  // where it belongs; `folder` is where it works
+  /* "No project": the folder of chats for general things, this computer's own (engine/no_project.py). */
+  const isGeneral = (path) => ((C.state || {}).folders || []).some((f) => f.general && f.path === path);
+  const general = () => ((C.state || {}).folders || []).find((f) => f.general && !CM.idOf(f.path));
   const short = (path) => CM.plain(path).replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~");
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -2707,13 +2717,14 @@
     : { label: "Pin", icon: "pin", line: `Keep this ${what} on top`, run: () => setPin(place, name, true) });
 
   /* The projects' paths: pinned, and the rest, latest first or as you arranged them. */
-  const projectZones = (folders) => Arrange.zones("projects", { pinned: [], rest: folders.map((f) => f.path) });
+  const latestFirst = (folders) => [...folders.filter((f) => f.general), ...folders.filter((f) => !f.general)].map((f) => f.path);
+  const projectZones = (folders) => Arrange.zones("projects", { pinned: [], rest: latestFirst(folders) });
 
   /* The list, turned into rows to arrange. */
   function arrangeList() {
     const state = C.state || {};
     const folders = (state.folders || []).filter((f) => !unseen().includes(f.path)), chats = (state.chats || []).filter((c) => c.kind !== "theme");
-    const latest = folders.map((f) => f.path), held = pins("chats").filter((id) => chats.some((c) => c.id === id));
+    const latest = latestFirst(folders), held = pins("chats").filter((id) => chats.some((c) => c.id === id));
     const mine = () => Boolean((Arrange.value("projects").zones || {}).rest);
     const more = (change) => {
       const pick = el("select", { class: "input", "aria-label": "Order of the projects" },
@@ -2837,26 +2848,27 @@
     const menu = (e) => {
       e.stopPropagation();
       popover(e.currentTarget, [{ title: short(folder.path), options: [
-        { label: "New chat here", icon: "plus", run: () => newChat(folder.path) },
+        { label: folder.general ? "New chat without a project" : "New chat here", icon: "plus", run: () => newChat(folder.path) },
         there && !knows(folder.path, "defaults") ? null : { label: "New chats here…", icon: "sliders", line: defaultsLine(folder.defaults), run: () => projectDefaults(folder) },
         pinItem("projects", folder.path, "project"),
         { label: "Reorder projects", icon: "arrange", run: arrangeList },
         foldAll(),
-        there ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
-        there ? null : { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
+        there || folder.made === false ? null : { label: "Open in VS Code", icon: "code", run: () => openEditor(folder.path) },
+        there || folder.made === false ? null : { label: "Show in Explorer", icon: "folder", run: () => call("codoh_reveal", folder.path) },
         there && !knows(folder.path, "archive") ? null : { label: "Archive older chats…", icon: "box", run: () => archiveOlder(folder) },
         unseen().includes(folder.path) ? { label: "Show in the list again", icon: "folder", run: () => hideProject(folder, false) }
-          : { label: "Hide project", icon: "unseen", line: "Out of the list, with its chats", run: () => hideProject(folder) },
-        { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) },
+          : { label: folder.general ? "Hide" : "Hide project", icon: "unseen", line: "Out of the list, with its chats", run: () => hideProject(folder) },
+        !folder.general ? { label: "Remove project…", icon: "trash", danger: true, run: () => removeProject(folder) }
+          : chats.length || archivedIn(folder.path) ? { label: "Delete all its chats…", icon: "trash", danger: true, run: () => removeProject(folder) } : null,
       ] }], "down");
     };
     return el("div", { class: `cx-project${folder.exists === false ? " gone" : ""}${there && !there[1] ? " off" : ""}${closed ? " shut" : ""}${closed && chats.some((c) => c.id === C.chatId) ? " here" : ""}` },
       el("div", { class: "cx-project-head", oncontextmenu: (e) => { e.preventDefault(); menu({ stopPropagation() {}, currentTarget: e.currentTarget.querySelector(".cx-project-more") }); } },
-        el("button", { class: "cx-project-fold", type: "button", "aria-expanded": String(!closed), "data-project": folder.path, title: CM.plain(folder.path), onclick: () => { if (!C.filter) fold([folder.path], !closed); } },
-          icon("down", "cx-caret"), icon(pins("projects").includes(folder.path) ? "pin" : "folder"), el("span", { class: "cx-project-name" }, folder.name),
+        el("button", { class: "cx-project-fold", type: "button", "aria-expanded": String(!closed), "data-project": folder.path, title: folder.general ? `For general things. Files go to ${CM.plain(folder.path)}` : CM.plain(folder.path), onclick: () => { if (!C.filter) fold([folder.path], !closed); } },
+          icon("down", "cx-caret"), icon(pins("projects").includes(folder.path) ? "pin" : folder.general ? "bubble" : "folder"), el("span", { class: "cx-project-name" }, folder.name),
           closed ? foldedMark(chats) : null, closed ? el("small", { class: "cx-project-count", title: plural(chats.length, "chat") }, String(chats.length)) : null),
         there ? el("small", { class: "cx-on", title: there[1] ? `On ${there[0]}` : `${there[0]} can't be reached now` }, icon("monitor", "small"), el("span", {}, there[0])) : null,
-        el("button", { class: "cx-icon-btn cx-project-new", title: "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
+        el("button", { class: "cx-icon-btn cx-project-new", title: folder.general ? "New chat without a project" : "New chat in this folder", type: "button", onclick: () => newChat(folder.path) }, icon("plus")),
         el("button", { class: "cx-icon-btn cx-project-more", title: "More", type: "button", onclick: menu }, icon("dots"))),
       closed ? null : chats.map((chat) => {
         const more = el("button", { class: "cx-icon-btn cx-chat-more", type: "button", title: "More", "aria-label": `More for ${chat.title}`,
@@ -3028,10 +3040,10 @@
     const chats = ((C.state || {}).chats || []).filter((c) => projectOf(c) === folder.path);
     const running = chats.filter((c) => c.running).length, all = chats.length + archivedIn(folder.path);
     const lines = [];
-    if (all) lines.push(el("p", {}, `Its ${plural(all, "chat")}${all > chats.length ? ` (${all - chats.length} archived)` : ""} ${all === 1 ? "is" : "are"} deleted too.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
+    if (all) lines.push(el("p", {}, `${folder.general ? "" : "Its "}${plural(all, "chat")}${all > chats.length ? ` (${all - chats.length} archived)` : ""} ${all === 1 ? "is" : "are"} deleted${folder.general ? "" : " too"}.${running ? ` ${running === 1 ? "One of them is" : `${running} of them are`} working and will be stopped.` : ""}`));
     lines.push(el("p", { class: "cx-muted" }, "Your files on disk stay as they are."));
     const dialog = openModal({
-      title: `Remove “${folder.name}” from Codoh${CM.idOf(folder.path) ? ` on ${CM.nameOf(CM.idOf(folder.path))}` : ""}?`, body: el("div", { class: "cx-remove-body" }, lines),
+      title: folder.general ? "Delete all chats without a project?" : `Remove “${folder.name}” from Codoh${CM.idOf(folder.path) ? ` on ${CM.nameOf(CM.idOf(folder.path))}` : ""}?`, body: el("div", { class: "cx-remove-body" }, lines),
       actions: [el("div", { class: "spacer" }),
         el("button", { class: "btn", type: "button", onclick: () => dialog.close() }, "Cancel"),
         el("button", { class: "btn danger-fill", type: "button", onclick: async (e) => {
@@ -3043,9 +3055,9 @@
           if (C.chat && projectOf(C.chat) === folder.path) { C.chat = null; C.chatId = ""; keepChat(""); }
           await refreshState();
           render();
-          const said = result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
+          const said = folder.general ? `Deleted ${plural(result.chats, "chat")}.` : result.chats ? `Removed ${folder.name} and its ${plural(result.chats, "chat")}.` : `Removed ${folder.name}.`;
           if (result.undo) undoToast(said, async () => { if (await undelete(result.undo)) render(); }); else toast(said);
-        } }, all ? "Remove project and chats" : "Remove project")],
+        } }, folder.general ? "Delete them" : all ? "Remove project and chats" : "Remove project")],
     });
   }
 
@@ -3079,10 +3091,11 @@
     return el("div", { class: "cx-hero" },
       el("div", { class: "cx-hero-mark" }, inBraces(el("h1", {}, "What are we building?"))),
       el("p", { class: "cx-hero-lead" }, "Open a folder and talk to any of your AIs about your code. Codoh reads it, changes it and runs things there, and asks before anything risky."),
-      el("button", { class: "btn primary cx-hero-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder"),
-      state.folders.length ? el("div", { class: "cx-recent" },
+      el("div", { class: "cx-hero-ways" }, el("button", { class: "btn primary cx-hero-open", type: "button", onclick: openFolder }, icon("folder"), "Open a folder"),
+        general() ? el("button", { class: "btn cx-hero-open", id: "cx-hero-general", type: "button", title: "For anything that isn't about one of your projects", onclick: () => newChat(general().path) }, icon("bubble"), "Chat without a project") : null),
+      state.folders.some((f) => !f.general) ? el("div", { class: "cx-recent" },
         el("h3", {}, "Recent folders"),
-        el("div", { class: "cx-recent-grid" }, state.folders.slice(0, 6).map((f) => el("button", {
+        el("div", { class: "cx-recent-grid" }, state.folders.filter((f) => !f.general).slice(0, 6).map((f) => el("button", {
           class: "cx-recent-card", type: "button", disabled: f.exists === false || CM.offline(CM.idOf(f.path)), onclick: () => newChat(f.path),
         }, icon(CM.idOf(f.path) ? "monitor" : "folder"), el("b", {}, f.name), el("small", {}, CM.idOf(f.path) ? `On ${CM.nameOf(CM.idOf(f.path))}` : short(f.path)),
         el("span", { class: "cx-recent-count" }, plural((state.chats || []).filter((c) => projectOf(c) === f.path).length, "chat")))))) : null,
@@ -3191,7 +3204,7 @@
         : away() ? el("button", { class: "cx-chip cx-chip-on", type: "button", title: `On ${CM.nameOf(away())}: ${chatFolder()}`, "aria-haspopup": "menu", onclick: whereMenu },
           icon("monitor"), el("span", { class: "cx-chip-name" }, `${chatFolder().split(/[\\/]/).pop()} · ${CM.nameOf(away())}`))
         : el("button", { class: "cx-chip cx-chip-folder", type: "button", title: `${chat.folder} (show in Explorer)`, onclick: () => call("codoh_reveal", chat.folder) },
-          icon("folder"), el("span", { class: "cx-chip-name" }, chat.folder.split(/[\\/]/).pop())),
+          icon(isGeneral(projectOf(chat)) ? "bubble" : "folder"), el("span", { class: "cx-chip-name" }, chat.folder.split(/[\\/]/).pop())),
       el("button", { class: `cx-chip quiet${C.changesOpen && C.inspectorTab === "files" ? " on" : ""}`, id: "cx-chip-files", "data-part": "files", type: "button", title: "Project files", onclick: () => toggleInspector("files") },
         icon("file"), "Files"),
       el("button", { class: `cx-chip quiet${C.termOpen ? " on" : ""}`, id: "cx-chip-term", "data-part": "terminal", type: "button", title: "Integrated terminal", onclick: toggleTerminal },
@@ -3282,11 +3295,11 @@
   }
 
   function emptyThread() {
-    const chat = C.chat;
+    const chat = C.chat, free = isGeneral(projectOf(chat));
     return el("div", { class: "cx-start", id: "cx-start" },
-      inBraces(el("h2", {}, `New chat in ${chat.folder.split(/[\\/]/).pop()}${away() ? ` on ${CM.nameOf(away())}` : ""}`)),
-      el("p", {}, `${agentName(chat)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. Ask anything about this code, or let it make changes. Type @ to point at a file or folder.`),
-      el("div", { class: "cx-suggest" }, SUGGESTIONS.map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
+      inBraces(el("h2", {}, free ? `A chat without a project${away() ? ` on ${CM.nameOf(away())}` : ""}` : `New chat in ${chat.folder.split(/[\\/]/).pop()}${away() ? ` on ${CM.nameOf(away())}` : ""}`)),
+      el("p", {}, `${agentName(chat)} · ${modelName(chat)} · ${(MODES.find((m) => m[0] === chat.mode) || MODES[0])[1]}. ${free ? "Ask anything: a question, a text, a plan, a small tool. Files it makes go to the folder “No project”." : "Ask anything about this code, or let it make changes. Type @ to point at a file or folder."}`),
+      el("div", { class: "cx-suggest" }, (free ? GENERAL : SUGGESTIONS).map((s) => el("button", { class: "cx-suggestion", type: "button", onclick: () => send(s) }, s))));
   }
 
   function formatSize(bytes) {
@@ -4236,6 +4249,7 @@
     } }));
     const commands = [
       { kind: "command", title: "New chat", line: "In this project", run: () => newChat() },
+      ...(general() ? [{ kind: "command", title: "New chat without a project", line: "For general things", run: () => newChat(general().path) }] : []),
       { kind: "command", title: "Open a folder…", line: "Start in another project", run: () => openFolder() },
       ...(archivedIn() ? [{ kind: "command", title: "Archived chats", line: "Open one, or bring it back", run: () => openArchive() }] : []),
       { kind: "command", title: "Terminal", line: "Show or hide the terminal (Ctrl+`)", run: () => toggleTerminal() },

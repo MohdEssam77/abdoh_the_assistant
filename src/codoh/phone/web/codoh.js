@@ -449,7 +449,7 @@ window.PhoneCodoh = (() => {
       if (words.length && !mine.length) continue;
       const isShut = shut[f.path] && !words.length;
       const head = el("button", { class: `pc-project${isShut ? " shut" : ""}`, type: "button" },
-        icon("down", "pc-caret"), icon(f.pinned ? "pin" : "folder"), el("b", {}, f.name), onTag(f.on), el("small", { class: "pc-git", "data-folder": f.path }, ""),
+        icon("down", "pc-caret"), icon(f.pinned ? "pin" : f.general ? "bubble" : "folder"), el("b", {}, f.name), onTag(f.on), el("small", { class: "pc-git", "data-folder": f.path }, ""),
         el("span", { class: "pc-count" }, plural(f.chats || mine.length, "chat")));
       head.addEventListener("click", () => { const s = store.get("shut", {}); s[f.path] = !s[f.path]; store.set("shut", s); drawHome(); });
       longPress(head, () => projectMenu(f));
@@ -457,7 +457,7 @@ window.PhoneCodoh = (() => {
       if (!isShut) {
         if (!mine.length) nodes.push(el("p", { class: "pc-empty small" }, "No chats yet."));
         for (const c of mine) nodes.push(chatRow(c, live.get(c.id)));
-        nodes.push(el("button", { class: "pc-new-in", type: "button", onclick: () => newChatSheet(f.path) }, icon("plus"), `New chat in ${f.name}`));
+        nodes.push(el("button", { class: "pc-new-in", type: "button", onclick: () => newChatSheet(f.path) }, icon("plus"), f.general ? "New chat without a project" : `New chat in ${f.name}`));
       }
     }
     hiddenOnes(Infinity);
@@ -580,13 +580,13 @@ window.PhoneCodoh = (() => {
   function projectMenu(f) {
     choose(f.name, [
       pinItem(f, { folder: f.path }),
-      { label: "New chat here", icon: "plus", run: () => newChatSheet(f.path) },
+      { label: f.general ? "New chat without a project" : "New chat here", icon: "plus", run: () => newChatSheet(f.path) },
       f.hidden ? { label: "Show in the list again", icon: "folder", run: () => hideProject(f, false) }
-        : { label: "Hide project", line: "Out of the list, with its chats, on the computer too", icon: "box", run: () => hideProject(f) },
-      { label: "Remove project", line: "Its chats are deleted; the folder stays", icon: "trash", danger: true,
-        run: () => confirmSheet(`Remove ${f.name}?`, `Codoh forgets this project and deletes its ${plural((f.chats || 0) + (f.archived || 0), "chat")}. The folder and its files stay on your computer.`,
-          "Remove", async () => { const r = await tryCall("POST", "/api/codoh/remove_project", { folder: f.path }); if (r && r.ok) { if (r.undo) backBar(`${f.name} removed`, r.undo); else toast(`${f.name} removed`); P.pulse = ""; loadHome(); } }) },
-    ]);
+        : { label: f.general ? "Hide" : "Hide project", line: "Out of the list, with its chats, on the computer too", icon: "box", run: () => hideProject(f) },
+      f.general && !f.chats && !f.archived ? null : { label: f.general ? "Delete all its chats" : "Remove project", line: f.general ? "The files they made stay" : "Its chats are deleted; the folder stays", icon: "trash", danger: true,
+        run: () => confirmSheet(f.general ? "Delete all chats without a project?" : `Remove ${f.name}?`, `Codoh ${f.general ? "deletes" : "forgets this project and deletes"} its ${plural((f.chats || 0) + (f.archived || 0), "chat")}. The folder and its files stay on your computer.`,
+          f.general ? "Delete" : "Remove", async () => { const r = await tryCall("POST", "/api/codoh/remove_project", { folder: f.path }); if (r && r.ok) { const said = f.general ? "Its chats are deleted" : `${f.name} removed`; if (r.undo) backBar(said, r.undo); else toast(said); P.pulse = ""; loadHome(); } }) },
+    ].filter(Boolean));
   }
 
   /* Out of the list, here and on the computer. */
@@ -705,8 +705,9 @@ window.PhoneCodoh = (() => {
 
   function newChatSheet(folder = "") {
     const h = P.home || { folders: [] };
-    const pick = { folder: folder || store.get("lastFolder", "") || ((h.folders || [])[0] || {}).path || "", account: "", model: "", name: "Default model", mode: store.get("mode", "ask"), effort: "", files: [], copy: false, where: "local", whereInfo: null };
-    if (!(h.folders || []).some((f) => f.path === pick.folder)) pick.folder = ((h.folders || [])[0] || {}).path || "";
+    const usual = ((h.folders || []).find((f) => !f.general) || (h.folders || [])[0] || {}).path || "";
+    const pick = { folder: folder || store.get("lastFolder", "") || usual, account: "", model: "", name: "Default model", mode: store.get("mode", "ask"), effort: "", files: [], copy: false, where: "local", whereInfo: null };
+    if (!(h.folders || []).some((f) => f.path === pick.folder)) pick.folder = usual;
     let whereSeq = 0;
     const refreshWhere = async () => {
       if (!pick.folder) return;
@@ -760,14 +761,14 @@ window.PhoneCodoh = (() => {
       const mode = MODES.find((m) => m[0] === pick.mode) || MODES[0];
       const [wIcon, wLabel] = whereChipLabel();
       chips.replaceChildren(
-        el("button", { class: "pc-chip", type: "button", onclick: () => choose("Project", (h.folders || []).map((x) => ({ label: x.name, line: x.on ? `On ${x.on}` : x.path, icon: x.on ? "monitor" : "folder", on: x.path === pick.folder, run: () => {
+        el("button", { class: "pc-chip", type: "button", onclick: () => choose("Project", (h.folders || []).map((x) => ({ label: x.name, line: x.on ? `On ${x.on}` : x.general ? "For general things" : x.path, icon: x.on ? "monitor" : x.general ? "bubble" : "folder", on: x.path === pick.folder, run: () => {
           const had = ((h.folders || []).find((f) => f.path === pick.folder) || {}).defaults;
           const other = placeOf(x.path) !== placeOf(pick.folder);
           pick.folder = x.path;
           if (other || had || x.defaults) preset();
           else refreshWhere();
           draw();
-        } }))) }, icon(f && f.on ? "monitor" : "folder"), f ? [f.name, f.on].filter(Boolean).join(" · ") : "Pick a project"),
+        } }))) }, icon(f && f.on ? "monitor" : f && f.general ? "bubble" : "folder"), f ? [f.name, f.on].filter(Boolean).join(" · ") : "Pick a project"),
         el("button", { class: "pc-chip", type: "button", onclick: async () => modelSheet(await loadModels(pick.folder), pick, async (m) => {
           Object.assign(pick, m);
           if (pick.effort && !(await effortsFor(pick)).some((e) => e[0] === pick.effort)) Object.assign(pick, { effort: "", effortPicked: true });

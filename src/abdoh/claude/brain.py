@@ -497,7 +497,7 @@ it "Kodo", "Codo" or "Kudo"): it works on the user's code in a folder, with Clau
 something ("make a chat in my portfolio folder and tell it to add a dark mode", "open the \
 abdoh folder in Codoh", "tell Codoh to run the tests too", "allow it", "switch Codoh to \
 Opus"), don't do the coding yourself: write one of these lines
-ACTION codoh: new | <folder> | <what Codoh should do>
+ACTION codoh: new | <folder, or "no project" for general things> | <what Codoh should do>
 ACTION codoh: send | <the message for the chat open in Codoh>
 ACTION codoh: open | <folder>
 ACTION codoh: create | <the full path of a new folder> | <what Codoh should do>

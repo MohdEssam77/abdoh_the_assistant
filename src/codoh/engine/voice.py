@@ -26,7 +26,8 @@ One command line, `<verb> | <folder> | <message>`:
 A message for several models ("plan it with Opus, then have Sonnet build it") goes as it is:
 Codoh makes the steps, and they start at once.
 
-A folder is a full path, or a name as the user said it ("my portfolio", "abdoh the
+A folder is "no project" (a chat for general things), a full path, or a name as the user said
+it ("my portfolio", "abdoh the
 assistant"), found among Codoh's folders and the folders in the usual places. Chats started or
 sent to this way are marked voice-driven: Codoh announces out loud when they need the user and
 when they're done (manager.on_notice).
@@ -40,7 +41,7 @@ from pathlib import Path
 
 from abdoh_core.ai.agents import models as model_list
 from codoh import pins, self_layout, shortcuts
-from codoh.engine import app_settings
+from codoh.engine import app_settings, no_project
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ limit | wait, no or now (a chat stopped by a used-up limit)
 chat | <another chat's name> (opens it)
 beside | <another chat's name> (opens it next to the one that's open; also beside | swap and \
 beside | close)
-new | <folder> | <what to do there> (a new chat)
+new | <folder> | <what to do there> (a new chat; for general things the folder is "no project")
 rename | <a new name for this chat>
 setting | <name> | <value> (Codoh's own settings: {settings})
 layout | hide or show | <place> | <thing> (Codoh's window; also layout | move | <place> | \
@@ -289,7 +290,10 @@ def _folder_verb(codoh, verb: str, parts: list[str], roots, by_phone: bool = Fal
         folder.mkdir(exist_ok=True)
         log.info("Codoh: made the folder %s", folder)
     else:
-        folder = find_folder(name, known, places(known) if roots is None else roots)
+        if no_project.meant(name):
+            folder = codoh.no_project.path
+        else:
+            folder = find_folder(name, known, places(known) if roots is None else roots)
         if folder is None:
             return Result(f"I couldn't find a folder called {name}. Say where it is.")
     opened = codoh.open_folder(str(folder))

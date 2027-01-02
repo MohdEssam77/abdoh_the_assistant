@@ -92,6 +92,16 @@ def no_real_music_paused(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_documents(monkeypatch):
+    """Codoh's chats without a project never make their folder in the real Documents folder."""
+
+    def nowhere():
+        raise OSError("no Documents folder in tests")
+
+    monkeypatch.setattr("codoh.engine.no_project.documents", nowhere)
+
+
+@pytest.fixture(autouse=True)
 def no_real_windows(monkeypatch):
     """Tests never open real folders, files or settings pages (Explorer would pop up)."""
     import os

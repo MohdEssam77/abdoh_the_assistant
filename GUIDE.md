@@ -1006,6 +1006,12 @@ approval, a question) always shows; once you've answered an approval it becomes 
 ("Allowed to run …") and folds with the others. Your answers to a question card stay on the
 card, not as a message from you. **Show every step** in the chat's ⋯ menu keeps them open.
 
+- **Chats without a project**: for general things (a question, a text, a plan, a small tool) there's
+  **No project**, on top of your projects in the list; also on the start page, in Ctrl+K, on the
+  phone, and by voice ("ask Codoh, without a project, to plan my week"). These chats work in
+  `Documents\Codoh\No project`, made with the first one, so you find the files they make there.
+  They aren't told about each other, as the chats of a project are. Hide or move its line like
+  any project's; what needs git (the cloud, its own copy) can't be picked there.
 - **One list of models**, in your AI order (Settings → AI), switched any time in the composer:
   Claude's (through Claude Code, your Claude plan: Default, Opus, Sonnet, Fable, Haiku, as Claude
   Code lists them) and your ChatGPT plan's (through Codex, as Codex lists them). Each chat runs

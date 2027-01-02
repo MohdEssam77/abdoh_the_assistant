@@ -44,7 +44,7 @@ def test_removing_a_project_without_chats(world):
     world.codoh.open_folder(str(world.folder))
     done = world.codoh.remove_project(str(world.folder))
     assert (done["ok"], done["chats"], done["stopped"]) == (True, 0, 0)
-    assert world.codoh.state()["folders"] == []
+    assert [f["name"] for f in world.codoh.state()["folders"]] == ["No project"]  # always there
 
 
 # ----- story 235: chats named by AI -----

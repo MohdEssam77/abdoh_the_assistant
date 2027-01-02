@@ -191,7 +191,7 @@ class Digests:
         return [c for c in self._rows(project) if not c.get("archived")]
 
     def _catch_up(self, project: str) -> None:
-        if not Path(project).is_dir() or self.m._is_themes_folder(Path(project)):
+        if not Path(project).is_dir() or self.m.apart(project):
             return
         known, written = read(project), 0
         for row in self._open_rows(project)[:TOLD]:
@@ -252,7 +252,7 @@ class Digests:
         if not self.on or any(i.get("kind") == "assistant" for i in chat.items):
             return "", 0, 0  # it began before this was on
         project = project_of(data)
-        if self.m._is_themes_folder(Path(project)):
+        if self.m.apart(project):
             return "", 0, 0
         known, now, lines, total, available, capped = read(project), self.m._now(), [], 0, 0, False
         here = {data["id"]}  # what the agent needn't look up in the file

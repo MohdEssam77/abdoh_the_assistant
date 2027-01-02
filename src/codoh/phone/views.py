@@ -187,6 +187,7 @@ def chats(state: dict, first: list[str] = ()) -> dict:
                 "name": Path(str(f.get("path", ""))).name,
                 "chats": sum(1 for c in state.get("chats") or [] if project_of(c) == f.get("path")),
                 **({"on": names.get(f["machine"], "")} if f.get("machine") else {}),
+                **({"general": True} if f.get("general") else {}),
                 **({"defaults": f["defaults"]} if f.get("defaults") else {}),
                 **({"archived": stored[f["path"]]} if stored.get(f.get("path")) else {}),
             }
@@ -292,6 +293,9 @@ def known_folder(codoh, folder: str) -> str:
         raise LookupError(NO_FOLDER)
     known = {str(Path(p)) for p in paths if p}
     path = str(Path(str(folder or "")))
+    general = getattr(codoh, "no_project", None)
+    if general and path in known and general.holds(path):  # made with its first chat
+        return path
     if not folder or path not in known or not Path(path).is_dir():
         raise LookupError(NO_FOLDER)
     return path

@@ -1689,7 +1689,7 @@ async def check_projects(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
         context, page = await fresh(
             browser, f"{at['codoh_phone']}?demo", found, "Phone", (390, 844)
         )
-        project = page.locator(".pc-project").first
+        project = page.locator(".pc-project").nth(1)  # the first is "No project"
         name = await project.locator("b").inner_text()
         await project.click(button="right")  # as holding it
         await page.locator(".pc-choice", has_text="Hide project").click()
