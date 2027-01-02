@@ -1207,6 +1207,13 @@ window.PhoneCodoh = (() => {
     chatLoop();
   }
 
+  /* Is what was asked for still wanted? No, once you're in another chat or it was asked again. */
+  const asked = {};
+  function latest(slot) {
+    const turn = asked[slot] = (asked[slot] || 0) + 1, id = P.chatId;
+    return () => asked[slot] === turn && P.chatId === id;
+  }
+
   async function branchOf() {
     if (!P.chat || !P.chat.folder) return;
     try {
@@ -3609,14 +3616,17 @@ window.PhoneCodoh = (() => {
   async function drawTerminal() {
     const pane = document.getElementById("pc-pane-terminal");
     if (!pane) return;
+    const now = latest("terminal");
     let r;
     try { r = await call("GET", `/api/codoh/term/list?${q({ id: P.chatId })}`); } catch (error) {
+      if (!now()) return;
       if (error.status === 403) {
         return pane.replaceChildren(el("div", { class: "pc-start" }, icon("term"), el("b", {}, "The terminal is off on the phone"),
           el("small", {}, error.message || "Turn on “Allow terminal from phone” in Settings → Phone App on your computer.")));
       }
       return pane.replaceChildren(empty("Can't reach Codoh right now."));
     }
+    if (!now()) return;
     const tabs = (r && r.terminals) || [];
     if (!P.term.id || !tabs.some((t) => t.id === P.term.id)) P.term.id = r && r.active_id || (tabs[0] || {}).id || "";
     P.term.since = 0;
@@ -3643,17 +3653,21 @@ window.PhoneCodoh = (() => {
       recent.length ? el("div", { class: "pc-chips pc-recent" }, recent.map((c) => el("button", { class: "pc-chip small mono", type: "button", onclick: () => run(c) }, c))) : null,
       el("div", { class: "pc-term-bar" }, el("span", { class: "pc-prompt-sign" }, "›"), input,
         el("button", { class: "pc-b small", type: "button", onclick: () => tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "stop", term: P.term.id }) }, "Stop"),
-        el("button", { class: "pc-b small", type: "button", onclick: async () => { await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "clear", term: P.term.id }); P.term.since = 0; out.replaceChildren(); } }, "Clear")));
+        el("button", { class: "pc-b small", type: "button", onclick: async () => { await tryCall("POST", "/api/codoh/term", { id: P.chatId, op: "clear", term: P.term.id }); P.term.since = 0; out.replaceChildren(); termPoll(); } }, "Clear")));
     termPoll();
-    clearInterval(P.term.timer);
-    P.term.timer = setInterval(() => { if (P.tab === "terminal" && P.open) termPoll(); }, DEMO ? 2000 : 700);
   }
 
+  /* One look at a time, and the next a moment after it: on a slow network two at once wrote the
+     same lines twice, and a late one wrote into another terminal. */
   async function termPoll() {
+    clearTimeout(P.term.timer);
     const out = document.getElementById("pc-term-out");
     if (!out) return;
-    let r;
-    try { r = await call("GET", `/api/codoh/term/poll?${q({ id: P.chatId, term: P.term.id, since: P.term.since })}`); } catch (e) { return; }
+    const turn = P.term.turn = (P.term.turn || 0) + 1;
+    let r = null;
+    try { r = await call("GET", `/api/codoh/term/poll?${q({ id: P.chatId, term: P.term.id, since: P.term.since })}`); } catch (e) { /* the next look tries again */ }
+    if (turn !== P.term.turn || !out.isConnected) return;
+    if (P.tab === "terminal" && P.open) P.term.timer = setTimeout(termPoll, DEMO ? 2000 : 700);
     if (!r || !r.ok) return;
     if (r.reset) { out.replaceChildren(); P.term.since = 0; }
     const end = out.scrollHeight - out.scrollTop - out.clientHeight < 40;

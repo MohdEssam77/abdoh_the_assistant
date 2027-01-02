@@ -7668,6 +7668,7 @@
 
   async function syncTerminal(reset = false) {
     clearTimeout(C.termTimer);
+    const turn = C.termTurn = (C.termTurn || 0) + 1;  // one look at a time: the newest counts
     if (!C.visible || !C.chatId || !C.termOpen) return;
     if (C.termChat !== C.chatId) {
       C.termChat = C.chatId;
@@ -7687,7 +7688,7 @@
     const since = reqBuf ? reqBuf.seq : 0;
     try {
       const result = await call("codoh_term_poll", id, since, requestedTab);
-      if (!result || !result.ok || id !== C.chatId) return;
+      if (turn !== C.termTurn || !result || !result.ok || id !== C.chatId) return;
       if (Array.isArray(result.terminals)) C.termTabs = result.terminals;
       const actualId = result.term_id || result.id || requestedTab || "t1";
       const switched = C.termActiveId !== actualId;
@@ -7730,6 +7731,7 @@
         findAgain("term");
       }
     } catch (e) { /* next poll retries */ }
+    if (turn !== C.termTurn) return;
     const anyRunning = C.termRunning || C.termTabs.some((t) => t.running);
     if (C.visible && C.termOpen) C.termTimer = setTimeout(() => syncTerminal(false), C.termRunning ? 220 : anyRunning ? 700 : 1800);
   }
@@ -7742,14 +7744,14 @@
     if (buf.history.length > 100) buf.history.shift();
     buf.histIdx = -1;
     C.termHistIdx = -1;
-    const chatId = C.chatId;
-    const result = await call("codoh_term_run", chatId, cmd, C.termActiveId);
+    const chatId = C.chatId, termId = C.termActiveId;
+    const result = await call("codoh_term_run", chatId, cmd, termId);
     if (result && !result.ok && result.error) { toast(result.error, true); return; }
     if (result && result.closed) { terminalClosed(chatId, result.term_id, result); return; } // exit
+    if (result && result.cleared) { buf.lines = []; buf.seq = 0; }
+    if (chatId !== C.chatId || termId !== C.termActiveId) return;  // you're in another one by now
     if (result && result.term_id && !C.termActiveId) C.termActiveId = result.term_id;
     if (result && result.cleared) {
-      buf.lines = [];
-      buf.seq = 0;
       C.termLines = buf.lines;
       C.termSeq = 0;
       const out = $("#cx-term-out");
@@ -7766,14 +7768,16 @@
 
   async function clearTerminal() {
     if (!C.chatId) return;
-    await call("codoh_term_clear", C.chatId, C.termActiveId);
-    const buf = termBuf();
+    const chatId = C.chatId, termId = C.termActiveId, buf = termBuf();
+    await call("codoh_term_clear", chatId, termId);
     buf.lines = [];
     buf.seq = 0;
+    if (chatId !== C.chatId || termId !== C.termActiveId) return;
     C.termLines = buf.lines;
     C.termSeq = 0;
     const out = $("#cx-term-out");
     if (out) out.replaceChildren();
+    syncTerminal(false);
   }
 
   /* ---------- talking to Python ---------- */
