@@ -5,6 +5,7 @@ abdoh_core/layout_words.py does it. A test checks that these are the ones the pa
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from abdoh import looks
@@ -70,7 +71,8 @@ PLACES = (
           words=("abdoh's messages", "answers")),
     Place("home.cards", "the cards on Home", HOME_CARDS, menu="away",
           zones={"shown": (), "away": tuple(name for name, _ in HOME_CARDS)},
-          options={"side": (("beside", "Beside the conversation"), ("above", "Above it"))},
+          options={"side": (("beside", "Beside the conversation"), ("above", "Above it")),
+                   "width": (("normal", "Normal"), ("wide", "Wide"))},
           words=("home cards", "cards on home"), renames=True),
     Place("settings", "Settings", CARDS, words=("settings cards", "cards"), renames=True),
     Place("pages", "My pages", (("ask", "What should this page be?"),
@@ -106,21 +108,33 @@ LISTS = {
     "list.roles": ("your roles", False),
     "list.lamps": ("your lamps", False),
 }
+HOME_PAGES = "home.pages"  # your own pages, that can be cards on Home too
 RESET_ALL = (
     "That puts every page, card and list back to the usual order, with nothing hidden. Do it?"
 )
 
 
 def places(lists: dict[str, Callable[[], list[tuple[str, str]]]] | None = None) -> list[Place]:
-    found = list(PLACES)
-    for name, (title, hide) in LISTS.items():
-        items: list[tuple[str, str]] = []
+
+    def listed(name: str, title: str) -> tuple[tuple[str, str], ...]:
         try:
-            items = list((lists or {})[name]()) if name in (lists or {}) else []
+            return tuple((lists or {})[name]()) if name in (lists or {}) else ()
         except Exception:
             log.exception("Couldn't list %s", title)
+            return ()
+
+    yours = listed(HOME_PAGES, "your pages")
+    found = [_with_yours(p, yours) if p.id == "home.cards" else p for p in PLACES]
+    for name, (title, hide) in LISTS.items():
+        items = listed(name, title)
         found.append(Place(name, title, tuple(items), hide=hide, new_last=True))
     return found
+
+
+def _with_yours(place: Place, yours: tuple[tuple[str, str], ...]) -> Place:
+    """The cards on Home with your own pages among them: away until you put one there."""
+    away = (*place.zones["away"], *(name for name, _ in yours))
+    return replace(place, items=(*place.items, *yours), zones={**place.zones, "away": away})
 
 
 class SelfLayout:

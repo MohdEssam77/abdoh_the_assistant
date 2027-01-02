@@ -1990,8 +1990,17 @@ class Daemon:
             "list.commands": lambda: [(c.name, c.name) for c in self._commands()],
             "list.roles": lambda: [(r["name"], r["name"]) for r in self._role_items()],
             "list.lamps": lambda: [(x.mac, x.name) for x in self._lamps_all()],
+            "home.pages": self._pages_for_home,
         }
         return SelfLayout(self.cfg.app_dir, lists, self.router.ask_first).do(arg)
+
+    def _pages_for_home(self) -> list[tuple[str, str]]:
+        from abdoh.pages import home
+
+        pages = self.router.pages
+        if pages is None or not self.cfg.claude.allow_pages:
+            return []
+        return home.cards(self.cfg.app_dir, pages.store)
 
     def _claude_shortcut(self, arg: str) -> tuple[bool, str]:
         """Claude: ACTION shortcut: other keys for something (abdoh/shortcuts.py). (done, what to

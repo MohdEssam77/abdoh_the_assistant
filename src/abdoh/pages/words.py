@@ -15,6 +15,7 @@ from datetime import date
 from rapidfuzz import fuzz
 
 from abdoh.pages import digest, markup, model
+from abdoh.pages.home import HOW
 from abdoh.pages.model import PageError
 from abdoh.pages.store import ABDOH, Pages
 
@@ -48,6 +49,8 @@ ACTION page: move | <page> | <item or part> | <before which one, a heading or co
 ACTION page: style | <page> | <key: value; ...>   (title, icon: an emoji, colour: {colours} or \
 #rrggbb, cover: {covers}, about, tags, pinned, width: narrow or wide, font: serif, mono or hand, \
 paper: dots, lines, grid or tint, text: small or big)
+ACTION page: home | <page> | <one part of it, or empty for the whole page> | <on or off, or short, \
+normal, tall or all: how tall>   (a card on Home that shows it: "put my news on Home")
 ACTION page: copy | <page> | <new title>, ACTION page: delete | <page> (it can be brought back \
 for 30 days: don't ask first), ACTION page: undo | <page>
 Name pages and items by their words. Times on a page remind the user by themselves then. What's \
@@ -390,8 +393,8 @@ def items_named(page: dict, words: str) -> list[tuple[dict, dict]]:
     return left[:1]
 
 
-def part_named(page: dict, words: str) -> dict:
-    """The block that's meant: by its title, or the first one with items under that heading."""
+def part_named(page: dict, words: str, items: bool = True) -> dict:
+    """The block that's meant: by its title, or the first one (with items) under that heading."""
     blocks = page["blocks"]
     found = _best(words, [(b.get("title") or "", b) for b in blocks])
     if found:
@@ -399,7 +402,7 @@ def part_named(page: dict, words: str) -> dict:
     headings = _best(words, [(b.get("text") or "", b) for b in blocks if b["type"] == "heading"])
     if headings:
         under = _under(page, headings[0])
-        return next((b for b in under if "items" in b), headings[0])
+        return next((b for b in under if not items or "items" in b), headings[0])
     kinds = {markup.ALIASES.get(w, w) for w in re.findall(r"[a-z]+", words.lower())}
     kinds |= {k + "s" for k in kinds}
     same = [b for b in blocks if b["type"] in kinds]
@@ -640,20 +643,49 @@ def done_words(arg: str) -> str:
         return "closed the page"
     did = _DONE.get(bits[0].lower(), "changed")
     name = bits[1] if len(bits) > 1 else ""
+    if bits[0].lower() == "home":
+        off = HOW.get((bits[3:] or bits[2:] or [""])[0].lower()) == "off"
+        return f"took “{name}” off Home" if off else f"put “{name}” on Home"
     return f"{did} your page “{name}”" if name else f"{did} your page"
 
 
+def _not_here(page: dict, block: dict | None, how: str) -> None:
+    raise PageError("There's no Home to put it on here.")
+
+
 def do(
-    pages: Pages, arg: str, show: Callable[[str], None] = lambda page_id: None
-) -> tuple[bool, str]:  # noqa: E501
-    """One ACTION page line. (done, what to say: why it couldn't; "" when it did it)."""
+    pages: Pages,
+    arg: str,
+    show: Callable[[str], None] = lambda page_id: None,
+    home: Callable[[dict, dict | None, str], None] = _not_here,
+) -> tuple[bool, str]:
+    """One ACTION page line. (done, what to say: why it couldn't; "" when it did it). `show`: a
+    page comes up; `home`: one (or a part of it) goes onto Home, or off it (pages/home.put)."""
     try:
-        return True, _do(pages, arg, show)
+        return True, _do(pages, arg, show, home)
     except PageError as e:
         return False, str(e)
 
 
-def _do(pages: Pages, arg: str, show: Callable[[str], None]) -> str:
+def _for_home(page: dict, rest: list[str]) -> tuple[dict | None, str]:
+    """(the part that's meant or None, how) of `home | <page> | <part> | <how>`."""
+    part, how = (rest + ["", ""])[:2]
+    if not how and part.lower() in HOW:  # the empty part was left out
+        part, how = "", part
+    if how.lower() not in HOW:
+        raise PageError(f"A card on Home can't be {how}.")
+    block = part_named(page, part, items=False) if part else None
+    if block is not None and block["type"] == "heading":
+        raise PageError(f"There's nothing under “{part}” to show on Home.")
+    return block, HOW[how.lower()]
+
+
+def _do(
+    pages: Pages,
+    arg: str,
+    show: Callable[[str], None],
+    home: Callable[[dict, dict | None, str], None],
+) -> str:
     bits = [b.strip() for b in arg.split("|")]
     verb = bits[0].lower()
     if verb in ("close", "list"):
@@ -669,6 +701,9 @@ def _do(pages: Pages, arg: str, show: Callable[[str], None]) -> str:
 
     if verb in ("open", "show"):
         show(page_id)
+        return ""
+    if verb == "home":
+        home(page, *_for_home(page, rest))
         return ""
     if verb == "add":
         if len(rest) == 1:  # no place named

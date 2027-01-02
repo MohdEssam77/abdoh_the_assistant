@@ -27,7 +27,7 @@ NOT_ALLOWED = "Abdoh may not read or change your pages. Turn it on in Permission
 # What the window and a phone may ask for (ui/api.py, phone/server.py). Never `add_file`: it
 # takes a place on this computer.
 CALLS = ("all", "get", "change", "make", "undo", "redo", "copy", "arrange", "delete", "deleted",
-         "restore", "picture", "add_picture", "refresh", "seen", "ask", "coming",
+         "restore", "picture", "add_picture", "refresh", "seen", "glance", "ask", "coming",
          "find", "forget", "versions", "version", "back_to", "text", "paste")  # fmt: skip
 
 
@@ -94,6 +94,14 @@ class PagesDesk:
         """The page that's open there now: Abdoh knows which one you mean by "it"."""
         self.live.seen(str(page_id or ""), self._where)
         return {}
+
+    @answers
+    def glance(self, cards) -> dict:
+        """Home is looked at: [[page, part or ""], ...] are the cards of your pages there."""
+        pairs = [(str(c[0]), str(c[1] or "")) for c in cards if len(c) == 2] if (
+            isinstance(cards, list) and all(isinstance(c, list) for c in cards)
+        ) else []  # fmt: skip
+        return {"ready": self.live.glance(pairs[:60])}
 
     @answers
     def coming(self) -> dict:

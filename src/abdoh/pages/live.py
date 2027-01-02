@@ -4,6 +4,7 @@ hands in how to ask the AI, to speak and to find a photo; nothing here touches t
 
 from __future__ import annotations
 
+import functools
 import logging
 import threading
 import time
@@ -11,7 +12,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from abdoh.pages import digest, markup, model, starters, words
+from abdoh.pages import digest, home, markup, model, starters, words
 from abdoh.pages.model import PageError
 from abdoh.pages.store import ABDOH, Pages
 from abdoh.watching import LOOKUPS, find_lookups
@@ -20,6 +21,7 @@ log = logging.getLogger(__name__)
 
 DRAFT_EVERY = 0.25  # seconds between two looks at a page that's being written
 GIVEN_FOR = 15 * 60  # the AI may have started afresh after this: it's told again
+TRY_AGAIN = 1800  # seconds until Home asks again for a live part that didn't work
 OLD = {"open": 60, "hour": 3600, "day": 86_400, "week": 7 * 86_400}  # when a live part is old
 LIVE = """Answer this for a page the user looks at: {ask}
 
@@ -66,6 +68,7 @@ class LivePages:
         self._draft: dict | None = None  # the page that's being written
         self._rang: datetime | None = None
         self._busy: set[tuple[str, str]] = set()  # the parts and photos being fetched
+        self._tried: dict[tuple[str, str], float] = {}  # when each was fetched last
         self._touched = threading.local()  # the pages this thread's action changed
         self._lock = threading.Lock()
         store.changed = self._changed
@@ -150,7 +153,9 @@ class LivePages:
         opens: list[str] = []
         self._touched.pages = []
         try:
-            done, said = words.do(self.store, arg, opens.append)
+            done, said = words.do(
+                self.store, arg, opens.append, functools.partial(home.put, self.store.folder.parent)
+            )
             touched = list(dict.fromkeys(self._touched.pages))
         finally:
             self._touched.pages = None
@@ -277,15 +282,40 @@ class LivePages:
 
     # ----- live parts and photos -----
 
-    def catch_up(self, page_id: str) -> None:
+    def catch_up(self, page_id: str, only: str = "", glance: bool = False) -> None:
         """A page that's opened: its live parts that are old are asked again, and photos that
-        aren't there yet are found."""
+        aren't there yet are found. `only`: this part; `glance`: it's seen on Home."""
         page = self.store.get(page_id)
         for block in page["blocks"]:
+            if only and block["id"] != only:
+                continue
             if block["type"] == "picture" and block.get("what") and not block.get("file"):
                 self._apart(page_id, block["id"], self._find_photo)
-            elif block["type"] == "live" and block.get("ask") and self._is_old(block):
-                self._apart(page_id, block["id"], self._answer)
+            elif block["type"] == "live" and block.get("ask") and self._ask is not None:
+                if self._is_old(block) and not (glance and self._just_now(page_id, block)):
+                    self._apart(page_id, block["id"], self._answer)
+
+    def glance(self, cards: list) -> bool:
+        """You look at Home: what its cards show is brought up to date, like when a page is
+        opened. [[page, part or ""], ...]. False: Abdoh is still starting, ask again."""
+        for page_id, only in cards:
+            try:
+                self.catch_up(page_id, only, glance=True)
+            except PageError:
+                continue  # it's deleted
+        return self._ask is not None
+
+    def _just_now(self, page_id: str, block: dict) -> bool:
+        """Home is looked at all the time: "each time I open it" is once an hour there, and what
+        didn't work is left alone for a while."""
+        tried = self._tried.get((page_id, block["id"]))
+        if block.get("error") and tried is not None:
+            return time.monotonic() - tried < TRY_AGAIN
+        try:
+            age = self._now() - datetime.fromisoformat(block["at"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        return age < timedelta(hours=1)
 
     def _is_old(self, block: dict) -> bool:
         if not block.get("at"):
@@ -327,7 +357,12 @@ class LivePages:
                 changes = {"error": "That didn't work just now."}
             with self._lock:
                 self._busy.discard(key)
+                self._tried[key] = time.monotonic()
             try:
+                asked = model.block_of(self.store.get(page_id), block_id)
+                if changes and any(asked.get(k) != block.get(k) for k in ("ask", "what")):
+                    self._apart(page_id, block_id, do)  # you ask something else by now
+                    return
                 if changes:
                     self.store.change(
                         page_id, [{"op": "set", "block": block_id, "set": changes}], ABDOH,
@@ -404,3 +439,10 @@ def _keep_mine(old: dict, new: dict) -> None:
             if same is not None:
                 block[field] = same[field]
                 before.remove(same)
+    # a part that's still there is the same part: a card of it on Home goes on showing it
+    what = lambda b: (b["type"], b.get("title") or (b["type"] == "heading" and b.get("text")))  # noqa: E731
+    left = list(old["blocks"])
+    for block in new["blocks"]:
+        if (same := next((b for b in left if what(b) == what(block)), None)) is not None:
+            block["id"] = same["id"]
+            left.remove(same)
