@@ -109,9 +109,18 @@ NEW_CHAT = "New chat"
 ABOUT_ONE = "It was told what happened in your other chat of this project."
 ABOUT_MORE = "It was told what happened in your {n} other chats of this project."
 ABOUT_LATEST = (
-    "It was told what happened in your {n} most recent chats of this project "
-    "(out of {total}; older summaries are in .codoh/chats.md)."
+    "It was told what happened in your {n} most recent chats of this project (out of {total})."
 )
+ABOUT_LAST = "It was told what happened in your most recent chat of this project (out of {total})."
+
+
+def told_about(n: int, total: int) -> str:
+    """The line that says how many of the project's other chats (`total`) a new one knows."""
+    if n < total:
+        return (ABOUT_LAST if n == 1 else ABOUT_LATEST).format(n=n, total=total)
+    return ABOUT_ONE if n == 1 else ABOUT_MORE.format(n=n)
+
+
 CLEARED = "A fresh start: {who} doesn't see the messages above any more (/clear)."
 MOVED = "{why}, so {who} continues this chat."
 MOVES_ON = ("limit", "signed_out", "credit", "key")  # the problems that move a chat on
@@ -4486,21 +4495,15 @@ class Codoh:
             self._before_reply(chat)
         prompt, images = codoh_attachments.prepare_prompt(spoken, attachments)
         prompt += codoh_mentions.appendix(chat.data["folder"], text)  # @ files (story 236)
-        if join and place == where.LOCAL:
-            prompt += self.copies.note(chat)  # that it works in a copy, once
+        in_copy = self.copies.note(chat) if join and place == where.LOCAL else ""
+        prompt += in_copy  # that it works in a copy, once
         react = self._teach_reactions(chat, text, place)
         prompt += react
         others, about, total_others = self.digests.tell(chat)
-        if others:
-            prompt += others
-            if about < total_others:
-                note = ABOUT_LATEST.format(n=about, total=total_others)
-            else:
-                note = ABOUT_ONE if about == 1 else ABOUT_MORE.format(n=about)
-            chat.add("note", text=note)
-        if chat.side_lines and not chat.section:  # side answers, so it isn't surprised later
-            prompt += codoh_side.next_turn_note(chat.side_lines)
-            chat.side_lines = []
+        prompt += others
+        asides = [] if chat.section else list(chat.side_lines)
+        if asides:  # side answers, so it isn't surprised later
+            prompt += codoh_side.next_turn_note(asides)
         quiet = chat.section or text.startswith("/")
         liked = [] if quiet else self._untold(chat)
         talked = [] if quiet else boxes.news(chat.items)
@@ -4508,9 +4511,9 @@ class Codoh:
         agent_kind = chat.data.get("agent", "")
         taught = chat.data.setdefault("asks_taught", [])
         by_text = agent_kind in codoh_questions.TEXT_ASK_AGENTS and place == where.LOCAL
-        if by_text and agent_kind not in taught:  # (the cloud is told how in its first words)
+        teach = by_text and agent_kind not in taught  # (the cloud is told how in its first words)
+        if teach:
             prompt += codoh_questions.INSTRUCTION  # how to ask with choices (story 250)
-            taught.append(agent_kind)
         full = handoff + prompt if handoff else prompt
         try:
             refused = self._credit_first(chat)
@@ -4541,6 +4544,13 @@ class Codoh:
             chat.running = False
             chat.status = ""
             if handoff:
+            # It has the message: only now does it know these (else the next one tells it).
+            if others:
+                chat.add("note", text=told_about(about, total_others))
+            if asides:
+                chat.side_lines = chat.side_lines[len(asides) :]
+            if teach:
+                taught.append(agent_kind)
                 chat.data["handoff"] = handoff
             if others:
                 chat.data.pop("chats_told", None)
@@ -4554,6 +4564,8 @@ class Codoh:
             self._save(chat)
             return {"ok": False, "error": str(e)}
         return {"ok": True, "rev": chat.rev}
+            if in_copy:
+                self.copies.untold(chat)
 
     # ----- the agent's own reactions (codoh/engine/reactions.py) -----
 

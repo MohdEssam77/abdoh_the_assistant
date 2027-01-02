@@ -242,6 +242,12 @@ class OwnCopies:
         copy["told"].append(chat.key)
         return TOLD.format(path=copy["path"], root=copy["root"])
 
+    def untold(self, chat) -> None:
+        """That message didn't reach it: the next one tells it."""
+        copy = self._ready(chat)
+        if copy is not None and chat.key in copy.get("told", []):
+            copy["told"].remove(chat.key)
+
     @staticmethod
     def _ready(chat) -> dict | None:
         copy = chat.data.get("copy")

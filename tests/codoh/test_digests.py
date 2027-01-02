@@ -178,3 +178,60 @@ def test_fifteen_full_summaries_fit_and_larger_projects_say_latest_of_total(on: 
     notes2 = [i["text"] for i in items_of(on.codoh, fresh2, "note")]
     assert "20 most recent chats" in notes2[0] and "out of 23" in notes2[0]
     assert ".codoh/chats.md" in sent2
+
+
+def test_an_archived_chat_takes_no_place_but_stays_in_the_file(on: World):
+    first, second = said(on), said(on, "Add dark mode", "Done.")
+    assert on.codoh.archive(first, True)["ok"]
+    fresh = said(on, "Next", "Ready.")
+    sent = on.engines[-1].sent[0]
+    notes = [i["text"] for i in items_of(on.codoh, fresh, "note")]
+    assert notes == ["It was told what happened in your other chat of this project."]
+    assert "Add dark mode" in sent and "Fix the login" not in sent
+    assert ".codoh/chats.md has 1 more" in sent
+    assert {first, second, fresh} <= set(digests.read(on.project))
+
+
+def test_the_file_is_only_named_when_it_has_more(on: World):
+    on.codoh.summarize = lambda *a, **k: ""  # no AI: only the last words are known
+    for n in range(digests.TOLD + 2):
+        said(on, f"Feature {n}", f"Done {n}.")
+    said(on, "Next", "Ready.")
+    sent = on.engines[-1].sent[0]
+    assert "Done 21." in sent and "chats.md" not in sent
+
+
+def test_told_about_counts_one_chat_as_one():
+    from codoh.engine.manager import told_about
+
+    assert told_about(1, 1).endswith("in your other chat of this project.")
+    assert told_about(1, 4).endswith("in your most recent chat of this project (out of 4).")
+    assert "20 most recent chats" in told_about(20, 23) and "15 other chats" in told_about(15, 15)
+
+
+def test_what_a_message_that_didnt_arrive_said_is_told_with_the_next(on: World, monkeypatch):
+    from tests.codoh._helpers import FakeEngine
+
+    said(on)
+    chat = on.new_chat()
+    live = on.codoh._chat(chat)
+    live.side_lines = ["- They asked «Which port?» and were told: «8443»"]
+    send = FakeEngine.send
+
+    def broken(self, text, images=None):
+        raise RuntimeError("It couldn't be started.")
+
+    monkeypatch.setattr(FakeEngine, "send", broken)
+    assert not on.codoh.send(chat, "Add dark mode")["ok"]
+    assert items_of(on.codoh, chat, "note") == [] and live.side_lines
+    assert not live.data.get("chats_told") and not live.data.get("asks_taught")
+    monkeypatch.setattr(FakeEngine, "send", send)
+    assert on.codoh.send(chat, "Add dark mode, please")["ok"]
+    sent = on.engines[-1].sent[-1]
+    assert "the login works" in sent and "Which port?" in sent
+    assert len(items_of(on.codoh, chat, "note")) == 1 and live.side_lines == []
+
+
+def test_a_first_chat_isnt_marked_as_told(on: World):
+    chat = said(on)
+    assert not on.codoh._chat(chat).data.get("chats_told")  # there was nothing to tell yet

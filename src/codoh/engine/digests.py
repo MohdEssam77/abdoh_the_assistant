@@ -185,11 +185,16 @@ class Digests:
         rows = [c for c in self.m.store.chats() if folder_key(project_of(c)) == key]
         return sorted(rows, key=lambda c: c.get("updated") or 0, reverse=True)
 
+    def _open_rows(self, project: str) -> list[dict]:
+        """Those in the list of chats. One you archived is put away: it takes no place here, and
+        what was written about it stays in the file."""
+        return [c for c in self._rows(project) if not c.get("archived")]
+
     def _catch_up(self, project: str) -> None:
         if not Path(project).is_dir() or self.m._is_themes_folder(Path(project)):
             return
         known, written = read(project), 0
-        for row in self._rows(project)[:TOLD]:
+        for row in self._open_rows(project)[:TOLD]:
             if written == AT_ONCE or not self.on:
                 return
             chat_id, at = row["id"], int(row.get("updated") or 0)
@@ -236,8 +241,10 @@ class Digests:
         data = chat.data
         if not self.on or data.get("chats_told") or data.get("theme"):
             return "", 0, 0
-        data["chats_told"] = True
-        return self.about(chat)
+        told = self.about(chat)
+        if told[0]:
+            data["chats_told"] = True
+        return told
 
     def about(self, chat) -> tuple[str, int, int]:
         """The same, whether it was told or not (one that moves takes it along)."""
@@ -248,7 +255,8 @@ class Digests:
         if self.m._is_themes_folder(Path(project)):
             return "", 0, 0
         known, now, lines, total, available, capped = read(project), self.m._now(), [], 0, 0, False
-        for row in self._rows(project):
+        here = {data["id"]}  # what the agent needn't look up in the file
+        for row in self._open_rows(project):
             title = _line(row.get("title"))
             text = (known.get(row["id"]) or {}).get("text") or row.get("last") or ""
             if row["id"] == data["id"] or not text:
@@ -263,13 +271,15 @@ class Digests:
                 continue
             total += len(line)
             lines.append(line)
+            here.add(row["id"])
         if not lines:
             return "", 0, 0
+        more = sum(1 for chat_id, one in known.items() if chat_id not in here and one.get("text"))
         extra = ""
-        if available > len(lines):
+        if more:
             extra = (
-                f"\n({available - len(lines)} older chats aren't listed here; "
-                f"check {FOLDER}/{FILE} for older summaries if needed.)"
+                f"\n({FOLDER}/{FILE} has {more} more, older or archived: read it only if you "
+                "need them.)"
             )
         return (
             "\n\n[From Codoh, not from the user: what happened in the other chats of this "
