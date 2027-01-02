@@ -1960,7 +1960,9 @@ class Codoh:
         """A chat and its messages, to write down: one that isn't open is read only for this."""
         items = self._open_items(chat_id)
         if items is not None:
-            return dict(self._chat(chat_id).data), items
+            chat = self._chat(chat_id)
+            with chat.lock:
+                return dict(chat.data), items
         data = self.store.load(chat_id)
         return (data, data.get("items") or []) if data is not None else None
 
@@ -2361,7 +2363,7 @@ class Codoh:
             if chat is None:
                 return {"ok": False, "error": "That chat is gone."}
             if chat.data.get("unread") and not chat.running and (not look or self.seen(chat_id)):
-                chat.data.pop("unread")  # read, here or on the phone
+                chat.data.pop("unread", None)  # read, here or on the phone (or both at once)
                 self._read(chat, unsaved)
                 self._chat_changed()
             rev = chat.rev
