@@ -296,6 +296,7 @@ class AppApi:
         self._sent: dict[str, Path] = {}  # files sent from the window, by the name shown
         self._window = window  # WebWindow: hide, pick a folder, restart
         self._daemon = None  # set once the daemon is running (for the mic level)
+        self._desk = None  # your pages, made when they're first asked for
         self._open_url = open_url
         self._open_path = open_path
         self._autostart = autostart
@@ -1583,6 +1584,63 @@ class AppApi:
         self._bus.request("window_focused", bool(focused))
 
     # ----- Abdoh's own browser and the routines (ABDOH_EPIC_16.md) -----
+
+    # ----- your pages (ABDOH_EPIC_29.md) -----
+
+    def _pages_desk(self):
+        """The same ones Abdoh has, also while it's still starting."""
+        if self._desk is None:
+            from abdoh.pages.desk import PagesDesk
+            from abdoh.pages.live import LivePages
+
+            live = LivePages.of(self._cfg.app_dir)
+            if not live.connected:  # Abdoh is still starting; it connects it again, with its AI
+                live.connect(self._bus.emit)
+            self._desk = PagesDesk(
+                live,
+                send=lambda text: self._bus.request("text", text),
+                allowed=lambda: self._config().claude.allow_pages,
+            )
+        return self._desk
+
+    def pages(self, what, *args) -> dict:
+        """One of pages/desk.PagesDesk's calls: pages("get", id), pages("change", id, ops)..."""
+        from abdoh.pages.desk import WINDOW
+
+        if what not in WINDOW:
+            return {"ok": False, "error": "Abdoh doesn't know that."}
+        return getattr(self._pages_desk(), what)(*args)
+
+    def pages_pick_picture(self) -> dict:
+        """A picture of yours for a page, from Windows' file picker. {"ok": False}: closed."""
+        chosen = self._window.pick_files("", False) if self._window is not None else []
+        if not chosen:
+            return {"ok": False}
+        return self._pages_desk().add_file(chosen[0])
+
+    def pages_save(self, page_id, cards=None) -> dict:
+        """A page as a file in Documents\\Abdoh\\Pages, and opened: a PDF of `cards` (the page as
+        it's shown), or Markdown."""
+        from abdoh.board_pdf import BoardPdfError, boards_folder, file_name, save
+
+        told = self._pages_desk().text(page_id)
+        if not told["ok"]:
+            return told
+        folder = boards_folder().parent / "Pages"
+        try:
+            if cards:
+                path = save([str(c) for c in cards], told["title"], folder=folder, kind="Abdoh")
+            else:
+                folder.mkdir(parents=True, exist_ok=True)
+                path = folder / file_name(told["title"]).replace(".pdf", ".md")
+                path.write_text(f"# {told['title']}\n\n{told['text']}\n", encoding="utf-8")
+        except BoardPdfError as e:
+            return {"ok": False, "error": str(e), "print": "folder" not in str(e)}
+        except OSError:
+            log.exception("A page couldn't be saved as a file")
+            return {"ok": False, "error": "The file couldn't be saved in Documents."}
+        self._open_path(str(path))
+        return {"ok": True, "path": str(path)}
 
     def _browser(self):
         return self._daemon.browser_manager()
