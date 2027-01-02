@@ -238,3 +238,29 @@ def test_is_dark_theme():
     assert is_dark_theme("light", read=lambda *_: 0) is False
     assert is_dark_theme("system", read=lambda *_: 0) is True
     assert is_dark_theme("system", read=lambda *_: 1) is False
+
+
+def test_two_changes_at_once_are_both_kept(app_dir, monkeypatch):
+    """Before: each wrote the whole file from what it had read, so one change was lost."""
+    import threading
+    import time
+
+    from abdoh import settings
+
+    load_config(app_dir)
+    read = settings.load_config
+
+    def slow(folder):
+        cfg = read(folder)
+        time.sleep(0.05)
+        return cfg
+
+    monkeypatch.setattr(settings, "load_config", slow)
+    changes = [{"tts_rate": 201}, {"wake_word_threshold": 0.61}, {"claude": {"allow_web": False}}]
+    threads = [threading.Thread(target=save_settings, args=(app_dir, c)) for c in changes]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    cfg = load_config(app_dir)
+    assert (cfg.tts_rate, cfg.wake_word_threshold, cfg.claude.allow_web) == (201, 0.61, False)
