@@ -384,3 +384,19 @@ def test_not_without_your_permission(world, tmp_path):
     assert said == "Done. Sorry, I couldn't do that."
     assert "Dune" not in router.brain.prompts[0].replace("I finished Dune", "")
     assert not world.store.get(page["id"])["blocks"][0]["items"][0].get("done")
+
+
+def test_a_ready_made_page_is_looked_at_without_making_it(tmp_path):
+    world = World(tmp_path)
+    for one in world.desk.all()["starters"]:
+        seen = world.desk.run("sample", [one["id"]])
+        made = world.desk.run("make", [one["id"]])
+        assert seen["ok"] and seen["page"]["id"] == ""
+        assert [b["type"] for b in seen["page"]["blocks"]] == [
+            b["type"] for b in made["page"]["blocks"]]  # fmt: skip
+        world.store.delete(made["page"]["id"])
+        world.store.forget(made["page"]["id"])
+    world.events.clear()
+    assert world.desk.run("sample", ["habits"])["ok"]
+    assert not world.store.all() and not world.events
+    assert not world.desk.run("sample", ["nothing like it"])["ok"]

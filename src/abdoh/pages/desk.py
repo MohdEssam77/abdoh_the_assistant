@@ -28,7 +28,7 @@ NOT_ALLOWED = "Abdoh may not read or change your pages. Turn it on in Permission
 # takes a place on this computer.
 CALLS = ("all", "get", "change", "make", "undo", "redo", "copy", "arrange", "delete", "deleted",
          "restore", "picture", "add_picture", "refresh", "seen", "glance", "ask", "coming",
-         "find", "forget", "versions", "version", "back_to", "text", "paste")  # fmt: skip
+         "find", "forget", "versions", "version", "back_to", "text", "paste", "sample")  # fmt: skip
 
 
 def answers(do: Callable) -> Callable:
@@ -113,6 +113,11 @@ class PagesDesk:
     def find(self, text) -> dict:
         """The pages with all these words, each with the line that has them."""
         return {"pages": words.find(self.store.all(), str(text or "")[:200])}
+
+    @answers
+    def sample(self, name) -> dict:
+        """A ready-made page as it would be, to look at: it isn't one of your pages."""
+        return {"page": self.live.sample(str(name or ""))}
 
     # ----- changing -----
 

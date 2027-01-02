@@ -70,7 +70,7 @@
     const start = Math.floor(Math.random() * IDEAS.length), ideas = Array.from({ length: 4 }, (_, n) => IDEAS[(start + n) % IDEAS.length]);
     $(".mp-ask").replaceChildren(el("div", { class: "mp-box" }, mic, box, go),
       el("div", { class: "mp-ideas" }, ideas.map((text) => el("button", { class: "mp-idea", type: "button", onclick: () => { box.value = text; size(); box.focus(); } }, text)),
-        el("button", { class: "mp-idea more", type: "button", onclick: starters }, "Ready-made ones"), el("button", { class: "mp-idea more", type: "button", onclick: () => begin(null) }, "An empty page")), el("div", { class: "mp-wait", hidden: true }));
+        el("button", { class: "mp-idea more", type: "button", onclick: () => starters() }, "Ready-made ones"), el("button", { class: "mp-idea more", type: "button", onclick: () => begin(null) }, "An empty page")), el("div", { class: "mp-wait", hidden: true }));
     setTimeout(size);
   }
 
@@ -99,10 +99,51 @@
     await open(made.page.id);
     return true;
   }
-  function starters() {
-    const dialog = openModal({ title: "Ready-made pages", wide: true, body: el("div", { class: "mp-starters" }, data.starters.map((s) => el("button", { class: "mp-starter", type: "button", style: PageKit.paint(s.colour), onclick: () => { dialog.close(); begin(s.id); } },
-      el("i", { class: "pv-cover", "data-cover": s.cover || "glow" }), el("span", { class: "mp-face" }, s.icon), el("b", {}, s.title), el("small", {}, s.line)))) });
+  /* The ready-made ones: a click shows the page as it will be, and only "Add this page" makes it
+     yours. `first`: that one is shown at once (from "No pages yet"). */
+  function starters(first = null) {
+    const all = el("div", { class: "mp-starters" }, data.starters.map((s) => starter(s, () => look(s))));
+    const host = el("div", { class: "mp-look" }), add = el("button", { class: "btn primary", type: "button", onclick: () => take() }, "Add this page");
+    const foot = el("div", { class: "mp-look-foot" }, el("button", { class: "btn", type: "button", onclick: () => back() }, el("span", { html: PageKit.icon("back") }), "All ready-made ones"), el("span", { class: "mp-look-note" }, "Only a look: it isn't in your pages yet."), add);
+    const sight = PageView.open({ host, look: true, call: P, toast, link: (url) => call("open_link", url), goTo() {}, back() {}, talk() {}, undo() {}, more: () => [] });
+    let now = null, adding = false;
+    const dialog = openModal({ title: "Ready-made pages", wide: true, body: el("div", { class: "mp-ready" }, all, host, foot), onClose: () => sight.close() });
+    const title = dialog.modal.querySelector(".modal-head h2"), swap = (looks) => { all.hidden = looks; host.hidden = foot.hidden = !looks; dialog.modal.classList.toggle("mp-looking", looks); };
+    async function look(s) {
+      const got = await P("sample", s.id);
+      if (!got || !dialog.modal.isConnected) return;
+      if (!got.ok) { toast(got.error, true); return; }
+      now = s;
+      title.textContent = s.title;
+      swap(true);
+      sight.look(got.page);
+      add.focus({ preventScroll: true });
+    }
+    function back() {
+      const was = now;
+      sight.leave();
+      now = null;
+      title.textContent = "Ready-made pages";
+      swap(false);
+      const card = was && all.children[data.starters.findIndex((s) => s.id === was.id)];
+      if (card) card.focus();
+    }
+    async function take() {
+      if (!now || adding) return;
+      adding = true;
+      add.disabled = true;
+      const made = await P("make", now.id);
+      adding = add.disabled = false;
+      if (made && !made.ok) toast(made.error, true);
+      if (!made || !made.ok) return;
+      dialog.close();
+      open(made.page.id);
+    }
+    swap(false);
+    if (first) look(first);
   }
+  const starter = (s, run) => el("button", { class: "mp-starter", type: "button", "data-starter": s.id, title: "Have a look at it", style: PageKit.paint(s.colour), onclick: run },
+    el("i", { class: "pv-cover", "data-cover": s.cover || "glow" }), el("span", { class: "mp-face" }, s.icon), el("b", {}, s.title), el("small", {}, s.line));
   function fromText() {
     const title = el("input", { class: "input", placeholder: "Its name", "aria-label": "Its name", maxlength: 120 });
     const text = el("textarea", { class: "input", rows: 10, placeholder: "- [ ] A to-do\n- [ ] Another one\n\n# A heading\nWords…", "aria-label": "The text" });
@@ -140,7 +181,7 @@
       let wait = 0;
       search.addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(() => look(search.value), 160); });
       bar = el("div", { class: "toolbar" }, el("label", { class: "search", html: svg("search") }, search), el("div", { class: "mp-tags" }), el("button", { class: "btn mp-sort", type: "button", title: "Their order", onclick: (e) => PageKit.menu(e.currentTarget, Object.entries(SORTS).map(([name, label]) => ({ label, on: (store("abdoh.pages.sort") || "mine") === name, run: () => { store("abdoh.pages.sort", name); drawCards(); } })), { label: "Their order" }) }),
-        el("button", { class: "icon-btn", type: "button", title: "More", "aria-label": "More", html: PageKit.icon("dots"), onclick: (e) => PageKit.menu(e.currentTarget, [{ icon: "note", label: "A page from text you have", run: fromText }, { icon: "app", label: "Ready-made pages", run: starters },
+        el("button", { class: "icon-btn", type: "button", title: "More", "aria-label": "More", html: PageKit.icon("dots"), onclick: (e) => PageKit.menu(e.currentTarget, [{ icon: "note", label: "A page from text you have", run: fromText }, { icon: "app", label: "Ready-made pages", run: () => starters() },
           data.cards.some((c) => c.put_away) ? { icon: "eye", label: away ? "Back to your pages" : "The ones you put away", run: () => { away = !away; drawCards(); } } : undefined, { icon: "trash", label: "Deleted pages", hint: data.deleted ? `${data.deleted} ${data.deleted === 1 ? "page" : "pages"}` : "None", off: !data.deleted, run: bin }].filter(Boolean), { label: "More" }) }));
       box.append(bar, el("p", { class: "mp-note", hidden: true }), el("div", { class: "mp-grid" }), el("div", { class: "empty-state", hidden: true }));
     }
@@ -158,7 +199,7 @@
     if (had && !grid.contains(document.activeElement)) { const again = grid.querySelector(`[data-id="${had[0]}"] ${had[1] ? `[data-k="${CSS.escape(had[1])}"]` : ".mp-open"}`); if (again) again.focus({ preventScroll: true }); }
     const empty = box.querySelector(".empty-state");
     empty.hidden = Boolean(list.length);
-    if (!list.length) empty.replaceChildren(...(all.length ? [el("h2", {}, "Nothing found"), el("p", {}, "No page has these words.")] : [el("h2", {}, "No pages yet"), el("p", {}, "Say what you want to keep, above. Or start with one of these:"), el("div", { class: "mp-starters few" }, data.starters.slice(0, 6).map((s) => el("button", { class: "mp-starter", type: "button", style: PageKit.paint(s.colour), onclick: () => begin(s.id) }, el("i", { class: "pv-cover", "data-cover": s.cover || "glow" }), el("span", { class: "mp-face" }, s.icon), el("b", {}, s.title), el("small", {}, s.line)))), el("button", { class: "link-btn", type: "button", onclick: starters }, "All ready-made ones")]));
+    if (!list.length) empty.replaceChildren(...(all.length ? [el("h2", {}, "Nothing found"), el("p", {}, "No page has these words.")] : [el("h2", {}, "No pages yet"), el("p", {}, "Say what you want to keep, above. Or start with one of these:"), el("div", { class: "mp-starters few" }, data.starters.slice(0, 6).map((s) => starter(s, () => starters(s)))), el("button", { class: "link-btn", type: "button", onclick: () => starters() }, "All ready-made ones")]));
   }
   let looking = 0;
   async function look(text) {

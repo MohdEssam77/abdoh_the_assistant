@@ -74,6 +74,7 @@ const YourPages = (() => {
     await load();
   }
   function hide() {
+    lookedAt();
     $("#pages-view").hidden = true;
     dockCall();
   }
@@ -199,7 +200,7 @@ const YourPages = (() => {
     const none = box().querySelector(".yp-none");
     none.hidden = Boolean(list.length);
     none.replaceChildren(...(list.length ? [] : all.length ? [el("b", {}, "Nothing found"), el("span", {}, find ? "No page has these words." : "No pages here.")]
-      : [el("b", {}, "No pages yet"), el("span", {}, "Say what you want to keep, above. Or start with one of these:"), ...data.starters.slice(0, 6).map((s) => el("button", { class: "yp-starter", type: "button", style: PageKit.paint(s.colour), onclick: () => begin(s.id) }, el("span", { class: "mp-face" }, s.icon), el("span", {}, el("b", {}, s.title), el("small", {}, s.line))))]));
+      : [el("b", {}, "No pages yet"), el("span", {}, "Say what you want to keep, above. Or start with one of these:"), ...data.starters.slice(0, 6).map((s) => el("button", { class: "yp-starter", type: "button", style: PageKit.paint(s.colour), onclick: () => look(s) }, el("span", { class: "mp-face" }, s.icon), el("span", {}, el("b", {}, s.title), el("small", {}, s.line))))]));
   }
 
   /* ---------- making one ---------- */
@@ -244,7 +245,31 @@ const YourPages = (() => {
     await open(made.page.id);
   }
   function starters(button) {
-    PageKit.menu(button, data.starters.map((s) => ({ face: s.icon, label: s.title, hint: s.line, run: () => begin(s.id) })), { label: "Ready-made pages", wide: true });
+    PageKit.menu(button, data.starters.map((s) => ({ face: s.icon, label: s.title, hint: s.line, run: () => look(s) })), { label: "Ready-made pages", wide: true });
+  }
+
+  /* A ready-made one as it will be: it's yours only with "Add this page". */
+  let sight = null, sightLayer = null;
+  async function look(s) {
+    const got = await P("sample", s.id);
+    if (!got || !listed() || isOpen()) return;
+    if (!got.ok) { tell(got.error, true); return; }
+    lookedAt();
+    sightLayer = el("div", { class: "pg-layer yp-look", role: "dialog", "aria-modal": "true", "aria-label": s.title });
+    sight = PageView.open({ host: sightLayer, look: true, phone: true, call: P, toast: tell, link: outside, goTo() {}, back() {}, talk() {}, undo() {}, more: () => [], frame });
+    sightLayer.append(el("div", { class: "mp-look-foot" }, el("button", { class: "btn", type: "button", onclick: lookedAt }, "Back"), el("button", { class: "btn primary", type: "button", onclick: () => begin(s.id) }, "Add this page")));
+    document.body.append(sightLayer);
+    dockCall();
+    window.PhoneBack.changed();
+    sight.look(got.page);
+  }
+  function lookedAt() {
+    if (!sight) return;
+    sight.close();
+    sightLayer.remove();
+    sight = sightLayer = null;
+    dockCall();
+    window.PhoneBack.changed();
   }
 
   /* The microphone: a tap starts it, another one sends what you said. */
@@ -309,13 +334,20 @@ const YourPages = (() => {
 
   /* ---------- one that's open ---------- */
 
+  const outside = (url) => { if (/^(https?:\/\/|mailto:)/i.test(url)) window.open(url, "_blank", "noopener"); };
+  async function frame(html) {  // a page's little app, in a frame with rules of its own
+    if (DEMO) return "";
+    const got = await P("frame", html);
+    if (!got || !got.ok) throw new Error(got ? got.error : "That app didn't load.");
+    return got.src;
+  }
   async function stage() {
     await kit();
+    lookedAt();
     if (!layer) {
       layer = el("div", { class: "pg-layer", role: "region", "aria-label": "Your page" });
       view = PageView.open({ host: layer, phone: true, call: (what, ...args) => (what === "ask" ? ask(...args) : P(what, ...args)), toast: tell, undo, goTo, pick, talk, back: close, more: after,
-        link: (url) => { if (/^(https?:\/\/|mailto:)/i.test(url)) window.open(url, "_blank", "noopener"); },
-        frame: async (html) => { if (DEMO) return ""; const got = await P("frame", html); if (!got || !got.ok) throw new Error(got ? got.error : "That app didn't load."); return got.src; } });
+        link: outside, frame });
     }
     if (!layer.isConnected) {
       document.body.append(layer);
@@ -441,7 +473,7 @@ const YourPages = (() => {
   }
 
   /* For the phone's Back: a menu, then the page, then the cards. */
-  const layers = () => [listed() ? { node: $("#pages-view"), close: hide } : null, isOpen() ? { node: layer, close } : null,
+  const layers = () => [listed() ? { node: $("#pages-view"), close: hide } : null, sight ? { node: sightLayer, close: lookedAt } : null, isOpen() ? { node: layer, close } : null,
     document.querySelector(".pm") ? { node: document.querySelector(".pm"), close: () => PageKit.closeMenu() } : null].filter(Boolean);
 
   return { show, hide, shut, open, event, again, chip, hears, layers, tell, over: () => listed() || isOpen() };

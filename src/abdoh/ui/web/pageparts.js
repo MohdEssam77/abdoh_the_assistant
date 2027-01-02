@@ -499,7 +499,7 @@ input, select, textarea { font: inherit; padding: 7px 10px; border: 1px solid va
 addEventListener("error", (e) => parent.postMessage({ page: "error", words: String(e.message).slice(0, 300) }, "*"));</` + `script></head><body>${block.html || ""}</body></html>`;
   }
   function drawApp(block, V) {
-    if (V.draft) return { nodes: [h("div", { class: "pp-nothing busy" }, h("p", {}, "Abdoh is building it…"))] };
+    if (V.draft && !V.look) return { nodes: [h("div", { class: "pp-nothing busy" }, h("p", {}, "Abdoh is building it…"))] };
     const edit = (e) => K.form(e.currentTarget || e, [{ name: "html", label: "Its HTML", value: block.html, kind: "long" }], ({ html }) => V.act({ op: "set", block: block.id, set: { html } }), { label: "The app" });
     if (!block.html) return { nodes: [h("div", { class: "pp-nothing" }, h("p", {}, "A little app of its own: a timer, a calculator, a game, a wheel that decides what's for dinner…"), h("div", { class: "pp-two" }, h("button", { class: "btn small primary", type: "button", onclick: () => V.askFor("Put a little app on this page: ") }, "Tell Abdoh what it does"), h("button", { class: "btn small", type: "button", onclick: edit }, "Write it myself")))] };
     const frame = h("iframe", { class: "pp-app", sandbox: "allow-scripts", title: block.title || "App", referrerpolicy: "no-referrer", style: `height:${block.height || 320}px`, loading: "lazy" });
