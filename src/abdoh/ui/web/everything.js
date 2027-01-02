@@ -21,8 +21,9 @@ window.Everything = (() => {
     return { kind: "command", title: name, line: `“${trigger}”`, also: trigger, run };
   }
 
+  /* Your pages only once you type: with many, no command would be among the first lines. */
   async function more(add) {
-    window.MyPages.list().then((cards) => add(cards.map((c) => ({ kind: "yours", title: c.title, line: [c.about, ...(c.tags || [])].filter(Boolean).join(" · "), face: c.icon, run: () => window.MyPages.open(c.id) }))));
+    window.MyPages.list().then((cards) => add(cards.map((c) => ({ kind: "yours", typed: true, title: c.title, line: [c.about, ...(c.tags || [])].filter(Boolean).join(" · "), face: c.icon, run: () => window.MyPages.open(c.id) }))));
     const got = await call("everything");
     if (!got) return;
     add([
