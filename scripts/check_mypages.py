@@ -1,6 +1,10 @@
 """Part of check_pages.py: "My pages" (ABDOH_EPIC_29.md) does what it says, in a real browser."""
 
 import asyncio
+import contextlib
+import sys
+import tempfile
+from pathlib import Path
 
 from check_arranging import fresh
 
@@ -166,6 +170,14 @@ async def check_page_together(browser, gate: asyncio.Semaphore, at: dict[str, st
         title = await page.locator(".pv-title").inner_text()
         if title != "Lisbon in May":
             found.append(f"My pages: the other page isn't there, but “{title}”")
+        # a page Abdoh was writing that couldn't be kept doesn't stay half-written
+        await page.evaluate("""DemoPages.push("page_draft", { title: "Trip", show: true,
+          where: "window", page: { title: "Trip", blocks: [] } })""")
+        await page.locator(".pv.writing").wait_for()
+        await page.evaluate(
+            'DemoPages.push("page_draft", { title: "Trip", over: true, where: "window" })'
+        )
+        await page.locator(".pg-layer").wait_for(state="detached")
         await context.close()
     return found
 
@@ -449,6 +461,165 @@ async def check_page_app(browser, gate: asyncio.Semaphore, at: dict[str, str]) -
     return found
 
 
+@contextlib.contextmanager
+def phone_server():
+    """The phone's own server, with its rules for a page, over pages of its own; the pretend
+    Abdoh behind it only notes what it's asked. Gives (address, phones, pages, hub, asked)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from abdoh.events import Bus
+    from abdoh.pages.live import LivePages
+    from abdoh.pages.store import Pages
+    from abdoh.phone.hub import PhoneHub
+    from abdoh.phone.server import PhoneApp, PhoneServer
+    from abdoh_core.phone.devices import Phones
+
+    with tempfile.TemporaryDirectory() as folder:
+        bus, asked = Bus(), []
+        hub, phones = PhoneHub(bus), Phones(Path(folder) / "phones.json")
+        live = LivePages(Pages(Path(folder) / "pages"))
+        live.connect(bus.emit)
+        bus.request = lambda kind, value=None: asked.append(value)
+        server = PhoneServer(PhoneApp(hub, phones, pages=(live, lambda: True)), 0)
+        server.start()
+        hub.start()
+        try:
+            yield f"http://127.0.0.1:{server.port}/", phones, live, hub, asked
+        finally:
+            hub.close()
+            server.stop()
+
+
+ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140 Mobile"
+SPINNER = """<button id="b">Spin</button> <b id="n"></b><script>const show = () => {
+document.querySelector("#n").textContent = page.state ? page.state.n : 0; }; show();
+document.querySelector("#b").onclick = () => {
+page.save({ n: (page.state ? page.state.n : 0) + 1 }); show(); };</script>"""
+
+
+async def check_page_phone(browser, gate: asyncio.Semaphore, at: dict[str, str]) -> list[str]:
+    """On the phone, with the real server: the cards, what's ticked, typed, undone and asked
+    there, what Abdoh changes meanwhile, a little app, Android's Back, and a phone that missed
+    a lot."""
+    found: list[str] = []
+    async with gate:
+        with phone_server() as (address, phones, live, hub, asked):
+            store = live.store
+            todo = store.make({"title": "Chores", "blocks": [{"type": "list", "title": "Now",
+                               "items": ["Dishes", "Windows", "Plants"]}]})  # fmt: skip
+            spin = store.make({"title": "Spinner", "blocks": [{"type": "app", "html": SPINNER}]})
+            context = await browser.new_context(
+                viewport={"width": 390, "height": 844}, reduced_motion="reduce",
+                has_touch=True, is_mobile=True, user_agent=ANDROID,
+            )  # fmt: skip
+            page = await context.new_page()
+            page.set_default_timeout(6000)
+            page.on("pageerror", lambda error: found.append(f"the phone: script error: {error}"))
+            await page.goto(f"{address}#pair={phones.new_code()}")
+            await page.locator("#menu-button").click()
+            await page.locator("#open-pages").click()
+            await page.locator(".mp-card").first.wait_for()
+
+            def items() -> list[tuple[str, bool]]:
+                block = store.get(todo["id"])["blocks"][0]
+                return [(i["text"], bool(i.get("done"))) for i in block["items"]]
+
+            async def until(what: str, true) -> None:
+                for _ in range(100):
+                    if true():
+                        return
+                    await page.wait_for_timeout(20)
+                found.append(f"My pages on the phone: {what}: {items()}")
+
+            card = page.locator(f'.mp-card[data-id="{todo["id"]}"]')
+            await card.locator(".pp-tick").nth(1).tap()
+            await until("ticked on the card", lambda: items()[1] == ("Windows", True))
+            await card.locator(".mp-open").tap()
+            text = page.locator(".pg-layer .pp-text").first
+            await text.tap()
+            await page.keyboard.press("End")
+            await page.keyboard.type(" and pans")
+            # Abdoh changes the page while you type: both stay
+            store.change(todo["id"], [{"op": "page", "set": {"title": "House"}}], "abdoh")
+            await until("typed there", lambda: items()[0] == ("Dishes and pans", False))
+            title = page.locator(".pg-layer .pv-title")
+            await page.locator(".pg-layer .pv-title", has_text="House").wait_for()
+            if await text.inner_text() != "Dishes and pans":
+                found.append("My pages on the phone: what was typed is gone from the page")
+            # its Undo takes back that step, not a newer one
+            await page.locator(".pg-layer .pb-grip").first.tap()
+            await page.locator(".pm-row", has_text="Delete").tap()
+            await until("deleted there", lambda: not store.get(todo["id"])["blocks"])
+            store.change(todo["id"], [{"op": "page", "set": {"about": "All of it"}}], "abdoh")
+            await page.locator(".yp-note button").tap()
+            await page.locator(".yp-note.bad", has_text="changed since").wait_for()
+            if store.get(todo["id"]).get("about") != "All of it":
+                found.append("My pages on the phone: an old Undo took back something newer")
+            store.undo(todo["id"])
+            store.undo(todo["id"])
+            await page.locator(".pg-layer .pp-text").first.wait_for()
+
+            await page.locator(".pa textarea").fill("what's next?")
+            await page.locator(".pg-layer .pa-go").tap()
+            await until("asked there", lambda: asked and asked[-1]["text"] == "what's next?")
+            if live.opened("phone") != todo["id"]:
+                found.append("My pages on the phone: Abdoh doesn't know which page is open")
+            hub.take("history", "You (phone): what's next?")
+            hub.take("history", "Abdoh: The plants.")
+            await page.locator(".pa-said", has_text="The plants.").wait_for()
+
+            # a page for another phone doesn't come up here; one for this phone does
+            draft = {"title": "Trip", "show": True, "where": "phone",
+                     "page": {"title": "Trip", "blocks": [
+                         {"id": "b", "type": "text", "text": "Lisbon"}]}}  # fmt: skip
+            hub._asker, mine = "another", hub._asker
+            hub.take("page_draft", draft)
+            hub._asker = mine
+            hub.take("status", "Thinking...")
+            await page.wait_for_timeout(250)
+            if "House" not in await title.inner_text():
+                found.append("My pages on the phone: another phone's new page came up here")
+            hub.take("page_draft", draft)
+            await page.locator(".pv.writing .pv-title", has_text="Trip").wait_for()
+            hub.take("page_draft", {"title": "Trip", "over": True, "where": "phone"})
+            await page.locator(".pg-layer").wait_for(state="detached")  # it couldn't be kept
+
+            # a phone that missed a lot asks again for what's shown
+            await card.locator(".mp-open").tap()
+            await page.locator(".pg-layer .pp-text").first.wait_for()
+            await context.set_offline(True)
+            store.change(todo["id"], [{"op": "page", "set": {"title": "Flat"}}], "abdoh")
+            for n in range(320):
+                hub.take("status", f"Step {n}")
+            await context.set_offline(False)
+            await page.locator(".pg-layer .pv-title", has_text="Flat").wait_for(timeout=12_000)
+
+            # Back: the menu, the page, the cards, one after the other
+            await page.locator(".pg-layer .pb-grip").first.tap()
+            await page.locator(".pm").wait_for()
+            for left in (".pm", ".pg-layer", "#pages-view"):
+                await page.wait_for_timeout(60)
+                await page.go_back()
+                try:
+                    await page.locator(left).wait_for(state="hidden", timeout=2000)
+                except Exception:
+                    found.append(f"My pages on the phone: Back leaves {left} there")
+                    break
+
+            await page.evaluate("YourPages.show()")
+            await page.locator(f'.mp-card[data-id="{spin["id"]}"] .mp-open').tap()
+            frame = page.frame_locator(".pp-app")
+            await frame.locator("#n", has_text="0").wait_for()
+            await page.wait_for_timeout(300)  # a new frame gets no taps in its first moments
+            await frame.locator("#b").tap()
+
+            def kept() -> bool:
+                return store.get(spin["id"])["blocks"][0].get("state") == {"n": 1}
+
+            await until("what a little app keeps", kept)
+            await context.close()
+    return found
+
+
 CHECKS = [
     check_page_writing,
     check_page_together,
@@ -456,4 +627,5 @@ CHECKS = [
     check_page_parts,
     check_page_cards,
     check_page_app,
+    check_page_phone,
 ]
