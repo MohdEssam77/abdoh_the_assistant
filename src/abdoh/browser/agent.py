@@ -348,6 +348,13 @@ class BrowserAgent:
             paused.cancel()
             return {"ok": True, "summary": "OK, I didn't do it."}
         session = paused.session
+        site = self.manager.vault.get(paused.site.id) or paused.site  # set otherwise meanwhile?
+        if site.trust not in ("ask_first", "full_access"):
+            paused.cancel()
+            how = "blocked" if site.trust == "blocked" else "read-only"
+            return {"ok": False, "error": f"{site.name} is {how} in Abdoh's browser now, so I "
+                    "didn't do it."}  # fmt: skip
+        full = site.trust == "full_access"
         try:
             if session is None:
                 raise SessionEnded("That browser task has ended.")
@@ -355,7 +362,6 @@ class BrowserAgent:
         except SessionEnded:
             log.info("The page is closed by now: doing “%s” again up to there", paused.task[:80])
             paused.cancel()
-            site = self.manager.vault.get(paused.site.id) or paused.site
             return self.run(site, paused.task, granted={**paused.action, "url": paused.url})
         except Exception as e:
             log.warning("Abdoh's browser couldn't go on: %s", e)
@@ -364,8 +370,12 @@ class BrowserAgent:
         try:
             with self._apart():
                 note = _after_yes(paused.summary, snap)
-                result = self._loop(paused.site, paused.task, session, snap, paused.intro,
-                                    max(paused.steps_left, STEPS_AFTER_YES), note=note)  # fmt: skip
+                intro = paused.intro
+                if full:
+                    intro = self._intro_for(site, paused.task, RULE_FULL_ACCESS)
+                result = self._loop(site, paused.task, session, snap, intro,
+                                    max(paused.steps_left, STEPS_AFTER_YES), note=note,
+                                    full_access=full)  # fmt: skip
         except Exception as e:
             log.warning("Abdoh's browser couldn't go on: %s", e)
             result = {"ok": False, "error": str(e)}
