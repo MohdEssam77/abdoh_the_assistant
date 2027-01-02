@@ -153,7 +153,8 @@
   let drawnVoices = null; // what the voice card was last drawn with (refreshModels draws it again)
   let drawnMunsit = null;
 
-  function voiceCard(voices, munsit) {
+  /* `redraw`: whoever shows it draws it again (Setup has it too). */
+  function voiceCard(voices, munsit, redraw = render) {
     drawnVoices = voices;
     drawnMunsit = munsit;
     const settings = App.settings;
@@ -185,7 +186,7 @@
         ? "Made on this computer. || The first time Abdoh speaks a new language, its voice downloads (about 60 MB)."
         : "The Windows voice. Natural voices sound much better, especially in German.",
         select([["piper", "Natural (recommended)"], ["windows", "Windows voice"]], natural ? "piper" : "windows",
-          (value) => saveSettings({ tts_engine: value }).then(() => render()), "Kind of voice")),
+          (value) => saveSettings({ tts_engine: value }).then(() => redraw()), "Kind of voice")),
       natural ? row("English voice", isKokoro(settings.piper_voice_en) ? "A Kokoro voice: more natural. || The first time, about 330 MB download while the backup voice speaks." : null,
         voicePick("piper_voice_en", ENGLISH_VOICES, "English voice", "en")) : null,
       natural ? row("German voice", null, voicePick("piper_voice_de", GERMAN_VOICES, "German voice", "de")) : null,
@@ -1177,9 +1178,12 @@
     pageTools("settings");
   }
 
+  let drawing = 0;
   async function render() {
+    const turn = drawing += 1;
     const [voices, mics, login, models, munsit] = await Promise.all([call("voices"), call("microphones"), call("login_item"), call("models"),
       App.settings.has_munsit_key ? call("munsit_voices") : null, need("shortcuts.js"), need("timerange.js")]);
+    if (turn !== drawing) return;  // asked again meanwhile: that one draws
     cards = {
       general: () => makeCollapsible(generalCard(login), "general", true),
       voice: () => makeCollapsible(voiceCard(voices, munsit), "voice", false, "Voices for each language, speaking speed, and voice replies."),
@@ -1221,7 +1225,7 @@
     for (const n of $$("#settings-content > [data-part]")) n.dataset.usual = titleOf(n);  // links find it, whatever you call it
     pageTools("settings");
     if (scroller) scroller.scrollTop = top;
-    startMeter();
+    if (App.current === "settings") startMeter();  // you may have left while it loaded
   }
 
   customizable("settings", { hide: true, parts: () => usual, draw: render });
