@@ -75,7 +75,8 @@ def number(value) -> float | int | None:
     if isinstance(value, bool) or value is None:
         return None
     if not isinstance(value, int | float):
-        found = re.search(r"[-+−]?\d[\d.,'’\u00a0 ]*", str(value))
+        words = str(value).replace("٫", ".").replace("٬", "")  # as written in Arabic
+        found = re.search(r"[-+−]?\d[\d.,'’\u00a0 ]*", words)
         if not found:
             return None
         text = re.sub(r"['’\u00a0 ]", "", found[0]).replace("−", "-").rstrip(".,")
